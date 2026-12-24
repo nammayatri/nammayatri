@@ -15,7 +15,7 @@ BookingUpdateRequest:
       enum: "DRIVER_ACCEPTED,DRIVER_REJECTED,DRIVER_UNANSWERED,NOT_POSSIBLE"
       derive: "HttpInstance"
     BookingUpdateRequestChangeType:
-      enum: "DESTINATION,STOPS"
+      enum: "DESTINATION,STOPS,AC_UPGRADE"
       derive: "HttpInstance"
     ErrorObj:
       errorCode: Text
@@ -40,6 +40,7 @@ BookingUpdateRequest:
     bppStatus : Maybe BookingUpdateRequestBppStatus
     validTill : Maybe UTCTime
     changeType : Maybe BookingUpdateRequestChangeType
+    acUpgradeCharge : Maybe HighPrecMoney # an AC upgrade's fee, from the provider's fare preview
     distanceUnit : DistanceUnit
     createdAt: UTCTime
     updatedAt: UTCTime
@@ -63,6 +64,9 @@ BookingUpdateRequest:
     errorCode: (Domain.Types.BookingUpdateRequest.errorCode <$> errorObj)|E
     errorMessage: (Domain.Types.BookingUpdateRequest.errorMessage <$> errorObj)|E
 
+
+  sqlType:
+    acUpgradeCharge: numeric(30,2) # numeric
 
   constraints:
     id: PrimaryKey
@@ -96,6 +100,10 @@ BookingUpdateRequest:
     updateValidTillById:
       kvFunction: updateOneWithKV
       params: [validTill, updatedAt]
+      where: id
+    updateAcUpgradeChargeById:
+      kvFunction: updateOneWithKV
+      params: [acUpgradeCharge, updatedAt]
       where: id
     updateDiscountAmountById:
       kvFunction: updateOneWithKV

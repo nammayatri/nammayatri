@@ -2035,15 +2035,23 @@ notifyToAllBookingParties persons tripCategory notikey =
         Nothing
         Nothing
 
--- | The title and body for an edit-destination error the BPP sent: the code's row in the rider's
--- language, else the English title for the code with the BPP's message as the body. A code this
--- build does not know (an older BPP sends the title itself) is shown as received.
-editDestErrorContent :: (CacheFlow m r, EsqDBFlow m r) => Person.Person -> Text -> Text -> m (Text, Text)
-editDestErrorContent person errorCode errorMessage =
-  case readMaybe (T.unpack errorCode) of
-    Just code -> buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language (RiderPush_Ride_EditDestError code) [] (fallbackTitle code, errorMessage)
-    Nothing -> pure (errorCode, errorMessage)
+-- | The title and body for an error the BPP sent on a trip update: the code's row in the rider's
+-- language, else the English title for the code with the BPP's message as the body. An AC upgrade
+-- reads its own codes ('BecknEnums.AcUpgradeError') first, an edit the edit-destination ones. A code
+-- this build does not know (an older BPP sends the title itself) is shown as received.
+editDestErrorContent :: (CacheFlow m r, EsqDBFlow m r) => Bool -> Person.Person -> Text -> Text -> m (Text, Text)
+editDestErrorContent isAcUpgrade person errorCode errorMessage =
+  case (readMaybe (T.unpack errorCode), readMaybe (T.unpack errorCode)) of
+    (Just acCode, _) | isAcUpgrade -> acContent acCode
+    (_, Just code) -> buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language (RiderPush_Ride_EditDestError code) [] (fallbackTitle code, errorMessage)
+    (Just acCode, Nothing) -> acContent acCode
+    (Nothing, Nothing) -> pure (errorCode, errorMessage)
   where
+    acContent acCode = buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language (RiderPush_AcUpgrade_Error acCode) [] (acFallbackTitle acCode, errorMessage)
+    acFallbackTitle = \case
+      BecknEnums.AC_DECLINED_BY_DRIVER -> "AC Request Declined"
+      BecknEnums.AC_UNANSWERED_BY_DRIVER -> "AC Request Unanswered"
+      _ -> "AC Request Not Available"
     fallbackTitle = \case
       BecknEnums.DECLINED_BY_DRIVER -> "Trip Update Request Declined"
       BecknEnums.UNANSWERED_BY_DRIVER -> "Trip Update Request Unanswered"
@@ -2053,7 +2061,8 @@ notifyOnTripUpdate ::
   (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
   SRB.Booking ->
   Maybe SRide.Ride ->
-  Maybe (Text, Text) ->
+  -- | An error the BPP sent: whether the update is an AC upgrade, its code and its message.
+  Maybe (Bool, Text, Text) ->
   m ()
 notifyOnTripUpdate booking mbRide err = do
   let personId = booking.riderId
@@ -2061,7 +2070,7 @@ notifyOnTripUpdate booking mbRide err = do
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let merchantOperatingCityId = person.merchantOperatingCityId
   (title, body) <- case err of
-    Just (errorCode, errorMessage) -> editDestErrorContent person errorCode errorMessage
+    Just (isAcUpgrade, errorCode, errorMessage) -> editDestErrorContent isAcUpgrade person errorCode errorMessage
     Nothing -> do
       mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId RiderPush_Trip_Updated booking.tripCategory Nothing person.language (Just booking.configInExperimentVersions) >>= fromMaybeM (InternalError "Trip update merchant push notification not found")
       return (mbMerchantPN.title, mbMerchantPN.body)

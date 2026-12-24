@@ -57,6 +57,7 @@ data OnUpdateBuildReq
   | ParcelImageUploadedBuildReq DParcelImageUploadedReq
   | ChangeServiceTierBuildReq DChangeServiceTierReq
   | AddBaggageBuildReq DAddBaggageReq
+  | AcUpgradeBuildReq DAcUpgradeReq
 
 data DErrorObject = DErrorObject
   { errorCode :: Text,
@@ -143,6 +144,17 @@ data DAddBaggageReq = DAddBaggageReq
     numberOfLuggages :: Int,
     newEstimatedFare :: HighPrecMoney,
     fareParams :: DFParams.FareParameters
+  }
+
+-- | A rider's AC upgrade: at SOFT_UPDATE the fee and the fare it would make; at CONFIRM_UPDATE the fee and fare
+-- applied once the driver accepted.
+data DAcUpgradeReq = DAcUpgradeReq
+  { booking :: DRB.Booking,
+    rideId :: Text,
+    bookingUpdateReq :: DBUR.BookingUpdateRequest,
+    fareParams :: DFParams.FareParameters,
+    acUpgradeCharge :: HighPrecMoney,
+    updateType :: UpdateType
   }
 
 data UpdateType = SOFT_UPDATE | CONFIRM_UPDATE

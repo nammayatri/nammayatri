@@ -1,0 +1,19 @@
+imports:
+  Ride: Domain.Types.Ride
+  BookingUpdateRequest: Domain.Types.BookingUpdateRequest
+
+module: AcUpgrade
+types:
+  AcUpgradeResp:
+    bookingUpdateRequestId: Id BookingUpdateRequest
+
+apis:
+  # Asks the provider for the AC fee and the fare it makes. The app reads the result with GET /edit/{id}/result
+  # and sends the request to the driver with POST /edit/result/{id}/confirm, like an edit.
+  - POST:
+      endpoint: /ride/{rideId}/acUpgrade
+      params:
+        rideId: Id Ride
+      auth: TokenAuth
+      response:
+        type: API.Types.UI.AcUpgrade.AcUpgradeResp

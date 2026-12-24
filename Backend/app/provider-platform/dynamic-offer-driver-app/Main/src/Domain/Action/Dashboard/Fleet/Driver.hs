@@ -252,6 +252,7 @@ import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.AcUpgrade as SAcUpgrade
 import SharedLogic.Analytics as Analytics
 import SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.Booking as SBooking
@@ -5460,6 +5461,8 @@ postDriverFleetScheduledBookingReassign merchantShortId _opCity fleetOwnerId Com
   RideCancelInternal.cancelRideTransaction oldBooking oldRide bookingCReason merchant DRide.FleetOwner transporterConfig oldDriver
 
   -- 6. Create new booking and quote (similar to performStaticOfferReallocation)
+  -- An AC fee was agreed with the old driver: the new driver's car may have no AC.
+  bookingToReassign <- SAcUpgrade.dropAcUpgradeForReallocation oldBooking
   newBookingId <- generateGUID
   newQuoteId <- generateGUID
   newFareParamsId <- generateGUID
@@ -5467,7 +5470,7 @@ postDriverFleetScheduledBookingReassign merchantShortId _opCity fleetOwnerId Com
   let newIsScheduled = oldBooking.isScheduled && transporterConfig.scheduleRideBufferTime `addUTCTime` now < searchReq.startTime
       newFareParams = quote.fareParams{DFareParams.id = newFareParamsId, DFareParams.updatedAt = now}
       newQuote = quote{DQuote.id = Id newQuoteId, DQuote.fareParams = newFareParams, DQuote.validTill = searchRequestExpirationSeconds `addUTCTime` now, DQuote.isScheduled = newIsScheduled}
-      newBooking = oldBooking{SRB.id = newBookingId, SRB.quoteId = newQuoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = max now oldBooking.startTime, SRB.createdAt = now, SRB.updatedAt = now}
+      newBooking = bookingToReassign{SRB.id = newBookingId, SRB.quoteId = newQuoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = max now oldBooking.startTime, SRB.createdAt = now, SRB.updatedAt = now}
 
   -- 7. Save new booking and quote
   QQuote.create newQuote

@@ -14,7 +14,8 @@ import Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data BookingUpdateRequest = BookingUpdateRequest
-  { bookingId :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,
+  { acUpgradeCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    bookingId :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,
     bppStatus :: Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestBppStatus,
     changeType :: Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestChangeType,
     createdAt :: Kernel.Prelude.UTCTime,
@@ -48,6 +49,7 @@ data BookingUpdateRequestBppStatus
 data BookingUpdateRequestChangeType
   = DESTINATION
   | STOPS
+  | AC_UPGRADE
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data BookingUpdateRequestStatus

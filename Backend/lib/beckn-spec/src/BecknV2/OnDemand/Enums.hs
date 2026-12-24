@@ -109,6 +109,7 @@ data FulfillmentState
   | STOPS_UPDATED
   | CHANGE_SERVICE_TIER -- Custom type only used for on-us transaction
   | ADD_BAGGAGE -- Custom type only used for on-us transaction
+  | AC_UPGRADE -- Custom type only used for on-us transaction: a rider asks to turn AC on for a ride on a non-AC tier
   | DRIVER_REACHED_DESTINATION
   | DRIVER_NEAR_PICKUP -- Custom on-us state: driver within the pickup radius; tells the rider without starting waiting charges
   | RIDE_FARE_UPDATED -- Custom on-us state: driver checked the fare mid-ride (collect payment); carries the fare the rider would pay if the ride ended now. The ride is NOT ended.
@@ -235,6 +236,7 @@ data QuoteBreakupTitle
   | SCHEDULING_CHARGE
   | RIDE_EDIT_CHARGE -- added when a rider's edit during the ride changes the route distance (see Domain.Types.FareParameters.rideEditCharge)
   | MINIMUM_FARE_ADDITION -- raises a ride fare below the fare policy's minimum fare up to it (see Domain.Types.FareParameters.minimumFareAddition)
+  | AC_UPGRADE_CHARGE -- added when the rider upgrades a non-AC tier ride to AC and the driver accepts (see Domain.Types.FareParameters.acUpgradeCharge)
   | NEGOTIATED_FARE_DELTA -- the accepted negotiation's total delta from the original quoted fare (see Domain.Types.FareParameters.negotiatedFareDelta)
   | ADD_ON_CHARGES -- total charge for the rider add-ons selected at /select (see Domain.Types.FareParameters.addOnCharges)
   | FARE_ROUND_OFF
@@ -379,6 +381,30 @@ instance Read SafetyReasonCode where
     "DEVIATION" -> [(DEVIATION, "")]
     "RIDE_STOPPAGE" -> [(RIDE_STOPPAGE, "")]
     _ -> []
+
+-- | Why an AC upgrade can't be asked for; sent as the on_update error code so the consumer side can word it for the
+-- rider, and the driver's answer to an AC request (AC_DECLINED_BY_DRIVER, AC_UNANSWERED_BY_DRIVER), so the rider
+-- shows AC wording, not the edit-destination wording of the 'EditDestinationError' codes.
+-- MULTIMODAL_NOT_SUPPORTED is the consumer's own refusal. Add codes, never rename: both sides read them.
+data AcUpgradeError
+  = NOT_ENABLED
+  | TIER_ALREADY_AC_OR_UNKNOWN
+  | ALREADY_UPGRADED
+  | TRIP_NOT_SUPPORTED
+  | RIDE_STATUS_NOT_ALLOWED
+  | VEHICLE_HAS_NO_AC
+  | AC_RESTRICTED
+  | DRIVER_APP_NOT_SUPPORTED
+  | UPDATE_PENDING
+  | NO_ATTEMPTS_LEFT
+  | NO_FEE_FOR_DISTANCE
+  | PAYMENT_NOT_SUPPORTED
+  | MULTIMODAL_NOT_SUPPORTED
+  | AC_DECLINED_BY_DRIVER
+  | AC_UNANSWERED_BY_DRIVER
+  | AC_DRIVER_CHANGED
+  | AC_PREVIEW_EXPIRED
+  deriving (Show, Read, Eq, Ord, Generic, Bounded, Enum)
 
 -- | Why the provider refused a destination edit; sent as the on_update error code so the
 -- consumer side can word it for the rider.

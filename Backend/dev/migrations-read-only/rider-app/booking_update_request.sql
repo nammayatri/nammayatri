@@ -48,3 +48,8 @@ ALTER TABLE atlas_app.booking_update_request ADD COLUMN change_type text ;
 
 
 ALTER TABLE atlas_app.booking_update_request ADD COLUMN discount_amount double precision ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.booking_update_request ADD COLUMN ac_upgrade_charge numeric(30,2) ;

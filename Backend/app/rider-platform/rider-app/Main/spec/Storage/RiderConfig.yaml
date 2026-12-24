@@ -370,6 +370,7 @@ RiderConfig:
     invoiceLogoUrl: Maybe Text
     externalSOSConfig: Maybe ExternalSOSConfig
     maxNumberOfLuggages: Maybe Int
+    enableAcUpgrade: Maybe Bool # riders on a non-AC tier may ask their driver for AC, for a fee
     sosTrackingLink: Maybe Text
     maxLiveVehiclesPerRoute: Int
     maxAlternateRouteVehicles: Int

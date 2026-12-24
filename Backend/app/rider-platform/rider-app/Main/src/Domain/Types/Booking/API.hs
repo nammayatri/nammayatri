@@ -42,7 +42,7 @@ import qualified Domain.Types.BppDetails as DBppDetails
 import Domain.Types.CancellationReason
 import qualified Domain.Types.Exophone as DExophone
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
-import Domain.Types.Extra.Ride (CollectedFareAPIEntity (..), RideAPIEntity (..))
+import Domain.Types.Extra.Ride (AcUpgradeAPIEntity (..), CollectedFareAPIEntity (..), RideAPIEntity (..))
 import qualified Domain.Types.Extra.RiderCharge as RC
 import Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Journey as DJourney
@@ -1039,7 +1039,8 @@ mkBookingOffersResp booking offerEntity =
 acceptedEditDiscount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id Booking -> m (Maybe HighPrecMoney)
 acceptedEditDiscount bookingId = do
   requests <- QBUR.findAllByBookingId bookingId
-  let accepted = filter ((== Just DBUR.DRIVER_ACCEPTED) . (.bppStatus)) requests
+  -- An AC upgrade leaves the discount as it was and stores none: only an edit re-prices it.
+  let accepted = filter (\r -> r.bppStatus == Just DBUR.DRIVER_ACCEPTED && r.changeType /= Just DBUR.AC_UPGRADE) requests
   pure $ fromMaybe 0 . (.discountAmount) <$> listToMaybe (reverse (sortOn (.createdAt) accepted))
 
 buildRideAPIEntity ::
@@ -1091,7 +1092,11 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
           else pure Nothing
       let withEditDiscount entity = case mbEditDiscount of
             Just discount -> entity {DOfferEntity.discountAmount = discount, DOfferEntity.amountSaved = discount, DOfferEntity.postOfferAmount = booking.estimatedFare.amount - discount}
-            Nothing -> entity
+            Nothing
+              -- An accepted AC fee changes the fare and keeps the discount: the price after it is worked out again.
+              | status `notElem` [DRide.COMPLETED, DRide.CANCELLED] && isJust acUpgradeCharge ->
+                entity {DOfferEntity.postOfferAmount = booking.estimatedFare.amount - entity.discountAmount}
+              | otherwise -> entity
       case withEditDiscount <$> mbOfferEntity of
         Just offerEntity -> do
           let estimatedOfferEntity = maybe offerEntity withEditDiscount mbBookingOfferEntity
@@ -1174,6 +1179,11 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
         isInsured = Just isInsured,
         tipAmount = mkPriceAPIEntity <$> tipAmount,
         collectedFareDetails,
+        acUpgrade =
+          let toPrice = mkPriceAPIEntity . mkPrice (Just booking.estimatedFare.currency)
+              acOffer = if status `elem` [DRide.NEW, DRide.INPROGRESS] && isNothing acUpgradeCharge then toPrice <$> acUpgradeOffer else Nothing
+              acCharge = toPrice <$> acUpgradeCharge
+           in if isNothing acOffer && isNothing acCharge then Nothing else Just AcUpgradeAPIEntity {offer = acOffer, charge = acCharge},
         ..
       }
 

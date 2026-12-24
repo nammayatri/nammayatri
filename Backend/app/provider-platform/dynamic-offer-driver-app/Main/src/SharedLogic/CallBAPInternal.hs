@@ -404,7 +404,9 @@ data OneShotAssignReq = OneShotAssignReq
     assignedServiceTierName :: Maybe Text,
     billingCategory :: SLT.BillingCategory,
     oldBppBookingId :: Maybe Text,
-    betterDriverAbortRadiusMeters :: Maybe Meters
+    betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | The fee the rider may pay to ask this driver for AC; Nothing when AC can't be asked for.
+    acUpgradeOffer :: Maybe HighPrecMoney
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 

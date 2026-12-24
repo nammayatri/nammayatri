@@ -52,6 +52,7 @@ import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler (SchedulerType)
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
+import qualified SharedLogic.AcUpgrade as SAcUpgrade
 import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (sendSearchRequestToDrivers')
 import qualified SharedLogic.Analytics as Analytics
 import SharedLogic.Booking
@@ -222,6 +223,9 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
         -- A stand-by search is already live and a replacement is now needed: let it serve
         -- as the reallocation instead of starting a duplicate.
         Just betterDriverSearchTry -> do
+          -- The booking is reused as on the path below: the new driver's car may have no AC.
+          when (transporterConfig.enableBppReallocation == Just True) $
+            void $ SAcUpgrade.dropAcUpgradeForReallocation booking
           QST.promoteBetterDriverSearchToReallocation betterDriverSearchTry.id
           notifyBapOfPromotedReallocation transporterConfig driverQuote
           return True
@@ -240,7 +244,10 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       let singleBooking = transporterConfig.enableBppReallocation == Just True
       -- Reuse the same booking (one order.id): flip it back from CANCELLED to NEW so the re-broadcast's
       -- accept can auto-assign onto it. Pricing is rewritten at accept (dynamic fare is per-driver).
-      when singleBooking $ QRB.updateStatus booking.id SRB.NEW
+      when singleBooking $ do
+        -- The new driver's car may have no AC.
+        void $ SAcUpgrade.dropAcUpgradeForReallocation booking
+        QRB.updateStatus booking.id SRB.NEW
       let conditionalCharges = driverQuote.fareParams.conditionalCharges
       tripQuoteDetails <- createTripQuoteDetails searchReq searchTry driverQuote.estimateId conditionalCharges
       merchantPaymentMethod <- maybe (return Nothing) QMPM.findById booking.paymentMethodId
@@ -273,8 +280,9 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
     performStaticOfferReallocation quote searchReq searchTry transporterConfig now = do
       mbBetterDriverSearchTry <- QST.findActiveBetterDriverSearch searchReq.id booking.id.getId
       case mbBetterDriverSearchTry of
-        -- Same as the dynamic-offer path above.
+        -- Same as the dynamic-offer path above; the AC fee and flag go as on the path below.
         Just betterDriverSearchTry -> do
+          void $ SAcUpgrade.dropAcUpgradeForReallocation booking
           QST.promoteBetterDriverSearchToReallocation betterDriverSearchTry.id
           return True
         Nothing -> performStaticOfferReallocation' False quote searchReq (Just searchTry) transporterConfig now
@@ -291,13 +299,15 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
           pure openSearchReq
         _ -> pure searchReq0
       DP.addDriverToSearchCancelledList searchBlacklistTtl searchReq.id ride.driverId
-      (newBooking, newQuote) <- createNewBookingAndQuote quote transporterConfig now searchReq
+      -- The booking is offered again at its own fare, so the AC fee and flag go first: the new driver's car may have no AC.
+      offeredBooking <- SAcUpgrade.dropAcUpgradeForReallocation booking
+      (newBooking, newQuote) <- createNewBookingAndQuote offeredBooking quote transporterConfig now searchReq
       let singleBooking = forceSingleBooking || transporterConfig.enableBppReallocation == Just True
-          targetBooking = if singleBooking then booking{SRB.quoteId = newQuote.id.getId, SRB.status = SRB.NEW, SRB.isScheduled = newBooking.isScheduled, SRB.startTime = newBooking.startTime, SRB.updatedAt = now} else newBooking
+          targetBooking = if singleBooking then offeredBooking{SRB.quoteId = newQuote.id.getId, SRB.status = SRB.NEW, SRB.isScheduled = newBooking.isScheduled, SRB.startTime = newBooking.startTime, SRB.updatedAt = now} else newBooking
       let mbDriverExtraFeeBounds = ((,) <$> searchReq.estimatedDistance <*> ((.driverExtraFeeBounds) =<< (quote.farePolicy))) <&> uncurry DFP.findDriverExtraFeeBoundsByDistance
           driverPickUpCharge = USRD.extractDriverPickupCharges . (.farePolicyDetails) =<< (quote.farePolicy)
           driverParkingCharge = (.parkingCharge) =<< (quote.farePolicy)
-      tripQuoteDetail <- buildTripQuoteDetail searchReq booking.tripCategory booking.vehicleServiceTier quote.vehicleServiceTierName booking.estimatedFare (Just booking.isDashboardRequest) (mbDriverExtraFeeBounds <&> (.minFee)) (mbDriverExtraFeeBounds <&> (.maxFee)) (mbDriverExtraFeeBounds <&> (.stepFee)) (mbDriverExtraFeeBounds <&> (.defaultStepFee)) driverPickUpCharge driverParkingCharge newQuote.id.getId [] False booking.fareParams.congestionCharge booking.fareParams.petCharges booking.fareParams.priorityCharges booking.commission booking.fareParams.tollCharges booking.fareParams.govtCharges booking.fareParams.driverCancellationNotAllowed booking.fareParams.bufferedFare Nothing Nothing
+      tripQuoteDetail <- buildTripQuoteDetail searchReq booking.tripCategory booking.vehicleServiceTier quote.vehicleServiceTierName offeredBooking.estimatedFare (Just booking.isDashboardRequest) (mbDriverExtraFeeBounds <&> (.minFee)) (mbDriverExtraFeeBounds <&> (.maxFee)) (mbDriverExtraFeeBounds <&> (.stepFee)) (mbDriverExtraFeeBounds <&> (.defaultStepFee)) driverPickUpCharge driverParkingCharge newQuote.id.getId [] False booking.fareParams.congestionCharge booking.fareParams.petCharges booking.fareParams.priorityCharges booking.commission booking.fareParams.tollCharges booking.fareParams.govtCharges booking.fareParams.driverCancellationNotAllowed booking.fareParams.bufferedFare Nothing Nothing
       void $ clearCachedFarePolicyByEstOrQuoteId booking.quoteId
       QQuote.create newQuote
       if singleBooking
@@ -396,7 +406,7 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
           quoteDetail <- createQuoteDetails searchReq searchTry conditionalCharges estimateId.getId
           return [quoteDetail]
 
-    createNewBookingAndQuote quote transporterConfig now searchReq = do
+    createNewBookingAndQuote bookingToCopy quote transporterConfig now searchReq = do
       bookingId <- generateGUID
       quoteId <- generateGUID
       fareParamsId <- generateGUID
@@ -404,7 +414,7 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       let newIsScheduled = booking.isScheduled && transporterConfig.scheduleRideBufferTime `addUTCTime` now < searchReq.startTime
           newFareParams = quote.fareParams{DFareParams.id = fareParamsId, DFareParams.updatedAt = now}
           newQuote = quote{DQuote.id = Id quoteId, DQuote.fareParams = newFareParams, DQuote.validTill = searchRequestExpirationSeconds `addUTCTime` now, DQuote.isScheduled = booking.isScheduled}
-          newBooking = booking{SRB.id = bookingId, SRB.quoteId = quoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = max now booking.startTime, SRB.createdAt = now, SRB.updatedAt = now}
+          newBooking = bookingToCopy{SRB.id = bookingId, SRB.quoteId = quoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = max now bookingToCopy.startTime, SRB.createdAt = now, SRB.updatedAt = now}
       return (newBooking, newQuote)
 
     createQuoteDetails ::

@@ -597,7 +597,8 @@ getPickupEdits bookingId = do
 
 getDestinationEdits :: (CacheFlow m r, EsqDBFlow m r) => Id SRB.Booking -> Currency -> m [Common.DestinationEditInfo]
 getDestinationEdits bookingId currency = do
-  updateRequests <- runInReplica $ QBUR.findAllByBookingId Nothing Nothing bookingId
+  -- An AC upgrade request changes no location: it isn't an edit.
+  updateRequests <- filter ((/= Just DBUR.AC_UPGRADE) . (.changeType)) <$> runInReplica (QBUR.findAllByBookingId Nothing Nothing bookingId)
   forM updateRequests $ \updateRequest -> do
     previousDrop <- mkLocationFromLocationMapping updateRequest.id.getId 1
     newDrop <- mkLocationFromLocationMapping updateRequest.id.getId 2
@@ -819,10 +820,10 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
   let driverStartLocation = (\(lat, lon, _, _, _) -> KEMT.LatLong <$> lat <*> lon) =<< driverEdaKafka
   mbIsDestinationEdited <- case booking.isPickupOrDestinationEdited of
     Just True -> do
-      mbBookingUpdateReq <- runInReplica $ QBUR.findByBookingIdAndStatus ride.bookingId DBUR.DRIVER_ACCEPTED
-      case mbBookingUpdateReq of
-        Just _ -> return $ Just True
-        Nothing -> return Nothing
+      -- An accepted AC upgrade changes no location: with a pickup edit it isn't a destination edit.
+      updateRequests <- runInReplica $ QBUR.findAllByBookingId Nothing Nothing ride.bookingId
+      let isAcceptedEdit updateRequest = updateRequest.status == DBUR.DRIVER_ACCEPTED && updateRequest.changeType /= Just DBUR.AC_UPGRADE
+      pure $ if any isAcceptedEdit updateRequests then Just True else Nothing
     _ -> pure Nothing
   stopInformationDomain <- runInReplica $ QSI.findAllByRideId ride.id
   let stopInformation = Just $ mkStopInformation <$> stopInformationDomain
@@ -1436,6 +1437,7 @@ buildFareBreakUp mbWaitingChargeInfo mbDiscount DFP.FareParameters {..} = do
       rideEditChargeWithCurrency = flip PriceAPIEntity currency <$> rideEditCharge,
       fareRoundOffWithCurrency = (\roundOff -> PriceItemAPIEntity (HighPrecMoneyItem roundOff) currency) <$> fareRoundOff,
       minimumFareAdditionWithCurrency = flip PriceAPIEntity currency <$> minimumFareAddition,
+      acUpgradeChargeWithCurrency = flip PriceAPIEntity currency <$> acUpgradeCharge,
       cardChargeWithCurrency = flip PriceAPIEntity currency <$> (cardCharge >>= \card -> if isNothing card.onFare && isNothing card.fixed then Nothing else Just (fromMaybe 0 card.onFare + fromMaybe 0 card.fixed)),
       paymentProcessingFeeWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFee,
       paymentProcessingFeeTaxWithCurrency = flip PriceAPIEntity currency <$> paymentProcessingFeeTax,

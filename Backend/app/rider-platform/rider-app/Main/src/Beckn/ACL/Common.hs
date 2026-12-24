@@ -141,6 +141,10 @@ parseBookingDetails order msgId = do
       isTierUpgrade = fromMaybe False (readMaybe . T.unpack =<< Utils.getTag Tag.IS_TIER_UPGRADE fulfillmentTagGroups)
       assignedServiceTierName = Utils.getTag Tag.ASSIGNED_SERVICE_TIER_NAME fulfillmentTagGroups
       betterDriverAbortRadiusMeters = Meters <$> (readMaybe . T.unpack =<< Utils.getTag Tag.BETTER_DRIVER_ABORT_RADIUS_METERS fulfillmentTagGroups)
+      offeredAcUpgradeCharge =
+        if Utils.getTag Tag.AC_UPGRADE_AVAILABLE fulfillmentTagGroups == Just (show True)
+          then readMaybe . T.unpack =<< Utils.getTag Tag.AC_UPGRADE_CHARGE fulfillmentTagGroups
+          else Nothing
       driverCallIdentity = Utils.getTag Tag.DRIVER_CALL_IDENTITY tagGroups
   pure $
     Common.BookingDetails

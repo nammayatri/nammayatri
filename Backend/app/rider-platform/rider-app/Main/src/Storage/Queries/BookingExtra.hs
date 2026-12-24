@@ -695,6 +695,23 @@ updateServiceTierOnChange bookingId newServiceTier mbNewFare mbNewQuoteId mbServ
       luggageSets = maybe [] (\l -> [Se.Set BeamB.vehicleServiceTierLuggageCapacity (Just l)]) mbLuggageCapacity
   updateOneWithKV (baseSets <> fareSets <> quoteSets <> nameSets <> descSets <> acSets <> acThresholdSets <> seatSets <> luggageSets) [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
+-- | An AC upgrade the driver accepted: the new fare, and the booking is AC from now on.
+updateAcUpgradeFare ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id DRB.Booking ->
+  HighPrecMoney ->
+  Bool ->
+  m ()
+updateAcUpgradeFare bookingId newFare isAc = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.estimatedFare newFare,
+      Se.Set BeamB.estimatedTotalFare newFare,
+      Se.Set BeamB.isAirConditioned (Just isAc),
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
 updateEstimatedFare ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Id DRB.Booking ->

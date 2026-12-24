@@ -108,8 +108,20 @@ data RideAPIEntity = RideAPIEntity
     -- Rentals poll the full booking rather than the v2 status endpoint, so a pending toll approval
     -- has to be readable from here too. Mirrors BookingStatusAPIEntity.tollChargeApproval.
     tollChargeApproval :: Maybe TollChargeApprovalRequestRes,
+    -- | AC upgrade on a non-AC ride; Nothing when AC can't be asked for and none was added.
+    acUpgrade :: Maybe AcUpgradeAPIEntity,
     componentGrossMultipliers :: Maybe (FB.RideTaxRates Settlement.GrossMultiplier),
     taxRates :: Maybe Tax.RiderTaxRates
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
+
+-- | AC upgrade on a non-AC ride: what the rider can pay to ask for AC, and the fee once added.
+data AcUpgradeAPIEntity = AcUpgradeAPIEntity
+  { -- | The fee the rider can pay now to ask the driver for AC: only while the ride is new or in progress and AC
+    -- hasn't been added yet. Nothing hides the option.
+    offer :: Maybe Kernel.Types.Common.PriceAPIEntity,
+    -- | The AC fee on the fare, once the driver accepted.
+    charge :: Maybe Kernel.Types.Common.PriceAPIEntity
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

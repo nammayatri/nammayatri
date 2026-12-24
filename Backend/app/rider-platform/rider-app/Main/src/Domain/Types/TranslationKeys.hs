@@ -76,6 +76,7 @@ data RiderTranslationKey
   | -- The title a fare line has on the rider's invoice
     FareBreakup_Title_RideEditCharge
   | FareBreakup_Title_FareRoundOff
+  | FareBreakup_Title_AcUpgradeCharge
   | -- The error a rider sees when a stop can't be changed
     StopChange_Error_StopAlreadyReached
   | StopChange_Error_StopTooClose
@@ -113,6 +114,7 @@ instance IsTranslationKey RiderTranslationKey where
           Frfs_UpdatedField_Driver,
           FareBreakup_Title_RideEditCharge,
           FareBreakup_Title_FareRoundOff,
+          FareBreakup_Title_AcUpgradeCharge,
           FareUpdate_Sentence_Increased,
           FareUpdate_Sentence_IncreasedDistanceLonger,
           FareUpdate_Sentence_IncreasedTimeLonger,
@@ -152,6 +154,7 @@ instance IsTranslationKey RiderTranslationKey where
     Frfs_UpdatedField_Driver -> Nothing
     FareBreakup_Title_RideEditCharge -> Nothing
     FareBreakup_Title_FareRoundOff -> Nothing
+    FareBreakup_Title_AcUpgradeCharge -> Nothing
     FareUpdate_Sentence_Increased -> Nothing
     FareUpdate_Sentence_IncreasedDistanceLonger -> Nothing
     FareUpdate_Sentence_IncreasedTimeLonger -> Nothing
@@ -218,6 +221,7 @@ data RiderPushKey
   | RiderPush_Ride_MissedCall
   | RiderPush_RideChat_Title
   | RiderPush_Ride_EditDestError Enums.EditDestinationError
+  | RiderPush_AcUpgrade_Error Enums.AcUpgradeError
   | RiderPush_Ride_EndOffer
   | RiderPush_Ride_FirstRide
   | RiderPush_Ride_EkdLiveCallFeedback
@@ -285,6 +289,7 @@ instance Show RiderPushKey where
   show = \case
     RiderPush_IssueStatus status -> dotted ["RiderPush", "IssueStatus", keyName status]
     RiderPush_Ride_EditDestError code -> dotted ["RiderPush", "Ride", "EditDestError", keyName code]
+    RiderPush_AcUpgrade_Error code -> dotted ["RiderPush", "AcUpgrade", "Error", keyName code]
     RiderPush_Payment serviceType category -> dotted ["RiderPush", "Payment", keyName serviceType, keyName category]
     RiderPush_Untyped name -> T.unpack name
     k -> dottedConstructorName k
@@ -383,6 +388,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_FavBus_Arriving
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
+      <> map RiderPush_AcUpgrade_Error [minBound .. maxBound]
       <> [ RiderPush_Payment serviceType category
            | serviceType <- [minBound .. maxBound],
              category <- paymentCategories
@@ -435,6 +441,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Ride_MissedCall -> Just "FCM_CHAT_MESSAGE"
     RiderPush_RideChat_Title -> Nothing
     RiderPush_Ride_EditDestError _ -> Nothing
+    RiderPush_AcUpgrade_Error _ -> Nothing
     RiderPush_Ride_EndOffer -> Just "RIDE_END_OFFER"
     RiderPush_Ride_FirstRide -> Just "FIRST_RIDE_EVENT"
     RiderPush_Ride_EkdLiveCallFeedback -> Just "EKD_LIVE_CALL_FEEDBACK"
@@ -504,6 +511,7 @@ pushNotificationType = \case
   RiderPush_Trip_Updated -> Just Notification.TRIP_UPDATED
   RiderPush_RideChat_Title -> Just Notification.CHAT_MESSAGE
   RiderPush_Ride_EditDestError _ -> Just Notification.TRIP_UPDATED
+  RiderPush_AcUpgrade_Error _ -> Just Notification.TRIP_UPDATED
   RiderPush_Safety_SosResolved -> Just Notification.SOS_RESOLVED
   RiderPush_Safety_SosResolvedSafe -> Just Notification.SOS_RESOLVED
   RiderPush_Safety_LiveTrackingStarted -> Just Notification.SHARE_RIDE

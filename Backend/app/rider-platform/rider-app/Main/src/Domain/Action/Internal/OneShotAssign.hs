@@ -87,7 +87,9 @@ data OneShotAssignReq = OneShotAssignReq
     assignedServiceTierName :: Maybe Text,
     billingCategory :: BillingCategory,
     oldBppBookingId :: Maybe Text,
-    betterDriverAbortRadiusMeters :: Maybe Meters
+    betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | The fee the rider may pay to ask the driver for AC; absent from an older provider, which offers none.
+    acUpgradeOffer :: Maybe HighPrecMoney
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -327,6 +329,7 @@ processAssignment req = do
                 isTierUpgrade = req.isTierUpgrade,
                 assignedServiceTierName = req.assignedServiceTierName,
                 betterDriverAbortRadiusMeters = req.betterDriverAbortRadiusMeters,
+                offeredAcUpgradeCharge = req.acUpgradeOffer,
                 driverCallIdentity = req.driverDetails.callIdentity
               },
           isDriverBirthDay = req.driverDetails.isDriverBirthDay,

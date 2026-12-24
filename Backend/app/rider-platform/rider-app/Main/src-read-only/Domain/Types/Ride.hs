@@ -29,7 +29,9 @@ import qualified SharedLogic.Type
 import qualified Tools.Beam.UtilsTH
 
 data RideE e = Ride
-  { allowedEditLocationAttempts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+  { acUpgradeCharge :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    acUpgradeOffer :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    allowedEditLocationAttempts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     allowedEditPickupLocationAttempts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     assignedServiceTierName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     backendAppVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -143,7 +145,9 @@ instance EncryptedItem Ride where
     driverPhoneNumber_ <- encryptItem $ (,salt) <$> driverPhoneNumber entity
     pure
       Ride
-        { allowedEditLocationAttempts = allowedEditLocationAttempts entity,
+        { acUpgradeCharge = acUpgradeCharge entity,
+          acUpgradeOffer = acUpgradeOffer entity,
+          allowedEditLocationAttempts = allowedEditLocationAttempts entity,
           allowedEditPickupLocationAttempts = allowedEditPickupLocationAttempts entity,
           assignedServiceTierName = assignedServiceTierName entity,
           backendAppVersion = backendAppVersion entity,
@@ -249,7 +253,9 @@ instance EncryptedItem Ride where
     driverPhoneNumber_ <- fmap fst <$> decryptItem (driverPhoneNumber entity)
     pure
       ( Ride
-          { allowedEditLocationAttempts = allowedEditLocationAttempts entity,
+          { acUpgradeCharge = acUpgradeCharge entity,
+            acUpgradeOffer = acUpgradeOffer entity,
+            allowedEditLocationAttempts = allowedEditLocationAttempts entity,
             allowedEditPickupLocationAttempts = allowedEditPickupLocationAttempts entity,
             assignedServiceTierName = assignedServiceTierName entity,
             backendAppVersion = backendAppVersion entity,

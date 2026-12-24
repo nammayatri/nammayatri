@@ -57,10 +57,10 @@ onUpdate authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscr
 
     whenJust mbDOnUpdateReq $ \onUpdateReq ->
       unlessM (DOnUpdate.isAlreadyApplied onUpdateReq) $
-        Redis.whenWithLockRedis (onUpdateLockKey messageId) 60 $ do
+        withMessageLock onUpdateReq (onUpdateLockKey messageId) $ do
           validatedOnUpdateReq <- DOnUpdate.validateRequest onUpdateReq
           let onUpdateProcessAction =
-                Redis.whenWithLockRedis (onUpdateProcessngLockKey messageId) 60 $
+                withMessageLock onUpdateReq (onUpdateProcessngLockKey messageId) $
                   DOnUpdate.onUpdate validatedOnUpdateReq
           case validatedOnUpdateReq of
             DOnUpdate.OUValidatedRideAssignedReq req -> do
@@ -72,6 +72,9 @@ onUpdate authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscr
             DOnUpdate.OUValidatedEstimateRepetitionReq _ -> onUpdateProcessAction
             DOnUpdate.OUValidatedQuoteRepetitionReq _ -> onUpdateProcessAction
             DOnUpdate.OUValidatedDestinationReachedReq _ -> onUpdateProcessAction
+            -- Applied before the ack: the provider marks an accept done only once acked, so a failure here must reach it
+            -- for the driver to retry.
+            DOnUpdate.OUValidatedAcUpgradeUpdateReq _ -> onUpdateProcessAction
             DOnUpdate.OUValidatedReturnTripStartedReq _ -> onUpdateProcessAction
             _ -> fork "on update processing" $ onUpdateProcessAction
           fork "on update received pushing ondc logs" do
@@ -103,9 +106,18 @@ onUpdate authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscr
               DOnUpdate.OUValidatedParcelImageFileUploadReq req -> return req.booking
               DOnUpdate.OUValidatedChangeServiceTierReq req -> return req.booking
               DOnUpdate.OUValidatedAddBaggageReq req -> return req.booking
+              DOnUpdate.OUValidatedAcUpgradeUpdateReq req -> return req.booking
               DOnUpdate.OUValidatedEditDestError _ -> throwError $ InternalError "Error request is not supported for network observability"
             void $ pushLogs "on_update" (toJSON reqV2) booking.merchantId.getId "MOBILITY"
   pure Ack
+  where
+    -- A message already being handled is skipped and acked. Not an AC upgrade: the provider takes the ack as "saved",
+    -- while the attempt in progress may still fail, so it gets an error and sends the update again.
+    withMessageLock onUpdateReq key action = case onUpdateReq of
+      DOnUpdate.OUAcUpgradeUpdateReq _ ->
+        Redis.whenWithLockRedisAndReturnValue key 60 action
+          >>= either (const . throwError $ InternalError "This AC upgrade update is already being handled") pure
+      _ -> Redis.whenWithLockRedis key 60 action
 
 onUpdateLockKey :: Text -> Text
 onUpdateLockKey id = "Customer:OnUpdate:MessageId-" <> id

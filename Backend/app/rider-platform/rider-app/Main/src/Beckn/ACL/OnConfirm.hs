@@ -105,6 +105,10 @@ buildOnConfirmReqV2 req isValueAddNP = do
               isTierUpgrade = fromMaybe False (readMaybe . T.unpack =<< BecknV2Utils.getTag Tag.IS_TIER_UPGRADE tagGroupsFullfillment)
               assignedServiceTierName = BecknV2Utils.getTag Tag.ASSIGNED_SERVICE_TIER_NAME tagGroupsFullfillment
               betterDriverAbortRadiusMeters = Meters <$> (readMaybe . T.unpack =<< BecknV2Utils.getTag Tag.BETTER_DRIVER_ABORT_RADIUS_METERS tagGroupsFullfillment)
+              offeredAcUpgradeCharge =
+                if BecknV2Utils.getTag Tag.AC_UPGRADE_AVAILABLE tagGroupsFullfillment == Just (show True)
+                  then readMaybe . T.unpack =<< BecknV2Utils.getTag Tag.AC_UPGRADE_CHARGE tagGroupsFullfillment
+                  else Nothing
               driverCallIdentity = BecknV2Utils.getTag Tag.DRIVER_CALL_IDENTITY tagGroups
           rideOtp <- maybe (Left "Missing rideOtp in on_confirm") Right mbRideOtp
           bppRideId <- fulf >>= (.fulfillmentId) & maybe (Left "Missing fulfillmentId") (Right . Id)
