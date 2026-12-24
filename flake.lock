@@ -2925,13 +2925,12 @@
         "common": "common_2"
       },
       "locked": {
-        "lastModified": 1798089770,
-        "narHash": "sha256-XJQeY69A+tRRmVRhq9VAR883SUANk/EZroxIlOz0edQ=",
-        "ref": "pii-fields-encryption",
-        "rev": "dfb0bde3c252d23af4b2866be31f055601cbf4ff",
-        "revCount": 200,
-        "type": "git",
-        "url": "file:///home/roman/Projects/namma-dsl"
+        "lastModified": 1798191799,
+        "narHash": "sha256-Xj88+GGcqoSueHCYlzpOrZadxT20AWsITOR6cclryqg=",
+        "owner": "nammayatri",
+        "repo": "namma-dsl",
+        "rev": "db8e56eff22716a18fbd1b2f42b4c2957ff9b91e",
+        "type": "github"
       },
       "original": {
         "ref": "pii-fields-encryption",
@@ -6429,11 +6428,11 @@
         "prometheus-haskell": "prometheus-haskell_2"
       },
       "locked": {
-        "lastModified": 1798035716,
-        "narHash": "sha256-FOJboFTNyHy6cSK7FbSA7gCYu5M+ZPDjpM8v9fNWzvA=",
+        "lastModified": 1798105219,
+        "narHash": "sha256-b4hGWqAw3MMp9+V8i5cfatZSUQ4qYSXwBNKMPkDIKhw=",
         "owner": "nammayatri",
         "repo": "shared-kernel",
-        "rev": "0f83e753bb8347bae33b4f7759bf7172c4369244",
+        "rev": "4551c4bce112c69ec09811f2e8c3b67771595b45",
         "type": "github"
       },
       "original": {

@@ -8,6 +8,8 @@ import qualified Domain.Types.IffcoTokioInsurance
 import qualified Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import Kernel.Types.Error
@@ -16,11 +18,10 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.IffcoTokioInsurance as Beam
 import Storage.Queries.IffcoTokioInsuranceExtra as ReExport
-import qualified Tools.Encryption
 
 create :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance -> m ()
 create tbl = do
-  certificateNumber <- mapM Tools.Encryption.forceEncrypt tbl.certificateNumber
+  certificateNumber <- mapM Kernel.External.Encryption.WithFallback.forceEncrypt tbl.certificateNumber
   createWithKV (tbl{Domain.Types.IffcoTokioInsurance.certificateNumber = certificateNumber} :: Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance)
 
 createMany :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance] -> m ()
@@ -39,7 +40,7 @@ findByInvoiceRequestNumber invoiceRequestNumber = do findOneWithKV [Se.Is Beam.i
 
 updateByInvoiceRequestNumber ::
   (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Domain.Types.IffcoTokioInsurance.IffcoTokioInsuranceStatus ->
@@ -50,7 +51,7 @@ updateByInvoiceRequestNumber certificateNumber declarationId iffcoStatus insuran
     certificateNumberHash,
     certificateNumberPlain
     ) <-
-    Tools.Encryption.forceEncryptToTTypeMb certificateNumber
+    Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb certificateNumber
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.certificateNumberEncrypted certificateNumberEncrypted,
@@ -75,7 +76,7 @@ updateByPrimaryKey (Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance {..}) =
     certificateNumberHash,
     certificateNumberPlain
     ) <-
-    Tools.Encryption.forceEncryptToTTypeMb certificateNumber
+    Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb certificateNumber
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.certificateNumberEncrypted certificateNumberEncrypted,

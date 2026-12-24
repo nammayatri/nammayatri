@@ -6,19 +6,20 @@ module Storage.Queries.OrphanInstances.IffcoTokioInsurance where
 import qualified Domain.Types.IffcoTokioInsurance
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import Kernel.Prelude
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Storage.Beam.IffcoTokioInsurance as Beam
-import qualified Tools.Encryption
 
 instance FromTType' Beam.IffcoTokioInsurance Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance where
   fromTType' (Beam.IffcoTokioInsuranceT {..}) = do
     pure $
       Just
         Domain.Types.IffcoTokioInsurance.IffcoTokioInsurance
-          { certificateNumber = Tools.Encryption.fromTTypeMbEncryptedHashedWithFallback certificateNumberEncrypted certificateNumberHash certificateNumber,
+          { certificateNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback certificateNumberEncrypted certificateNumberHash certificateNumber,
             createdAt = createdAt,
             declarationId = declarationId,
             driverId = Kernel.Types.Id.Id driverId,
@@ -36,7 +37,7 @@ instance ToTType' Beam.IffcoTokioInsurance Domain.Types.IffcoTokioInsurance.Iffc
     let ( certificateNumberEncrypted,
           certificateNumberHash,
           certificateNumberPlain
-          ) = Tools.Encryption.toTTypeMbEncryptedHashedWithFallback certificateNumber
+          ) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback certificateNumber
     Beam.IffcoTokioInsuranceT
       { Beam.certificateNumberEncrypted = certificateNumberEncrypted,
         Beam.certificateNumberHash = certificateNumberHash,

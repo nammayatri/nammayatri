@@ -9,13 +9,13 @@ import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import qualified Kernel.Beam.Lib.UtilsTH
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import Kernel.Prelude
 import qualified Kernel.Types.Id
 import qualified Tools.Beam.UtilsTH
-import qualified Tools.Encryption
 
 data IffcoTokioInsuranceE e = IffcoTokioInsurance
-  { certificateNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
+  { certificateNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     createdAt :: Kernel.Prelude.UTCTime,
     declarationId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverId :: Kernel.Types.Id.Id Domain.Types.Person.Person,

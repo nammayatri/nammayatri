@@ -6,6 +6,8 @@ module Storage.Queries.OrphanInstances.FleetOwnerInformation where
 import qualified Domain.Types.FleetOwnerInformation
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import Kernel.Types.Error
@@ -13,7 +15,6 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Kernel.Utils.JSON
 import qualified Storage.Beam.FleetOwnerInformation as Beam
-import qualified Tools.Encryption
 
 instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformation.FleetOwnerInformation where
   fromTType' (Beam.FleetOwnerInformationT {..}) = do
@@ -22,7 +23,7 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
         Domain.Types.FleetOwnerInformation.FleetOwnerInformation
           { aadhaarBackImageId = aadhaarBackImageId,
             aadhaarFrontImageId = aadhaarFrontImageId,
-            aadhaarNumber = Tools.Encryption.fromTTypeMbEncryptedHashedWithFallback aadhaarNumberEncrypted aadhaarNumberHash aadhaarNumber,
+            aadhaarNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback aadhaarNumberEncrypted aadhaarNumberHash aadhaarNumber,
             address = address,
             addressDocumentType = addressDocumentType,
             addressState = addressState,
@@ -31,7 +32,7 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
             blockReasonFlag = blockReasonFlag,
             blocked = blocked,
             businessLicenseImageId = businessLicenseImageId,
-            businessLicenseNumber = Tools.Encryption.fromTTypeMbEncryptedHashedWithFallback businessLicenseNumberEncrypted businessLicenseNumberHash businessLicenseNumber,
+            businessLicenseNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback businessLicenseNumberEncrypted businessLicenseNumberHash businessLicenseNumber,
             contactEmail = EncryptedHashed <$> (Encrypted <$> contactEmailEncrypted) <*> contactEmailHash,
             contactMobileCountryCode = contactMobileCountryCode,
             contactMobileNumber = EncryptedHashed <$> (Encrypted <$> contactMobileNumberEncrypted) <*> contactMobileNumberHash,
@@ -46,7 +47,7 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
             fleetOwnerPersonId = Kernel.Types.Id.Id fleetOwnerPersonId,
             fleetType = fleetType,
             gstImageId = gstImageId,
-            gstNumber = Tools.Encryption.fromTTypeMbEncryptedHashedWithFallback gstNumberEncrypted gstNumberHash gstNumber,
+            gstNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback gstNumberEncrypted gstNumberHash gstNumber,
             initiatedBy = initiatedBy,
             isBlockedForReferralPayout = isBlockedForReferralPayout,
             isBlockedForScheduledPayout = isBlockedForScheduledPayout,
@@ -56,7 +57,7 @@ instance FromTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformatio
             merchantId = Kernel.Types.Id.Id merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id <$> merchantOperatingCityId,
             panImageId = panImageId,
-            panNumber = Tools.Encryption.fromTTypeMbEncryptedHashedWithFallback panNumberEncrypted panNumberHash panNumber,
+            panNumber = Kernel.External.Encryption.WithFallback.fromTTypeMbEncryptedHashedWithFallback panNumberEncrypted panNumberHash panNumber,
             paymentPending = paymentPending,
             payoutRegAmountRefunded = payoutRegAmountRefunded,
             payoutRegistrationOrderId = payoutRegistrationOrderId,
@@ -83,10 +84,10 @@ instance ToTType' Beam.FleetOwnerInformation Domain.Types.FleetOwnerInformation.
     let ( aadhaarNumberEncrypted,
           aadhaarNumberHash,
           aadhaarNumberPlain
-          ) = Tools.Encryption.toTTypeMbEncryptedHashedWithFallback aadhaarNumber
-    let (businessLicenseNumberEncrypted, businessLicenseNumberHash, businessLicenseNumberPlain) = Tools.Encryption.toTTypeMbEncryptedHashedWithFallback businessLicenseNumber
-    let (gstNumberEncrypted, gstNumberHash, gstNumberPlain) = Tools.Encryption.toTTypeMbEncryptedHashedWithFallback gstNumber
-    let (panNumberEncrypted, panNumberHash, panNumberPlain) = Tools.Encryption.toTTypeMbEncryptedHashedWithFallback panNumber
+          ) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback aadhaarNumber
+    let (businessLicenseNumberEncrypted, businessLicenseNumberHash, businessLicenseNumberPlain) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback businessLicenseNumber
+    let (gstNumberEncrypted, gstNumberHash, gstNumberPlain) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback gstNumber
+    let (panNumberEncrypted, panNumberHash, panNumberPlain) = Kernel.External.Encryption.WithFallback.toTTypeMbEncryptedHashedWithFallback panNumber
     Beam.FleetOwnerInformationT
       { Beam.aadhaarBackImageId = aadhaarBackImageId,
         Beam.aadhaarFrontImageId = aadhaarFrontImageId,

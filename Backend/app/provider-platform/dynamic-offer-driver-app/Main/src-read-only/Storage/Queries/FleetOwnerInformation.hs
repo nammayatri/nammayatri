@@ -12,6 +12,7 @@ import qualified Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import qualified Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
@@ -21,14 +22,13 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.FleetOwnerInformation as Beam
 import Storage.Queries.FleetOwnerInformationExtra as ReExport
-import qualified Tools.Encryption
 
 create :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetOwnerInformation.FleetOwnerInformation -> m ()
 create tbl = do
-  aadhaarNumber <- mapM Tools.Encryption.forceEncrypt tbl.aadhaarNumber
-  businessLicenseNumber <- mapM Tools.Encryption.forceEncrypt tbl.businessLicenseNumber
-  gstNumber <- mapM Tools.Encryption.forceEncrypt tbl.gstNumber
-  panNumber <- mapM Tools.Encryption.forceEncrypt tbl.panNumber
+  aadhaarNumber <- mapM Kernel.External.Encryption.WithFallback.forceEncrypt tbl.aadhaarNumber
+  businessLicenseNumber <- mapM Kernel.External.Encryption.WithFallback.forceEncrypt tbl.businessLicenseNumber
+  gstNumber <- mapM Kernel.External.Encryption.WithFallback.forceEncrypt tbl.gstNumber
+  panNumber <- mapM Kernel.External.Encryption.WithFallback.forceEncrypt tbl.panNumber
   createWithKV
     ( tbl{Domain.Types.FleetOwnerInformation.aadhaarNumber = aadhaarNumber,
           Domain.Types.FleetOwnerInformation.businessLicenseNumber = businessLicenseNumber,
@@ -62,7 +62,7 @@ findAllByPrimaryKeys fleetOwnerPersonId = do findAllWithKV [Se.Is Beam.fleetOwne
 
 updateAadhaarImage ::
   (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
@@ -72,7 +72,7 @@ updateAadhaarImage aadhaarNumber aadhaarFrontImageId aadhaarBackImageId fleetOwn
     aadhaarNumberHash,
     aadhaarNumberPlain
     ) <-
-    Tools.Encryption.forceEncryptToTTypeMb aadhaarNumber
+    Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb aadhaarNumber
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.aadhaarNumberEncrypted aadhaarNumberEncrypted,
@@ -92,7 +92,7 @@ updateBusinessLicenseImage businessLicenseImageId fleetOwnerPersonId = do
 updateBusinessLicenseImageAndNumber ::
   (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
   m ()
 updateBusinessLicenseImageAndNumber businessLicenseImageId businessLicenseNumber fleetOwnerPersonId = do
@@ -100,7 +100,7 @@ updateBusinessLicenseImageAndNumber businessLicenseImageId businessLicenseNumber
     businessLicenseNumberHash,
     businessLicenseNumberPlain
     ) <-
-    Tools.Encryption.forceEncryptToTTypeMb businessLicenseNumber
+    Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb businessLicenseNumber
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.businessLicenseImageId businessLicenseImageId,
@@ -113,7 +113,7 @@ updateBusinessLicenseImageAndNumber businessLicenseImageId businessLicenseNumber
 
 updateBusinessLicenseNumberById ::
   (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
   m ()
 updateBusinessLicenseNumberById businessLicenseNumber fleetOwnerPersonId = do
@@ -121,7 +121,7 @@ updateBusinessLicenseNumberById businessLicenseNumber fleetOwnerPersonId = do
     businessLicenseNumberHash,
     businessLicenseNumberPlain
     ) <-
-    Tools.Encryption.forceEncryptToTTypeMb businessLicenseNumber
+    Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb businessLicenseNumber
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.businessLicenseNumberEncrypted businessLicenseNumberEncrypted,
@@ -177,7 +177,7 @@ updateFleetOwnerInfo (Domain.Types.FleetOwnerInformation.FleetOwnerInformation {
     businessLicenseNumberHash,
     businessLicenseNumberPlain
     ) <-
-    Tools.Encryption.forceEncryptToTTypeMb businessLicenseNumber
+    Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb businessLicenseNumber
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.stripeIdNumberEncrypted (stripeIdNumber <&> unEncrypted . encrypted),
@@ -208,10 +208,10 @@ updateFleetOwnerOnboarding (Domain.Types.FleetOwnerInformation.FleetOwnerInforma
     aadhaarNumberHash,
     aadhaarNumberPlain
     ) <-
-    Tools.Encryption.forceEncryptToTTypeMb aadhaarNumber
-  (businessLicenseNumberEncrypted, businessLicenseNumberHash, businessLicenseNumberPlain) <- Tools.Encryption.forceEncryptToTTypeMb businessLicenseNumber
-  (gstNumberEncrypted, gstNumberHash, gstNumberPlain) <- Tools.Encryption.forceEncryptToTTypeMb gstNumber
-  (panNumberEncrypted, panNumberHash, panNumberPlain) <- Tools.Encryption.forceEncryptToTTypeMb panNumber
+    Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb aadhaarNumber
+  (businessLicenseNumberEncrypted, businessLicenseNumberHash, businessLicenseNumberPlain) <- Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb businessLicenseNumber
+  (gstNumberEncrypted, gstNumberHash, gstNumberPlain) <- Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb gstNumber
+  (panNumberEncrypted, panNumberHash, panNumberPlain) <- Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb panNumber
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.aadhaarBackImageId aadhaarBackImageId,
@@ -261,12 +261,12 @@ updateFleetType fleetType fleetOwnerPersonId = do
 
 updateGstImage ::
   (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
   m ()
 updateGstImage gstNumber gstImageId fleetOwnerPersonId = do
-  (gstNumberEncrypted, gstNumberHash, gstNumberPlain) <- Tools.Encryption.forceEncryptToTTypeMb gstNumber
+  (gstNumberEncrypted, gstNumberHash, gstNumberPlain) <- Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb gstNumber
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.gstNumberEncrypted gstNumberEncrypted,
@@ -314,12 +314,12 @@ updateLocalAddressDetails address addressState addressDocumentType fleetOwnerPer
 
 updatePanImage ::
   (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
+  Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallback Kernel.Prelude.Text) ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
   m ()
 updatePanImage panNumber panImageId fleetOwnerPersonId = do
-  (panNumberEncrypted, panNumberHash, panNumberPlain) <- Tools.Encryption.forceEncryptToTTypeMb panNumber
+  (panNumberEncrypted, panNumberHash, panNumberPlain) <- Kernel.External.Encryption.WithFallback.forceEncryptToTTypeMb panNumber
   _now <- getCurrentTime
   updateOneWithKV
     [ Se.Set Beam.panNumberEncrypted panNumberEncrypted,

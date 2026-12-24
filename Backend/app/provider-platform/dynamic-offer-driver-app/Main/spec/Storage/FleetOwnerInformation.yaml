@@ -3,7 +3,7 @@ imports:
   Person: Domain.Types.Person
   FleetType : Domain.Types.FleetOwnership
   EncryptedHashedField: Kernel.External.Encryption
-  EncryptedHashedWithFallbackField: Kernel.External.Encryption
+  EncryptedHashedWithFallbackField: Kernel.External.Encryption.WithFallback
   DbHash: Kernel.External.Encryption
   Value: Data.Aeson
   Address: Kernel.External.Payment.Stripe.Types
