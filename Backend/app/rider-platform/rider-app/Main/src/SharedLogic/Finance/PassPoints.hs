@@ -22,6 +22,7 @@ module SharedLogic.Finance.PassPoints
   ( findPointsAccount,
     purseAvailable,
     grantPoints,
+    grantedPointsTotal,
     spendableStatuses,
     isTermSpendable,
     grantedStatuses,
@@ -35,6 +36,7 @@ module SharedLogic.Finance.PassPoints
     voidHold,
     reverseSettled,
     reverseGrant,
+    grantUnspent,
   )
 where
 
@@ -262,6 +264,7 @@ grantPoints term mbBonusPercentage
                         isOnline = Just True
                       }
                 invalidateAvailablePointsCache term.purchasedPassId
+                invalidateGrantedPointsCache term.purchasedPassId
                 case posted of
                   Left err -> logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " err=" <> show err
                   Right entry -> do
@@ -572,6 +575,46 @@ findGrant ::
 findGrant pointsAccountId termId =
   liveGrant pointsAccountId <$> LedgerService.getEntriesByReference onePassGrantRefType termId.getId
 
+-- | True total ever credited to this purse, summed off the ledger's own posted grants -- not
+-- recomputed from today's bonus config, which can disagree with what a term actually posted once
+-- the config has since changed (a backfill, an edited bonus, ...). Bounded by the term count: one
+-- grant entry per term, unlike the purse's redemption history, which is unbounded.
+--
+-- Read through a cache: a miss costs one primary read per term, and this sits on the pass list.
+grantedPointsTotal ::
+  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r) =>
+  Text ->
+  Id DP.Person ->
+  Id DPurchasedPass.PurchasedPass ->
+  [Id DPPP.PurchasedPassPayment] ->
+  m HighPrecMoney
+grantedPointsTotal merchantId personId purchasedPassId termIds = do
+  cached <- withTryCatch "PassPoints:grantedPointsTotal:cacheRead" (Redis.safeGet key)
+  case cached of
+    Right (Just total) -> pure total
+    _ -> do
+      total <-
+        findPointsAccount merchantId personId purchasedPassId >>= \case
+          Nothing -> pure 0
+          Just pointsAcc -> sum <$> mapM (fmap (maybe 0 (.amount)) . findGrant pointsAcc.id) termIds
+      void . withTryCatch "PassPoints:grantedPointsTotal:cacheWrite" $
+        Redis.setExp key total availablePointsCacheTtl
+      pure total
+  where
+    key = grantedPointsCacheKey purchasedPassId
+
+grantedPointsCacheKey :: Id DPurchasedPass.PurchasedPass -> Text
+grantedPointsCacheKey purchasedPassId = "OnePass:Granted:" <> purchasedPassId.getId
+
+-- | Called after a grant is posted or reversed, the only postings that change the total.
+invalidateGrantedPointsCache ::
+  (MonadFlow m, Redis.HedisFlow m r) =>
+  Id DPurchasedPass.PurchasedPass ->
+  m ()
+invalidateGrantedPointsCache purchasedPassId =
+  void . withTryCatch "PassPoints:invalidateGrantedPointsCache" $
+    Redis.del (grantedPointsCacheKey purchasedPassId)
+
 -- | The subsidy account is on the 'fromAccountId' side (money flows out of it), the same shape
 -- 'liveRedemption' already checks, so it's reused here rather than duplicated.
 findSubsidy ::
@@ -581,6 +624,20 @@ findSubsidy ::
   m (Maybe LedgerEntry)
 findSubsidy subsidyAccountId termId =
   liveRedemption subsidyAccountId <$> LedgerService.getEntriesByReference onePassSubsidyRefType termId.getId
+
+-- | Whether the purse still covers everything this term granted. Points on hold count as spent, and a
+-- term with no purse or no live grant has nothing spent.
+grantUnspent ::
+  (BeamFlow.BeamFlow m r) =>
+  DPPP.PurchasedPassPayment ->
+  m Bool
+grantUnspent term =
+  findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+    Nothing -> pure True
+    Just pointsAcc ->
+      findGrant pointsAcc.id term.id >>= \case
+        Nothing -> pure True
+        Just grant -> (>= grant.amount) <$> uncachedAvailablePoints term.merchantOperatingCityId pointsAcc
 
 -- | Credit a refunded term's grant back out of the purse, unconditionally: a grant already spent
 -- takes the purse negative rather than being left unreversed and silently kept by the rider.
@@ -609,6 +666,7 @@ reverseGrant term reason =
                     <> term.id.getId
               reversed <- LedgerService.createReversal entry.id reason
               invalidateAvailablePointsCache term.purchasedPassId
+              invalidateGrantedPointsCache term.purchasedPassId
               case reversed of
                 Left err -> do
                   logError $ "PassPoints:reverseGrant refused termId=" <> term.id.getId <> " err=" <> show err
