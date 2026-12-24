@@ -52,6 +52,8 @@ types:
     processingPayoutBalance: HighPrecMoney
     holdBalance: Maybe HighPrecMoney
     netEarningsBalance: HighPrecMoney
+    redeemableEntryIds: "Maybe [!Text]"
+    payoutCutoffAt: Maybe UTCTime
     payoutConfig: WalletPayoutConfig
     additions: WalletItemGroup
     deductions: WalletItemGroup
@@ -78,6 +80,9 @@ types:
     ledgerTransferAmount: Maybe HighPrecMoney
     merchantTopUpAmount: Maybe HighPrecMoney
     supportReferences: Maybe SupportReferences
+    failureReason: "Maybe !Text"
+    payoutRequestId: "Maybe !Text"
+    ledgerEntryIds: "Maybe [!Text]"
   PayoutHistoryResponse:
     totalPaidOut: HighPrecMoney
     lastPayout: Maybe PayoutHistoryItem

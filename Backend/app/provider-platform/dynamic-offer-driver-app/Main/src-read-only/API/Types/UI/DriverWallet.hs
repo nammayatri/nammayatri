@@ -41,10 +41,13 @@ data PayoutHistoryItem = PayoutHistoryItem
     bankReference :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     bankReferenceType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     entityName :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Common.EntityName,
+    failureReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    ledgerEntryIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     ledgerTransferAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     merchantTopUpAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     payoutFee :: Kernel.Types.Common.HighPrecMoney,
     payoutMethod :: Kernel.Prelude.Text,
+    payoutRequestId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     payoutType :: Kernel.Prelude.Maybe Lib.Payment.Domain.Types.PayoutRequest.PayoutType,
     payoutVpa :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     status :: Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus,
@@ -252,8 +255,10 @@ data WalletSummaryResponse = WalletSummaryResponse
     netEarningsBalance :: Kernel.Types.Common.HighPrecMoney,
     nonRedeemableBalance :: Kernel.Types.Common.HighPrecMoney,
     payoutConfig :: WalletPayoutConfig,
+    payoutCutoffAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     processingPayoutBalance :: Kernel.Types.Common.HighPrecMoney,
-    redeemableBalance :: Kernel.Types.Common.HighPrecMoney
+    redeemableBalance :: Kernel.Types.Common.HighPrecMoney,
+    redeemableEntryIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
