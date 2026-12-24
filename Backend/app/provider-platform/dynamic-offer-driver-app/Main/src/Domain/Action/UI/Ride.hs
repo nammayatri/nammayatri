@@ -42,7 +42,6 @@ where
 
 import qualified AWS.S3 as S3
 import qualified Data.ByteString as BS
-import qualified Data.HashMap.Strict as HM hiding (filter)
 import Data.List (findIndex, sortOn)
 import Data.Ord
 import qualified Data.Text as T hiding (count, map)
@@ -84,9 +83,6 @@ import Kernel.External.Maps.Types
 import qualified Kernel.External.Types as L
 import Kernel.Prelude
 import Kernel.ServantMultipart
-import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
-import qualified Kernel.Storage.Hedis as Hedis
-import Kernel.Streaming.Kafka.Producer.Types (KafkaProducerTools)
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Domain as Domain
 import Kernel.Types.Common
@@ -97,7 +93,6 @@ import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.AirportEntryFee as AirportEntryFee
-import qualified SharedLogic.Allocator as Alloc
 import qualified SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideAssignedOnUpdate as ScheduledRideAssignedOnUpdate
 import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.CallBAP as BP
@@ -131,7 +126,6 @@ import qualified Text.Read as TR (read)
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as TN
-import TransactionLogs.Types
 
 data DeliveryImageUploadReq = DeliveryImageUploadReq
   { file :: FilePath,
@@ -276,12 +270,19 @@ getDriverRideById driverId mocId rideId mbFinanceData = do
   booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   buildDriverRideResItem True driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking)
 
-arrivedAtPickup :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, HasShortDurationRetryCfg r c, HasFlowEnv m r '["nwAddress" ::: BaseUrl], HasHttpClientOptions r c, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], HasFlowEnv m r '["ondcTokenHashMap" ::: HM.HashMap KeyConfig TokenConfig], HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl], Hedis.HedisLTSFlowEnv r, Alloc.SchedulerJobFlow r) => Id DRide.Ride -> ArrivedAtPickupReq -> m APISuccess
+-- | Where the driver picks the ride up: the booking's pickup, or a shared-route run's first stop still in use.
+pickupOf :: DRide.Ride -> DRB.Booking -> Flow LatLong
+pickupOf ride booking = do
+  passengers <- if DTrip.isSharedRouteTrip booking.tripCategory then RideCommon.fetchSharedRunPassengers ride.id else pure []
+  let (pickup, _, _) = RideCommon.runStopsInUse ride booking [] passengers
+  pure (getCoordinates pickup)
+
+arrivedAtPickup :: Id DRide.Ride -> ArrivedAtPickupReq -> Flow APISuccess
 arrivedAtPickup rideId req = do
   ride <- runInReplica (QRide.findById rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
   unless (isValidRideStatus (ride.status)) $ throwError $ RideInvalidStatus ("The ride has already started." <> Text.pack (show ride.status))
   booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  let pickupLoc = getCoordinates booking.fromLocation
+  pickupLoc <- pickupOf ride booking
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
   let distance = distanceBetweenInMeters (LatLong req.lat req.lon) pickupLoc
       isManualArrival = fromMaybe False transporterConfig.enableManualArrival
@@ -328,22 +329,20 @@ data ScheduledRideActivator
   | DashboardActivator (Id DM.Merchant) (Id DMOC.MerchantOperatingCity)
 
 activateScheduledRideAtPickup ::
-  ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
   ScheduledRideActivator ->
   Id DRide.Ride ->
   LatLong ->
-  m APISuccess
+  Flow APISuccess
 activateScheduledRideAtPickup activator rideId driverLocation = do
   (ride, booking, driver, vehicle, transporterConfig) <- validateScheduledRideActivationAtPickup activator rideId driverLocation
   ScheduledRideAssignedOnUpdate.activateScheduledRide ride.driverId booking.id booking ride driver vehicle transporterConfig
   pure Success
 
 validateScheduledRideActivationAtPickup ::
-  ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
   ScheduledRideActivator ->
   Id DRide.Ride ->
   LatLong ->
-  m (DRide.Ride, DRB.Booking, DP.Person, DVeh.Vehicle, DTC.TransporterConfig)
+  Flow (DRide.Ride, DRB.Booking, DP.Person, DVeh.Vehicle, DTC.TransporterConfig)
 validateScheduledRideActivationAtPickup activator rideId driverLocation = do
   ride <- runInReplica (QRide.findById rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
@@ -361,8 +360,8 @@ validateScheduledRideActivationAtPickup activator rideId driverLocation = do
     now <- getCurrentTime
     let earliestActivationTime = addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime
     when (now < earliestActivationTime) $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
-  let pickupLoc = getCoordinates booking.fromLocation
-      distance = distanceBetweenInMeters driverLocation pickupLoc
+  pickupLoc <- pickupOf ride booking
+  let distance = distanceBetweenInMeters driverLocation pickupLoc
   unless (distance < transporterConfig.arrivedPickupThreshold) $ throwError $ DriverNotAtPickupLocation ride.driverId.getId
   driverInfo <- QDI.findById ride.driverId >>= fromMaybeM (DriverNotFound ride.driverId.getId)
   when driverInfo.onRide $ throwError $ ScheduledRideDriverOnAnotherRide ride.driverId.getId
