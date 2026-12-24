@@ -20,6 +20,7 @@ data LocationT f = LocationT
     state :: C f (Maybe Text),
     country :: C f (Maybe Text),
     building :: C f (Maybe Text),
+    door :: C f (Maybe Text),
     areaCode :: C f (Maybe Text),
     area :: C f (Maybe Text),
     createdAt :: C f UTCTime
@@ -39,6 +40,7 @@ locationTTable =
       state = "state",
       country = "country",
       building = "building",
+      door = "door",
       areaCode = "area_code",
       area = "area",
       createdAt = "created_at"
@@ -57,6 +59,7 @@ data ZoneLocation = ZoneLocation
     locationState :: Maybe Text,
     locationCountry :: Maybe Text,
     locationBuilding :: Maybe Text,
+    locationDoor :: Maybe Text,
     locationAreaCode :: Maybe Text,
     locationArea :: Maybe Text
   }
@@ -93,6 +96,7 @@ toZoneLocation row = do
         locationState = row.state,
         locationCountry = row.country,
         locationBuilding = row.building,
+        locationDoor = row.door,
         locationAreaCode = row.areaCode,
         locationArea = row.area
       }

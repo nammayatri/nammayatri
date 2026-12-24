@@ -373,6 +373,7 @@ toLocationAPIEntity loc =
       state = loc.locationState,
       country = loc.locationCountry,
       building = loc.locationBuilding,
+      door = loc.locationDoor,
       areaCode = loc.locationAreaCode,
       area = loc.locationArea,
       fullAddress = Nothing
