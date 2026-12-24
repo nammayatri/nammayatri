@@ -120,7 +120,12 @@
           base32.jailbreak = true;
           cryptostore.check = false;
           cryptostore.jailbreak = true;
-          tls.check = false;
+          tls = {
+            check = false;
+            # tls 2.1.8 fails the handshake with servers that compress their
+            # certificate, such as graph.facebook.com. Remove with tls >= 2.2.1.
+            patches = [ ./nix/patches/tls-no-client-cert-compression.patch ];
+          };
           # store-0.7.20's test suite references `CTimer`, which base-4.19
           # (GHC 9.8) dropped from Foreign.C.Types; the library itself builds.
           store.check = false;
