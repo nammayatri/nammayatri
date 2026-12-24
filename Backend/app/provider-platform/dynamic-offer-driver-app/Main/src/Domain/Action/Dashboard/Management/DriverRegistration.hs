@@ -644,7 +644,7 @@ getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entit
       mbImage <- maybe (pure Nothing) QImage.findById mbImgId
       -- An RC names no driver, so its image's uploader stands for the owner.
       whenJust mbRequestorId $ \requestorId ->
-        (mbOwnerId <|> (mbImage <&> (.personId))) & fromMaybeM AccessDenied >>= ensureDocumentReadable requestorId ((mbImage >>= (.rcId)) <|> mbDocRcId)
+        (mbOwnerId <|> (mbImage <&> (.personId))) & fromMaybeM AccessDenied >>= ensureDocumentReadable requestorId (mbDocRcId <|> (mbImage >>= (.rcId)))
       -- Before the file is read, so nothing is fetched for a caller who may not see it.
       -- The vehicle the document resolved to counts as well as the image's own, since an older image may name none.
       case (mbImage, mbImgId) of
