@@ -422,14 +422,14 @@ listDocuments mbDriverView merchantShortId city driverId mbDocType mbRcId = do
     getImagesOfRc merchantId rcId imageType = filter isReadable <$> runInReplica (findImagesByRCAndType merchantId (Just rcId) imageType Nothing)
 
     isReadable :: DImage.Image -> Bool
-    isReadable img = maybe True (\view -> img.personId `elem` view.readableFrom) mbDriverView
+    isReadable img = maybe True (\driverView -> img.personId `elem` driverView.readableFrom) mbDriverView
 
     -- A driver sees one vehicle's documents at a time, with the ones their fleet uploaded for it.
     getCommonDocuments = do
       ownDocuments <- runInReplica (QCommonDriverOnboardingDocuments.findByDriverId (Just (cast driverId)))
       case (mbDriverView, Id <$> mbRcId) of
-        (Just view, Just rcId) -> do
-          let fleetOwnerIds = filter (/= cast driverId) view.readableFrom
+        (Just driverView, Just rcId) -> do
+          let fleetOwnerIds = filter (/= cast driverId) driverView.readableFrom
           fleetDocuments <- forM fleetOwnerIds $ \fleetOwnerId ->
             runInReplica (QCommonDriverOnboardingDocumentsExtra.findAllByOwner (QCommonDriverOnboardingDocumentsExtra.OwnedByDriverAndRc fleetOwnerId rcId))
           pure $ filter (\doc -> maybe True (== rcId) doc.rcId) ownDocuments <> concat fleetDocuments
@@ -437,10 +437,10 @@ listDocuments mbDriverView merchantShortId city driverId mbDocType mbRcId = do
 
     showReason :: Maybe Text -> Flow (Maybe Text)
     showReason mbReason = case (mbDriverView, mbReason >>= VDocs.documentRejectReasonByKey) of
-      (Just view, Just _) -> do
+      (Just driverView, Just _) -> do
         merchant <- findMerchantByShortId merchantShortId
         merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just city)
-        fmap translatedTextToText <$> VDocs.translateRejectReason merchantOpCityId view.reasonLanguage mbReason
+        fmap translatedTextToText <$> VDocs.translateRejectReason merchantOpCityId driverView.reasonLanguage mbReason
       _ -> pure mbReason
 
     imageIds = map (.id.getId)
