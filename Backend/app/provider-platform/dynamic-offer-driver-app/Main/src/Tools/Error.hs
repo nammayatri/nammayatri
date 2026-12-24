@@ -221,6 +221,16 @@ instance IsBaseError ShardMappingError where
 
 instanceExceptionWithParent 'BaseException ''ShardMappingError
 
+data SAPDispatchError = SAPCategoryTotalsShapeMismatch Text
+  deriving (Show, Typeable)
+
+instance IsBaseError SAPDispatchError where
+  toMessage = \case
+    SAPCategoryTotalsShapeMismatch cat ->
+      Just $ "SAP dispatch: category/totals shape mismatch for category " <> cat
+
+instanceExceptionWithParent 'BaseException ''SAPDispatchError
+
 data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating | ExtraFareEvents deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(mkBeamInstancesForEnum ''BlockReasonFlag)
