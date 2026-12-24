@@ -1,5 +1,6 @@
 module Storage.Queries.StclMembershipExtra where
 
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.StclMembership as Domain
 import Kernel.Beam.Functions
 import Kernel.Prelude
@@ -37,6 +38,14 @@ findLatestSubmittedMembership =
     (Just 1)
     Nothing
     <&> listToMaybe
+
+existsByDriverIdAndStatus ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Types.Id.Id DP.Person ->
+  Domain.ApplicationStatus ->
+  m Bool
+existsByDriverIdAndStatus driverId status =
+  oneExists [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId), Se.Is Beam.status $ Se.Eq status]]
 
 -- | Update application count, share start count, and share end count for a membership
 updateApplicationShareCounts ::

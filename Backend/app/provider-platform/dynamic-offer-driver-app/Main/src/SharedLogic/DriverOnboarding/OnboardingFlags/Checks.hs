@@ -288,7 +288,7 @@ resolveFleetOwner verb personId = do
       then do
         rcAssociations <- isJust <$> FRCA.findActiveAssociationByFleetOwnerId personId
         driverAssociations <- isJust <$> QFDA.findActiveDriverByFleetOwnerId personId.getId
-        operatorAssociations <- isJust <$> QFOA.findActiveByFleetOwnerId personId
+        operatorAssociations <- QFOA.existsActiveByFleetOwnerId personId
         pure FleetCtx {fcId = personId, fcInfo = info, fcRcAssociations = rcAssociations, fcDriverAssociations = driverAssociations, fcOperatorAssociations = operatorAssociations}
       else pure FleetCtx {fcId = personId, fcInfo = info, fcRcAssociations = False, fcDriverAssociations = False, fcOperatorAssociations = False}
 

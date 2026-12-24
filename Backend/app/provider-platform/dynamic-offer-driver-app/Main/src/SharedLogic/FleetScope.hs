@@ -395,7 +395,7 @@ assertOperatorOwnsFleet user fleetId = unlessM (operatorOperatesFleet user fleet
 
 operatorLinkedDirectly :: DashboardUser -> Id DP.Person -> Flow Bool
 operatorLinkedDirectly user driverId =
-  isJust <$> QDOAExtra.findByDriverIdAndOperatorId driverId (Id (dashboardRequestorId user)) True
+  QDOAExtra.existsByDriverIdAndOperatorId driverId (Id (dashboardRequestorId user)) True
 
 -- | How an operator reaches a driver.
 data OperatorDriverReach = LinkedDirectly | ThroughFleet Text

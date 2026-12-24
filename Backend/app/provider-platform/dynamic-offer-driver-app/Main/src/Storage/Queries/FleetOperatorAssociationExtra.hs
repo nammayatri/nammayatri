@@ -99,6 +99,20 @@ findAllByFleetOwnerId fleetOwnerId isActive = do
     Nothing
     Nothing
 
+existsActiveByFleetOwnerId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Id DP.Person ->
+  m Bool
+existsActiveByFleetOwnerId fleetOwnerId = do
+  now <- getCurrentTime
+  oneExists
+    [ Se.And
+        [ Se.Is BeamFOA.fleetOwnerId $ Se.Eq fleetOwnerId.getId,
+          Se.Is BeamFOA.isActive $ Se.Eq True,
+          Se.Is BeamFOA.associatedTill (Se.GreaterThan $ Just now)
+        ]
+    ]
+
 findActiveByFleetOwnerId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Id DP.Person ->
@@ -223,22 +237,19 @@ findAllActiveByOperatorIdWithLimitOffset operatorId limit offset = do
     (Just limit)
     (Just offset)
 
-findActiveAssociationByOperatorId ::
+existsActiveByOperatorId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Id DP.Person ->
-  m (Maybe FleetOperatorAssociation)
-findActiveAssociationByOperatorId (Id operatorId) = do
+  m Bool
+existsActiveByOperatorId (Id operatorId) = do
   now <- getCurrentTime
-  listToMaybe
-    <$> findAllWithOptionsKV'
-      [ Se.And
-          [ Se.Is BeamFOA.operatorId $ Se.Eq operatorId,
-            Se.Is BeamFOA.isActive $ Se.Eq True,
-            Se.Is BeamFOA.associatedTill (Se.GreaterThan $ Just now)
-          ]
-      ]
-      (Just 1)
-      Nothing
+  oneExists
+    [ Se.And
+        [ Se.Is BeamFOA.operatorId $ Se.Eq operatorId,
+          Se.Is BeamFOA.isActive $ Se.Eq True,
+          Se.Is BeamFOA.associatedTill (Se.GreaterThan $ Just now)
+        ]
+    ]
 
 deleteByOperatorId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> m ()
 deleteByOperatorId (Id operatorId) = deleteWithKV [Se.Is BeamFOA.operatorId (Se.Eq operatorId)]

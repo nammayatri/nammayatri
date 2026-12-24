@@ -1435,9 +1435,8 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
       case mbRide of
         Just ride -> do
           now <- getCurrentTime
-          mbCallStatus <- QCallStatus.findOneByRideId (Just $ ride.id.getId)
-          let callAtemptByDriver = isJust mbCallStatus
-              currentTime = floor $ utcTimeToPOSIXSeconds now
+          callAtemptByDriver <- QCallStatus.existsByRideId (Just $ ride.id.getId)
+          let currentTime = floor $ utcTimeToPOSIXSeconds now
               rideCreatedTime = floor $ utcTimeToPOSIXSeconds ride.createdAt
               bookingCreatedTime = floor $ utcTimeToPOSIXSeconds booking.createdAt
               driverArrivalTime = floor . utcTimeToPOSIXSeconds <$> ride.driverArrivalTime

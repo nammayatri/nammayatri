@@ -1463,14 +1463,14 @@ getOperatorPartnerCodeStatus role personId
 --   (activated by postOperatorConsent).
 getOperatorPartnerCodeStatusForDriver :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id DP.Person -> m (Maybe ResponseStatus)
 getOperatorPartnerCodeStatusForDriver driverId = do
-  mbAssoc <- QDOA.findByDriverId driverId True
-  pure $ VALID <$ mbAssoc
+  isLinked <- QDOA.existsByDriverId driverId True
+  pure $ if isLinked then Just VALID else Nothing
 
 -- | Fleet OperatorPartnerCode status from the active fleet-operator association.
 getOperatorPartnerCodeStatusForFleet :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id DP.Person -> m (Maybe ResponseStatus)
 getOperatorPartnerCodeStatusForFleet fleetOwnerId = do
-  mbAssoc <- QFOA.findActiveByFleetOwnerId fleetOwnerId
-  pure $ VALID <$ mbAssoc
+  isLinked <- QFOA.existsActiveByFleetOwnerId fleetOwnerId
+  pure $ if isLinked then Just VALID else Nothing
 
 checkBackgroundVerificationStatus :: OnboardingFlow m r => Id DP.Person -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> m (ResponseStatus, Maybe Text, Maybe BaseUrl)
 checkBackgroundVerificationStatus driverId merchantId merchantOpCityId = do

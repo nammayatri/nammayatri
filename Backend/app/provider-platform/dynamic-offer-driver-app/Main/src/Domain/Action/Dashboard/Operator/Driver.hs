@@ -668,8 +668,8 @@ postDriverOperatorSendJoiningOtp merchantShortId opCity requestorId req = do
               Nothing -> do
                 when (any (\assoc -> assoc.operatorId == operator.id.getId) activeAssociations) $
                   throwError (InvalidRequest "Driver already associated with operator")
-                mbExistingInactiveAssoc <- B.runInReplica $ QDOA.findByDriverIdAndOperatorId person.id operator.id False
-                whenNothing_ mbExistingInactiveAssoc $ do
+                hasInactiveAssoc <- B.runInReplica $ QDOA.existsByDriverIdAndOperatorId person.id operator.id False
+                unless hasInactiveAssoc $ do
                   assoc <- SA.makeDriverOperatorAssociation merchant.id merchantOpCityId person.id operator.id.getId DomainRC.defaultAssociationEnd False
                   QDOA.create assoc
                 (mbSender, message, templateId, messageType) <-
@@ -1462,10 +1462,8 @@ verifyAndAssociateDriverWithOperator ::
   TransporterConfig ->
   Flow ()
 verifyAndAssociateDriverWithOperator merchant merchantOpCityId operator person transporterConfig = do
-  checkAssocOperator <-
-    B.runInReplica $
-      QDOA.findByDriverIdAndOperatorId person.id operator.id True
-  when (isJust checkAssocOperator) $
+  alreadyLinked <- B.runInReplica $ QDOA.existsByDriverIdAndOperatorId person.id operator.id True
+  when alreadyLinked $
     throwError (InvalidRequest "Driver already associated with operator")
 
   assoc <- SA.makeDriverOperatorAssociation merchant.id merchantOpCityId person.id operator.id.getId DomainRC.defaultAssociationEnd True

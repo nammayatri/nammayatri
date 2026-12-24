@@ -68,8 +68,8 @@ import qualified Tools.Fields as Fields
 
 checkOperatorActiveAssociations :: Id DP.Person -> Flow ()
 checkOperatorActiveAssociations personId = do
-  QDriverOperatorAssociation.findActiveAssociationByOperatorId personId >>= flip whenJust (\_ -> throwError $ InvalidRequest "Cannot delete operator with active driver associations")
-  QFleetOperatorAssociation.findActiveAssociationByOperatorId personId >>= flip whenJust (\_ -> throwError $ InvalidRequest "Cannot delete operator with active fleet associations")
+  whenM (QDriverOperatorAssociation.existsActiveByOperatorId personId) $ throwError (InvalidRequest "Cannot delete operator with active driver associations")
+  whenM (QFleetOperatorAssociation.existsActiveByOperatorId personId) $ throwError (InvalidRequest "Cannot delete operator with active fleet associations")
 
 deleteDriver :: ShortId DM.Merchant -> Id DP.Person -> Flow APISuccess
 deleteDriver merchantShortId reqDriverId = do
@@ -164,12 +164,12 @@ deleteDriver merchantShortId reqDriverId = do
 driverUndeletableReason :: (EsqDBFlow m r, EncFlow m r, CacheFlow m r) => DM.Merchant -> DP.Person -> Bool -> m (Maybe Text)
 driverUndeletableReason merchant driver unifiedRecompute = do
   let personId = driver.id
-  ride <- QRide.findOneByDriverId personId
+  hasRide <- QRide.existsByDriverId personId
   driverInformation <- QDriverInfo.findById (cast personId) >>= fromMaybeM DriverInfoNotFound
   let stillActive = driverInformation.enabled && (not unifiedRecompute || isNothing driverInformation.disabledReasonFlag)
   let reasons :: [(Text, Bool)]
       reasons =
-        [ ("Driver has ride history and cannot be permanently deleted", isJust ride),
+        [ ("Driver has ride history and cannot be permanently deleted", hasRide),
           ("Driver is still active, disable the driver before deleting", stillActive),
           ("Driver can't be deleted", merchant.id /= driver.merchantId || driver.role /= DP.DRIVER)
         ]

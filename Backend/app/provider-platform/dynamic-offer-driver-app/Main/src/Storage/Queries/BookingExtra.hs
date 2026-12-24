@@ -86,6 +86,13 @@ findAllByTransactionId txnId =
   findAllWithKV [Se.Is BeamB.transactionId $ Se.Eq txnId]
     <&> sortOn (.createdAt)
 
+existsByTransactionIdAndStatuses :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Text -> [BookingStatus] -> m Bool
+existsByTransactionIdAndStatuses transactionId statusList =
+  oneExists
+    [ Se.Is BeamB.transactionId $ Se.Eq transactionId,
+      Se.Is BeamB.status $ Se.In statusList
+    ]
+
 findByTransactionIdAndStatuses :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Text -> [BookingStatus] -> m (Maybe Booking)
 findByTransactionIdAndStatuses transactionId statusList =
   findAllWithKV

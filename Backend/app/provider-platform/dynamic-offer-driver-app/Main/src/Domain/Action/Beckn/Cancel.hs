@@ -326,8 +326,8 @@ cancelSearch merchantId searchTry = do
     unless cancelSearchInitLockAcquired $
       throwError CancelSearchLockNotAcquired
     when (DTC.isDynamicOfferTrip searchTry.tripCategory) $ do
-      mbActiveBooking <- runInMasterDbAndRedis $ QRB.findByTransactionIdAndStatuses searchRequest.transactionId [SRB.NEW, SRB.TRIP_ASSIGNED]
-      whenJust mbActiveBooking $ \_ ->
+      hasActiveBooking <- runInMasterDbAndRedis $ QRB.existsByTransactionIdAndStatuses searchRequest.transactionId [SRB.NEW, SRB.TRIP_ASSIGNED]
+      when hasActiveBooking $
         throwError RideRequestAlreadyAccepted
     activeSearchReqs <- QSRD.findAllActiveBySRId searchTry.requestId Domain.Active
     QST.cancelActiveTriesByRequestId searchTry.requestId
