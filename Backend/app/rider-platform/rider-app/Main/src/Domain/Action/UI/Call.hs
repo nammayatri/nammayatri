@@ -28,6 +28,9 @@ module Domain.Action.UI.Call
     getDriverMobileNumber,
     DriverNumberType (..),
     getCallTwillioAccessToken,
+    CallTwillioAccessTokenRes (..),
+    CallTwillioAccessTokenResp (..),
+    toAccessTokenResp,
     getCallTwillioConnectedEntityTwiml,
     EntityType (..),
   )
@@ -38,6 +41,7 @@ import Data.Char as DC
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, nubBy)
 import qualified Data.Map as M
+import Data.OpenApi (ToSchema (..))
 import Data.Text hiding (elem, filter, find, map, null)
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as DTL
@@ -562,16 +566,42 @@ instance FromHttpApiData EntityType where
     "driver" -> Right Domain.Action.UI.Call.DRIVER
     _ -> Left "Invalid EntityType"
 
+data CallTwillioAccessTokenRes = CallTwillioAccessTokenRes
+  { token :: Text,
+    previousCallPushToken :: Maybe Text
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | What the access-token API sends: the bare token string, as before, when the app sends no
+-- callPushToken (so older apps keep working); the object when it does.
+data CallTwillioAccessTokenResp
+  = TokenOnly Text
+  | TokenWithPushToken CallTwillioAccessTokenRes
+
+instance ToJSON CallTwillioAccessTokenResp where
+  toJSON (TokenOnly accessToken) = toJSON accessToken
+  toJSON (TokenWithPushToken res) = toJSON res
+
+instance ToSchema CallTwillioAccessTokenResp where
+  declareNamedSchema _ = declareNamedSchema (Proxy :: Proxy CallTwillioAccessTokenRes)
+
+toAccessTokenResp :: Maybe Text -> CallTwillioAccessTokenRes -> CallTwillioAccessTokenResp
+toAccessTokenResp mbCallPushToken res =
+  if isJust mbCallPushToken then TokenWithPushToken res else TokenOnly res.token
+
 -- | Twilio access token. With a ride id: that ride's party, as before. Without one: the verified
--- caller's own per-person identity, for registering outside a ride (app open, logout).
+-- caller's own per-person identity, for registering outside a ride (app open, logout). Without a
+-- ride id it also saves the push token of the phone asking and returns the one saved before it, if
+-- that was another phone, so the app removes that phone from Twilio before registering.
 getCallTwillioAccessToken ::
   ( Maybe (Id SRide.Ride) ->
     Maybe (Id Person.Person, Id Fields.Merchant) ->
+    Maybe Text ->
     EntityType ->
     DeviceType ->
-    Flow Text
+    Flow CallTwillioAccessTokenRes
   )
-getCallTwillioAccessToken mbRideId mbCaller entity deviceType = case mbRideId of
+getCallTwillioAccessToken mbRideId mbCaller mbCallPushToken entity deviceType = case mbRideId of
   Just rideId -> do
     ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
     booking <- QB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
@@ -584,14 +614,17 @@ getCallTwillioAccessToken mbRideId mbCaller entity deviceType = case mbRideId of
             else booking.transactionId
       Domain.Action.UI.Call.DRIVER -> do
         return ride.bppRideId.getId
-    getAccessToken entityId (fromMaybe booking.merchantOperatingCityId ride.merchantOperatingCityId) (fromMaybe booking.merchantId ride.merchantId)
+    accessToken <- getAccessToken entityId (fromMaybe booking.merchantOperatingCityId ride.merchantOperatingCityId) (fromMaybe booking.merchantId ride.merchantId)
+    pure CallTwillioAccessTokenRes {token = accessToken, previousCallPushToken = Nothing}
   Nothing -> do
     (personId, merchantId) <- mbCaller & fromMaybeM (InvalidRequest "token is required when bapRideId is not given")
     unless (entity == Domain.Action.UI.Call.CUSTOMER) $ throwError (InvalidRequest "Only the CUSTOMER token can be issued without bapRideId")
     person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
     riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
     unless ((riderConfig >>= (.enablePersonCallIdentity)) == Just True) $ throwError (InvalidRequest "Per-person call identity is not enabled")
-    getAccessToken (generateTwillioCallerIdentity personId) person.merchantOperatingCityId merchantId
+    accessToken <- getAccessToken (generateTwillioCallerIdentity personId) person.merchantOperatingCityId merchantId
+    previousPushToken <- syncCallPushToken person mbCallPushToken
+    pure CallTwillioAccessTokenRes {token = accessToken, previousCallPushToken = previousPushToken}
   where
     getAccessToken id cityId merId = do
       twillioCallConfig :: TwillioCallCfg <- getCfg cityId merId
@@ -604,6 +637,22 @@ getCallTwillioAccessToken mbRideId mbCaller entity deviceType = case mbRideId of
             Call.TwillioCallConfig cfg -> return cfg
             _ -> throwError $ InternalError "Twillio configs not foung"
         _ -> throwError $ InternalError "Twillio configs not foung"
+
+-- | Saves the Twilio push token of the rider's phone and returns the one saved before it when it
+-- differs. Nothing is saved or returned when the app sends no token (older apps, or an iOS VoIP
+-- token that is not ready yet). If saving fails it logs and returns Nothing, so the phone still gets
+-- its access token and registers; only the removal of the previous phone is skipped this time.
+syncCallPushToken :: Person.Person -> Maybe Text -> Flow (Maybe Text)
+syncCallPushToken person mbPushToken = case mbPushToken of
+  Just pushToken
+    | not (T.null pushToken) && person.callPushToken /= Just pushToken -> do
+      result <- withTryCatch "syncCallPushToken" $ Person.updateCallPushToken (Just pushToken) person.id
+      case result of
+        Right () -> pure person.callPushToken
+        Left err -> do
+          logError $ "Could not save the call push token, registering without removing the previous phone: " <> show err
+          pure Nothing
+  _ -> pure Nothing
 
 getCallTwillioConnectedEntityTwiml ::
   ( Id SRide.Ride ->

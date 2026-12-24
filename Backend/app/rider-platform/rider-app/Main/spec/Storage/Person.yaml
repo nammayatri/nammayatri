@@ -135,6 +135,7 @@ Person:
     verificationChannel: Maybe Text
     liveActivityToken : Maybe Text
     busEtaPushToStartToken : Maybe Text
+    callPushToken : Maybe Text # Push token Twilio registered for the rider's phone (Android FCM, iOS VoIP). When a new phone registers for calls, the old one is returned so the app can remove it from Twilio
     comments: "Maybe [Text]"
     paymentMode: Maybe PaymentMode
     operatorBadgeToken: Maybe Text
@@ -415,6 +416,11 @@ Person:
     updateBusEtaPushToStartToken:
       kvFunction: updateWithKV
       params: [busEtaPushToStartToken]
+      where: id
+
+    updateCallPushToken:
+      kvFunction: updateWithKV
+      params: [callPushToken, updatedAt]
       where: id
 
     updateLastUsedVehicleServiceTiers:

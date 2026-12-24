@@ -380,3 +380,8 @@ ALTER TABLE atlas_app.person ADD COLUMN referral_flagged_as_driver boolean ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.person ADD COLUMN bus_eta_push_to_start_token text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.person ADD COLUMN call_push_token text ;

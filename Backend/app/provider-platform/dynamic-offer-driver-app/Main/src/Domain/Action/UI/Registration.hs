@@ -825,7 +825,8 @@ makePerson req transporterConfig mbBundleVersion mbClientVersion mbClientConfigV
         clientFeatures = Nothing,
         cloudType = mbCloudType,
         operatorBadgeToken = Nothing,
-        acceptedPolicies = Nothing
+        acceptedPolicies = Nothing,
+        callPushToken = Nothing
       }
 
 makeSession ::
