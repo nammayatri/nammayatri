@@ -29,6 +29,8 @@ module Domain.Action.UI.Call
     DriverNumberType (..),
     getCallTwillioAccessToken,
     CallTwillioAccessTokenRes (..),
+    CallTwillioAccessTokenResp (..),
+    toAccessTokenResp,
     getCallTwillioConnectedEntityTwiml,
     EntityType (..),
   )
@@ -39,6 +41,7 @@ import Data.Char as DC
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, nubBy)
 import qualified Data.Map as M
+import Data.OpenApi (ToSchema (..))
 import Data.Text hiding (elem, filter, find, map, null)
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as DTL
@@ -569,6 +572,23 @@ data CallTwillioAccessTokenRes = CallTwillioAccessTokenRes
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
+-- | What the access-token API sends: the bare token string, as before, when the app sends no
+-- callPushToken (so older apps keep working); the object when it does.
+data CallTwillioAccessTokenResp
+  = TokenOnly Text
+  | TokenWithPushToken CallTwillioAccessTokenRes
+
+instance ToJSON CallTwillioAccessTokenResp where
+  toJSON (TokenOnly accessToken) = toJSON accessToken
+  toJSON (TokenWithPushToken res) = toJSON res
+
+instance ToSchema CallTwillioAccessTokenResp where
+  declareNamedSchema _ = declareNamedSchema (Proxy :: Proxy CallTwillioAccessTokenRes)
+
+toAccessTokenResp :: Maybe Text -> CallTwillioAccessTokenRes -> CallTwillioAccessTokenResp
+toAccessTokenResp mbCallPushToken res =
+  if isJust mbCallPushToken then TokenWithPushToken res else TokenOnly res.token
+
 -- | Twilio access token. With a ride id: that ride's party, as before. Without one: the verified
 -- caller's own per-person identity, for registering outside a ride (app open, logout). Without a
 -- ride id it also saves the push token of the phone asking and returns the one saved before it, if
@@ -620,13 +640,18 @@ getCallTwillioAccessToken mbRideId mbCaller mbCallPushToken entity deviceType = 
 
 -- | Saves the Twilio push token of the rider's phone and returns the one saved before it when it
 -- differs. Nothing is saved or returned when the app sends no token (older apps, or an iOS VoIP
--- token that is not ready yet).
+-- token that is not ready yet). If saving fails it logs and returns Nothing, so the phone still gets
+-- its access token and registers; only the removal of the previous phone is skipped this time.
 syncCallPushToken :: Person.Person -> Maybe Text -> Flow (Maybe Text)
 syncCallPushToken person mbPushToken = case mbPushToken of
   Just pushToken
     | not (T.null pushToken) && person.callPushToken /= Just pushToken -> do
-      Person.updateCallPushToken (Just pushToken) person.id
-      pure person.callPushToken
+      result <- withTryCatch "syncCallPushToken" $ Person.updateCallPushToken (Just pushToken) person.id
+      case result of
+        Right () -> pure person.callPushToken
+        Left err -> do
+          logError $ "Could not save the call push token, registering without removing the previous phone: " <> show err
+          pure Nothing
   _ -> pure Nothing
 
 getCallTwillioConnectedEntityTwiml ::
