@@ -253,6 +253,7 @@ data TransporterConfigT f = TransporterConfigT
     kaptureCallbackConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     kaptureDisposition :: B.C f Kernel.Prelude.Text,
     kaptureQueue :: B.C f Kernel.Prelude.Text,
+    kaptureQueueOverrides :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     knowledgeCenterSopTypes :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     languagesToBeTranslated :: B.C f [Kernel.External.Types.Language],
     lastNdaysToCheckForPayoutOrderStatus :: B.C f Kernel.Prelude.Int,

@@ -1295,6 +1295,13 @@ TransporterConfig:
       # When True, treat Kapture "Pending" as IN_PROGRESS for driver-created issues too, matching the IGM/off-us path. Final mapping becomes: Pending -> (isOffUs || driverPendingAsInProgress) ? IN_PROGRESS : PENDING_EXTERNAL. Nothing / absent = False (current driver-pending → PENDING_EXTERNAL).
       driverPendingAsInProgress: Maybe Bool
       derive': Generic, Show, ToJSON, FromJSON, Read, Eq
+    KaptureQueueName:
+      enum: "E_E, C_C"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+    KaptureQueueOverrides:
+      igm: Maybe KaptureQueueName
+      sos: Maybe KaptureQueueName
+      derive': Generic, Show, Read, Eq, ToJSON, FromJSON, ToSchema
   beamInstance:
     - MakeTableInstancesWithTModifier [("automaticRCActivationCutOff",
       "automatic_r_c_activation_cut_off"), ("individualPANCheck",
@@ -1706,6 +1713,7 @@ TransporterConfig:
     enableManualArrival: Maybe Bool # When True, the driver marks arrival in the app: LTS never auto-marks the driver as reached, scheduled-ride activation doesn't auto-arrive, and arrivedAtPickup skips the arrivedPickupThreshold distance check
     rentalNextStopLockThreshold: Maybe HighPrecMeters
     useKaptureAsSourceForOngoingIssues: Maybe Bool
+    kaptureQueueOverrides: Maybe KaptureQueueOverrides
     kaptureCallbackConfig: Maybe KaptureCallbackConfig # Per-city gates for Kapture RESOLVED/Pending webhook side-effects. syncChatOnResolved=False skips auto-reply append + Kapture snapshot fetch + issue_chat write on RESOLVED (default True). driverPendingAsInProgress=True ORs with isOffUs in transformKaptureStatus so driver-created "Pending" also maps to IN_PROGRESS — mapping becomes `if isOffUs || driverPendingAsInProgress then IN_PROGRESS else PENDING_EXTERNAL` (default False, so legacy `if isOffUs then IN_PROGRESS else PENDING_EXTERNAL` is preserved). Nothing / absent fields = legacy. For deployments where driver chat UI is disabled (e.g. MSIL fleet)
     maxStopsOnOneWayRide: Maybe Int # Most stops (reached + unreached) a one-way ride can have after a stop change; Nothing = 2. Keep equal to riderConfig.maxStopsOnOneWayRide on the rider app: if the rider value is higher, the driver app refuses the change only after the rider has a fare preview request
 
@@ -1793,6 +1801,7 @@ TransporterConfig:
     takeoverScoring: Maybe Value
     appAttestationConfig: Maybe Value
     kaptureCallbackConfig: Maybe Value
+    kaptureQueueOverrides: Maybe Value
 
   beamFields:
     fcmConfig:
@@ -1916,6 +1925,7 @@ TransporterConfig:
     takeoverScoring: Data.Aeson.toJSON <$> takeoverScoring|E
     appAttestationConfig: Data.Aeson.toJSON <$> appAttestationConfig|E
     kaptureCallbackConfig: Data.Aeson.toJSON <$> kaptureCallbackConfig|E
+    kaptureQueueOverrides: Data.Aeson.toJSON <$> kaptureQueueOverrides|E
 
   intermediateTransformers:
     fromTType:
@@ -2075,6 +2085,8 @@ TransporterConfig:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< appAttestationConfig|E
     kaptureCallbackConfig: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< kaptureCallbackConfig|E
+    kaptureQueueOverrides: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< kaptureQueueOverrides|E
 
   constraints:
     merchantOperatingCityId: PrimaryKey
@@ -2173,6 +2185,7 @@ TransporterConfig:
     takeoverScoring: json
     appAttestationConfig: jsonb
     kaptureCallbackConfig: jsonb
+    kaptureQueueOverrides: jsonb
     defaultOnboardingAs: character varying(255)
     metricsDistanceBucketsKm: "integer[]"
     enableOndcScheduledRideSupport: boolean

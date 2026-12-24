@@ -260,6 +260,7 @@ data TransporterConfig = TransporterConfig
     kaptureCallbackConfig :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.KaptureCallbackConfig,
     kaptureDisposition :: Kernel.Prelude.Text,
     kaptureQueue :: Kernel.Prelude.Text,
+    kaptureQueueOverrides :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.KaptureQueueOverrides,
     knowledgeCenterSopTypes :: Domain.Types.Extra.TransporterConfig.KnowledgeCenterSopTypesConfig,
     languagesToBeTranslated :: [Kernel.External.Types.Language],
     lastNdaysToCheckForPayoutOrderStatus :: Kernel.Prelude.Int,
@@ -602,6 +603,14 @@ data InvoiceConfig = InvoiceConfig
 
 data KaptureCallbackConfig = KaptureCallbackConfig {driverPendingAsInProgress :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, syncChatOnResolved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool}
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
+
+data KaptureQueueName
+  = E_E
+  | C_C
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data KaptureQueueOverrides = KaptureQueueOverrides {igm :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.KaptureQueueName, sos :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.KaptureQueueName}
+  deriving (Generic, Show, Read, Eq, ToJSON, FromJSON, ToSchema)
 
 data LimitsConfig = LimitsConfig
   { cashRideSyncBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
