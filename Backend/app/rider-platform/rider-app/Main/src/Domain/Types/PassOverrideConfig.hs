@@ -20,9 +20,10 @@ data OverrideBenefitEntry
     PointsBenefit PointsBenefitConfig
   deriving (Generic, Show, Eq, ToSchema)
 
--- | One Pass. Points granted on a purchase or top-up are always @amount paid &times; pointsMultiplier@
--- (&sect;05) -- there is no way for a grant to be set independently of what was actually paid, by
--- design: that decoupling is exactly what let a misconfigured row mint points unrelated to the charge.
+-- | One Pass. Points granted on a purchase or top-up are always @amount paid &times; (1 +
+-- bonusPercentage \/ 100)@ (&sect;05) -- there is no way for a grant to be set independently of
+-- what was actually paid, by design: that decoupling is exactly what let a misconfigured row mint
+-- points unrelated to the charge.
 --
 -- Carries no service tiers. Unlike a route pass, One Pass is not priced against a tier — a bus
 -- ticket's tier comes from the vehicle the rider boards, and metro and subway have one tier each.
@@ -30,9 +31,9 @@ data PointsBenefitConfig = PointsBenefitConfig
   { -- | Modes this purse may buy tickets for. A pass for every mode lists them all; empty is
     -- rejected by 'validateEntry' rather than silently meaning "none".
     applicableVehicleTypes :: [Spec.VehicleCategory],
-    -- | Points granted per unit paid, on any purchase or top-up. 'Nothing' (or non-positive, which a
-    -- misconfigured row must never be allowed to silently mean) defaults to 1 -- granted equals paid.
-    pointsMultiplier :: Maybe HighPrecMoney,
+    -- | Signed bonus on top of what was paid, on any purchase or top-up (15 = +15%, -15 = -15%).
+    -- 'Nothing' (or <= -100, which would zero out or invert the grant) defaults to 0 -- no bonus.
+    bonusPercentage :: Maybe HighPrecMoney,
     -- | Ceiling on any one ticket, so a whole purse cannot drain into a single long-distance fare.
     maxFarePerTicket :: Maybe HighPrecMoney,
     maxTicketsPerBooking :: Maybe Int,

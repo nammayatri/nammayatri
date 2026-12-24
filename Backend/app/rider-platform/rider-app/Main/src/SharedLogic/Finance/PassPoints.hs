@@ -54,8 +54,9 @@ import qualified Lib.Finance.Balance as FinanceBalance
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Domain.Types.Account (Account (..), AccountType (..), CounterpartyType (..))
 -- EntryType named constructor-by-constructor: a wildcard would bring in Revenue and Expense, which
--- collide with AccountType's.
+-- collide with AccountType's. 'LE.Expense' (qualified) is used instead of adding it to this list.
 import Lib.Finance.Domain.Types.LedgerEntry (EntryStatus (PENDING, SETTLED, VOIDED), EntryType (LiabilityCreated, LiabilitySettled), LedgerEntry (..))
+import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import Lib.Finance.Error.Types (AccountErrorCode (..), FinanceError (..))
 import Lib.Finance.Ledger.Interface (LedgerEntryInput (..))
 import qualified Lib.Finance.Ledger.Service as LedgerService
@@ -71,6 +72,11 @@ onePassGrantRefType = "OnePassGrant"
 -- reserved before any ticket is issued, and @on_confirm@ settles by @booking.searchId@.
 onePassRedemptionRefType :: Text
 onePassRedemptionRefType = "OnePassRedemption"
+
+-- | Same term id as 'onePassGrantRefType' -- the subsidy leg and the grant it explains always key
+-- off the same purchase/top-up event.
+onePassSubsidyRefType :: Text
+onePassSubsidyRefType = "OnePassSubsidy"
 
 pointsAccountInput :: Text -> Id DP.Person -> Id DPurchasedPass.PurchasedPass -> Currency -> AccountInput
 pointsAccountInput merchantId personId purchasedPassId currency =
@@ -119,6 +125,24 @@ pointsCreditAccount merchantId currency =
   getOrCreateAccount
     AccountInput
       { accountType = Revenue,
+        counterpartyType = Just SELLER,
+        counterpartyId = Just merchantId,
+        subLedger = Nothing,
+        currency = currency,
+        merchantId = merchantId
+      }
+
+-- | The merchant's own subsidy book, not a separate entity: same merchantId/counterpartyId as
+-- 'pointsCreditAccount', but 'Expense'-typed, so the two can never collide on the same account.
+subsidyAccount ::
+  (BeamFlow.BeamFlow m r) =>
+  Text ->
+  Currency ->
+  m (Either FinanceError Account)
+subsidyAccount merchantId currency =
+  getOrCreateAccount
+    AccountInput
+      { accountType = Expense,
         counterpartyType = Just SELLER,
         counterpartyId = Just merchantId,
         subLedger = Nothing,
@@ -182,31 +206,42 @@ purseAvailable merchantId personId merchantOperatingCityId purchasedPassId =
   findPointsAccount merchantId personId purchasedPassId
     >>= traverse (availablePoints merchantOperatingCityId purchasedPassId)
 
--- | Credit the purse with the term's own @amount@ times the pass's points multiplier, so a grant is
+-- | Credit the purse with the term's own @amount@ plus the pass's own bonus, so a grant is
 -- always a function of what was actually paid -- never an independently-settable figure. Idempotent
 -- on the term id; a renewal or top-up is a new term and grants again into the same purse.
+--
+-- When the bonus grants more than was paid, a second leg (below) traces that extra amount to a
+-- subsidy account instead of leaving the merchant's Revenue account mysteriously short.
 grantPoints ::
   (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  -- | The row's @points_multiplier@; 'Nothing' or non-positive defaults to 1, granting what was paid.
+  -- | The row's @bonus_percentage@; 'Nothing' or <= -100 defaults to 0, granting what was paid.
   Maybe HighPrecMoney ->
   m (Either FinanceError LedgerEntry)
-grantPoints term mbMultiplier
+grantPoints term mbBonusPercentage
   | granted <= 0 = pure . Left . AccountError InsufficientBalance $ "One Pass term " <> term.id.getId <> " resolves to " <> show granted <> " points, nothing to grant"
   | otherwise =
     getOrCreatePointsAccount term.merchantId.getId term.personId term.purchasedPassId passPointsCurrency >>= \case
       Left err -> pure (Left err)
       Right pointsAcc ->
-        -- Checked before the write lock below: once granted, every retry/sibling re-check is this
-        -- lock-free read instead of contending with every other grant on the shared Revenue account.
+        -- Checked before resolving the shared Revenue account below, so the common case (already
+        -- granted, no bonus owed) costs only this one lock-free read, same as before bonuses existed.
         findGrant pointsAcc.id term.id >>= \case
-          Just existing -> pure (Right existing)
+          Just existing -> do
+            -- Backfill, best-effort, sized off the entry that actually landed (not today's config,
+            -- in case the bonus has since changed) -- without re-querying Revenue when it's 0.
+            let actualSubsidyAmount = max 0 (existing.amount - term.amount)
+            when (actualSubsidyAmount > 0) $
+              pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
+                Left err -> logError $ "PassPoints:grantPoints could not resolve the Revenue account for a subsidy backfill termId=" <> term.id.getId <> " err=" <> show err
+                Right creditAcc -> grantSubsidy term creditAcc actualSubsidyAmount
+            pure (Right existing)
           Nothing ->
             pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
               Left err -> pure (Left err)
               Right creditAcc -> do
                 warnIfPurseConfigPermissive term pointsAcc
-                result <-
+                posted <-
                   LedgerService.createEntryWithBalanceUpdate
                     LedgerEntryInput
                       { fromAccountId = creditAcc.id,
@@ -227,15 +262,57 @@ grantPoints term mbMultiplier
                         isOnline = Just True
                       }
                 invalidateAvailablePointsCache term.purchasedPassId
-                case result of
+                case posted of
                   Left err -> logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " err=" <> show err
-                  Right entry -> logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " entryId=" <> entry.id.getId
-                pure result
+                  Right entry -> do
+                    logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " entryId=" <> entry.id.getId
+                    let actualSubsidyAmount = max 0 (entry.amount - term.amount)
+                    when (actualSubsidyAmount > 0) $ grantSubsidy term creditAcc actualSubsidyAmount
+                pure posted
   where
-    granted = term.amount * multiplier
-    multiplier = case mbMultiplier of
-      Just m | m > 0 -> m
-      _ -> 1
+    granted = term.amount * (1 + bonusPercentage / 100)
+    bonusPercentage = case mbBonusPercentage of
+      Just p | p > -100 -> p
+      _ -> 0
+
+-- | Second leg, best-effort: the subsidy account funds the bonus's extra into the merchant's
+-- Revenue account. Never propagates a failure -- the grant already landed, which is what matters.
+grantSubsidy ::
+  (BeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Account ->
+  HighPrecMoney ->
+  m ()
+grantSubsidy term creditAcc subsidyAmount =
+  subsidyAccount term.merchantId.getId passPointsCurrency >>= \case
+    Left err -> logError $ "PassPoints:grantSubsidy could not resolve the subsidy account termId=" <> term.id.getId <> " err=" <> show err
+    Right subsidyAcc ->
+      findSubsidy subsidyAcc.id term.id >>= \case
+        Just _ -> pure ()
+        Nothing -> do
+          result <-
+            LedgerService.createEntryWithBalanceUpdate
+              LedgerEntryInput
+                { fromAccountId = subsidyAcc.id,
+                  toAccountId = creditAcc.id,
+                  concernedIndividualId = Just term.personId.getId,
+                  amount = subsidyAmount,
+                  currency = passPointsCurrency,
+                  entryType = LE.Expense,
+                  status = SETTLED,
+                  referenceType = onePassSubsidyRefType,
+                  referenceId = term.id.getId,
+                  entityReferenceId = Nothing,
+                  entityReferenceType = Nothing,
+                  metadata = Nothing,
+                  merchantId = term.merchantId.getId,
+                  merchantOperatingCityId = term.merchantOperatingCityId.getId,
+                  settlementStatus = Nothing,
+                  isOnline = Just True
+                }
+          case result of
+            Left err -> logError $ "PassPoints:grantSubsidy refused termId=" <> term.id.getId <> " amount=" <> show subsidyAmount <> " err=" <> show err
+            Right entry -> logInfo $ "PassPoints:grantSubsidy termId=" <> term.id.getId <> " amount=" <> show subsidyAmount <> " entryId=" <> entry.id.getId
 
 spendableStatuses :: [DPurchasedPass.StatusType]
 spendableStatuses = [DPurchasedPass.Active, DPurchasedPass.PreBooked]
@@ -495,6 +572,16 @@ findGrant ::
 findGrant pointsAccountId termId =
   liveGrant pointsAccountId <$> LedgerService.getEntriesByReference onePassGrantRefType termId.getId
 
+-- | The subsidy account is on the 'fromAccountId' side (money flows out of it), the same shape
+-- 'liveRedemption' already checks, so it's reused here rather than duplicated.
+findSubsidy ::
+  (BeamFlow.BeamFlow m r) =>
+  Id Account ->
+  Id DPPP.PurchasedPassPayment ->
+  m (Maybe LedgerEntry)
+findSubsidy subsidyAccountId termId =
+  liveRedemption subsidyAccountId <$> LedgerService.getEntriesByReference onePassSubsidyRefType termId.getId
+
 -- | Credit a refunded term's grant back out of the purse, unconditionally: a grant already spent
 -- takes the purse negative rather than being left unreversed and silently kept by the rider.
 reverseGrant ::
@@ -508,26 +595,53 @@ reverseGrant term reason =
       Nothing -> do
         logInfo $ "PassPoints:reverseGrant no purse, nothing to reverse termId=" <> term.id.getId
         pure (Right ())
-      Just pointsAcc ->
-        findGrant pointsAcc.id term.id >>= \case
-          Nothing -> do
-            logInfo $ "PassPoints:reverseGrant nothing to reverse termId=" <> term.id.getId
-            pure (Right ())
-          Just entry -> do
-            when (pointsAcc.balance < entry.amount) $
-              logError $
-                "PassPoints:reverseGrant purse balance " <> show pointsAcc.balance <> " is short of the grant amount " <> show entry.amount
-                  <> " being reversed, the purse will go negative termId="
-                  <> term.id.getId
-            result <- LedgerService.createReversal entry.id reason
-            invalidateAvailablePointsCache term.purchasedPassId
-            case result of
-              Left err -> do
-                logError $ "PassPoints:reverseGrant refused termId=" <> term.id.getId <> " err=" <> show err
-                pure (Left err)
-              Right reversal -> do
-                logInfo $ "PassPoints:reverseGrant termId=" <> term.id.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
-                pure (Right ())
+      Just pointsAcc -> do
+        result <-
+          findGrant pointsAcc.id term.id >>= \case
+            Nothing -> do
+              logInfo $ "PassPoints:reverseGrant nothing to reverse termId=" <> term.id.getId
+              pure (Right ())
+            Just entry -> do
+              when (pointsAcc.balance < entry.amount) $
+                logError $
+                  "PassPoints:reverseGrant purse balance " <> show pointsAcc.balance <> " is short of the grant amount " <> show entry.amount
+                    <> " being reversed, the purse will go negative termId="
+                    <> term.id.getId
+              reversed <- LedgerService.createReversal entry.id reason
+              invalidateAvailablePointsCache term.purchasedPassId
+              case reversed of
+                Left err -> do
+                  logError $ "PassPoints:reverseGrant refused termId=" <> term.id.getId <> " err=" <> show err
+                  pure (Left err)
+                Right reversal -> do
+                  logInfo $ "PassPoints:reverseGrant termId=" <> term.id.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
+                  pure (Right ())
+        -- Attempted whether the grant above was just reversed or already was: gating this behind
+        -- "just reversed" would strand a subsidy reversal that failed on an earlier call forever,
+        -- since a retry would then find the grant already gone and skip straight past it.
+        case result of
+          Left _ -> pure ()
+          Right () -> reverseSubsidy term reason
+        pure result
+
+-- | Mirrors 'reverseGrant' for the subsidy leg, best-effort: never propagates a failure, since the
+-- grant reversal that matters to the rider's purse already succeeded by the time this runs.
+reverseSubsidy ::
+  (BeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Text ->
+  m ()
+reverseSubsidy term reason =
+  subsidyAccount term.merchantId.getId passPointsCurrency >>= \case
+    Left err -> logError $ "PassPoints:reverseSubsidy could not resolve the subsidy account termId=" <> term.id.getId <> " err=" <> show err
+    Right subsidyAcc ->
+      findSubsidy subsidyAcc.id term.id >>= \case
+        Nothing -> pure ()
+        Just entry -> do
+          result <- LedgerService.createReversal entry.id reason
+          case result of
+            Left err -> logError $ "PassPoints:reverseSubsidy refused termId=" <> term.id.getId <> " err=" <> show err
+            Right reversal -> logInfo $ "PassPoints:reverseSubsidy termId=" <> term.id.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
 
 -- | Logs when the (RideCredit, RIDER) finance_account_config seed row is missing for this city, which
 -- would let a direct adjustment take the purse negative. Holds never consult this config.

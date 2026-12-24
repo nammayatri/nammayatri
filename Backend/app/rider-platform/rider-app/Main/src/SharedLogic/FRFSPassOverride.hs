@@ -235,8 +235,8 @@ validatePoints :: PointsBenefitConfig -> Either Text PointsBenefitConfig
 validatePoints config
   | null config.applicableVehicleTypes =
     Left "points: applicable_vehicle_types is empty, so this pass could never buy a ticket"
-  | maybe False (<= 0) config.pointsMultiplier =
-    Left "points: points_multiplier must be positive"
+  | maybe False (<= -100) config.bonusPercentage =
+    Left "points: bonus_percentage must be greater than -100, or it would zero out or invert the grant"
   | maybe False (<= 0) config.maxFarePerTicket =
     Left "points: max_fare_per_ticket must be positive"
   | maybe False (<= 0) config.maxTicketsPerBooking =
@@ -257,8 +257,9 @@ validatePoints config
 
 -- | A purse purchase/top-up at a rider-chosen amount, not the catalog's fixed price. No requested
 -- amount leaves the catalog's own grant behaviour untouched (the existing first-purchase path, a
--- plain @amount &times; pointsMultiplier@ grant same as any other). 'topUpRecommendations' is a UI
--- hint only -- any positive amount is accepted whether or not it matches one.
+-- plain @amount &times; (1 + bonusPercentage \/ 100)@ grant same as any other).
+-- 'topUpRecommendations' is a UI hint only -- any positive amount is accepted whether or not it
+-- matches one.
 validateTopUpAmount :: MonadFlow m => Maybe HighPrecMoney -> m (Maybe HighPrecMoney)
 validateTopUpAmount Nothing = pure Nothing
 validateTopUpAmount (Just requestedAmount) = do
