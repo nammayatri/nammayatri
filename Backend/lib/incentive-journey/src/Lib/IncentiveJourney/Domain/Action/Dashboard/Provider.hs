@@ -30,6 +30,8 @@ where
 
 import qualified API.Types.ProviderPlatform.IncentiveJourney.IncentiveJourney as Common
 import qualified Dashboard.Common
+import qualified Data.Aeson as A
+import qualified Data.Aeson.Types as A
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
 import Data.Time (Day)
@@ -281,6 +283,9 @@ validateMilestoneCondition ::
   BeamFlow m r => DIJM.IncentiveJourneyMilestone -> m ()
 validateMilestoneCondition milestone = do
   validateArea milestone.areaType milestone.specialLocationIds
+  -- LTS credits online seconds per local hour and places them at the top of that hour.
+  unless (IJ.timeBoundsHourAligned milestone.timeBounds) $
+    throwError (InvalidRequest "Milestone timeBounds must start and end on an hour boundary (LTS online hours are per hour)")
   when (milestone.conditionType == DIJM.JSONLogic) $
     case Evaluation.evaluationLogic milestone.evaluation of
       Nothing ->
@@ -666,6 +671,7 @@ postIncentiveJourneyCohortJourneyCreate handle merchantShortId opCity req = do
     streakEndRewardValue
     streakEndRewardExpirationAt
     streakEndRewardMetadata
+  validateNudgePayoutMetadata streakEndRewardMetadata
   assertNoStreakRewardWhenJourneyHasNetOffMilestone journeyId streakEndRewardType
   whenJust req.periodDays $ \d -> do
     when (d <= 0) $ throwError (InvalidRequest "periodDays must be > 0")
@@ -733,7 +739,8 @@ putIncentiveJourneyCohortJourneyUpdate handle merchantShortId opCity req = do
   cjm <- QCJMExtra.findCohortJourneyMappingById cjmId >>= fromMaybeM (InvalidRequest "Cohort journey mapping not found")
   unless (cjm.merchantId == ID.cast merchant.id && cjm.merchantOperatingCityId == ID.cast merchantOpCityId) $
     throwError (InvalidRequest "Cohort journey mapping does not belong to this merchant/city")
-  void $ QJourney.findById cjm.journeyId >>= fromMaybeM (InvalidRequest "Incentive journey not found")
+  journey <- QJourney.findById cjm.journeyId >>= fromMaybeM (InvalidRequest "Incentive journey not found")
+  Core.assertCjmUpdateAllowed handle cjm journey
   let clearPeriodDays = req.clearPeriodDays == Just True
       clearMaxWaiveOffCount = req.clearMaxWaiveOffCount == Just True
       clearStreakEndReward = req.clearStreakEndReward == Just True
@@ -778,6 +785,7 @@ putIncentiveJourneyCohortJourneyUpdate handle merchantShortId opCity req = do
           else streakEndRewardMetadataFromSwo <|> req.streakEndRewardMetadata <|> cjm.streakEndRewardMetadata
   when (streakRange <= 0) $ throwError (InvalidRequest "streakRange must be > 0")
   validateStreakEndRewardOnMapping streakEndRewardType streakEndRewardValue streakEndRewardExpirationAt streakEndRewardMetadata
+  validateNudgePayoutMetadata (if clearStreakEndReward then Nothing else req.streakEndRewardMetadata)
   assertNoStreakRewardWhenJourneyHasNetOffMilestone cjm.journeyId streakEndRewardType
   let periodDays =
         if clearPeriodDays
@@ -1317,6 +1325,37 @@ validateSubscriptionWaiveOffConfig cfg = do
     throwError (InvalidRequest "subscription waive-off serviceName must be YATRI_SUBSCRIPTION, PREPAID_SUBSCRIPTION, YATRI_RENTAL, or DASHCAM_RENTAL_<provider>")
   unless (cfg.waiveOffMode `elem` ["WITH_OFFER", "WITHOUT_OFFER"]) $
     throwError (InvalidRequest "subscription waive-off waiveOffMode must be WITH_OFFER or WITHOUT_OFFER")
+
+-- | When streakEndRewardMetadata looks like a nudge payout config (has payoutAmountPerKm /
+-- bufferDistanceKm keys), validate that the values are in range.
+-- A metadata JSON that contains neither key is silently skipped (it belongs to another reward type).
+validateNudgePayoutMetadata :: BeamFlow m r => Maybe Value -> m ()
+validateNudgePayoutMetadata Nothing = pure ()
+validateNudgePayoutMetadata (Just v) = do
+  let parsed =
+        A.parseMaybe
+          ( A.withObject "nudge payout check" $ \o ->
+              (,,)
+                <$> (o A..:? "payoutAmountPerKm" :: A.Parser (Maybe Double))
+                <*> (o A..:? "bufferDistanceKm" :: A.Parser (Maybe Double))
+                <*> (o A..:? "maxDeadKm" :: A.Parser (Maybe Double))
+          )
+          v
+  case parsed of
+    Just (mbAmt, mbBuf, mbDead)
+      | isJust mbAmt || isJust mbBuf -> do
+        case mbAmt of
+          Just amt | amt > 0 -> pure ()
+          Just _ -> throwError (InvalidRequest "streakEndRewardMetadata.payoutAmountPerKm must be > 0")
+          Nothing -> throwError (InvalidRequest "streakEndRewardMetadata.payoutAmountPerKm is required when bufferDistanceKm is set")
+        case mbBuf of
+          Just buf | buf >= 0 -> pure ()
+          Just _ -> throwError (InvalidRequest "streakEndRewardMetadata.bufferDistanceKm must be >= 0")
+          Nothing -> throwError (InvalidRequest "streakEndRewardMetadata.bufferDistanceKm is required when payoutAmountPerKm is set")
+        whenJust mbDead $ \dead ->
+          when (dead < 0) $
+            throwError (InvalidRequest "streakEndRewardMetadata.maxDeadKm must be >= 0")
+    _ -> pure ()
 
 -- | Validate SWO stored as rewardValue + rewardExpirationAt + rewardMetadata.
 validateStoredSubscriptionWaiveOff ::

@@ -17,11 +17,7 @@ module Storage.CachedQueries.Merchant.MerchantPushNotification
   ( create,
     createMany,
     findAllByMerchantOpCityId,
-    findMatchingMerchantPN,
-    findMatchingMerchantPNInRideFlow,
-    findMatchingMerchantPNByNames,
     findMatchingMerchantPNByKey,
-    findMatchingMerchantPNInRideFlowByKey,
     findAllByMerchantOpCityIdInRideFlow,
     clearCache,
     updateByPrimaryKey,
@@ -68,9 +64,6 @@ findAllByMerchantOpCityId id _mbConfigVersionMap =
     Just configs -> return configs
     Nothing -> cacheAllMerchantPNs id /=<< Queries.findAllByMerchantOpCityId id
 
-findMatchingMerchantPN :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Text -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPN merchantOperatingCityId messageKey = findMatchingMerchantPNByNames merchantOperatingCityId [messageKey]
-
 -- | The row for the first of several names of one message: the reader's language wins over
 -- English, and an earlier name over a later one. So a row under a later name in the reader's
 -- language beats an English row under an earlier name. A later name is only read when an
@@ -96,14 +89,10 @@ findMatchingMerchantPNByNames merchantOperatingCityId messageKeys tripCategory s
         (MerchantPushNotificationDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, key = Just messageKey, tripCategory = category})
         (Just $ findAllByMessageKeyAndTripCategory merchantOperatingCityId messageKey category)
 
--- | 'findMatchingMerchantPN' for a code-owned key: the row under the key's own name or its
--- legacy name, the reader's language first ('findMatchingMerchantPNByNames').
+-- | The push row of a key: under the key's own name, then its legacy name; the reader's language
+-- first ('findMatchingMerchantPNByNames'). An untyped key has one name.
 findMatchingMerchantPNByKey :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> RiderPushKey -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
 findMatchingMerchantPNByKey merchantOperatingCityId key = findMatchingMerchantPNByNames merchantOperatingCityId (lookupNames key)
-
-findMatchingMerchantPNInRideFlowByKey :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> RiderPushKey -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPNInRideFlowByKey merchantOperatingCityId key tripCategory subCategory personLanguage configVersionMap =
-  findMatchingMerchantPNByKey merchantOperatingCityId key tripCategory subCategory personLanguage (Just configVersionMap)
 
 findAllByMessageKeyAndTripCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Text -> Maybe TripCategory -> m [MerchantPushNotification]
 findAllByMessageKeyAndTripCategory merchantOperatingCityId messageKey tripCategory =
@@ -112,10 +101,6 @@ findAllByMessageKeyAndTripCategory merchantOperatingCityId messageKey tripCatego
     Nothing ->
       cacheMerchantPNsByKey merchantOperatingCityId messageKey tripCategory
         /=<< Queries.findAllByMerchantOpCityAndMessageKeyAndTripCategory merchantOperatingCityId messageKey tripCategory
-
-findMatchingMerchantPNInRideFlow :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> Text -> Maybe TripCategory -> Maybe Notification.SubCategory -> Maybe DLanguage.Language -> [LYT.ConfigVersionMap] -> m (Maybe MerchantPushNotification)
-findMatchingMerchantPNInRideFlow merchantOperatingCityId messageKey tripCategory subCategory personLanguage configVersionMap =
-  findMatchingMerchantPN merchantOperatingCityId messageKey tripCategory subCategory personLanguage (Just configVersionMap)
 
 findAllByMerchantOpCityIdInRideFlow :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> [LYT.ConfigVersionMap] -> m [MerchantPushNotification]
 findAllByMerchantOpCityIdInRideFlow id configVersionMap =

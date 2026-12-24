@@ -185,7 +185,7 @@ data DLDetails = DLDetails
     classOfVehicles :: [Kernel.Prelude.Text],
     vehicleCategory :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     imageId1 :: Kernel.Prelude.Text,
-    imageId2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    imageId2 :: Kernel.Prelude.Maybe (Kernel.Prelude.Text),
     dateOfIssue :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     createdAt :: Kernel.Prelude.UTCTime
   }
@@ -309,6 +309,11 @@ data DocumentType
   | TermsAndConditions
   | LedgerAdjustmentProof
   | BusinessAgreement
+  | RoadTax
+  | SpeedLimiter
+  | ChallanStatus
+  | ApplicantAadhaar
+  | DriverAadhaar
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
@@ -498,7 +503,7 @@ data RCApproveDetails = RCApproveDetails
 data RCDetails = RCDetails
   { vehicleRegistrationCertNumber :: Kernel.Prelude.Text,
     imageId :: Kernel.Prelude.Text,
-    imageId2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    imageId2 :: Kernel.Prelude.Maybe (Kernel.Prelude.Text),
     operatingCity :: Kernel.Prelude.Text,
     dateOfRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     vehicleCategory :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -527,6 +532,7 @@ data RegisterDLReq = RegisterDLReq
     imageId1 :: Kernel.Types.Id.Id Dashboard.Common.Image,
     imageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
     dateOfIssue :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    dateOfExpiry :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     accessType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType
   }
   deriving stock (Generic)
@@ -826,101 +832,101 @@ type GetDriverRegistrationDocumentsList =
     :> QueryParam
          "rcId"
          Kernel.Prelude.Text
-    :> Get '[JSON] DocumentsListResponse
+    :> Get ('[JSON]) DocumentsListResponse
 
 type GetDriverRegistrationGetDocument =
   "getDocument" :> Capture "entityId" Kernel.Prelude.Text :> QueryParam "docType" DocumentType :> QueryParam "entityType" EntityType
     :> Get
-         '[JSON]
+         ('[JSON])
          GetDocumentResponse
 
-type PostDriverRegistrationGenerateTempAppCode = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "generateTempAppCode" :> Post '[JSON] TempAppCodeRes
+type PostDriverRegistrationGenerateTempAppCode = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "generateTempAppCode" :> Post ('[JSON]) TempAppCodeRes
 
-type PostDriverRegistrationOnboardingLink = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "onboardingLink" :> Post '[JSON] OnboardingLinkRes
+type PostDriverRegistrationOnboardingLink = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "onboardingLink" :> Post ('[JSON]) OnboardingLinkRes
 
 type PostDriverRegistrationAddDrivers =
   "addDrivers" :> MandatoryQueryParam "onboardingAs" Dashboard.Common.Driver.OnboardingAs
     :> Kernel.ServantMultipart.MultipartForm
          Kernel.ServantMultipart.Tmp
          AddDriversReq
-    :> Post '[JSON] AddDriversResp
+    :> Post ('[JSON]) AddDriversResp
 
 type PostDriverRegistrationAddVehicles =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "addVehicles"
     :> Kernel.ServantMultipart.MultipartForm
          Kernel.ServantMultipart.Tmp
          AddVehiclesReq
-    :> Post '[JSON] Dashboard.Common.Merchant.APISuccessWithUnprocessedEntities
+    :> Post ('[JSON]) Dashboard.Common.Merchant.APISuccessWithUnprocessedEntities
 
 type PostDriverRegistrationDocumentUpload =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "document" :> "upload" :> ReqBody '[JSON] UploadDocumentReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "document" :> "upload" :> ReqBody ('[JSON]) UploadDocumentReq
     :> Post
-         '[JSON]
+         ('[JSON])
          UploadDocumentResp
 
 type PostDriverRegistrationRegisterDl =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "dl" :> ReqBody '[JSON] RegisterDLReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "dl" :> ReqBody ('[JSON]) RegisterDLReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationVerifyBankAccount =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "verify" :> "bankAccount"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          VerifyBankAccountReq
-    :> Post '[JSON] Kernel.External.Verification.Interface.Types.VerifyAsyncResp
+    :> Post ('[JSON]) Kernel.External.Verification.Interface.Types.VerifyAsyncResp
 
 type GetDriverRegistrationInfoBankAccount =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "info" :> Capture "requestId" Kernel.Prelude.Text :> "bankAccount"
     :> Get
-         '[JSON]
+         ('[JSON])
          Kernel.External.Verification.Types.BankAccountVerificationResponse
 
-type GetDriverRegistrationPayoutRegistration = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "payout" :> "registration" :> Get '[JSON] PayoutRegistrationRes
+type GetDriverRegistrationPayoutRegistration = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "payout" :> "registration" :> Get ('[JSON]) PayoutRegistrationRes
 
-type PostDriverRegistrationDeleteBankAccount = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "delete" :> "bankAccount" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostDriverRegistrationDeleteBankAccount = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "delete" :> "bankAccount" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetDriverRegistrationPayoutOrderStatus =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "payout" :> "order" :> "status"
     :> MandatoryQueryParam
          "orderId"
          Kernel.Prelude.Text
-    :> Get '[JSON] Kernel.External.Payout.Interface.Types.PayoutOrderStatusResp
+    :> Get ('[JSON]) Kernel.External.Payout.Interface.Types.PayoutOrderStatusResp
 
 type PostDriverRegistrationRegisterRc =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "rc" :> ReqBody '[JSON] RegisterRCReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "rc" :> ReqBody ('[JSON]) RegisterRCReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationRegisterAadhaar =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "aadhaar" :> ReqBody '[JSON] AadhaarCardReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "aadhaar" :> ReqBody ('[JSON]) AadhaarCardReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationRegisterGenerateAadhaarOtp =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "generateAadhaarOtp"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          GenerateAadhaarOtpReq
-    :> Post '[JSON] GenerateAadhaarOtpRes
+    :> Post ('[JSON]) GenerateAadhaarOtpRes
 
 type PostDriverRegistrationRegisterVerifyAadhaarOtp =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "verifyAadhaarOtp"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          VerifyAadhaarOtpReq
-    :> Post '[JSON] VerifyAadhaarOtpRes
+    :> Post ('[JSON]) VerifyAadhaarOtpRes
 
 type GetDriverRegistrationUnderReviewDrivers =
   "underReviewDrivers" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          UnderReviewDriversListResponse
 
-type GetDriverRegistrationDocumentsInfo = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "documents" :> "info" :> Get '[JSON] StatusRes
+type GetDriverRegistrationDocumentsInfo = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "documents" :> "info" :> Get ('[JSON]) StatusRes
 
 type GetDriverRegistrationVerificationStatus =
   "verificationStatus" :> MandatoryQueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
@@ -941,7 +947,7 @@ type GetDriverRegistrationVerificationStatus =
          "serviceType"
          ServiceType
     :> Get
-         '[JSON]
+         ('[JSON])
          VerificationStatusListResponse
 
 type GetDriverRegistrationDocumentsCommonList =
@@ -958,7 +964,7 @@ type GetDriverRegistrationDocumentsCommonList =
          [Dashboard.Common.VerificationStatus]
     :> QueryParam
          "driverId"
-         [Kernel.Types.Id.Id Dashboard.Common.Driver]
+         ([Kernel.Types.Id.Id Dashboard.Common.Driver])
     :> QueryParam
          "sortByField"
          Kernel.Prelude.Text
@@ -966,36 +972,36 @@ type GetDriverRegistrationDocumentsCommonList =
          "sortOrder"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          CommonDocumentsListRes
 
-type PostDriverRegistrationDocumentsUpdate = "documents" :> "update" :> ReqBody '[JSON] UpdateDocumentRequest :> Post '[JSON] UpdateDocumentResp
+type PostDriverRegistrationDocumentsUpdate = "documents" :> "update" :> ReqBody ('[JSON]) UpdateDocumentRequest :> Post ('[JSON]) UpdateDocumentResp
 
 type PostDriverRegistrationDocumentsCommon =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "documents" :> "common"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          CommonDocumentCreateReq
-    :> Post '[JSON] CommonDocumentCreateRes
+    :> Post ('[JSON]) CommonDocumentCreateRes
 
 type PostDriverRegistrationDocumentRegister =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "document" :> "register"
     :> QueryParam
          "autoApprove"
          Kernel.Prelude.Bool
-    :> ReqBody '[JSON] DocumentRegisterReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> ReqBody ('[JSON]) DocumentRegisterReq
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationUnlinkDocument =
   Capture "personId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "unlink" :> "document" :> Capture "documentType" DocumentType
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationTriggerReminder =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "trigger" :> "reminder" :> ReqBody '[JSON] TriggerReminderReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "trigger" :> "reminder" :> ReqBody ('[JSON]) TriggerReminderReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 data DriverRegistrationUserActionType
@@ -1028,10 +1034,10 @@ data DriverRegistrationUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''DocumentType)
+$(mkHttpInstancesForEnum (''DocumentType))
 
-$(mkHttpInstancesForEnum ''EntityType)
+$(mkHttpInstancesForEnum (''EntityType))
 
-$(mkHttpInstancesForEnum ''ServiceType)
+$(mkHttpInstancesForEnum (''ServiceType))
 
-$(Data.Singletons.TH.genSingletons [''DriverRegistrationUserActionType])
+$(Data.Singletons.TH.genSingletons [(''DriverRegistrationUserActionType)])

@@ -27,6 +27,9 @@ module Domain.Action.Dashboard.Management.ZoneLiveBookings
     getZoneLiveBookingsRequests,
     getZoneLiveBookingsInfo,
     getZoneLiveBookingsNearbyDrivers,
+    postZoneLiveBookingsAssign,
+    postZoneLiveBookingsUnassign,
+    postZoneLiveBookingsStartOtpRide,
     checkZoneTransaction,
   )
 where
@@ -34,31 +37,45 @@ where
 import qualified API.Types.ProviderPlatform.Management.ScheduledBooking as SBCommon
 import qualified API.Types.ProviderPlatform.Management.ZoneLiveBookings as Common
 import Control.Applicative ((<|>))
+import qualified Dashboard.Common as DCommon
 import qualified Data.HashMap.Strict as HashMap
 import Data.List (nub, sortOn)
 import Data.Ord (Down (..))
+import qualified Data.Text as T
 import Data.Time (UTCTime (..), utctDay)
 import qualified Domain.Action.Dashboard.Management.ScheduledBooking as DSB
+import qualified Domain.Action.UI.Ride as DUIRide
+import qualified Domain.Action.UI.Ride.Common as Fields
+import qualified Domain.Action.UI.Ride.StartRide as RideStart
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as DBCReason
 import Domain.Types.Common (ServiceTierType, TripCategory (..))
+import qualified Domain.Types.DriverLocation as Fields
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.TransporterConfig as DTC
-import Domain.Types.Trip (OneWayMode (..), isDynamicOfferTrip, isRideOtpTrip)
+import Domain.Types.Trip (OneWayMode (..), isDynamicOfferTrip, isRentalTrip, isRideOtpTrip)
 import Environment
+import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
+import qualified Kernel.Types.APISuccess as APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Queries.SpecialLocation as QSL
 import qualified Lib.Types.GateInfoExtra as GIE
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.Booking as SLB
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
+import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.Ride as SRide
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Clickhouse.SearchRequest as CHSearchRequest
 import qualified Storage.Clickhouse.ZoneLiveBooking as CHZoneBooking
@@ -69,9 +86,15 @@ import qualified Storage.Clickhouse.ZoneLiveRide as CHRide
 import qualified Storage.Clickhouse.ZoneLiveSearchTry as CHSearchTry
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
+import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.Person.GetNearestDrivers as GND
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
+import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.Vehicle as QVehicle
 import Tools.Error
+import qualified Tools.Fields as Fields
 
 -- Limits ------------------------------------------------------------------
 
@@ -79,8 +102,8 @@ import Tools.Error
 readCap :: Int
 readCap = 500
 
--- | Most rows one ClickHouse read takes for the whole city, before the zone is
--- picked out; a window holding more answers isPartial.
+-- | Most rows one ClickHouse read takes: the city's rows picked up at the zone (matched on area in
+-- ClickHouse), before the gate and trip category filters; a window holding more answers isPartial.
 cityReadCap :: Int
 cityReadCap = 20000
 
@@ -97,7 +120,7 @@ maxPageLimit :: Int
 maxPageLimit = 50
 
 defaultWaitLimitMin :: Int
-defaultWaitLimitMin = 5
+defaultWaitLimitMin = 3
 
 defaultRequestWindowMin :: Int
 defaultRequestWindowMin = 30
@@ -134,6 +157,23 @@ maxBookingAgeSeconds = 30 * 24 * 60 * 60
 
 searchTryReadCap :: Int
 searchTryReadCap = 2000
+
+-- | Wrong ride codes allowed on one booking, and by one agent, before tries are blocked...
+otpMaxWrongTries :: Integer
+otpMaxWrongTries = 5
+
+-- | ...for this long from the first wrong one.
+otpTriesWindowMinutes :: Int
+otpTriesWindowMinutes = 15
+
+-- | How far from the pickup the driver can be when an OTP ride starts, when the city sets no
+-- otpRideStartRestrictionRadius (the radius the driver app's own OTP start uses).
+defaultOtpStartRadius :: Meters
+defaultOtpStartRadius = Meters 500
+
+-- | The driver's last location must be this recent: it is where the ride starts.
+otpStartMaxLocationAgeSeconds :: Int
+otpStartMaxLocationAgeSeconds = 5 * 60
 
 -- Zone context ------------------------------------------------------------
 
@@ -203,8 +243,23 @@ tripCategoryKind = \case
   IntercityRental _ _ -> "IntercityRental"
   SharedRoute _ -> "SharedRoute"
 
+-- | Every kind 'tripCategoryKind' answers: a new one is added to both.
+tripCategoryKinds :: [Text]
+tripCategoryKinds = ["OneWay", "Rental", "RideShare", "InterCity", "CrossCity", "Ambulance", "Delivery", "EasyBooking", "IntercityRental", "SharedRoute"]
+
+-- | An unknown trip category filter is an error: it would otherwise match nothing and look like an empty zone.
+validateTripCategory :: Maybe Text -> Flow ()
+validateTripCategory mbKind =
+  whenJust mbKind $ \kind ->
+    unless (kind `elem` tripCategoryKinds) $
+      throwError (InvalidRequest $ "Unknown tripCategory " <> kind <> ": use one of " <> T.intercalate ", " tripCategoryKinds)
+
 matchesTripCategory :: Maybe Text -> TripCategory -> Bool
 matchesTripCategory mbKind tripCategory = all (== tripCategoryKind tripCategory) mbKind
+
+-- | A row whose trip category is not known yet matches only when no trip category is asked for.
+matchesMaybeTripCategory :: Maybe Text -> Maybe TripCategory -> Bool
+matchesMaybeTripCategory mbKind mbTripCategory = isNothing mbKind || any (matchesTripCategory mbKind) mbTripCategory
 
 clampLimit :: Maybe Int -> Int
 clampLimit = max 1 . min maxPageLimit . fromMaybe defaultPageLimit
@@ -236,21 +291,21 @@ keepZoneRows cityReadCut cap atZone cityRows =
 -- | Bookings picked up at the zone with pickup time in [from, to], newest pickup first.
 zoneBookingsByStartTime :: ZoneCtx -> Maybe [SRB.BookingStatus] -> UTCTime -> UTCTime -> Int -> Flow ([QBookingLite.BookingLite], Bool)
 zoneBookingsByStartTime ctx mbStatuses fromTime toTime cap = do
-  (cityRows, cityReadCut) <- CHZoneBooking.findAllByCityAndStartTime (addSeconds (negate maxBookingAgeSeconds) fromTime) ctx.merchantOpCity.id mbStatuses fromTime toTime cityReadCap
+  (cityRows, cityReadCut) <- CHZoneBooking.findAllByCityAndStartTime (addSeconds (negate maxBookingAgeSeconds) fromTime) ctx.merchantOpCity.id ctx.zone.id.getId mbStatuses fromTime toTime cityReadCap
   let (bookings, isPartial) = keepZoneRows cityReadCut cap (pickupAtZone ctx . (.area)) cityRows
   pure (sortOn (Down . (.startTime)) bookings, isPartial)
 
 -- | Bookings picked up at the zone, in these statuses, whose row last changed in [from, to], most recent first.
 zoneBookingsByUpdatedAt :: ZoneCtx -> [SRB.BookingStatus] -> UTCTime -> UTCTime -> Int -> Flow ([QBookingLite.BookingLite], Bool)
 zoneBookingsByUpdatedAt ctx statuses fromTime toTime cap = do
-  (cityRows, cityReadCut) <- CHZoneBooking.findAllByCityStatusesAndUpdatedAt (addSeconds (negate maxBookingAgeSeconds) fromTime) ctx.merchantOpCity.id statuses fromTime toTime cityReadCap
+  (cityRows, cityReadCut) <- CHZoneBooking.findAllByCityStatusesAndUpdatedAt (addSeconds (negate maxBookingAgeSeconds) fromTime) ctx.merchantOpCity.id ctx.zone.id.getId statuses fromTime toTime cityReadCap
   let (bookings, isPartial) = keepZoneRows cityReadCut cap (pickupAtZone ctx . (.area)) cityRows
   pure (sortOn (Down . (.updatedAt)) bookings, isPartial)
 
 -- | Searches picked up at the zone (pickup area, else area) created since @since@, newest first.
 zoneSearchRequestsSince :: ZoneCtx -> UTCTime -> Int -> Flow ([QSRLite.SearchRequestLite], Bool)
 zoneSearchRequestsSince ctx since cap = do
-  (cityRows, cityReadCut) <- CHSearchRequest.findAllByCitySince ctx.merchantOpCity.id since cityReadCap
+  (cityRows, cityReadCut) <- CHSearchRequest.findAllByCitySince ctx.merchantOpCity.id ctx.zone.id.getId since cityReadCap
   let (searchRequests, isPartial) =
         keepZoneRows cityReadCut cap (\(sr :: QSRLite.SearchRequestLite) -> pickupAtZone ctx (sr.pickupArea <|> sr.area)) cityRows
   pure (sortOn (Down . (.createdAt)) searchRequests, isPartial)
@@ -353,13 +408,16 @@ data RequestRow = RequestRow
     hasLiveBooking :: Bool,
     riderName :: Maybe Text,
     vehicleServiceTier :: Maybe ServiceTierType,
-    vehicleServiceTierName :: Maybe Text
+    vehicleServiceTierName :: Maybe Text,
+    -- | The latest booking's, else the latest search try's; Nothing until either says.
+    tripCategory :: Maybe TripCategory
   }
 
 -- | One row per transaction searched at the zone in the window, newest first, and whether the read cap cut it.
 -- A search the rider never selected on (no search try, no booking) is not a request for a driver and is left out.
-zoneRequestRows :: ZoneCtx -> Int -> Flow ([RequestRow], Bool)
-zoneRequestRows ctx windowMin = do
+-- With a trip category, only the transactions known to be of it.
+zoneRequestRows :: ZoneCtx -> Maybe Text -> Int -> Flow ([RequestRow], Bool)
+zoneRequestRows ctx mbTripCategory windowMin = do
   now <- getCurrentTime
   let since = addSeconds (negate $ windowMin * 60) now
   (searchRequests, isPartial) <- zoneSearchRequestsSince ctx since readCap
@@ -376,6 +434,8 @@ zoneRequestRows ctx windowMin = do
               mbLatestTry = listToMaybe $ sortOn (Down . (.tryCreatedAt)) srTries
               mbLatestBooking = listToMaybe $ sortOn (Down . (.createdAt)) txnBookings
           reqState <- requestState now mbLatestTry mbLatestBooking
+          let rowTripCategory = ((.tripCategory) <$> mbLatestBooking) <|> ((.tryTripCategory) =<< mbLatestTry)
+          guard $ matchesMaybeTripCategory mbTripCategory rowTripCategory
           pure
             RequestRow
               { searchRequest = sr,
@@ -384,7 +444,8 @@ zoneRequestRows ctx windowMin = do
                 hasLiveBooking = any (\b -> b.status `notElem` SLB.replacedBookingStatuses) mbLatestBooking,
                 riderName = sr.riderName <|> ((.riderName) =<< mbLatestBooking),
                 vehicleServiceTier = ((.vehicleServiceTier) <$> mbLatestBooking) <|> ((.tryServiceTier) =<< mbLatestTry),
-                vehicleServiceTierName = ((.vehicleServiceTierName) <$> mbLatestBooking) <|> ((.tryServiceTierName) =<< mbLatestTry)
+                vehicleServiceTierName = ((.vehicleServiceTierName) <$> mbLatestBooking) <|> ((.tryServiceTierName) =<< mbLatestTry),
+                tripCategory = rowTripCategory
               }
   -- A cut try read can leave the oldest searches without their latest try (wrong state or attempts).
   pure (rows, isPartial || triesCut)
@@ -427,16 +488,18 @@ getZoneLiveBookingsRequests ::
   Context.City ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   Maybe Int ->
   Maybe Int ->
   Maybe Int ->
   Flow Common.ZoneRequestsRes
-getZoneLiveBookingsRequests merchantShortId opCity mbSpecialLocationId mbGateId mbWindowMin mbLimit mbOffset = do
+getZoneLiveBookingsRequests merchantShortId opCity mbSpecialLocationId mbGateId mbTripCategory mbWindowMin mbLimit mbOffset = do
+  validateTripCategory mbTripCategory
   ctx <- resolveZone merchantShortId opCity mbSpecialLocationId mbGateId
   let windowMin = max 1 . min maxRequestWindowMin $ fromMaybe defaultRequestWindowMin mbWindowMin
       limit = clampLimit mbLimit
       offset = max 0 $ fromMaybe 0 mbOffset
-  (rows, isPartial) <- zoneRequestRows ctx windowMin
+  (rows, isPartial) <- zoneRequestRows ctx mbTripCategory windowMin
   let pageRows = take limit $ drop offset rows
       countState st = length $ filter ((== st) . (.state)) rows
   pure
@@ -482,6 +545,7 @@ getZoneLiveBookingsBookings ::
   Maybe Int ->
   Flow Common.ZoneBookingsRes
 getZoneLiveBookingsBookings merchantShortId opCity mbSpecialLocationId mbGateId mbTripCategory mbAssignmentStatus mbFrom mbTo mbLimit mbOffset = do
+  validateTripCategory mbTripCategory
   ctx <- resolveZone merchantShortId opCity mbSpecialLocationId mbGateId
   now <- getCurrentTime
   let fromTime = fromMaybe (addSeconds (negate bookingsDefaultLookbackSeconds) now) mbFrom
@@ -549,14 +613,10 @@ zoneNeedsActionItems ctx mbTripCategory waitLimitMin = do
                 guard $ waitedLongEnough b.createdAt
                 Just $
                   if isRideOtpTrip b.tripCategory
-                    then (Common.OTP_NO_DRIVER, b.createdAt, Just Common.OTP_START_NOT_AVAILABLE)
+                    then (Common.OTP_NO_DRIVER, b.createdAt, Nothing)
                     else (Common.OTHER_NO_DRIVER, b.createdAt, Just Common.NOT_A_SCHEDULED_BOOKING)
           pure (b, label, waitingSince, cannotAssignReason)
-  (requestRows, requestsPartial) <-
-    -- A search carries no trip category until there is a booking; with that filter set only bookings match.
-    if isJust mbTripCategory
-      then pure ([], False)
-      else zoneRequestRows ctx (max defaultRequestWindowMin (waitLimitMin * 2))
+  (requestRows, requestsPartial) <- zoneRequestRows ctx mbTripCategory (max defaultRequestWindowMin (waitLimitMin * 2))
   let waitingRequests = filter (\row -> row.state == Common.LOOKING_FOR_DRIVER && waitedLongEnough row.searchRequest.createdAt) requestRows
       -- A transaction with a live booking is listed only as that booking (when it is stuck), never as a
       -- bare request: the booking read's pickup window can leave its booking out (a scheduled pickup
@@ -589,7 +649,7 @@ zoneNeedsActionItems ctx mbTripCategory waitLimitMin = do
             riderName = row.riderName,
             riderPhoneNo = Nothing,
             gateName = gateNameOf ctx.zone (searchRequestGateId row.searchRequest),
-            tripCategory = Nothing,
+            tripCategory = row.tripCategory,
             vehicleServiceTier = row.vehicleServiceTier,
             vehicleServiceTierName = row.vehicleServiceTierName,
             canAssign = False,
@@ -607,6 +667,7 @@ getZoneLiveBookingsNeedsAction ::
   Maybe Int ->
   Flow Common.ZoneNeedsActionRes
 getZoneLiveBookingsNeedsAction merchantShortId opCity mbSpecialLocationId mbGateId mbTripCategory mbWaitLimitMin = do
+  validateTripCategory mbTripCategory
   ctx <- resolveZone merchantShortId opCity mbSpecialLocationId mbGateId
   let waitLimitMin = max 1 . min 120 $ fromMaybe defaultWaitLimitMin mbWaitLimitMin
   (items, isPartial) <- zoneNeedsActionItems ctx mbTripCategory waitLimitMin
@@ -624,10 +685,10 @@ data CancellationRow = CancellationRow
 -- | Cancelled and reallocated bookings at the zone in the window, newest first, and whether the read cap cut it.
 -- A rider who cancels before any driver accepts cancels the search, which writes no booking: those
 -- are not here (they show on the Ride Requests tab as CANCELLED).
-zoneCancellationRows :: ZoneCtx -> UTCTime -> UTCTime -> Flow ([CancellationRow], Bool)
-zoneCancellationRows ctx fromTime toTime = do
+zoneCancellationRows :: ZoneCtx -> Maybe Text -> UTCTime -> UTCTime -> Flow ([CancellationRow], Bool)
+zoneCancellationRows ctx mbTripCategory fromTime toTime = do
   (zoneRows, isPartial) <- zoneBookingsByUpdatedAt ctx [SRB.CANCELLED, SRB.REALLOCATED] fromTime toTime cancellationReadCap
-  let bookings = filter (atGate ctx . bookingGateId) zoneRows
+  let bookings = filter (\b -> atGate ctx (bookingGateId b) && matchesTripCategory mbTripCategory b.tripCategory) zoneRows
   -- A reason is written when its booking is cancelled, i.e. within the window; the margin covers a
   -- booking row written a moment after its reason.
   reasons <- CHCancellation.findAllByBookingIds (addSeconds (negate cancellationReasonMarginSeconds) fromTime) (map (.id.getId) bookings)
@@ -659,12 +720,14 @@ getZoneLiveBookingsCancellations ::
   Context.City ->
   Maybe Text ->
   Maybe Text ->
+  Maybe Text ->
   Maybe UTCTime ->
   Maybe UTCTime ->
   Maybe Int ->
   Maybe Int ->
   Flow Common.ZoneCancellationsRes
-getZoneLiveBookingsCancellations merchantShortId opCity mbSpecialLocationId mbGateId mbFrom mbTo mbLimit mbOffset = do
+getZoneLiveBookingsCancellations merchantShortId opCity mbSpecialLocationId mbGateId mbTripCategory mbFrom mbTo mbLimit mbOffset = do
+  validateTripCategory mbTripCategory
   ctx <- resolveZone merchantShortId opCity mbSpecialLocationId mbGateId
   now <- getCurrentTime
   todayStart <- localMidnight ctx.merchantOpCity now
@@ -675,7 +738,7 @@ getZoneLiveBookingsCancellations merchantShortId opCity mbSpecialLocationId mbGa
   when (fromTime > toTime) $ throwError (InvalidRequest "from must not be after to")
   when (fromTime < addSeconds (negate maxLookbackSeconds) now) $
     throwError (InvalidRequest $ "from cannot be older than " <> show (maxLookbackSeconds `div` (24 * 60 * 60)) <> " days")
-  (rows, isPartial) <- zoneCancellationRows ctx fromTime toTime
+  (rows, isPartial) <- zoneCancellationRows ctx mbTripCategory fromTime toTime
   let pageRows = take limit $ drop offset rows
       countBy who = length $ filter ((== who) . (.cancelledBy)) rows
   txnBookings <- CHZoneBooking.findAllByTransactionIds (addSeconds (negate maxBookingAgeSeconds) fromTime) (nub $ map (.booking.transactionId) pageRows)
@@ -718,7 +781,7 @@ getZoneLiveBookingsCancellations merchantShortId opCity mbSpecialLocationId mbGa
 
 -- Booking detail and actions ---------------------------------------------
 
--- | The latest booking of a transaction picked up at a zone the caller may see, and that zone.
+-- | The latest booking of a transaction picked up at a zone of this city, and that zone.
 -- Anything else (another city, no pickup zone) is BookingNotFound.
 checkZoneTransaction :: ShortId DM.Merchant -> Context.City -> Text -> Flow (SRB.Booking, [SRB.Booking], QSL.SpecialLocationFull)
 checkZoneTransaction merchantShortId opCity transactionId = do
@@ -777,3 +840,151 @@ getZoneLiveBookingsNearbyDrivers ::
 getZoneLiveBookingsNearbyDrivers merchantShortId opCity transactionId mbRadiusKm mbLimit mbOffset mbTags mbOnlyFavourites mbMinRating mbMaxCancellationRatePercent mbMinCompletedRides mbSortBy = do
   (booking, scheduled) <- zoneNearbyDriversBooking merchantShortId opCity transactionId
   DSB.nearbyDriversForBooking scheduled booking mbLimit mbMaxCancellationRatePercent mbMinCompletedRides mbMinRating mbOffset mbOnlyFavourites mbRadiusKm mbSortBy mbTags
+
+-- | A scheduled booking picked up at a zone of this city: the only kind Zone Live Bookings assigns or
+-- unassigns (an OTP booking is started with the rider's code instead; an on-demand search has no booking).
+requireZoneScheduledTransaction :: ShortId DM.Merchant -> Context.City -> Text -> Flow ()
+requireZoneScheduledTransaction merchantShortId opCity transactionId = do
+  (_, txnBookings, _) <- checkZoneTransaction merchantShortId opCity transactionId
+  unless (any (.isScheduled) txnBookings) $
+    throwError (InvalidRequest "Only scheduled bookings can be assigned or unassigned")
+
+-- | Same rules as Scheduled Bookings' assign (driver's tier must serve the booking, the booking must still
+-- be waiting for a driver), once the zone check passes.
+postZoneLiveBookingsAssign :: ShortId DM.Merchant -> Context.City -> Text -> Text -> SBCommon.AssignDriverReq -> Flow APISuccess.APISuccess
+postZoneLiveBookingsAssign merchantShortId opCity transactionId requestorId req = do
+  requireZoneScheduledTransaction merchantShortId opCity transactionId
+  DSB.postScheduledBookingAssign merchantShortId opCity transactionId (Just requestorId) req
+
+-- | Same as Scheduled Bookings' unassign (cancels the ride as an ops cancellation, the booking goes back to
+-- looking for a driver), once the zone check passes.
+postZoneLiveBookingsUnassign :: ShortId DM.Merchant -> Context.City -> Text -> Text -> Flow APISuccess.APISuccess
+postZoneLiveBookingsUnassign merchantShortId opCity transactionId requestorId = do
+  requireZoneScheduledTransaction merchantShortId opCity transactionId
+  DSB.postScheduledBookingUnassign merchantShortId opCity transactionId (Just requestorId)
+
+-- OTP ride start ----------------------------------------------------------
+
+-- | Puts a nearby driver on an OTP booking at a zone of this city and starts the ride, once the
+-- code the rider reads out matches the booking's. The ride starts where the driver is (their last
+-- location, no older than 'otpStartMaxLocationAgeSeconds', within the city's OTP start radius of the
+-- pickup), as when the driver enters the code in the app. Wrong codes count against the booking and the
+-- agent; 'otpMaxWrongTries' of either block tries for 'otpTriesWindowMinutes'.
+postZoneLiveBookingsStartOtpRide :: ShortId DM.Merchant -> Context.City -> Text -> Text -> Common.StartOtpRideReq -> Flow APISuccess.APISuccess
+postZoneLiveBookingsStartOtpRide merchantShortId opCity transactionId requestorId req = do
+  (booking, _, _) <- checkZoneTransaction merchantShortId opCity transactionId
+  unless (isRideOtpTrip booking.tripCategory) $
+    throwError (InvalidRequest "Only OTP bookings can be started with the rider's code")
+  when (isRentalTrip booking.tripCategory) $
+    throwError (InvalidRequest "Rental rides cannot be started from the dashboard")
+  unless (booking.status == SRB.NEW) $
+    throwError (BookingInvalidStatus ("Booking " <> booking.id.getId <> " is " <> show booking.status))
+  rideOtp <- booking.specialZoneOtpCode & fromMaybeM (InvalidRequest "This booking has no ride code")
+  ensureOtpTriesOpen booking.id requestorId
+  unless (T.strip req.rideOtp == rideOtp) $ do
+    triesLeft <- recordWrongOtp booking.id requestorId
+    logInfo $ "Zone OTP start: wrong code for booking " <> booking.id.getId <> " by " <> requestorId <> ", tries left " <> show triesLeft
+    throwError $ if triesLeft <= 0 then ZoneRideOtpTriesBlocked otpTriesWindowMinutes else ZoneRideOtpIncorrect triesLeft
+  Redis.del (otpTriesBookingKey booking.id)
+  transporterConfig <-
+    getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+      >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
+  now <- getCurrentTime
+  -- A scheduled OTP booking starts no earlier than an assigned scheduled ride may be activated (as in the driver app).
+  when booking.isScheduled $
+    whenJust transporterConfig.scheduledRideConfig.driverActivationWindow $ \activationWindow -> do
+      let earliestStartTime = addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime
+      when (now < earliestStartTime) $ throwError $ ScheduledRideActivationTooEarly earliestStartTime
+  withZoneOtpStartLocks req.driverId booking.id $ do
+    mbExistingRide <- QRide.findActiveByRBId booking.id
+    whenJust mbExistingRide $ \_ -> throwError (InvalidRequest "A driver is already on this booking")
+    driver <- zoneOtpDriver booking req.driverId
+    point <- driverStartPoint transporterConfig booking driver now
+    ride <- DUIRide.otpRideCreate driver rideOtp booking Nothing
+    let driverReq = RideStart.DriverStartRideReq {rideOtp, point, requestor = driver, odometer = Nothing, noShowBookingIds = Nothing}
+    shandle <- RideStart.buildStartRideHandle driver.merchantId booking.merchantOperatingCityId (Just ride.id)
+    void $ RideStart.driverStartRide shandle ride.id driverReq
+    logInfo $ "Zone OTP start: booking " <> booking.id.getId <> " started with driver " <> driver.id.getId <> " by " <> requestorId
+  pure APISuccess.Success
+
+-- | Runs a zone OTP start holding the driver and the booking, so two agents cannot start one driver on two
+-- bookings, or one booking twice. A held lock is an error, never a wait.
+withZoneOtpStartLocks :: Id DCommon.Driver -> Id SRB.Booking -> Flow () -> Flow ()
+withZoneOtpStartLocks driverId bookingId action = do
+  driverResult <- Redis.whenWithLockRedisAndReturnValue ("ZoneLiveBookings:OtpStart:Driver:" <> driverId.getId) 60 $ do
+    bookingResult <- Redis.whenWithLockRedisAndReturnValue bookingLockKey 60 action
+    either (const $ throwError (InvalidRequest "This ride is already being started")) pure bookingResult
+  either (const $ throwError (InvalidRequest "Another ride is already being started for this driver")) pure driverResult
+  where
+    -- The driver app's OTP start (otpRideCreateAndStart in API.UI.Ride) locks this same key: keep them equal,
+    -- or the app and an agent can each create a ride for the booking.
+    bookingLockKey = "OtpRideCreate:BookingId:" <> bookingId.getId
+
+-- | The driver FOS picked: an online driver of the booking's city whose vehicle serves the booking's tier
+-- and who is not on a ride (a stale on-ride flag is cleared, as the Volunteer OTP start does). Call it
+-- holding the start locks, so no other zone OTP start can take the driver after the check.
+zoneOtpDriver :: SRB.Booking -> Id DCommon.Driver -> Flow DP.Person
+zoneOtpDriver booking driverId = do
+  let driverPersonId = cast driverId :: Id DP.Person
+  driver <- QPerson.findById driverPersonId >>= fromMaybeM (PersonNotFound driverPersonId.getId)
+  unless (driver.role == DP.DRIVER && driver.merchantOperatingCityId == booking.merchantOperatingCityId) $
+    throwError (PersonNotFound driverPersonId.getId)
+  vehicle <- QVehicle.findById driverPersonId >>= fromMaybeM (VehicleNotFound driverPersonId.getId)
+  servesTier <- DPLocks.hasTierSelected vehicle booking.vehicleServiceTier
+  unless servesTier $
+    throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
+  driverInfo <- QDI.findById (cast driverPersonId) >>= fromMaybeM (PersonNotFound driverPersonId.getId)
+  unless (GND.isDriverModeEligibleHelper driverInfo.mode driverInfo.active) $
+    throwError (InvalidRequest "The driver is offline: ask the driver to go online in the app")
+  when driverInfo.onRide $ do
+    notOnRide <- QRide.notOnRide driverPersonId
+    if notOnRide
+      then SRide.updateOnRideStatusWithAdvancedRideCheck driverPersonId Nothing
+      else throwError DriverOnRide
+  pure driver
+
+-- | Where the ride starts: the driver's last location, recent enough and within the city's OTP start
+-- radius of the pickup ('defaultOtpStartRadius' when the city sets none).
+driverStartPoint :: DTC.TransporterConfig -> SRB.Booking -> DP.Person -> UTCTime -> Flow LatLong
+driverStartPoint transporterConfig booking driver now = do
+  locations <- LF.driversLocationByCloudType [driver.id] driver.cloudType
+  location <- listToMaybe locations & fromMaybeM (InvalidRequest "The driver's location is not known: ask the driver to open the app")
+  when (location.coordinatesCalculatedAt < addSeconds (negate otpStartMaxLocationAgeSeconds) now) $
+    throwError (InvalidRequest "The driver's location is out of date: ask the driver to open the app")
+  let point = LatLong {lat = location.lat, lon = location.lon}
+      radius = fromMaybe defaultOtpStartRadius transporterConfig.otpRideStartRestrictionRadius
+      distanceToPickup = distanceBetweenInMeters point (LatLong {lat = booking.fromLocation.lat, lon = booking.fromLocation.lon})
+  when (Meters (round distanceToPickup) > radius) $ throwError DriverLocationOutOfRestictionBounds
+  SRide.validateRideLocation point
+  pure point
+
+otpTriesBookingKey :: Id SRB.Booking -> Text
+otpTriesBookingKey bookingId = "ZoneLiveBookings:OtpWrongTries:Booking:" <> bookingId.getId
+
+otpTriesAgentKey :: Text -> Text
+otpTriesAgentKey requestorId = "ZoneLiveBookings:OtpWrongTries:Agent:" <> requestorId
+
+ensureOtpTriesOpen :: Id SRB.Booking -> Text -> Flow ()
+ensureOtpTriesOpen bookingId requestorId = do
+  bookingTries :: Integer <- fromMaybe 0 <$> Redis.get (otpTriesBookingKey bookingId)
+  agentTries :: Integer <- fromMaybe 0 <$> Redis.get (otpTriesAgentKey requestorId)
+  when (max bookingTries agentTries >= otpMaxWrongTries) $
+    throwError (ZoneRideOtpTriesBlocked otpTriesWindowMinutes)
+
+-- | Counts a wrong code against the booking and the agent (each window starts at its first wrong code)
+-- and answers how many tries are left before one of them is blocked.
+recordWrongOtp :: Id SRB.Booking -> Text -> Flow Int
+recordWrongOtp bookingId requestorId = do
+  bookingTries <- countTry (otpTriesBookingKey bookingId)
+  agentTries <- countTry (otpTriesAgentKey requestorId)
+  pure . fromIntegral . max 0 $ otpMaxWrongTries - max bookingTries agentTries
+  where
+    windowSeconds = otpTriesWindowMinutes * 60
+    -- The counter is created together with its expiry (incr keeps it), so a failed call cannot leave a
+    -- counter that never expires and blocks the booking or the agent for good. The expire only covers a
+    -- window that ended between the two calls, where incr made a new counter.
+    countTry key = do
+      void $ Redis.setNxExpire key windowSeconds (0 :: Integer)
+      tries <- Redis.incr Redis.ApproxCounter key
+      when (tries == 1) $ Redis.expire key windowSeconds
+      pure tries

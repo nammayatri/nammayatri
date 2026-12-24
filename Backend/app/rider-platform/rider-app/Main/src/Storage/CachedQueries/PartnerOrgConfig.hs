@@ -14,6 +14,7 @@
 
 module Storage.CachedQueries.PartnerOrgConfig
   ( findByIdAndCfgType,
+    clearCache,
   )
 where
 
@@ -42,3 +43,6 @@ cachePartnerOrgConfigByIdAndType pOrgCfg = do
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
   let key = makeIdAndConfigTypeKey pOrgCfg.partnerOrgId (getConfigType pOrgCfg.config)
   Hedis.setExp key pOrgCfg expTime
+
+clearCache :: (CacheFlow m r) => Id PartnerOrganization -> ConfigType -> m ()
+clearCache partnerOrgId cfgType = Hedis.del $ makeIdAndConfigTypeKey partnerOrgId cfgType

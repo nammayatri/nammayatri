@@ -221,6 +221,16 @@ instance IsBaseError ShardMappingError where
 
 instanceExceptionWithParent 'BaseException ''ShardMappingError
 
+data SAPDispatchError = SAPCategoryTotalsShapeMismatch Text
+  deriving (Show, Typeable)
+
+instance IsBaseError SAPDispatchError where
+  toMessage = \case
+    SAPCategoryTotalsShapeMismatch cat ->
+      Just $ "SAP dispatch: category/totals shape mismatch for category " <> cat
+
+instanceExceptionWithParent 'BaseException ''SAPDispatchError
+
 data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating | ExtraFareEvents deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(mkBeamInstancesForEnum ''BlockReasonFlag)
@@ -284,6 +294,8 @@ data DriverError
   | NoPlanSelected Text
   | NoActivePrepaidPlan Text
   | DriverAccountBlocked BlockErrorPayload
+  | -- | A blocked driver changing their driving license: the same code and payload, with its own message.
+    DriverBlockedForLicenseChange BlockErrorPayload
   | DriverAccountAlreadyBlocked
   | DriverUnsubscribed
   | DriverNotFound Text
@@ -315,6 +327,7 @@ instance IsBaseError DriverError where
   toMessage (NoPlanSelected personId) = Just $ "Driver with id = " <> personId <> " has not selected any plan"
   toMessage (NoActivePrepaidPlan personId) = Just $ "Driver with id = " <> personId <> " has no active prepaid subscription with sufficient balance. Please recharge to go online."
   toMessage (DriverAccountBlocked _) = Just "Driver account has been blocked."
+  toMessage (DriverBlockedForLicenseChange _) = Just "Your Account Is Blocked. Contact Support To Change Your License."
   toMessage DriverAccountAlreadyBlocked = Just "Driver account has been already blocked."
   toMessage DriverUnsubscribed = Just "Driver has been unsubscibed from platform. Pay pending amount to subscribe back."
   toMessage (DriverNotFound phoneNo) = Just $ "No Driver is found Registered  with this phone number = " <> phoneNo
@@ -344,6 +357,7 @@ instance IsHTTPError DriverError where
     NoPlanSelected _ -> "NO_PLAN_SELECTED"
     NoActivePrepaidPlan _ -> "NO_ACTIVE_PREPAID_PLAN"
     DriverAccountBlocked _ -> "DRIVER_ACCOUNT_BLOCKED"
+    DriverBlockedForLicenseChange _ -> "DRIVER_ACCOUNT_BLOCKED"
     DriverAccountAlreadyBlocked -> "DRIVER_ACCOUNT_ALREADY_BLOCKED"
     DriverUnsubscribed -> "DRIVER_UNSUBSCRIBED"
     DriverNotFound _ -> "DRIVER_NOT_FOUND"
@@ -371,6 +385,7 @@ instance IsHTTPError DriverError where
     NoPlanSelected _ -> E400
     NoActivePrepaidPlan _ -> E403
     DriverAccountBlocked _ -> E403
+    DriverBlockedForLicenseChange _ -> E403
     DriverAccountAlreadyBlocked -> E403
     DriverUnsubscribed -> E403
     DriverNotFound _ -> E403
@@ -395,6 +410,7 @@ instance IsHTTPError DriverError where
 
 instance IsAPIError DriverError where
   toPayload (DriverAccountBlocked errorPayload) = toJSON errorPayload
+  toPayload (DriverBlockedForLicenseChange errorPayload) = toJSON errorPayload
   toPayload (WalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
   toPayload (FleetWalletBalanceBelowMinimum errorPayload) = toJSON errorPayload
   toPayload _ = Null
@@ -606,8 +622,9 @@ instance IsAPIError RideCancellationError
 data FleetDriverSettingsError
   = AreaPreferenceDisabledByFleet
   | NoAutoAcceptTierForVehicle
-  | PreferenceLockedByFleet
-  | ServiceTierLockedByFleet
+  | -- One generic code for every locked preference, carrying the driver-facing message. A new
+    -- DriverPreference reuses it, so neither the backend case nor the app needs a per-preference branch.
+    DriverPreferenceLocked Text
   | InvalidPreferencePolicy Text
   deriving (Eq, Show, IsBecknAPIError)
 
@@ -617,22 +634,19 @@ instance IsBaseError FleetDriverSettingsError where
   toMessage = \case
     AreaPreferenceDisabledByFleet -> Just "Area preference is disabled by your fleet"
     NoAutoAcceptTierForVehicle -> Just "The driver's vehicle serves no tier with auto-accept in this city"
-    PreferenceLockedByFleet -> Just "Your fleet manages this setting"
-    ServiceTierLockedByFleet -> Just "Your fleet manages this tier"
+    DriverPreferenceLocked msg -> Just msg
     InvalidPreferencePolicy reason -> Just reason
 
 instance IsHTTPError FleetDriverSettingsError where
   toErrorCode = \case
     AreaPreferenceDisabledByFleet -> "AREA_PREFERENCE_DISABLED_BY_FLEET"
     NoAutoAcceptTierForVehicle -> "NO_AUTO_ACCEPT_TIER_FOR_VEHICLE"
-    PreferenceLockedByFleet -> "PREFERENCE_LOCKED_BY_FLEET"
-    ServiceTierLockedByFleet -> "SERVICE_TIER_LOCKED_BY_FLEET"
+    DriverPreferenceLocked _ -> "DRIVER_PREFERENCE_LOCKED"
     InvalidPreferencePolicy _ -> "INVALID_PREFERENCE_POLICY"
   toHttpCode = \case
     AreaPreferenceDisabledByFleet -> E400
     NoAutoAcceptTierForVehicle -> E400
-    PreferenceLockedByFleet -> E400
-    ServiceTierLockedByFleet -> E400
+    DriverPreferenceLocked _ -> E400
     InvalidPreferencePolicy _ -> E400
 
 instance IsAPIError FleetDriverSettingsError
@@ -1505,6 +1519,8 @@ data DriverOnboardingError
   | FaceMatchFailed
   | DriverAlreadyLinked
   | DLAlreadyLinked
+  | DLHolderOnRide
+  | DLHolderBlocked
   | DLAlreadyUpdated
   | RCAlreadyLinked
   | RCAlreadyUpdated
@@ -1620,6 +1636,8 @@ instance IsBaseError DriverOnboardingError where
     FaceMatchFailed -> Just "Face match failed. The photo on this document does not match your selfie. Please re-upload."
     DriverAlreadyLinked -> Just "Document is already linked with driver."
     DLAlreadyLinked -> Just "Driver License Is Already Linked With Another Driver."
+    DLHolderOnRide -> Just "Driver License Is In Use On An Active Ride. Please Try Again Later."
+    DLHolderBlocked -> Just "This License Is Blocked. Contact Support."
     DLAlreadyUpdated -> Just "No action required. Driver license is already linked to driver."
     RCAlreadyLinked -> Just "Vehicle RC not available."
     RCAlreadyUpdated -> Just "No action required. Vehicle RC is already linked to driver."
@@ -1736,6 +1754,8 @@ instance IsHTTPError DriverOnboardingError where
     FaceMatchFailed -> "FACE_MATCH_FAILED"
     DriverAlreadyLinked -> "DRIVER_ALREADY_LINKED"
     DLAlreadyLinked -> "DL_ALREADY_LINKED"
+    DLHolderOnRide -> "DL_HOLDER_ON_RIDE"
+    DLHolderBlocked -> "DL_HOLDER_BLOCKED"
     DLAlreadyUpdated -> "DL_ALREADY_UPDATED"
     RCAlreadyLinked -> "RC_ALREADY_LINKED"
     RCAlreadyUpdated -> "RC_ALREADY_UPDATED"
@@ -1847,6 +1867,8 @@ instance IsHTTPError DriverOnboardingError where
     FaceMatchFailed -> E400
     DriverAlreadyLinked -> E400
     DLAlreadyLinked -> E400
+    DLHolderOnRide -> E400
+    DLHolderBlocked -> E400
     DLAlreadyUpdated -> E400
     RCAlreadyLinked -> E400
     RCAlreadyUpdated -> E400
@@ -1967,6 +1989,41 @@ rcActivationReasonCode = \case
 instanceExceptionWithParent 'HTTPException ''DriverOnboardingError
 
 $(mkBeamInstancesForEnum ''DriverOnboardingError)
+
+-- | DL takeover answers. A type of its own, not part of DriverOnboardingError, so it is never stored as an
+--   image's failure reason: a stored value an older pod can't read would break reading that image.
+data DLTakeoverError
+  = -- | The takeover's HyperVerge selfie was not approved.
+    DLTakeoverSelfieRejected
+  | -- | DL_ALREADY_LINKED with whether this city lets the driver take the license over.
+    DLAlreadyLinkedWithTakeover Bool
+  | -- | No other driver holds the license: it is uploaded the usual way, with all of that upload's checks.
+    DLTakeoverNoClash
+  deriving (Eq, Show, IsBecknAPIError)
+
+instance IsBaseError DLTakeoverError where
+  toMessage = \case
+    DLTakeoverSelfieRejected -> Just "Selfie Could Not Be Verified. Please Retake Your Selfie."
+    DLAlreadyLinkedWithTakeover _ -> Just "Driver License Is Already Linked With Another Driver."
+    DLTakeoverNoClash -> Just "This Driver License Is Not Linked With Another Driver. Please Upload It Again."
+
+instance IsHTTPError DLTakeoverError where
+  toErrorCode = \case
+    DLTakeoverSelfieRejected -> "SELFIE_REJECTED"
+    DLAlreadyLinkedWithTakeover _ -> "DL_ALREADY_LINKED"
+    DLTakeoverNoClash -> "DL_TAKEOVER_NO_CLASH"
+  toHttpCode = \case
+    DLTakeoverSelfieRejected -> E400
+    DLAlreadyLinkedWithTakeover _ -> E400
+    DLTakeoverNoClash -> E400
+
+instance IsAPIError DLTakeoverError where
+  toPayload = \case
+    DLAlreadyLinkedWithTakeover takeoverAllowed -> object ["takeoverAllowed" .= takeoverAllowed]
+    DLTakeoverSelfieRejected -> Null
+    DLTakeoverNoClash -> Null
+
+instanceExceptionWithParent 'HTTPException ''DLTakeoverError
 
 data TokenizationResponseError
   = ServiceConfigError Text
@@ -2153,6 +2210,36 @@ instance IsHTTPError FleetOwnerNotFoundError where
     FleetOwnerNotFound _ -> E400
 
 instance IsAPIError FleetOwnerNotFoundError
+
+data SAPSettlementFetchError
+  = RideFareITTRowsFetchFailed Text
+  | SettledRsfOrderRowsFetchFailed Text
+  | BaseRideOwnerLiabilityRowsFetchFailed Text
+  | SubscriptionTotalsFetchFailed Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''SAPSettlementFetchError
+
+instance IsBaseError SAPSettlementFetchError where
+  toMessage = \case
+    RideFareITTRowsFetchFailed details -> Just $ "findRideFareITTRowsByLedgerTaxRefs failed: " <> details
+    SettledRsfOrderRowsFetchFailed details -> Just $ "findSettledRsfOrderRows failed: " <> details
+    BaseRideOwnerLiabilityRowsFetchFailed details -> Just $ "findBaseRideOwnerLiabilityRows failed: " <> details
+    SubscriptionTotalsFetchFailed details -> Just $ "findSubscriptionTotalsByDateRange failed: " <> details
+
+instance IsHTTPError SAPSettlementFetchError where
+  toErrorCode = \case
+    RideFareITTRowsFetchFailed _ -> "RIDE_FARE_ITT_ROWS_FETCH_FAILED"
+    SettledRsfOrderRowsFetchFailed _ -> "SETTLED_RSF_ORDER_ROWS_FETCH_FAILED"
+    BaseRideOwnerLiabilityRowsFetchFailed _ -> "BASE_RIDE_OWNER_LIABILITY_ROWS_FETCH_FAILED"
+    SubscriptionTotalsFetchFailed _ -> "SUBSCRIPTION_TOTALS_FETCH_FAILED"
+  toHttpCode = \case
+    RideFareITTRowsFetchFailed _ -> E500
+    SettledRsfOrderRowsFetchFailed _ -> E500
+    BaseRideOwnerLiabilityRowsFetchFailed _ -> E500
+    SubscriptionTotalsFetchFailed _ -> E500
+
+instance IsAPIError SAPSettlementFetchError
 
 newtype OperatorError
   = OperatorNotFound Text
@@ -2810,3 +2897,46 @@ instance FromResponse BapProxyError where
   fromResponse (Response status _ _ body) = do
     APIError code message payload <- decode body
     pure $ BapProxyResponseError (codeToHttpCodeWith500Default (HTTP.statusCode status)) code message payload
+
+data EInvoiceError
+  = EInvoiceMissingTaxRecord Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''EInvoiceError
+
+instance IsBaseError EInvoiceError where
+  toMessage (EInvoiceMissingTaxRecord invoiceNumber) =
+    Just $ "No GST record (indirect_tax_transaction) for invoice \"" <> invoiceNumber <> "\"; nothing to report on e-invoice."
+
+instance IsHTTPError EInvoiceError where
+  toErrorCode = \case
+    EInvoiceMissingTaxRecord _ -> "E_INVOICE_MISSING_TAX_RECORD"
+  toHttpCode = \case
+    EInvoiceMissingTaxRecord _ -> E500
+
+instance IsAPIError EInvoiceError
+
+-- | Zone Live Bookings: starting an OTP ride from the dashboard with the code the rider reads out.
+data ZoneLiveBookingsError
+  = -- | The code does not match; how many tries are left before the booking or the agent is blocked.
+    ZoneRideOtpIncorrect Int
+  | -- | Too many wrong codes on this booking or by this agent; minutes until tries open again.
+    ZoneRideOtpTriesBlocked Int
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''ZoneLiveBookingsError
+
+instance IsBaseError ZoneLiveBookingsError where
+  toMessage = \case
+    ZoneRideOtpIncorrect triesLeft -> Just $ "Wrong ride code. " <> show triesLeft <> (if triesLeft == 1 then " try left." else " tries left.")
+    ZoneRideOtpTriesBlocked minutes -> Just $ "Too many wrong ride codes. Try again in " <> show minutes <> (if minutes == 1 then " minute." else " minutes.")
+
+instance IsHTTPError ZoneLiveBookingsError where
+  toErrorCode = \case
+    ZoneRideOtpIncorrect _ -> "ZONE_RIDE_OTP_INCORRECT"
+    ZoneRideOtpTriesBlocked _ -> "ZONE_RIDE_OTP_TRIES_BLOCKED"
+  toHttpCode = \case
+    ZoneRideOtpIncorrect _ -> E400
+    ZoneRideOtpTriesBlocked _ -> E429
+
+instance IsAPIError ZoneLiveBookingsError

@@ -23,10 +23,12 @@ castAlertRequestDataToRequestType = \case
   FareConfigUpdated _ -> FareConfigUpdate
   OperatingCityCreated _ -> OperatingCityCreate
   Onboarding _ -> OnboardingAlert
+  VehicleViolation _ -> VehicleViolationAlert
 
 castAlertRequestTypeToCategory :: AlertRequestType -> AlertCategory
 castAlertRequestTypeToCategory = \case
   OnboardingAlert -> ONBOARDING_UPDATE
   FareConfigUpdate -> CONFIG_CHANGE
   OperatingCityCreate -> CONFIG_CHANGE
+  VehicleViolationAlert -> PARKING_VIOLATION
   _ -> WMB_ALERT

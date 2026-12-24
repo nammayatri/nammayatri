@@ -72,7 +72,7 @@ data BppTransactionJoinT f = BppTransactionJoinT
     riderDetailsValidCancellations :: C f Int,
     riderDetailsCancellationDueRides :: C f Int,
     riderDetailsMobileNumberEncrypted :: C f Text,
-    riderDetailsMobileNumberHash :: C f Text,
+    riderDetailsMobileNumberHash :: C f DbHash,
     riderDetailsNightSafetyChecks :: C f Bool,
     riderDetailsOtpCode :: C f (Maybe Text),
     riderDetailsPayoutFlagReason :: C f (Maybe PayoutFlagReason),
@@ -84,7 +84,7 @@ data BppTransactionJoinT f = BppTransactionJoinT
     rideDetailsDefaultServiceTierName :: C f (Maybe Text),
     rideDetailsDriverCountryCode :: C f (Maybe Text),
     rideDetailsDriverName :: C f Text,
-    rideDetailsDriverNumberHash :: C f (Maybe Text),
+    rideDetailsDriverNumberHash :: C f (Maybe DbHash),
     rideDetailsDriverNumberEncrypted :: C f (Maybe Text),
     rideDetailsFleetOwnerId :: C f (Maybe Text),
     rideDetailsRcId :: C f (Maybe Text),
@@ -118,7 +118,7 @@ data BppTransactionJoinT f = BppTransactionJoinT
     fleetName :: C f (Maybe Text),
     fleetOwnerName :: C f (Maybe Text),
     fleetMobileNumberEncrypted :: C f (Maybe Text),
-    fleetMobileNumberHash :: C f (Maybe Text),
+    fleetMobileNumberHash :: C f (Maybe DbHash),
     vehicleManufacturer :: C f (Maybe Text),
     vehicleModel :: C f (Maybe Text),
     rideTags :: C f (Maybe [Text])
@@ -240,7 +240,7 @@ findAllRideItems ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Maybe Bool ->
   Merchant ->
-  MerchantOperatingCity ->
+  [MerchantOperatingCity] ->
   Int ->
   Int ->
   Maybe Common.BookingStatus ->
@@ -262,7 +262,7 @@ findAllRideItems ::
   Maybe [Text] ->
   Maybe Bool ->
   m [QRE.RideItem]
-findAllRideItems _isDashboardRequest merchant opCity limitVal offsetVal mbBookingStatus mbPaymentMode mbRideShortId mbRideId mbCustomerPhoneDBHash mbDriverPhoneDBHash mbCustomerMobileCountryCode mbDriverMobileCountryCode mbDriverId now from to mbVehicleNo mbFleetOwnerId mbFromAmount mbToAmount mbPaymentMethodIds mbHasSos = do
+findAllRideItems _isDashboardRequest merchant opCities limitVal offsetVal mbBookingStatus mbPaymentMode mbRideShortId mbRideId mbCustomerPhoneDBHash mbDriverPhoneDBHash mbCustomerMobileCountryCode mbDriverMobileCountryCode mbDriverId now from to mbVehicleNo mbFleetOwnerId mbFromAmount mbToAmount mbPaymentMethodIds mbHasSos = do
   bppTransaction <-
     CH.findAll $
       CH.select $
@@ -274,11 +274,11 @@ findAllRideItems _isDashboardRequest merchant opCity limitVal offsetVal mbBookin
                     bppTransaction.rideCreatedAt >=. from
                     CH.&&. bppTransaction.rideCreatedAt <=. to
                     CH.&&. bppTransaction.bookingProviderId CH.==. merchant.id
-                    CH.&&. (bppTransaction.bookingMerchantOperatingCityId CH.==. opCity.id)
+                    CH.&&. (bppTransaction.bookingMerchantOperatingCityId `CH.in_` map (.id) opCities)
                     CH.&&. CH.whenJust_ mbRideShortId (\rsid -> bppTransaction.rideShortId CH.==. rsid)
                     CH.&&. CH.whenJust_ mbRideId (\rid -> bppTransaction.rideDetailsId CH.==. rid)
-                    CH.&&. CH.whenJust_ mbCustomerPhoneDBHash (\cpdh -> bppTransaction.riderDetailsMobileNumberHash CH.==. (Text.pack . show . unDbHash) cpdh)
-                    CH.&&. CH.whenJust_ mbDriverPhoneDBHash (\dpdh -> bppTransaction.rideDetailsDriverNumberHash CH.==. Just ((Text.pack . show . unDbHash) dpdh))
+                    CH.&&. CH.whenJust_ mbCustomerPhoneDBHash (\cpdh -> bppTransaction.riderDetailsMobileNumberHash CH.==. cpdh)
+                    CH.&&. CH.whenJust_ mbDriverPhoneDBHash (\dpdh -> bppTransaction.rideDetailsDriverNumberHash CH.==. Just dpdh)
                     CH.&&. CH.whenJust_ mbCustomerMobileCountryCode (\ccc -> bppTransaction.riderDetailsMobileCountryCode CH.==. ccc)
                     CH.&&. CH.whenJust_ mbDriverMobileCountryCode (\dcc -> bppTransaction.rideDetailsDriverCountryCode CH.==. Just dcc)
                     CH.&&. CH.whenJust_ mbVehicleNo (\vehicleNo -> bppTransaction.rideDetailsVehicleNumber CH.==. vehicleNo)
@@ -318,13 +318,14 @@ findAllRideItems _isDashboardRequest merchant opCity limitVal offsetVal mbBookin
       QRE.RideItem
         { rideShortId = bppTxn.rideShortId,
           rideCreatedAt = bppTxn.rideCreatedAt,
+          merchantOperatingCityId = bppTxn.bookingMerchantOperatingCityId,
           rideDetails =
             RideDetails.RideDetails
               { RideDetails.createdAt = bppTxn.rideDetailsCreatedAt,
                 RideDetails.defaultServiceTierName = bppTxn.rideDetailsDefaultServiceTierName,
                 RideDetails.driverCountryCode = bppTxn.rideDetailsDriverCountryCode,
                 RideDetails.driverName = bppTxn.rideDetailsDriverName,
-                RideDetails.driverNumber = EncryptedHashed <$> (Encrypted <$> bppTxn.rideDetailsDriverNumberEncrypted) <*> (DbHash <$> (encodeUtf8 <$> bppTxn.rideDetailsDriverNumberHash)),
+                RideDetails.driverNumber = EncryptedHashed <$> (Encrypted <$> bppTxn.rideDetailsDriverNumberEncrypted) <*> bppTxn.rideDetailsDriverNumberHash,
                 RideDetails.fleetOwnerId = bppTxn.rideDetailsFleetOwnerId,
                 RideDetails.rcId = bppTxn.rideDetailsRcId,
                 RideDetails.id = bppTxn.rideDetailsId,
@@ -335,7 +336,7 @@ findAllRideItems _isDashboardRequest merchant opCity limitVal offsetVal mbBookin
                 RideDetails.vehicleNumber = bppTxn.rideDetailsVehicleNumber,
                 RideDetails.vehicleVariant = bppTxn.rideDetailsVehicleVariant,
                 RideDetails.merchantId = Just merchant.id,
-                RideDetails.merchantOperatingCityId = Just opCity.id
+                RideDetails.merchantOperatingCityId = Just bppTxn.bookingMerchantOperatingCityId
               },
           riderDetails =
             RiderDetails.RiderDetails
@@ -351,7 +352,7 @@ findAllRideItems _isDashboardRequest merchant opCity limitVal offsetVal mbBookin
                 RiderDetails.isFlagConfirmed = bppTxn.riderDetailsIsFlagConfirmed,
                 RiderDetails.merchantId = bppTxn.riderDetailsMerchantId,
                 RiderDetails.mobileCountryCode = bppTxn.riderDetailsMobileCountryCode,
-                RiderDetails.mobileNumber = EncryptedHashed (Encrypted bppTxn.riderDetailsMobileNumberEncrypted) (DbHash (encodeUtf8 bppTxn.riderDetailsMobileNumberHash)),
+                RiderDetails.mobileNumber = EncryptedHashed (Encrypted bppTxn.riderDetailsMobileNumberEncrypted) bppTxn.riderDetailsMobileNumberHash,
                 RiderDetails.nightSafetyChecks = bppTxn.riderDetailsNightSafetyChecks,
                 RiderDetails.otpCode = bppTxn.riderDetailsOtpCode,
                 RiderDetails.payoutFlagReason = bppTxn.riderDetailsPayoutFlagReason,
@@ -359,7 +360,7 @@ findAllRideItems _isDashboardRequest merchant opCity limitVal offsetVal mbBookin
                 RiderDetails.referredAt = bppTxn.riderDetailsReferredAt,
                 RiderDetails.referredByDriver = bppTxn.riderDetailsReferredByDriver,
                 RiderDetails.updatedAt = bppTxn.riderDetailsUpdatedAt,
-                RiderDetails.merchantOperatingCityId = Just opCity.id,
+                RiderDetails.merchantOperatingCityId = Just bppTxn.bookingMerchantOperatingCityId,
                 RiderDetails.cancellationDuesPaid = bppTxn.riderDetailsCancellationDuesPaid,
                 RiderDetails.cancellationDuesTaxBreakup = Nothing,
                 RiderDetails.cancellationDuesCommission = Nothing,
@@ -402,7 +403,7 @@ findAllRideItems _isDashboardRequest merchant opCity limitVal offsetVal mbBookin
           currency = fromMaybe INR bppTxn.rideCurrency,
           fleetName = bppTxn.fleetName,
           fleetOwnerName = bppTxn.fleetOwnerName,
-          fleetNumber = EncryptedHashed <$> (Encrypted <$> bppTxn.fleetMobileNumberEncrypted) <*> (DbHash . encodeUtf8 <$> bppTxn.fleetMobileNumberHash),
+          fleetNumber = EncryptedHashed <$> (Encrypted <$> bppTxn.fleetMobileNumberEncrypted) <*> bppTxn.fleetMobileNumberHash,
           vehicleManufacturer = bppTxn.vehicleManufacturer,
           vehicleModel = bppTxn.vehicleModel,
           rideTags = Yudhishthira.tagsNameValueFromTType bppTxn.rideTags,
@@ -417,7 +418,7 @@ findAllRideItems _isDashboardRequest merchant opCity limitVal offsetVal mbBookin
 findAllRideItemsV2 ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Merchant ->
-  MerchantOperatingCity ->
+  [MerchantOperatingCity] ->
   Int ->
   Int ->
   Maybe Ride.RideStatus ->
@@ -433,7 +434,7 @@ findAllRideItemsV2 ::
   Maybe HighPrecMoney ->
   Maybe Text ->
   m [QRE.RideItemV2]
-findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode mbRideShortId mbRideId mbCustomerPhoneDBHash mbDriverPhoneDBHash mbDriverId from to mbFromAmount mbToAmount mbFleetOwnerId = do
+findAllRideItemsV2 merchant opCities limitVal offsetVal mbRideStatus mbPaymentMode mbRideShortId mbRideId mbCustomerPhoneDBHash mbDriverPhoneDBHash mbDriverId from to mbFromAmount mbToAmount mbFleetOwnerId = do
   bppTransaction <-
     CH.findAll $
       CH.select $
@@ -445,11 +446,11 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
                     bppTransaction.rideCreatedAt >=. from
                     CH.&&. bppTransaction.rideCreatedAt <=. to
                     CH.&&. bppTransaction.bookingProviderId CH.==. merchant.id
-                    CH.&&. (bppTransaction.bookingMerchantOperatingCityId CH.==. opCity.id)
+                    CH.&&. (bppTransaction.bookingMerchantOperatingCityId `CH.in_` map (.id) opCities)
                     CH.&&. CH.whenJust_ mbRideShortId (\rsid -> bppTransaction.rideShortId CH.==. rsid)
                     CH.&&. CH.whenJust_ mbRideId (\rid -> bppTransaction.rideDetailsId CH.==. rid)
-                    CH.&&. CH.whenJust_ mbCustomerPhoneDBHash (\cpdh -> bppTransaction.riderDetailsMobileNumberHash CH.==. (Text.pack . show . unDbHash) cpdh)
-                    CH.&&. CH.whenJust_ mbDriverPhoneDBHash (\dpdh -> bppTransaction.rideDetailsDriverNumberHash CH.==. Just ((Text.pack . show . unDbHash) dpdh))
+                    CH.&&. CH.whenJust_ mbCustomerPhoneDBHash (\cpdh -> bppTransaction.riderDetailsMobileNumberHash CH.==. cpdh)
+                    CH.&&. CH.whenJust_ mbDriverPhoneDBHash (\dpdh -> bppTransaction.rideDetailsDriverNumberHash CH.==. Just dpdh)
                     CH.&&. CH.whenJust_ mbRideStatus (\status -> bppTransaction.rideStatus CH.==. status)
                     CH.&&. CH.whenJust_ mbFromAmount (\fa -> bppTransaction.rideFareAmount CH.>=. fa)
                     CH.&&. CH.whenJust_ mbToAmount (\ta -> bppTransaction.rideFareAmount CH.<=. ta)
@@ -469,6 +470,6 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
           rideCreatedAt = bppTxn.rideCreatedAt,
           rideId = bppTxn.rideDetailsId,
           driverName = bppTxn.rideDetailsDriverName,
-          driverPhoneNo = EncryptedHashed <$> (Encrypted <$> bppTxn.rideDetailsDriverNumberEncrypted) <*> (DbHash <$> (encodeUtf8 <$> bppTxn.rideDetailsDriverNumberHash)),
+          driverPhoneNo = EncryptedHashed <$> (Encrypted <$> bppTxn.rideDetailsDriverNumberEncrypted) <*> bppTxn.rideDetailsDriverNumberHash,
           rideStatus = bppTxn.rideStatus
         }

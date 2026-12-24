@@ -202,7 +202,7 @@ initiateCallToCustomer rideId merchantOpCityId mbSeatBookingId = do
   (customerPhone, providerPhone) <- case mbSeatBookingId of
     Just seatBookingId -> do
       unless (DTC.isSharedRouteTrip booking.tripCategory) $ throwError (InvalidRequest "Only a shared-route run has seats")
-      when (ride.status `notElem` [SRide.NEW, SRide.INPROGRESS]) $ throwError (RideInvalidStatus ("The run is not active: " <> show ride.status))
+      when (ride.status `notElem` [SRide.UPCOMING, SRide.NEW, SRide.INPROGRESS]) $ throwError (RideInvalidStatus ("The run is not active: " <> show ride.status))
       passengers <- RideCommon.fetchSharedRunPassengers ride.id
       passenger <- find ((== seatBookingId) . CallBAPInternal.ticketBookingId) passengers & fromMaybeM (InvalidRequest $ "Booking " <> seatBookingId <> " is not a seat of this run")
       when (CallBAPInternal.dropped passenger) $ throwError (InvalidRequest "This rider has left the run")

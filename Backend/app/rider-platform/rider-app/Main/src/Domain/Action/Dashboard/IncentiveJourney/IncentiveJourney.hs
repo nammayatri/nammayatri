@@ -126,7 +126,8 @@ mkHandle =
       findSpecialLocationNameById = Nothing,
       loadJourneyMilestones = SLJourney.loadJourneyMilestones,
       syncCampaignMembership = Nothing,
-      clearCampaignMembership = Nothing
+      clearCampaignMembership = Nothing,
+      findCampaignCancellationAmounts = Nothing
     }
 
 getIncentiveJourneyList ::

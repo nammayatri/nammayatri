@@ -22,6 +22,7 @@ where
 import qualified API.Action.UI.AvailableForRides as AvailableForRides
 import qualified API.Action.UI.Cac as Cac
 import qualified API.Action.UI.CallFeedback as CallFeedback
+import qualified API.Action.UI.CancellationDetails as CancellationDetails
 import qualified API.Action.UI.CancellationReasonLookup as CancellationReasonLookup
 import qualified API.Action.UI.DemandHotspots as DemandHotspots
 import qualified API.Action.UI.Dispatcher as Dispatcher
@@ -50,6 +51,7 @@ import qualified API.Action.UI.Merchant as Merchant
 import qualified API.Action.UI.MerchantDocument as MerchantDocument
 import qualified API.Action.UI.MeterRide as MeterRide
 import qualified API.Action.UI.NudgeRide as NudgeRide
+import qualified API.Action.UI.OnlineHours as OnlineHours
 import qualified API.Action.UI.OnlineTime as OnlineTime
 import qualified API.Action.UI.OperationHub as OH
 import qualified API.Action.UI.Operator as Operator
@@ -209,6 +211,7 @@ type API =
            :<|> DriverSafetySettings.API
            :<|> PersonDefaultEmergencyContact.API
            :<|> CancellationReasonLookup.API
+           :<|> CancellationDetails.API
            :<|> QueueRank.API
            :<|> Aarokya.API
            :<|> LiwipStore.API
@@ -224,6 +227,7 @@ type API =
            :<|> PaymentCustomer.API
            :<|> SearchRoute.API
            :<|> OnlineTime.API
+           :<|> OnlineHours.API
            :<|> Dispatcher.API
            :<|> PublicTransport.API
            :<|> TicketVerify.API
@@ -308,6 +312,7 @@ handler =
     :<|> DriverSafetySettings.handler
     :<|> PersonDefaultEmergencyContact.handler
     :<|> CancellationReasonLookup.handler
+    :<|> CancellationDetails.handler
     :<|> QueueRank.handler
     :<|> Aarokya.handler
     :<|> LiwipStore.handler
@@ -323,6 +328,7 @@ handler =
     :<|> PaymentCustomer.handler
     :<|> SearchRoute.handler
     :<|> OnlineTime.handler
+    :<|> OnlineHours.handler
     :<|> Dispatcher.handler
     :<|> PublicTransport.handler
     :<|> TicketVerify.handler

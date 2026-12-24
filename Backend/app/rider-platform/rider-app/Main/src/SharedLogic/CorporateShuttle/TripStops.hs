@@ -14,7 +14,9 @@ module SharedLogic.CorporateShuttle.TripStops
   )
 where
 
+import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
+import qualified Domain.Types.ServiceTierType as DVST
 import Kernel.Prelude
 
 -- | A trip's call at a stop, minutes after the service day's midnight.
@@ -22,7 +24,9 @@ data TripStop = TripStop {code :: Text, name :: Text, lat :: Double, lon :: Doub
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
 -- | A trip and its stops in driving order. slot: minutes after midnight it is due at the office (toOffice) or leaves it.
-data ShuttleTripStops = ShuttleTripStops {tripId :: Text, routeCode :: Text, company :: Text, toOffice :: Bool, slot :: Int, calls :: [TripStop]}
+-- vehicleServiceTier: the vehicle its route runs with (the route decides it); Nothing in a plan kept before routes had
+-- one, or as GIMS serves it (the planner fills it in from the route).
+data ShuttleTripStops = ShuttleTripStops {tripId :: Text, routeCode :: Text, company :: Text, toOffice :: Bool, slot :: Int, calls :: [TripStop], vehicleServiceTier :: Maybe DVST.ServiceTierType}
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
 -- | Where the plan has a rider: their fixed stop and the trip they were planned on.
@@ -53,10 +57,10 @@ slotOf m = if abs (near - m) <= 10 then near else m
     near = 30 * ((m + 15) `div` 30)
 
 -- | Every rider's leg on the trips as they are now, and the riders no trip can take. A rider stays on the trip they were
--- planned on while it stops at their stop; else they go to another trip of the same company, way and slot that does, with a
--- seat left (seats per trip).
-placeRiders :: Int -> [(Text, (Text, Bool, Int))] -> [ShuttleTripStops] -> [RiderPlace] -> (Map.Map Text RiderLeg, [RiderPlace])
-placeRiders seats plannedTrips trips places = (placed, reverse unplaced)
+-- planned on while it stops at their stop; else they go to another trip of the same company and way that does, with a seat
+-- left (seatsOf: a trip's seats): the one whose slot is nearest theirs.
+placeRiders :: (ShuttleTripStops -> Int) -> [(Text, (Text, Bool, Int))] -> [ShuttleTripStops] -> [RiderPlace] -> (Map.Map Text RiderLeg, [RiderPlace])
+placeRiders seatsOf plannedTrips trips places = (placed, reverse unplaced)
   where
     byId = Map.fromList [(t.tripId, t) | t <- trips]
     -- the company, way and slot of a trip the plan had, also when GIMS no longer has the trip
@@ -67,7 +71,7 @@ placeRiders seats plannedTrips trips places = (placed, reverse unplaced)
     (placed, _, unplaced) = foldl' move (staying, load0, []) (filter (\p -> Map.notMember p.rider staying) places)
     move (done, load, off) p =
       let wanted = Map.lookup p.plannedTrip kindOf
-          options = [leg | t <- trips, Just (t.company, t.toOffice, t.slot) == wanted, Map.findWithDefault 0 t.tripId load < seats, Just leg <- [legAt p.stop t]]
+          options = sortOn (\leg -> maybe 0 (\(_, _, slot) -> abs (leg.trip.slot - slot)) wanted) [leg | t <- trips, Just (company, toOffice, _) <- [wanted], t.company == company, t.toOffice == toOffice, Map.findWithDefault 0 t.tripId load < seatsOf t, Just leg <- [legAt p.stop t]]
        in case options of
             leg : _ -> (Map.insert p.rider leg done, Map.insertWith (+) leg.trip.tripId 1 load, off)
             [] -> (done, load, p : off)

@@ -44,3 +44,8 @@ ALTER TABLE atlas_driver_offer_bpp.cancellation_dues_details ADD COLUMN payment_
 ALTER TABLE atlas_driver_offer_bpp.cancellation_dues_details ADD COLUMN payment_charge double precision ;
 ALTER TABLE atlas_driver_offer_bpp.cancellation_dues_details ADD COLUMN cancellation_fee_tax_breakup json ;
 ALTER TABLE atlas_driver_offer_bpp.cancellation_dues_details ADD COLUMN cancellation_commission_tax_breakup json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.cancellation_dues_details ALTER COLUMN cancellation_amount TYPE double precision;

@@ -132,5 +132,5 @@ postFleetManagementFleetMemberAssociationCreate merchantShortId opCity dashboard
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_OPERATOR/FLEET_MANAGEMENT/POST_FLEET_MANAGEMENT_FLEET_MEMBER_ASSOCIATION_CREATE" dashboardUser (Kernel.Prelude.Just req)
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Operator.FleetManagement.postFleetManagementFleetMemberAssociationCreate merchantShortId opCity req
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Operator.FleetManagement.postFleetManagementFleetMemberAssociationCreate merchantShortId opCity dashboardUser req
     )

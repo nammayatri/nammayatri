@@ -11,6 +11,7 @@ imports:
   MediaFile: IssueManagement.Domain.Types.MediaFile
   VehicleOwnership: Dashboard.Common.VehicleOwnership
   VehicleType: Domain.Types.FleetOwnership
+  Lockable: Domain.Types.Lockable
 Vehicle:
   tableName: vehicle
 
@@ -48,7 +49,7 @@ Vehicle:
     energyType: Maybe Text
     registrationCategory: Maybe RegistrationCategory
     vehicleClass: Text
-    airConditioned: Maybe Bool
+    airConditioned: Lockable (Maybe Bool)
     downgradeReason: Maybe Text
     oxygen: Maybe Bool
     ventilator: Maybe Bool
@@ -56,20 +57,29 @@ Vehicle:
     mYManufacturing: Maybe Day
     vehicleRating: Maybe Double
     vehicleRatingRemark: Maybe Text
-    selectedServiceTiers: "[ServiceTierType]"
-    selectedAutoAcceptTiers: Maybe [ServiceTierType]
+    selectedServiceTiers: "Lockable [ServiceTierType]"
+    selectedAutoAcceptTiers: "Lockable (Maybe [ServiceTierType])"
     vehicleTags: Maybe [Text]
     ruleBasedUpgradeTiers: Maybe [UpgradedTier]
     vehicleImageId: Maybe (Id MediaFile)
     exemptParkingFee: Maybe Bool # ops-set; drops fp.parkingCharge for this vehicle in zones that opted into the exemption
 
   beamType:
+    airConditioned: Maybe Bool
+    selectedServiceTiers: "[ServiceTierType]"
+    selectedAutoAcceptTiers: Maybe [ServiceTierType]
     ruleBasedUpgradeTiers: Maybe Value
   fromTType:
+    airConditioned: Domain.Types.Lockable.lockable|I
+    selectedServiceTiers: Domain.Types.Lockable.lockable|I
+    selectedAutoAcceptTiers: Domain.Types.Lockable.lockable|I
     category: Domain.Types.VehicleVariant.getVehicleCategory category variant |E
     ruleBasedUpgradeTiers: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< ruleBasedUpgradeTiers|E
   toTType:
+    airConditioned: Domain.Types.Lockable.ownValue|I
+    selectedServiceTiers: Domain.Types.Lockable.ownValue|I
+    selectedAutoAcceptTiers: Domain.Types.Lockable.ownValue|I
     ruleBasedUpgradeTiers: Kernel.Prelude.toJSON <$> ruleBasedUpgradeTiers|E
   default:
     selectedServiceTiers: "'{}'"

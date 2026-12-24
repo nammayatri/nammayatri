@@ -29,6 +29,7 @@ import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificat
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (DriverPushKey (..), TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import Kernel.External.Encryption (decrypt)
@@ -153,7 +154,7 @@ notifyOnOnboardingAsChange driver onboardingAs = do
       driverName = mkDriverName driver
       -- The onboarding mode is named in each reader's language.
       dynamicParams recipient = do
-        onboardingAsName <- fromMaybe (show onboardingAs) <$> CQTranslations.findTextByKey (Just merchantOpCityId) (fromMaybe ENGLISH recipient.language) (OnboardingAs_Name onboardingAs)
+        onboardingAsName <- fromMaybe (show onboardingAs) . storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) (fromMaybe ENGLISH recipient.language) (OnboardingAs_Name onboardingAs)
         pure [("driverName", driverName), ("onboardingAs", onboardingAsName)]
       entityData =
         TN.OnboardingChangeEntityData

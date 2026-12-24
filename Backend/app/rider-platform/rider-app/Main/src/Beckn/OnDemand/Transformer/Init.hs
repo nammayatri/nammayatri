@@ -17,7 +17,6 @@ import qualified Data.Text.Encoding
 import qualified Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.DeliveryDetails as DTDD
 import qualified Domain.Types.OfferEntity as Fields
-import qualified Domain.Types.RiderConfig as DRC
 import Domain.Types.SharedRoute (SharedRunSpec (..))
 import qualified Domain.Types.Trip as Trip
 import EulerHS.Prelude hiding (id)
@@ -28,15 +27,17 @@ import qualified Kernel.Types.Price
 import qualified SharedLogic.Confirm
 import qualified Tools.Fields as Fields
 
-buildInitReq :: (Kernel.Types.App.MonadFlow m) => SharedLogic.Confirm.DConfirmRes -> Kernel.Prelude.BaseUrl -> Kernel.Types.Beckn.Context.Action -> Kernel.Types.Beckn.Context.Domain -> Bool -> DBC.BecknConfig -> DRC.RiderConfig -> Text -> m BecknV2.OnDemand.Types.InitReq
-buildInitReq uiConfirm bapUrl action domain isValueAddNP bapConfig riderConfig initTtl = do
+-- | 'instrumentDecidesFunding': the city's RideFare policy leaves the funding to the rider's instrument
+--   (SharedLogic.RiderPayment.Policy.instrumentDecidesFunding), which shapes the payment terms sent.
+buildInitReq :: (Kernel.Types.App.MonadFlow m) => SharedLogic.Confirm.DConfirmRes -> Kernel.Prelude.BaseUrl -> Kernel.Types.Beckn.Context.Action -> Kernel.Types.Beckn.Context.Domain -> Bool -> DBC.BecknConfig -> Bool -> Text -> m BecknV2.OnDemand.Types.InitReq
+buildInitReq uiConfirm bapUrl action domain isValueAddNP bapConfig instrumentDecidesFunding initTtl = do
   initReqContext_ <- BecknV2.OnDemand.Utils.Context.buildContextV2 action domain uiConfirm.booking.id.getId (Just uiConfirm.searchRequestId.getId) uiConfirm.merchant.bapId bapUrl (Just uiConfirm.providerId) (Just uiConfirm.providerUrl) uiConfirm.city uiConfirm.merchant.country (Just initTtl)
-  let initReqMessage_ = buildInitReqMessage uiConfirm isValueAddNP bapConfig riderConfig
+  let initReqMessage_ = buildInitReqMessage uiConfirm isValueAddNP bapConfig instrumentDecidesFunding
   pure $ BecknV2.OnDemand.Types.InitReq {initReqContext = initReqContext_, initReqMessage = initReqMessage_}
 
-buildInitReqMessage :: SharedLogic.Confirm.DConfirmRes -> Bool -> DBC.BecknConfig -> DRC.RiderConfig -> BecknV2.OnDemand.Types.ConfirmReqMessage
-buildInitReqMessage uiConfirm isValueAddNP bapConfig riderConfig = do
-  let confirmReqMessageOrder_ = tfOrder uiConfirm isValueAddNP bapConfig riderConfig
+buildInitReqMessage :: SharedLogic.Confirm.DConfirmRes -> Bool -> DBC.BecknConfig -> Bool -> BecknV2.OnDemand.Types.ConfirmReqMessage
+buildInitReqMessage uiConfirm isValueAddNP bapConfig instrumentDecidesFunding = do
+  let confirmReqMessageOrder_ = tfOrder uiConfirm isValueAddNP bapConfig instrumentDecidesFunding
   BecknV2.OnDemand.Types.ConfirmReqMessage {confirmReqMessageOrder = confirmReqMessageOrder_}
 
 tfFulfillmentVehicle :: SharedLogic.Confirm.DConfirmRes -> BecknV2.OnDemand.Types.Vehicle
@@ -52,13 +53,13 @@ tfFulfillmentVehicle uiConfirm = do
   let vehicleLuggageCapacity_ = Nothing
   BecknV2.OnDemand.Types.Vehicle {vehicleCategory = vehicleCategory_, vehicleColor = vehicleColor_, vehicleEnergyType = Nothing, vehicleMake = vehicleMake_, vehicleModel = vehicleModel_, vehicleRegistration = vehicleRegistration_, vehicleVariant = vehicleVariant_, vehicleCapacity = vehicleCapacity_, vehicleLuggageCapacity = vehicleLuggageCapacity_}
 
-tfOrder :: SharedLogic.Confirm.DConfirmRes -> Bool -> DBC.BecknConfig -> DRC.RiderConfig -> BecknV2.OnDemand.Types.Order
-tfOrder uiConfirm isValueAddNP bapConfig riderConfig = do
+tfOrder :: SharedLogic.Confirm.DConfirmRes -> Bool -> DBC.BecknConfig -> Bool -> BecknV2.OnDemand.Types.Order
+tfOrder uiConfirm isValueAddNP bapConfig instrumentDecidesFunding = do
   let orderCancellation_ = Nothing
   let orderCancellationTerms_ = Nothing
   let orderId_ = Nothing
   let orderProvider_ = Just $ tfProvider uiConfirm
-  let orderPayments_ = Beckn.OnDemand.Utils.Init.mkPayment uiConfirm.paymentInstrument uiConfirm.paymentMethodInfo bapConfig riderConfig uiConfirm.city uiConfirm.isStripe uiConfirm.paymentMode & Just
+  let orderPayments_ = Beckn.OnDemand.Utils.Init.mkPayment uiConfirm.paymentInstrument uiConfirm.paymentMethodInfo bapConfig instrumentDecidesFunding uiConfirm.city uiConfirm.isStripe uiConfirm.paymentMode & Just
   let orderStatus_ = Nothing
   let orderQuote_ = Nothing
   let orderBilling_ = tfOrderBilling uiConfirm.riderPhone uiConfirm.riderName & Just
@@ -179,6 +180,7 @@ mkSharedRunTagGroup spec =
         Tags.mkTag Tags.SHARED_RUN_SERVICE_DATE (Just (show spec.serviceDate)),
         Tags.mkTag Tags.SHARED_RUN_STOPS (Just (Data.Text.Encoding.decodeUtf8 (Data.ByteString.Lazy.toStrict (Data.Aeson.encode spec.stops))))
       ]
+        <> maybeToList (Tags.mkOptionalTag Tags.SHARED_RUN_SERVICE_TIER (show <$> spec.vehicleServiceTier))
         <> maybeToList (Tags.mkOptionalTag Tags.SHARED_RUN_DRIVER_MOBILE spec.driverMobileNumber)
         <> maybeToList (Tags.mkOptionalTag Tags.SHARED_RUN_DRIVER_COUNTRY_CODE spec.driverMobileCountryCode)
     )

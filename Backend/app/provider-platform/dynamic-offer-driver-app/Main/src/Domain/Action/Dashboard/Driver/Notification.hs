@@ -31,7 +31,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.SearchReqLocation as DSSL
-import Domain.Types.TranslationKey (TranslatedText)
+import Domain.Types.TranslationKey (TranslatedText, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (DummyRideSkipReason (..), TranslationKey (..), dummyRideSkipReasonText)
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleVariant as DVeh
@@ -83,7 +83,7 @@ sendDummyRideRequestToDriver merchantShortId opCity driverId = do
     "SUCCESS" -> pure $ Common.DummyRideRequestRes {result = "SUCCESS", reason = Nothing}
     "SKIPPED" -> pure $ Common.DummyRideRequestRes {result = "SKIPPED", reason = dummyRideRequestRes.reason}
     _ -> do
-      reason <- CQTranslations.findTranslatedText (Just merchantOperatingCity.id) ENGLISH (DummyRide_SkipReason UnknownReason) (dummyRideSkipReasonText UnknownReason)
+      reason <- translatedTextWithFallback (dummyRideSkipReasonText UnknownReason) <$> CQTranslations.findTextByKey (Just merchantOperatingCity.id) ENGLISH (DummyRide_SkipReason UnknownReason)
       pure $ Common.DummyRideRequestRes {result = "ERROR", reason = Just reason}
 
 triggerDummyRideRequest ::
@@ -157,7 +157,7 @@ triggerDummyRideRequest driver merchantOperatingCityId isDashboardTrigger = do
               dummyShowDriverAdditions = fromMaybe True transporterConfig.dummyShowDriverAdditions
               isValueAddNP = True
           let dummyServiceTier = DVeh.castVariantToServiceTier vehicle.variant
-          dummyServiceTierName <- CQTranslations.findTranslatedText (Just merchantOperatingCityId) (fromMaybe ENGLISH driver.language) (ServiceTier_Name dummyServiceTier) (show dummyServiceTier)
+          dummyServiceTierName <- translatedTextWithFallback (show dummyServiceTier) <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) (fromMaybe ENGLISH driver.language) (ServiceTier_Name dummyServiceTier)
           let entityData = mkDummyNotificationEntityData (Just driver.merchantId) (Just merchantOperatingCityId) now vehicle.variant dummyServiceTierName dummyFromLocation dummyToLocation dummyShowDriverAdditions isValueAddNP transporterConfig.currency
           pushTemplate <- TN.findSearchRequestPushTemplate merchantOperatingCityId Nothing driver.language
           let notificationData = TN.buildSendSearchRequestNotificationData pushTemplate transporterConfig.timeDiffFromUtc driver.id driver.deviceToken entityData EmptyDynamicParam
@@ -169,7 +169,7 @@ triggerDummyRideRequest driver merchantOperatingCityId isDashboardTrigger = do
   where
     skipWithLog skipReason mbExtra = do
       logInfo $ "Skipping dummy ride notification for driver:-" <> show driver.id <> ",reason:-" <> dummyRideSkipReasonText skipReason <> maybe "" (\e -> "," <> e) mbExtra <> ",triggeredByDashboard:-" <> show isDashboardTrigger
-      reason <- CQTranslations.findTranslatedText (Just merchantOperatingCityId) (if isDashboardTrigger then ENGLISH else fromMaybe ENGLISH driver.language) (DummyRide_SkipReason skipReason) (dummyRideSkipReasonText skipReason)
+      reason <- translatedTextWithFallback (dummyRideSkipReasonText skipReason) <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) (if isDashboardTrigger then ENGLISH else fromMaybe ENGLISH driver.language) (DummyRide_SkipReason skipReason)
       pure $ Common.DummyRideRequestRes {result = "SKIPPED", reason = Just reason}
 
 mkDummyNotificationEntityData ::
@@ -261,8 +261,11 @@ mkDummyNotificationEntityData mbMerchantId mbMerchantOpCityId now driverVehicle 
           luggageCharges = Nothing,
           numberOfCheckInBags = Nothing,
           numberOfCabinBags = Nothing,
+          numberOfPassengers = Nothing,
           customerRating = Nothing,
           showRoutePerRequest = Nothing,
+          offerCustomerAmount = Nothing,
+          offerDiscountAmount = Nothing,
           ..
         }
 

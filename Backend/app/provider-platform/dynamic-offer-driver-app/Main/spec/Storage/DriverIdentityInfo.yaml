@@ -15,6 +15,7 @@ DriverIdentityInfo:
     CourtRecordResult:
       result: Maybe CRCVerificationResponse
       errorMessage: Maybe Text
+      reportFilePath: Maybe Text
 
   fields:
     driverId: Id Person

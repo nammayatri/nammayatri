@@ -309,7 +309,7 @@ openBecknIssueNew dIssue@ValidatedDIssue {..} iHandle identifier = do
   let optionId = mbOption <&> (.id)
       description = fromMaybe (maybe "No description provided" (.option) mbOption) descShort
   let shouldCreateTicket = fromMaybe True igmConfig.createTicketOnIssueRaise
-      issueReport = Common.IssueReportReq (Just $ cast ride.id) [] optionId (Just category.id) description Nothing (Just shouldCreateTicket) Nothing Nothing Nothing Nothing Nothing Nothing
+      issueReport = Common.IssueReportReq (Just $ cast ride.id) [] optionId (Just category.id) description Nothing (Just shouldCreateTicket) Nothing Nothing Nothing Nothing Nothing Nothing Nothing
   let issueFlowType = if isValueAddNP then Just ON_US else Just OFF_US
   void $ Common.createIssueReport (cast driverId, cast dIssue.merchant.id) Nothing issueReport iHandle identifier (Just issueId) issueFlowType
   let issueRes =

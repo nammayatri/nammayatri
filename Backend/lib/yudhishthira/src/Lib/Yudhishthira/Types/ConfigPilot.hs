@@ -73,6 +73,7 @@ data ConfigType
   | PassCategory
   | IntegratedBPPConfig
   | IssueConfig
+  | RiderChargePolicy
   | IssueConfigRider
   | IssueConfigDriver
   | MonetaryRewardConfig
@@ -80,6 +81,8 @@ data ConfigType
   | RideFeedbackConfig
   | FleetConfig
   | RideEditChargeConfig
+  | FinanceAccountConfig
+  | SupportRefundConfig
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Enum, Bounded, ToParamSchema)
 
 -- | Config types whose rows can hold secret values (external-service API keys,

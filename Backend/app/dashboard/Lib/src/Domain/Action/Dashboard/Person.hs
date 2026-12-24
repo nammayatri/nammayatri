@@ -25,6 +25,7 @@ import Data.List (groupBy, nub, sortOn, (\\))
 import Data.List.Extra (chunksOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
+import qualified Domain.Action.Dashboard.AssignmentSync as AssignSync
 import qualified Domain.Action.Dashboard.Capability as DCap
 import qualified Domain.Action.Dashboard.PasswordEmail as PasswordEmail
 import Domain.Action.Dashboard.ResetLink (cancelResetLink, cancelResetLinks, issueResetLink)
@@ -33,12 +34,14 @@ import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.DeletedUser as DDU
 import qualified Domain.Types.Entity as DE
 import qualified Domain.Types.EntityAccess as DEA
+import qualified Domain.Types.FleetScopeMode as DFSM
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantAccess as DAccess
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Person.API as AP
 import qualified Domain.Types.Person.Type as DPT
 import qualified Domain.Types.Person.Type as SP
+import qualified Domain.Types.PersonRoleAssignment as DPRA
 import qualified Domain.Types.Role as DRole
 import qualified Domain.Types.ServerName as DTServer
 import qualified Domain.Types.Transaction as DT
@@ -70,8 +73,10 @@ import qualified Storage.Queries.MerchantAccess as QAccess
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.PersonCapability as QPC
 import qualified Storage.Queries.PersonResourceAccess as QPRA
+import qualified Storage.Queries.PersonRoleAssignment as QAssignment
 import qualified Storage.Queries.RegistrationToken as QReg
 import qualified Storage.Queries.Role as QRole
+import qualified Storage.Queries.S2sClient as QS2SClient
 import qualified Storage.Queries.Transaction as QT
 -- isSuperAdmin lives here rather than in Domain.Action.Dashboard.Capability: that module has no
 -- export list, so it re-exports only what it defines, not what it imports.
@@ -80,6 +85,7 @@ import qualified Tools.Auth.ApiAuth as ApiAuth
 import Tools.Auth.Capability (adminTierOf, isSuperAdmin)
 import qualified Tools.Auth.Common as Auth
 import Tools.Auth.Dashboard
+import qualified Tools.Auth.FleetScope as FleetScope
 import Tools.Auth.Merchant
 import qualified Tools.Auth.Scope as DashboardScope
 import qualified Tools.Auth.Verify as Verify
@@ -350,10 +356,19 @@ policyMerchantsForPerson _tokenInfo person = do
   -- the policy set is exactly the merchants the subject person is provisioned on
   -- (their merchant_access, or their home merchant when they have no access yet).
   allAccess <- QAccess.findAllMerchantAccessByPersonId person.id
-  pure . nub $
-    if null allAccess
-      then maybe [] (: []) person.merchantId
-      else map (.merchantId) allAccess
+  pure $ policyMerchants (map (.merchantId) allAccess) person.merchantId
+
+-- | The merchants a person is subject to: their merchant_access, or their home merchant when they
+-- have no access rows. Pure so the batch path (listClients) and the per-person path can't drift.
+policyMerchants :: [Id DMerchant.Merchant] -> Maybe (Id DMerchant.Merchant) -> [Id DMerchant.Merchant]
+policyMerchants accessMerchants homeMerchant =
+  nub $ if null accessMerchants then maybe [] (: []) homeMerchant else accessMerchants
+
+-- | A non-super-admin may manage a person iff they are provisioned on some merchant and the caller
+-- holds access to every one. Shared by assertMayManagePerson and listClients so they can't drift.
+mayManageMerchantSubset :: [Id DMerchant.Merchant] -> [Id DMerchant.Merchant] -> Bool
+mayManageMerchantSubset callerMerchants targetMerchants =
+  not (null targetMerchants) && all (`elem` callerMerchants) targetMerchants
 
 -- | 'assertAdminEmailDomain' against every merchant the person is subject to, not just the
 -- caller's. Use this for mutations on an existing person; 'assertAdminEmailDomain' alone is right
@@ -408,7 +423,7 @@ assertMayManagePerson tokenInfo target = do
     -- fetched once rather than one query (plus a super-admin re-check) per target merchant.
     targetMerchants <- policyMerchantsForPerson tokenInfo target
     callerMerchants <- map (.merchantId) <$> QAccess.findAllMerchantAccessByPersonId tokenInfo.personId
-    when (null targetMerchants || any (`notElem` callerMerchants) targetMerchants) $
+    unless (mayManageMerchantSubset callerMerchants targetMerchants) $
       throwError AccessDenied
 
 -- | Record an admin-initiated mutation against another person. Mirrors the shape deletePerson
@@ -525,6 +540,7 @@ createPerson tokenInfo personEntity = do
   QP.create person
   resetPasswordLink <- issueResetLink welcomeResetLinkTtlInSecs person.id
   sendWelcomeEmail merchant role personEntity resetPasswordLink
+  AssignSync.syncPersonAssignments personId
   return $ CreatePersonRes personAPIEntity
 
 -- | Emails the new user their login details through the driver app's internal
@@ -671,7 +687,7 @@ makeAvailableCitiesForMerchant merchantAccessList merchantCityAccessList = do
       merchantAccesslistWithCity
 
 assignRole ::
-  (BeamFlow m r, EncFlow m r) =>
+  (BeamFlow m r, EncFlow m r, Auth.AuthFlow m r, Redis.HedisFlow m r) =>
   TokenInfo ->
   Id DP.Person ->
   Id DRole.Role ->
@@ -696,8 +712,122 @@ assignRole tokenInfo personId roleId = do
   assertMayManagePerson tokenInfo person
   DCap.guardAdminMutation tokenInfo.personId newRole.dashboardAccessType
   DCap.guardAdminMutation tokenInfo.personId oldRole.dashboardAccessType
+  rolesBefore <- FleetScope.rolesHeldBy person
   QP.updatePersonRole personId newRole
+  -- Only where fleet scope is enforced does a role change how this person may log in.
+  whenM (FleetScope.reachesEnforcedMerchant personId) $
+    FleetScope.endSessionsOnTwoFaRoleGrant personId rolesBefore newRole
+  AssignSync.syncPersonAssignments personId
   recordAdminActionOnPerson DT.DashboardUserRoleAssign tokenInfo personId
+  pure Success
+
+data GrantRoleReq = GrantRoleReq
+  { -- | The merchant the role is held in. The session names no merchant (one token per person).
+    merchantId :: ShortId DMerchant.Merchant,
+    roleId :: Id DRole.Role,
+    -- | CITY or MERCHANT. A role on a fleet is offered through the fleet instead.
+    scopeType :: DPRA.ScopeType,
+    -- | The city, for a CITY role.
+    operatingCity :: Maybe City.City
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | Give a person another role on a city or on the whole merchant, beside their own. It adds access only
+-- once the merchant's fleet scope is ENFORCE, and only inside that city or merchant. The person must
+-- already reach it: this gives a role there, not access to it.
+grantRole ::
+  (BeamFlow m r, EncFlow m r, Auth.AuthFlow m r, Redis.HedisFlow m r, HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]]) =>
+  TokenInfo ->
+  Id DP.Person ->
+  GrantRoleReq ->
+  m APISuccess
+grantRole tokenInfo personId req = do
+  when (tokenInfo.personId == personId) $
+    throwError $ InvalidRequest "Cannot change your own roles"
+  person <- QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  ownRole <- QRole.findById person.roleId >>= fromMaybeM (RoleDoesNotExist person.roleId.getId)
+  role <- QRole.findById req.roleId >>= fromMaybeM (RoleDoesNotExist req.roleId.getId)
+  -- A disabled role grants nothing, so it is never given out ('Domain.Action.Dashboard.Roles.disableRole').
+  when (role.isDisabled == Just True) $ throwError $ InvalidRequest "This role is disabled"
+  when (DRole.isBppSyncRole role) $
+    throwError $ InvalidRequest "Fleet and operator roles cannot be granted on a city or merchant"
+  merchant <- QMerchant.findByShortId req.merchantId >>= fromMaybeM (MerchantDoesNotExist req.merchantId.getShortId)
+  merchantServerAccessCheck merchant
+  -- The same rule as granting access to the merchant ('assignMerchantCityAccess').
+  assertMayGrantAccessToMerchant tokenInfo merchant.id
+  scopeId <- case (req.scopeType, req.operatingCity) of
+    (DPRA.CITY, Just scopeCity) -> do
+      held <- QAccess.findByPersonIdAndMerchantIdAndCity personId merchant.id scopeCity
+      when (isNothing held) $ throwError $ InvalidRequest "The person has no access to this city. Assign the city first."
+      pure $ show scopeCity
+    (DPRA.MERCHANT, Nothing) -> do
+      held <- QAccess.findByPersonIdAndMerchantId personId merchant.id
+      when (null held) $ throwError $ InvalidRequest "The person has no access to this merchant"
+      pure merchant.id.getId
+    _ -> throwError $ InvalidRequest "Give a city with a CITY role, and none with a MERCHANT role. Fleet roles are offered through the fleet."
+  -- The same protections as changing the person's own role ('assignRole').
+  DCap.guardAdminMutation tokenInfo.personId role.dashboardAccessType
+  DCap.guardAdminMutation tokenInfo.personId ownRole.dashboardAccessType
+  when (isAdminTier role.dashboardAccessType) $ do
+    decPerson <- decrypt person
+    assertAdminEmailDomainForPerson tokenInfo person role decPerson.email
+  rolesBefore <- FleetScope.rolesHeldBy person
+  existing <- QAssignment.findByPersonRoleScope personId role.id req.scopeType scopeId merchant.id
+  case existing of
+    Just assignment -> do
+      when (assignment.status == DPRA.ACTIVE && assignment.manuallyGranted) $
+        throwError $ InvalidRequest "The person already holds this role there"
+      QAssignment.grantManually tokenInfo.personId assignment.id
+    Nothing -> do
+      assignmentId <- generateGUID
+      now <- getCurrentTime
+      QAssignment.create
+        DPRA.PersonRoleAssignment
+          { id = assignmentId,
+            personId = personId,
+            roleId = role.id,
+            scopeType = req.scopeType,
+            scopeId = scopeId,
+            merchantId = merchant.id,
+            status = DPRA.ACTIVE,
+            grantedBy = Just tokenInfo.personId,
+            manuallyGranted = True,
+            handoverFrom = Nothing,
+            createdAt = now,
+            updatedAt = now
+          }
+  when (merchant.fleetScopeMode == DFSM.ENFORCE) $
+    FleetScope.endSessionsOnTwoFaRoleGrant personId rolesBefore role
+  recordAdminActionOnPerson DT.DashboardUserRoleGrant tokenInfo personId
+  pure Success
+
+-- | Take back a city or merchant role that was granted with 'grantRole'. The roles that follow the person's
+-- own role and city access are changed there, and fleet roles through the fleet.
+revokeRole ::
+  BeamFlow m r =>
+  TokenInfo ->
+  Id DP.Person ->
+  Id DPRA.PersonRoleAssignment ->
+  m APISuccess
+revokeRole tokenInfo personId assignmentId = do
+  when (tokenInfo.personId == personId) $
+    throwError $ InvalidRequest "Cannot change your own roles"
+  assignment <- QAssignment.findById assignmentId >>= fromMaybeM (InvalidRequest "No such assignment")
+  unless (assignment.personId == personId) $
+    throwError $ InvalidRequest "No such assignment"
+  -- The session names no merchant; the caller must be able to grant in the assignment's merchant.
+  assertMayGrantAccessToMerchant tokenInfo assignment.merchantId
+  unless (assignment.manuallyGranted && assignment.scopeType /= DPRA.FLEET) $
+    throwError $ InvalidRequest "Only a city or merchant role that was granted on its own can be revoked here"
+  person <- QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  ownRole <- QRole.findById person.roleId >>= fromMaybeM (RoleDoesNotExist person.roleId.getId)
+  role <- QRole.findById assignment.roleId >>= fromMaybeM (RoleDoesNotExist assignment.roleId.getId)
+  DCap.guardAdminMutation tokenInfo.personId role.dashboardAccessType
+  DCap.guardAdminMutation tokenInfo.personId ownRole.dashboardAccessType
+  QAssignment.updateStatus DPRA.REVOKED assignment.id
+  -- Where the person's own role is this same role, the sync puts it back as one it manages.
+  AssignSync.syncPersonAssignments personId
+  recordAdminActionOnPerson DT.DashboardUserRoleRevoke tokenInfo personId
   pure Success
 
 assignMerchantCityAccess ::
@@ -737,6 +867,7 @@ assignMerchantCityAccess tokenInfo personId req = do
   QAccess.create merchantAccess
   -- Drop the person's cached merchant_access set so the newly granted MOC is usable immediately.
   DashboardScope.invalidateMerchantAccess personId
+  AssignSync.syncPersonAssignments personId
   pure Success
 
 resetMerchantAccess ::
@@ -765,6 +896,7 @@ resetMerchantAccess tokenInfo personId req = do
       -- the cached set makes the next request deny this merchant at once.
       QAccess.deleteById x.id
       DashboardScope.invalidateMerchantAccess personId
+      AssignSync.syncPersonAssignments personId
       pure Success
 
 resetMerchantCityAccess ::
@@ -794,6 +926,7 @@ resetMerchantCityAccess tokenInfo personId req = do
       -- request deny this merchant/city.
       QAccess.deleteById merchantAccess.id
       DashboardScope.invalidateMerchantAccess personId
+      AssignSync.syncPersonAssignments personId
       pure Success
 
 -- | Generic bulk editor for a person's merchant-city access. One call grants
@@ -878,7 +1011,11 @@ updateMerchantCityAccess tokenInfo personId req = do
   let results = addResults <> removeResults
   -- Invalidate the person's cached merchant_access set once, only if any row
   -- actually mutated, so the next request sees the new grants immediately.
-  when (any (.success) results) $ DashboardScope.invalidateMerchantAccess personId
+  when (any (.success) results) $ do
+    DashboardScope.invalidateMerchantAccess personId
+    -- The city roles follow city access, as with every other access editor: a city granted here gets its
+    -- assignment, and one taken away loses it.
+    AssignSync.syncPersonAssignments personId
   pure UpdateMerchantCityAccessRes {results}
 
 -- | Pure mirror of assertAdminEmailDomain: Nothing = allowed, Just err = rejected.
@@ -1052,6 +1189,15 @@ getCurrentMerchant tokenInfo = do
         >>= fromMaybeM (MerchantNotFound mId.getId)
   pure $ MerchantCityAccessReq merchant.shortId merchant.defaultOperatingCity
 
+-- | Stopping a person must stop every credential they hold, not just session tokens. An S2S
+-- api-key is a separate credential the token paths never touch, so a person-level stop also
+-- disables any S2S client backed by that person (which makes every one of its keys fail
+-- immediately at the verifier). No-op for people with no S2S client.
+-- | Cascade an admin password reset / person delete to the service account's S2S client: one
+-- conditional update keyed on personId, no prior read.
+disableS2sClientForPerson :: BeamFlow m r => Id DP.Person -> m ()
+disableS2sClientForPerson personId = QS2SClient.setEnabledByPersonId personId False
+
 changePasswordByAdmin ::
   ( BeamFlow m r,
     EncFlow m r,
@@ -1071,9 +1217,10 @@ changePasswordByAdmin tokenInfo personId req = do
   cancelResetLink personId
   recordAdminActionOnPerson DT.DashboardUserPasswordResetByAdmin tokenInfo personId
   -- An admin reset is also the remedy for a compromised account, so any session established
-  -- with the old credential must die with it.
+  -- with the old credential must die with it -- including a separate S2S api-key.
   Auth.cleanCachedTokens personId
   QReg.deleteAllByPersonId personId
+  disableS2sClientForPerson personId
   pure Success
 
 -- | SUPER_ADMIN only (DashboardAuth has no tier for it, so it is checked here). Forces the selected
@@ -1250,6 +1397,8 @@ deletePerson ::
 deletePerson tokenInfo personId mbDeleteReason = do
   person <- B.runInReplica $ QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   assertMayManagePerson tokenInfo person
+  -- Before anything is deleted: a fleet must not be left with nobody linked to it.
+  AssignSync.assertNotSoleFleetHolder personId
   -- Audit log: record who deleted which user before the deletion happens
   recordAdminActionOnPerson DT.DashboardUserDelete tokenInfo personId
   -- Snapshot the user into deleted_user (tombstone) before removing them, so the
@@ -1283,6 +1432,11 @@ deletePerson tokenInfo personId mbDeleteReason = do
   -- person_resource_access.person_id is likewise a NOT NULL FK to person; clear
   -- the departing user's Layer C assignments before the person delete.
   QPRA.deleteAllByPersonId personId
+  -- Disable any S2S client first so no enabled machine credential is left orphaned
+  -- pointing at a person row that is about to disappear.
+  disableS2sClientForPerson personId
+  -- person_role_assignment.person_id references person as well.
+  AssignSync.removePersonAssignments personId
   QP.deletePerson personId
   pure Success
 
@@ -1543,6 +1697,7 @@ bulkUpsert tokenInfo merchantShortId req = do
                   DashboardScope.invalidateMerchantAccess pers.id
                 AccessUnchanged -> pure ()
           syncEntityGrants merchant.id now heldByPerson builtOps
+          AssignSync.syncPersonsAssignments (map opPersonId builtOps)
           pure builtOps
       )
       (Redis.withCrossAppRedis $ Redis.unlockRedis lockKey)

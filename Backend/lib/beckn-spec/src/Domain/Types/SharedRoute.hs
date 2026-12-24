@@ -24,6 +24,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Time (Day, UTCTime)
 import qualified Data.UUID as UUID
 import qualified Data.UUID.V5 as UUIDV5
+import Domain.Types.ServiceTierType (ServiceTierType)
 import EulerHS.Prelude
 
 -- | Where a passenger of one run stands, as the driver's manifest shows it. Encoded on the rider platform's
@@ -50,13 +51,16 @@ data SharedRunStop = SharedRunStop
   deriving (Generic, Show, Eq, ToJSON, FromJSON, ToSchema)
 
 -- | A run the rider platform asks the driver platform for, carried in the first seat's Beckn init (tag group
--- SHARED_RUN_INFO): the route, the trip (one run of the route on the service day), the day, the stops, and in manual
--- mode the driver ops chose for it. Every seat of the run inits with the same spec; the run is made once.
+-- SHARED_RUN_INFO): the route, the trip (one run of the route on the service day), the day, the stops, the vehicle the
+-- route runs with, and in manual mode the driver ops chose for it. Every seat of the run inits with the same spec; the run is made once.
 data SharedRunSpec = SharedRunSpec
   { routeCode :: Text,
     tripId :: Text,
     serviceDate :: Day,
     stops :: [SharedRunStop],
+    -- | the vehicle the route runs with, which the rider platform's route decides: the run is made with that tier's
+    -- SharedRoute fare product. Nothing (an older rider platform): the city's one run fare product
+    vehicleServiceTier :: Maybe ServiceTierType,
     driverMobileNumber :: Maybe Text,
     driverMobileCountryCode :: Maybe Text
   }
@@ -72,6 +76,12 @@ data SharedRunSpec = SharedRunSpec
 -- key it always had, so pods of different versions in one release agree on it.
 perSeatKey :: Bool -> Text -> Text -> Text
 perSeatKey isSharedRun key transactionId = if isSharedRun then key <> ":" <> transactionId else key
+
+-- | The cancellation reason a rider platform gives on the Beckn cancel of a seat whose run still carries other riders:
+-- the driver platform takes one passenger off the run and goes on with it, instead of cancelling the run; any other
+-- cancel of a run (its last seat, ops dropping it) cancels the run for everyone.
+seatLeftCancellationReason :: Text
+seatLeftCancellationReason = "SHARED_RUN_SEAT_LEFT"
 
 sharedRunKey :: Text -> Text -> Day -> Text
 sharedRunKey routeCode tripId day =

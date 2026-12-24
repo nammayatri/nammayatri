@@ -117,6 +117,9 @@ dependencies:
   - beam-postgres
   - postgresql-simple
   - sequelize
+  - uuid
+  - iproute
+  - utils
 ghc-options:
   - -Wall
   - -Wcompat
@@ -149,3 +152,12 @@ library:
           - -j4
   dependencies:
     - shared-services
+
+tests:
+  # Needs a Redis on localhost (port 6379, or TEST_REDIS_PORT).
+  lib-dashboard-tests:
+    main: Main.hs
+    source-dirs: test
+    dependencies:
+      - lib-dashboard
+      - hspec

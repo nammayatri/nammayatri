@@ -234,6 +234,8 @@ data FPV2FareChargeComponent
   | BusinessDiscountComponent
   | AirportEntryFeeComponent
   | AirportEntryFeeTaxComponent
+  | FareRoundOffComponent
+  | MinimumFareAdditionComponent
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -381,6 +383,7 @@ data FPV2Policy = FPV2Policy
     negotiationFareMinTolerancePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     negotiationFareMaxTolerancePct :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     luggageFitEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    minimumFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     cancellationFarePolicy :: Kernel.Prelude.Maybe FPV2CancellationFarePolicy,
     description :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }

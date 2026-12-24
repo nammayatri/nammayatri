@@ -128,6 +128,7 @@ import qualified SharedLogic.FareCalculator as FC
 import SharedLogic.FarePolicy
 import qualified SharedLogic.Finance.B2CQRCode as B2CQRCode
 import SharedLogic.Finance.GstBreakdown
+import SharedLogic.Finance.OfferPayout (createOfferPayoutRequest, hasOfferPayoutRequest)
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Prepaid
 import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
@@ -135,6 +136,7 @@ import qualified SharedLogic.Finance.TdsRate as STds
 import SharedLogic.Finance.Wallet
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
 import qualified SharedLogic.MetricsLabels as SML
+import SharedLogic.Payment (roundToTwoDecimalPlaces)
 import SharedLogic.Ride (makeSubscriptionRunningBalanceLockKey, multipleRouteKey, searchRequestKey, updateOnRideStatusWithAdvancedRideCheck)
 import qualified SharedLogic.RideEvents.Publisher as RideEventsPublisher
 import Storage.Beam.IncentiveJourney ()
@@ -621,7 +623,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       chargesDiscountAmount = FB.chargesDiscountTotal chargesDiscount
       rideDiscountAmount = customerDiscountAmount - chargesDiscountAmount
       rideFareDiscountAmount = min rideDiscountAmount (max 0 rawBaseFare)
-      rideTaxDiscountAmount = if isJust booking.fixedPriceIncludedCharges then min (rideDiscountAmount - rideFareDiscountAmount) taxAmount else 0
+      rideTaxDiscountAmount = min (rideDiscountAmount - rideFareDiscountAmount) taxAmount
       discountSubsidyAmount = rideFareDiscountAmount + rideTaxDiscountAmount + chargesDiscountAmount
       baseFare = rawBaseFare - rideFareDiscountAmount
       -- A fixed-price ride without a method is paid by hand.
@@ -781,6 +783,20 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
            in catMaybes (rideAndTollLines <> commonLines)
         -- GST place of supply = the pickup State.
         mbPlaceOfSupply = gstPlaceOfSupply booking.fromLocation
+        -- Per-tax-entry taxable base: each ledger entry hitting GovtIndirect carries
+        -- a referenceType matching one of these keys; this map tells Invoice/Service
+        -- which fare component's base amount to stamp on that ITT row's taxable_value
+        -- (so cgst/sgst/igst/tax_rate are self-consistent per row AND sum to the
+        -- invoice's actual breakdown across rows). Zero-amount keys are harmless —
+        -- the corresponding tax entry doesn't fire so the map entry is unused.
+        rideTaxableBaseByEntryRef =
+          M.fromList
+            [ (walletReferenceRideTax taxRegime, baseFare),
+              (walletReferenceTollChargesTax taxRegime, tollAmount),
+              (walletReferenceParkingChargesTax taxRegime, parkingAmount),
+              (walletReferenceAirportEntryFeeChargesTax taxRegime, airportFeeAmount),
+              (walletReferenceCustomerCancellationTax taxRegime, carriedDuesBaseAmount)
+            ]
         rideInvoiceConfig =
           InvoiceConfig
             { invoiceType = BeckInvoice.Ride,
@@ -791,6 +807,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
               issuedById = ctx.supplierId,
               lineItems = rideLineItems,
               gstBreakdown = rideGstBreakdown,
+              taxableBaseByEntryRef = rideTaxableBaseByEntryRef,
               referenceId = Just booking.id.getId,
               isVat = isVat,
               issuedToTaxNo = Nothing,
@@ -927,6 +944,17 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
     unless (maybe False (isOnlinePaymentInstrument . (.paymentInstrument)) mbPaymentMethod) $
       markBookingInvoicesStatus FInvoice.Paid BeckInvoice.Ride booking.id
 
+    -- A cash ride's fixed-price offer amount waits as a pending entry, off the wallet and the ride invoice, until ops approve its payout.
+    when (manualOfferRedemption && not isOnline && discountSubsidyAmount > 0) $ do
+      -- A re-run must not post a rejected offer amount again.
+      alreadyRequested <- hasOfferPayoutRequest ctx
+      unless alreadyRequested $ do
+        let offerAmount = roundToTwoDecimalPlaces discountSubsidyAmount
+        offerResult <- runFinance ctx $ transferPending PlatformAsset OwnerLiability offerAmount walletReferenceOfferAmount
+        (mbOfferEntryId, _) <- fromEitherM (\e -> InternalError ("Failed to record the offer amount: " <> show e)) offerResult
+        whenJust mbOfferEntryId $
+          createOfferPayoutRequest ctx offerAmount
+
     let commissionAlreadyCollectedAtBooth = SL.commissionCollectedAtBooth booking.fareSettlementType
         existingCommissionInvoice = find (\inv -> inv.invoiceType == BeckInvoice.Commission) existingRideInvoices
     when (commissionAmount + cancellationCommissionAmount > 0) $ do
@@ -958,6 +986,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
                         else Nothing
                     ],
                 gstBreakdown = Nothing,
+                taxableBaseByEntryRef = mempty, -- commission entries go to SellerRevenue, not GovtIndirect → no ITT writes
                 isVat = isVat,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,

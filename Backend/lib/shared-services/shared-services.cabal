@@ -74,6 +74,7 @@ library
       IssueManagement.Common.Beckn.Issue
       IssueManagement.Common.Dashboard.Issue
       IssueManagement.Common.UI.Issue
+      IssueManagement.Common.XyneFormField
       IssueManagement.Domain.Action.Beckn.Issue
       IssueManagement.Domain.Action.Beckn.IssueStatus
       IssueManagement.Domain.Action.Beckn.OnIssue
@@ -168,6 +169,9 @@ library
       Toll.Storage.BeamFlow
       Toll.Storage.CachedQueries.Toll
       Toll.Storage.Queries.TollExtra
+      Truecaller.Client
+      Truecaller.Error
+      Truecaller.Types
       UrlShortner.Common
       UrlShortner.Types
       API.Types.ProviderPlatform.IssueManagement

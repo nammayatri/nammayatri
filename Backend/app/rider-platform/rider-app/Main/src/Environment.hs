@@ -171,12 +171,12 @@ data AppCfg = AppCfg
     loginRateLimitOptions :: APIRateLimitOptions,
     merchantUserAccountNumber :: Int,
     enforceStrongPasswordPolicy :: Bool,
-    is2faMandatory :: Bool,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    twoFaFixedCode :: Maybe Text,
     -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
     controlCentreUrl :: Maybe Text,
     -- Opt-in second connection to atlas_dashboard. Absent = this server never
@@ -195,6 +195,7 @@ data AppCfg = AppCfg
     dashboardToken :: Text,
     driverDashboardToken :: Maybe Text,
     issueLookupToken :: Maybe Text,
+    routePolylinesAPIKey :: Maybe Text,
     cacheConfig :: CacheConfig,
     cacheTranslationConfig :: CacheTranslationConfig,
     cacheFeedbackFormConfig :: CacheFeedbackFormConfig,
@@ -324,12 +325,12 @@ data AppEnv = AppEnv
     loginRateLimitOptions :: APIRateLimitOptions,
     merchantUserAccountNumber :: Int,
     enforceStrongPasswordPolicy :: Bool,
-    is2faMandatory :: Bool,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    twoFaFixedCode :: Maybe Text,
     -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
     controlCentreUrl :: Maybe Text,
     storeRidesTimeLimit :: Int,
@@ -367,6 +368,7 @@ data AppEnv = AppEnv
     dashboardToken :: Text,
     driverDashboardToken :: Maybe Text,
     issueLookupToken :: Maybe Text,
+    routePolylinesAPIKey :: Maybe Text,
     cacheConfig :: CacheConfig,
     cacheTranslationConfig :: CacheTranslationConfig,
     cacheFeedbackFormConfig :: CacheFeedbackFormConfig,
@@ -482,11 +484,11 @@ buildAppEnv cfg@AppCfg {..} = do
   kafkaEnvs <- buildBAPKafkaEnvs
   let jobInfoMap :: (M.Map Text Bool) = M.mapKeys show jobInfoMapx
   let nonCriticalModifierFunc = ("ab:n_c:" <>)
-  hedisEnv <- connectHedis hedisCfg riderAppPrefix
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg riderAppPrefix
   let requestId = Nothing
   let sessionId = Nothing
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> SE.lookupEnv "SHOULD_LOG_REQUEST_ID"
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg nonCriticalModifierFunc
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg nonCriticalModifierFunc
   let kafkaProducerForART = Just kafkaProducerTools
   (localHedisClusterEnv, peerHedisClusterEnvs) <- connectHedisClusterClouds hedisClusterCfgs riderAppPrefix
   hedisClusterEnv <-

@@ -42,9 +42,10 @@ driverArrivalNotfHandler (DANTypeValidationReq bppRideId driverIdValue status) =
   when (ride.status == COMPLETED || ride.status == CANCELLED) $
     throwError $ RideInvalidStatus ("Cannot track this ride: " <> pack (show ride.status))
   booking <- B.runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  -- the location service reports the ride's way to its pickup and its destination: on a shared-route run, the way to the
-  -- first stop concerns the seats boarding there (the others are told at their own stop, through the run's stop events),
-  -- the way to the last stop those on board; a pickup instruction is a single rider's
+  -- the location service reports the ride's way to its pickup and its destination: on a shared-route run, the driver
+  -- setting off concerns every seat still waiting (each sees the driver coming), reaching the first stop the seats
+  -- boarding there (the others are told at their own stop, through the run's stop events), the way to the last stop
+  -- those on board; a pickup instruction is a single rider's
   case arrivalConcern of
     Just concern -> Seats.deliver "driver arrival" concern booking (Just ride) (Just ride.bppRideId) $ \b mbR -> whenJust mbR (`rideArrival` b)
     Nothing -> unless (Seats.isSeat booking) $ rideArrival ride booking
@@ -61,6 +62,7 @@ driverArrivalNotfHandler (DANTypeValidationReq bppRideId driverIdValue status) =
           when isFirst $ Notify.notifyDriverReachingDestination booking.riderId booking.tripCategory
       _ -> throwError $ InvalidRequest "Unexpected ride notification status"
     arrivalConcern = case status of
+      DRIVER_ON_THE_WAY -> Just Seats.Waiting
       DRIVER_REACHING_DESTINATION -> Just Seats.OnBoard
       DRIVER_PICKUP_INSTRUCTION -> Nothing
       _ -> Just Seats.Boarding

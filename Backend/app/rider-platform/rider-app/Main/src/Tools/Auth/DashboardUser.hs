@@ -24,6 +24,8 @@
 -- static token and cannot tell one operator from another.
 module Tools.Auth.DashboardUser
   ( verifyDashboardUser,
+    verifyDashboardUserS2S,
+    DashboardS2SAuthFlow,
     auditDashboardAction,
     enforceMerchantCityAccessForUser,
     DashboardUser (..),
@@ -34,11 +36,13 @@ module Tools.Auth.DashboardUser
     dashboardRequestorAccessType,
     assignDashboardRoleByAccessType,
     requestorCityAccess,
+    requestorCapabilityCheck,
   )
 where
 
 import "lib-dashboard" Dashboard.Common ()
 import qualified DashboardAlert.Domain.Types.Audience as Fields
+import qualified "lib-dashboard" Domain.Action.Dashboard.AssignmentSync as AssignSync
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
 import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "lib-dashboard" Domain.Types.Role as DDashboardRole
@@ -61,7 +65,9 @@ import qualified "lib-dashboard" Storage.Queries.MerchantAccess as QDashboardAcc
 import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified "lib-dashboard" Storage.Queries.Role as QDashboardRole
 import "lib-dashboard" Tools.Auth.ApiAuth (dashboardApiHitsCountKey)
+import qualified "lib-dashboard" Tools.Auth.Capability as DashboardCapability
 import qualified "lib-dashboard" Tools.Auth.Common as DashboardCommon
+import qualified "lib-dashboard" Tools.Auth.FleetScope as FleetScope
 import qualified "lib-dashboard" Tools.Auth.Scope as DashboardScope
 import qualified "lib-dashboard" Tools.Auth.Verify as Verify
 import qualified "lib-dashboard" Tools.DashboardTopic as DTopic
@@ -82,7 +88,10 @@ data DashboardUser = DashboardUser
   { personId :: Id DDashboardPerson.Person,
     merchant :: DDashboardMerchant.Merchant,
     city :: City.City,
-    person :: DDashboardPerson.Person
+    person :: DDashboardPerson.Person,
+    -- | The cities and fleets the caller's active assignments hold. Empty unless the merchant has
+    -- scoped assignments switched on.
+    scope :: FleetScope.AuthorizedScope
   }
 
 -- | Handler-entry merchant/city authorization. The generated handler calls this
@@ -116,12 +125,12 @@ enforceMerchantCityAccessForUser dashboardUser merchantSid city =
 -- read the resource id out of a @{param}@ capture. Without it a route served
 -- directly here would be authorized more loosely than the same route served
 -- through provider-dashboard.
-verifyDashboardUser :: DashboardAuthFlow m r => DSN.ServerName -> Text -> [Text] -> RegToken -> m DashboardUser
-verifyDashboardUser serverName endpointId pathSegments token = do
-  verified <- runInDashboardDb $ Verify.verifyDashboardUser serverName endpointId pathSegments token
-  -- The same per-operator limit provider-dashboard applies in
-  -- 'Tools.Auth.ApiAuth'. It lives in Redis, so it runs outside the dashboard
-  -- database scope. A rejected call never reaches the handler's audit write.
+-- | Shared tail of the dashboard-user wrappers: resolve inside the dashboard DB, apply the
+-- per-operator rate limit (Redis, so outside the DB scope; a rejected call never reaches the
+-- handler's audit write), and build the DashboardUser.
+toDashboardUser :: DashboardAuthFlow m r => m Verify.VerifiedUser -> m DashboardUser
+toDashboardUser resolve = do
+  verified <- runInDashboardDb resolve
   rateLimitOptions <- asks (.dashboardApiRateLimitOptions)
   checkSlidingWindowLimitWithOptions (dashboardApiHitsCountKey verified.personId) rateLimitOptions
   pure
@@ -129,8 +138,33 @@ verifyDashboardUser serverName endpointId pathSegments token = do
       { personId = verified.personId,
         merchant = verified.merchant,
         city = verified.city,
-        person = verified.person
+        person = verified.person,
+        scope = verified.scope
       }
+
+verifyDashboardUser :: DashboardAuthFlow m r => DSN.ServerName -> Text -> [Text] -> RegToken -> m DashboardUser
+verifyDashboardUser serverName endpointId pathSegments token =
+  toDashboardUser (Verify.verifyDashboardUser serverName endpointId pathSegments token)
+
+-- | Server-to-server auth adds key hashing on top of 'DashboardAuthFlow'.
+type DashboardS2SAuthFlow m r =
+  ( DashboardAuthFlow m r,
+    EncFlow m r
+  )
+
+-- | Entry point for the S2S combinator. The resolution (key or token) lives in lib-dashboard's
+-- 'Verify.verifyDashboardS2SUser'; this wrapper adds the dashboard-DB scope and rate limit.
+verifyDashboardUserS2S ::
+  DashboardS2SAuthFlow m r =>
+  DSN.ServerName ->
+  Text ->
+  [Text] ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Text ->
+  m DashboardUser
+verifyDashboardUserS2S serverName endpointId pathSegments mbApiKey mbToken mbXff =
+  toDashboardUser (Verify.verifyDashboardS2SUser serverName endpointId pathSegments mbApiKey mbToken mbXff)
 
 -- | Record a direct-dashboard action in the shared audit trail, with the request
 -- body when there is one.
@@ -221,6 +255,7 @@ assignDashboardRoleByAccessType personId accessType = runInDashboardDb $ do
     QDashboardRole.findByDashboardAccessType accessType
       >>= fromMaybeM (InvalidRequest $ "No role for access type " <> show accessType)
   QDashboardPerson.updatePersonRole person.id role
+  AssignSync.syncPersonAssignments person.id
 
 -- | Which of @cities@ the caller may act on for the merchant with this short
 -- id, as @merchant_access@ records it. 'Nothing' when no such merchant exists.
@@ -237,3 +272,8 @@ requestorCityAccess dashboardUser merchantShortId cities = runInDashboardDb $ do
         (fmap isJust . QDashboardAccess.findByPersonIdAndMerchantIdAndCity dashboardUser.personId merchant.id)
         cities
     pure (allowed, filter (`notElem` allowed) cities)
+
+-- | The caller's capability check, read once for handlers that check several capabilities.
+requestorCapabilityCheck :: DashboardAuthFlow m r => DashboardUser -> m (Text -> Bool)
+requestorCapabilityCheck dashboardUser =
+  runInDashboardDb $ DashboardCapability.holdsCapability <$> DashboardCapability.resolveAccess dashboardUser.personId dashboardUser.person.roleId

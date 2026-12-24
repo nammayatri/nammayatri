@@ -35,6 +35,7 @@ import qualified Domain.Action.UI.DriverOnboarding.CourtRecordCheck as CourtReco
 import qualified Domain.Action.UI.DriverOnboarding.Referral as DOR
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import qualified Domain.Action.UI.OperationHub as Domain
+import qualified Domain.Action.UI.Person as DUIPersonFields
 import qualified Domain.Action.UI.Registration as DReg
 import qualified Domain.Types.AadhaarCard as DAadhaarCard
 import qualified Domain.Types.Common as DC
@@ -722,8 +723,10 @@ postDriverOperatorVerifyJoiningOtp merchantShortId opCity mbAuthId requestorId r
       smsCfg <- asks (.smsCfg)
       deviceToken <- fromMaybeM (DeviceTokenNotFound) $ req.deviceToken
       let regId = Id authId :: Id SR.RegistrationToken
+      -- The code is checked before anything changes: only a caller who has the code this driver was sent may end
+      -- the driver's current links.
       SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver operator.id person.id) SGuard.LinkToOperator (SGuard.TargetDriver person.id) $ do
-        _ <-
+        verified <-
           DReg.verify
             regId
             DReg.AuthVerifyReq
@@ -733,6 +736,7 @@ postDriverOperatorVerifyJoiningOtp merchantShortId opCity mbAuthId requestorId r
                 socialLinkToken = Nothing
               }
             Nothing
+        unless (verified.person.id == person.id) $ throwError (InvalidRequest "This code was not sent to this mobile number")
         SA.endAssociationsForOperatorLink merchantOpCityId transporterConfig person operator.id
 
       verifyAndAssociateDriverWithOperator merchant merchantOpCityId operator person transporterConfig
@@ -1041,7 +1045,7 @@ getDriverReviewQueueRequest merchantShortId opCity entityType reviewRequestType 
           }
 
     mkApiCourtRecord cr =
-      API.Types.ProviderPlatform.Operator.Driver.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage}
+      API.Types.ProviderPlatform.Operator.Driver.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage, hasStoredReport = isJust cr.reportFilePath}
 
     mkApiPendingChallan pc =
       API.Types.ProviderPlatform.Operator.Driver.PendingChallanResult {pendingChallanCount = pc.pendingChallanCount, errorMessage = textAsReceived <$> pc.errorMessage}
@@ -1051,6 +1055,7 @@ castToApiFleetType DFOI.RENTAL_FLEET = API.Types.ProviderPlatform.Operator.Drive
 castToApiFleetType DFOI.NORMAL_FLEET = API.Types.ProviderPlatform.Operator.Driver.NORMAL_FLEET
 castToApiFleetType DFOI.BUSINESS_FLEET = API.Types.ProviderPlatform.Operator.Driver.BUSINESS_FLEET
 castToApiFleetType DFOI.NORMAL_PRIVATE_VEHICLE_FLEET = API.Types.ProviderPlatform.Operator.Driver.NORMAL_PRIVATE_VEHICLE_FLEET
+castToApiFleetType DFOI.DRIVER_PAID_FLEET = API.Types.ProviderPlatform.Operator.Driver.DRIVER_PAID_FLEET
 
 postDriverSubmitReviewRequest ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -1378,10 +1383,11 @@ getDriverRequestReviewHistory merchantShortId opCity apiEntityType reviewRequest
       fleetOwnerInfos <- if null fleetOwnerIds then pure [] else B.runInReplica $ QFOI.findAllByPrimaryKeys fleetOwnerIds
       let fleetTypeByEntityId = HashMap.fromList [(f.fleetOwnerPersonId.getId, f.fleetType) | f <- fleetOwnerInfos]
 
-      reviewHistory <- mapM (buildReviewHistoryItem personByEntityId fleetTypeByEntityId) historyRecords
+      let operatorReviews = [(req, historyRequestType, historyEntityType, historyRequestStatus) | req <- historyRecords, Just historyRequestType <- [castToApiReqType req.requestType], Just historyEntityType <- [castToApiEntityType req.entityType], Just historyRequestStatus <- [castToApiReqStatus req.requestStatus]]
+      reviewHistory <- mapM (buildReviewHistoryItem personByEntityId fleetTypeByEntityId) operatorReviews
       pure API.Types.ProviderPlatform.Operator.Driver.ReviewRequestHistoryList {reviewHistory}
   where
-    buildReviewHistoryItem personByEntityId fleetTypeByEntityId req = do
+    buildReviewHistoryItem personByEntityId fleetTypeByEntityId (req, historyRequestType, historyEntityType, historyRequestStatus) = do
       let mbPerson = if req.entityType == DRR.VEHICLE then Nothing else HashMap.lookup req.entityId personByEntityId
       mbPersonMobileNumber <- maybe (pure Nothing) (\p -> mapM decrypt p.mobileNumber) mbPerson
       let mbPersonName = (\p -> T.strip (p.firstName <> maybe "" (" " <>) p.middleName <> maybe "" (" " <>) p.lastName)) <$> mbPerson
@@ -1389,10 +1395,10 @@ getDriverRequestReviewHistory merchantShortId opCity apiEntityType reviewRequest
       pure $
         API.Types.ProviderPlatform.Operator.Driver.ReviewRequestHistory
           { id = req.id.getId,
-            requestType = castToApiReqType req.requestType,
+            requestType = historyRequestType,
             entityDetails =
               API.Types.ProviderPlatform.Operator.Driver.EntityDetails
-                { entityType = castToApiEntityType req.entityType,
+                { entityType = historyEntityType,
                   entityId = req.entityId,
                   name = mbPersonName,
                   mobileNumber = mbPersonMobileNumber,
@@ -1401,22 +1407,27 @@ getDriverRequestReviewHistory merchantShortId opCity apiEntityType reviewRequest
                   pendingChallan = Nothing,
                   fleetType = mbFleetType
                 },
-            requestStatus = castToApiReqStatus req.requestStatus,
+            requestStatus = historyRequestStatus,
             reviewerId = fmap (.getId) req.reviewerId,
             documentDetails = fmap (map castToApiDocumentDetail) req.documentDetails,
             createdAt = req.createdAt,
             updatedAt = req.updatedAt
           }
 
-    castToApiReqType DRR.BOT_REVIEW = API.Types.ProviderPlatform.Operator.Driver.BOT_REVIEW
+    -- Permit reviews are not operator reviews.
+    castToApiReqType DRR.BOT_REVIEW = Just API.Types.ProviderPlatform.Operator.Driver.BOT_REVIEW
+    castToApiReqType DRR.PERMIT_DTO_REVIEW = Nothing
+    castToApiReqType DRR.PERMIT_DC_REVIEW = Nothing
 
-    castToApiEntityType DRR.DRIVER = API.Types.ProviderPlatform.Operator.Driver.DRIVER
-    castToApiEntityType DRR.VEHICLE = API.Types.ProviderPlatform.Operator.Driver.VEHICLE
-    castToApiEntityType DRR.FLEET_OWNER = API.Types.ProviderPlatform.Operator.Driver.FLEET_OWNER
+    castToApiEntityType DRR.DRIVER = Just API.Types.ProviderPlatform.Operator.Driver.DRIVER
+    castToApiEntityType DRR.VEHICLE = Just API.Types.ProviderPlatform.Operator.Driver.VEHICLE
+    castToApiEntityType DRR.FLEET_OWNER = Just API.Types.ProviderPlatform.Operator.Driver.FLEET_OWNER
+    castToApiEntityType DRR.PERMIT_APPLICATION = Nothing
 
-    castToApiReqStatus DRR.IN_PROGRESS = API.Types.ProviderPlatform.Operator.Driver.RR_IN_PROGRESS
-    castToApiReqStatus DRR.COMPLETED = API.Types.ProviderPlatform.Operator.Driver.RR_COMPLETED
-    castToApiReqStatus DRR.REJECTED = API.Types.ProviderPlatform.Operator.Driver.RR_REJECTED
+    castToApiReqStatus DRR.IN_PROGRESS = Just API.Types.ProviderPlatform.Operator.Driver.RR_IN_PROGRESS
+    castToApiReqStatus DRR.COMPLETED = Just API.Types.ProviderPlatform.Operator.Driver.RR_COMPLETED
+    castToApiReqStatus DRR.REJECTED = Just API.Types.ProviderPlatform.Operator.Driver.RR_REJECTED
+    castToApiReqStatus DRR.CANCELLED = Nothing
 
     castToApiDocumentDetail doc =
       API.Types.ProviderPlatform.Operator.Driver.DocumentDetail

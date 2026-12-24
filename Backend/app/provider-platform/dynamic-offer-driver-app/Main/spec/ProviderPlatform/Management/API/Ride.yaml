@@ -21,6 +21,7 @@ imports:
   Lib.Payment.Domain.Types.PayoutRequest: payment
   TagNameValue: Lib.Yudhishthira.Types
   SosStatus: Safety.Domain.Types.Sos
+  PriceItemAPIEntity: Kernel.Types.Common
 
 module: Ride
 
@@ -43,10 +44,13 @@ apis:
         type: RideListRes
   - GET: # RideListAPI
       endpoint: /list
+      s2sAccessible: true
+      appServerHandler: custom
       query:
         limit: Int
         offset: Int
         bookingStatus: BookingStatus
+        cities: Text # comma-separated city names; a fleet-scoped caller's list covers those cities (default: all in ENFORCE, the URL city otherwise)
         rideShortId: ShortId Ride
         rideId: Id Ride
         driverId: Id Driver
@@ -77,6 +81,7 @@ apis:
               limit: Int
               offset: Int
               bookingStatus: BookingStatus
+              cities: Text
               rideShortId: ShortId Ride
               customerPhoneNo: Text
               driverPhoneNo: Text
@@ -100,7 +105,9 @@ apis:
               type: RideListRes
   - GET: # RideListV2API
       endpoint: /listV2
+      appServerHandler: custom
       query:
+        cities: Text
         limit: Int
         offset: Int
         rideStatus: RideStatus
@@ -125,6 +132,7 @@ apis:
             params:
               requestorId: Text
             query:
+              cities: Text
               limit: Int
               offset: Int
               rideStatus: RideStatus
@@ -158,6 +166,7 @@ apis:
         actorInfo: requestorId
   - POST: # MultipleRideCancelAPI
       endpoint: /cancel
+      s2sAccessible: true
       name: PostRideCancelMultiple
       auth: ApiAuthV2
       request:
@@ -171,6 +180,7 @@ apis:
         actorInfo: requestorId
   - GET: # RideInfoAPI
       endpoint: /{rideId}/info
+      s2sAccessible: true
       appServerHandler: custom
       auth: ApiAuthV2
       query:
@@ -268,6 +278,7 @@ apis:
         capability: city-operations.ride.read
   - GET: # TicketRideListAPI
       endpoint: /kapture/list
+      s2sAccessible: true
       auth: ApiAuthV2
       query:
         - rideShortId: ShortId Ride
@@ -285,6 +296,7 @@ apis:
         type: FareBreakUpRes
   - POST: # WaiverRideCancellationPenaltyAPI
       endpoint: /{rideId}/waiverRideCancellationPenalty
+      appServerHandler: custom
       auditRequestBody: false
       auth: ApiAuthV2
       request:
@@ -337,6 +349,8 @@ types:
   RideListItem:
     - rideId: Id Ride
     - rideShortId: ShortId Ride
+    - cityId: "Maybe !Text" # the city the ride was in
+    - cityName: "Maybe !Text"
     - displayBookingId: "Maybe !Text"
     - customerName: "Maybe !Text"
     - customerPhoneNo: "!Text"
@@ -739,24 +753,38 @@ types:
   RideFinanceInfoChargeGroup:
     - key: "!Text"
     - title: TranslatedText
-    - estimated: Maybe PriceAPIEntity
-    - actual: Maybe PriceAPIEntity
+    - estimated: Maybe PriceItemAPIEntity
+    - actual: Maybe PriceItemAPIEntity
     - rows: [RideFinanceInfoChargeRow]
   RideFinanceInfoChargeRow:
     - key: "!Text"
     - title: TranslatedText
-    - estimated: Maybe PriceAPIEntity
-    - actual: Maybe PriceAPIEntity
+    - estimated: Maybe PriceItemAPIEntity
+    - actual: Maybe PriceItemAPIEntity
   RideFinanceInfoFare:
+    # Fare at booking before the offer discount
     - fareBeforeDiscountEstimated: PriceAPIEntity
+    # Offer discount at booking
     - discountEstimated: Maybe PriceAPIEntity
+    # Customer payable at booking: fare before discount minus the discount
     - grossEstimated: PriceAPIEntity
+    # Final fare before the offer discount
     - fareBeforeDiscountActual: Maybe PriceAPIEntity
+    # Offer discount on the final fare
     - discountActual: Maybe PriceAPIEntity
+    # Customer payable on the final fare
     - grossActual: Maybe PriceAPIEntity
+    # Driver earning at booking before commission, tax and payment charge deductions
+    - driverGrossEstimated: PriceAPIEntity
+    # Driver earning on the final fare (or cancellation compensation) before deductions, tips included
+    - driverGrossActual: Maybe PriceAPIEntity
+    # Driver net earning at booking after commission, tax and payment charge deductions
     - netEstimated: PriceAPIEntity
+    # Driver net earning on the final fare (or cancellation compensation) after deductions, tips included
     - netActual: Maybe PriceAPIEntity
+    # Amount the driver collects from the customer in cash
     - amountToCollectInCash: Maybe PriceAPIEntity
+    # Amount settled to the driver online
     - amountToBeSettledOnline: Maybe PriceAPIEntity
   FareBreakUpRes:
     - estimatedFareBreakUp: Maybe FareBreakUp
@@ -804,6 +832,8 @@ types:
     - returnFeeChargeWithCurrency: Maybe PriceAPIEntity
     - boothChargeWithCurrency: Maybe PriceAPIEntity
     - rideEditChargeWithCurrency: Maybe PriceAPIEntity
+    - fareRoundOffWithCurrency: Maybe PriceItemAPIEntity
+    - minimumFareAdditionWithCurrency: Maybe PriceAPIEntity
     - cardChargeWithCurrency: Maybe PriceAPIEntity
     - paymentProcessingFeeWithCurrency: Maybe PriceAPIEntity
     - paymentProcessingFeeTaxWithCurrency: Maybe PriceAPIEntity

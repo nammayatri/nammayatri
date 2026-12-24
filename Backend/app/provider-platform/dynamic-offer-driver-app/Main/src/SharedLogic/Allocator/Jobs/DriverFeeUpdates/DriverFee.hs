@@ -725,8 +725,8 @@ updateSerialOrderForInvoicesInWindow driverFeeId merchantOpCityId startTime endT
     counter <- getDriverFeeBillNumberKey merchantOpCityId serviceName dateStr
     when (isNothing counter) $ do
       count <- listToMaybe <$> QDF.findMaxBillNumberInRangeForServiceName merchantOpCityId startTime endTime serviceName
-      void $ Hedis.incrby billNumberKey (maybe 0 toInteger (count >>= (.billNumber)))
-    billNumber' <- Hedis.incr billNumberKey
+      void $ Hedis.incrby Hedis.StrictCounter billNumberKey (maybe 0 toInteger (count >>= (.billNumber)))
+    billNumber' <- Hedis.incr Hedis.StrictCounter billNumberKey
     Hedis.expire billNumberKey (24 * 3600)
     QDF.updateBillNumberById (Just (fromInteger billNumber')) driverFeeId
 
@@ -1112,7 +1112,7 @@ errorCatchAndHandle driverId resp' subscriptionConfig endTime _ function = do
 -- This prevents keys from persisting indefinitely if process crashes between INCR and EXPIRE
 incrWithExpiry :: (MonadFlow m, CacheFlow m r) => Text -> Int -> m Integer
 incrWithExpiry key expirySeconds = do
-  count <- Hedis.incr key
+  count <- Hedis.incr Hedis.ApproxCounter key
   ttl <- Hedis.ttl key
   when (ttl == -1) $ Hedis.expire key expirySeconds
   return count

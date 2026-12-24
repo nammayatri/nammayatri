@@ -1,0 +1,859 @@
+{
+  "info": {
+    "name": "Corporate shuttle: base in GIMS, sessions and runs",
+    "description": "After 02a and the runner's GIMS seed: the base is read from GIMS, both riders see their stop and commit, ops finalise the next weekday's morning session from the control centre (the FinaliseShuttleSessions job would at finaliseBeforeSec before its first departure), both seats are confirmed on one run, the run reaches the driver platform, and the second rider's cancel takes one seat off the run while the first rider's seat keeps it alive.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Ops: the base is in GIMS",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/session/inGims?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22&what=BASE"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('base read from GIMS', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: reset the session (test mode), so the run starts fresh",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/session/reset?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('session reset', function () { pm.response.to.have.status(200); });",
+              "setTimeout(function () {}, 3000);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: the programme's stops come from the corporate feed through the stations API",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/frfs/stations?vehicleType=%22BUS%22&platformType=%22CORPORATE%22&city={{dashboard_city}}&routeCode={{_shuttle_route_code}}"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle\nsetTimeout(function () {}, 3000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = []; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('the planned stop is served on the route', function () { pm.response.to.have.status(200); pm.expect((d || []).map(function (s) { return s.code; })).to.include(pm.environment.get('_shuttle_stop_code')); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: the current stop is the base stop",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('currentStop from the base', function () { pm.expect(d.currentStop).to.be.an('object'); pm.expect(d.currentStop.stopCode).to.eql(pm.environment.get('_shuttle_stop_code')); var l = d.approved.legs.filter(function (x) { return x.direction === 'TO_HUB'; })[0]; pm.expect(l.routeCode).to.eql(pm.environment.get('_shuttle_route_code')); pm.expect(l.tripId).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: commit from the service date",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip/commit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"activeFrom\": \"{{_shuttle_service_date}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('committed', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: the commitment is on the trip",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('activeFrom set', function () { pm.expect(d.approved.activeFrom).to.eql(pm.environment.get('_shuttle_service_date')); pm.expect(d.approved.committedAt).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 2: commit from the service date",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider2_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip/commit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"activeFrom\": \"{{_shuttle_service_date}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('second rider committed', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 2: the commitment is on the trip",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider2_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('activeFrom set', function () { pm.expect(d.approved.activeFrom).to.eql(pm.environment.get('_shuttle_service_date')); pm.expect(d.approved.committedAt).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: session status before finalisation",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/sessionStatus?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle\nsetTimeout(function () {}, 3000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('not finalised: the session departs in the future, finalises by itself an hour before, nobody has a seat yet', function () { pm.response.to.have.status(200); pm.expect(d.serviceDate).to.eql(pm.environment.get('_shuttle_service_date')); pm.expect(d.session).to.eql('MORNING'); pm.expect(d.finalised).to.eql(false); pm.expect(d.departsAt, 'departsAt from the GIMS routes').to.be.a('string'); pm.expect(new Date(d.departsAt).getTime(), 'first departure in the future').to.be.above(Date.now()); pm.expect(d.finaliseAt).to.be.a('string'); pm.expect(new Date(d.departsAt).getTime() - new Date(d.finaliseAt).getTime()).to.eql(3600 * 1000); pm.expect(d.routes).to.eql([]); pm.expect(d.runsPending).to.eql(0); });\n// confirmed is not asserted 0 here: a seat that rode on an earlier run of the same date today (test mode resets the session but a completed ride stays) counts as confirmed; the rider's own list is checked next instead"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: no seat before the session is finalised",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/list?limit=50"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var live = (d.list || []).filter(function (b) { return b.sharedRun && b.sharedRun.serviceDate === pm.environment.get('_shuttle_service_date') && b.sharedRun.session === 'MORNING' && b.status !== 'CANCELLED'; });",
+              "pm.test('no live seat booking for the date before finalisation (a seat of an earlier run today was cancelled by the reset)', function () { pm.response.to.have.status(200); pm.expect(live).to.eql([]); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: finalise the session now",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/session/finalise?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle",
+              "setTimeout(function () {}, 3000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('finalised by ops before its time', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('_shuttle_status_attempts', 0); pm.environment.set('_shuttle_runs_attempts', 0);",
+              "setTimeout(function () {}, 5000);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: the session is finalised",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/sessionStatus?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var attempts = Number(pm.environment.get('_shuttle_status_attempts') || 0) + 1; pm.environment.set('_shuttle_status_attempts', attempts);",
+              "if (pm.response.code === 200 && (!d.finalised || d.confirmed < 2) && attempts < 20) { console.log('not finalised yet, attempt ' + attempts); setTimeout(function () {}, 5000); pm.execution.setNextRequest('Ops: the session is finalised'); } else {",
+              "  pm.test('finalised: both riders have a confirmed seat on the base route', function () { pm.response.to.have.status(200); pm.expect(d.finalised).to.eql(true); pm.expect(d.confirmed, 'the two riders, and any other rider of the company enrolled for the date').to.be.at.least(2); pm.expect(d.coming).to.be.at.least(2); pm.expect(d.routes).to.include(pm.environment.get('_shuttle_route_code')); pm.environment.set('_shuttle_confirmed_before_cancel', String(d.confirmed)); pm.environment.set('_shuttle_cancelled_before_cancel', String(d.cancelled)); });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: finalising again is refused",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/session/finalise?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('400 once finalised', function () { pm.response.to.have.status(400); pm.expect(JSON.stringify(d)).to.include('already finalised'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: run the session job now (it re-sends runs the driver platform has not acknowledged)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/merchant/scheduler/trigger",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"scheduledAt\": \"{{_shuttle_job_at}}\", \"jobName\": \"FinaliseShuttleSessionsTrigger\", \"jobData\": \"{\\\"intervalSeconds\\\":60}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// the trigger wants a time in the future",
+              "pm.environment.set('_shuttle_job_at', new Date(Date.now() + 5000).toISOString());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('job scheduled', function () { pm.response.to.have.status(200); });",
+              "setTimeout(function () {}, 15000);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: the ride of the day among the bookings",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/list?limit=50"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var seat = (d.list || []).filter(function (b) { return b.sharedRun && b.sharedRun.serviceDate === pm.environment.get('_shuttle_service_date') && b.sharedRun.session === 'MORNING' && b.status !== 'CANCELLED'; })[0];",
+              "pm.test('the finalisation made a confirmed seat booking on the route at the stop', function () { pm.response.to.have.status(200); pm.expect(seat, 'seat booking listed').to.be.an('object'); pm.expect(seat.isScheduled).to.eql(true); pm.expect(seat.status).to.eql('CONFIRMED'); pm.expect(seat.sharedRun.finalised).to.eql(true); pm.expect(seat.sharedRun.routeId).to.eql(pm.environment.get('_shuttle_route_code')); pm.expect(seat.sharedRun.stopCode).to.eql(pm.environment.get('_shuttle_stop_code')); pm.expect(seat.sharedRun.tripId).to.be.a('string'); pm.expect(seat.sharedRun.boardingTime).to.be.a('string'); });",
+              "if (seat) { pm.environment.set('_shuttle_trip_id', seat.sharedRun.tripId); pm.environment.set('_shuttle_booking_id', seat.id); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: the seat booking's status",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/{{_shuttle_booking_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('booking status carries the seat, cancellable until boarding', function () { pm.response.to.have.status(200); pm.expect(d.sharedRun.session).to.eql('MORNING'); pm.expect(d.sharedRun.serviceDate).to.eql(pm.environment.get('_shuttle_service_date')); pm.expect(d.sharedRun.finalised).to.eql(true); pm.expect(d.sharedRun.canCancel).to.eql(true); pm.expect(d.rideScheduledTime).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: reschedule options come with the booking",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/{{_shuttle_booking_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('options answer', function () { pm.response.to.have.status(200); pm.expect(d.sharedRun.rescheduleOptions).to.be.an('array'); pm.expect(d.sharedRun.canReschedule).to.eql(d.sharedRun.rescheduleOptions.length > 0); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: the run reached the driver platform",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/sessionStatus?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var attempts = Number(pm.environment.get('_shuttle_runs_attempts') || 0) + 1; pm.environment.set('_shuttle_runs_attempts', attempts);",
+              "if (pm.response.code === 200 && d.runsPending > 0 && attempts < 40) { console.log('runs pending: ' + d.runsPending + ', attempt ' + attempts); setTimeout(function () {}, 5000); pm.execution.setNextRequest('Ops: the run reached the driver platform'); } else {",
+              "  pm.test('no run pending: every confirmed trip is a run on the driver platform', function () { pm.response.to.have.status(200); pm.expect(d.finalised).to.eql(true); pm.expect(d.runsPending).to.eql(0); pm.expect(d.confirmed).to.be.above(0); });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 2: the seat booking",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider2_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/list?limit=50"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var seat = (d.list || []).filter(function (b) { return b.sharedRun && b.sharedRun.serviceDate === pm.environment.get('_shuttle_service_date') && b.sharedRun.session === 'MORNING' && b.status !== 'CANCELLED'; })[0];",
+              "pm.test('a confirmed seat on the same trip as rider 1 (one run), cancellable', function () { pm.response.to.have.status(200); pm.expect(seat, 'seat booking listed').to.be.an('object'); pm.expect(seat.status).to.eql('CONFIRMED'); pm.expect(seat.sharedRun.finalised).to.eql(true); pm.expect(seat.sharedRun.canCancel).to.eql(true); pm.expect(seat.sharedRun.routeId).to.eql(pm.environment.get('_shuttle_route_code')); pm.expect(seat.sharedRun.tripId).to.eql(pm.environment.get('_shuttle_trip_id')); pm.expect(seat.id).to.not.eql(pm.environment.get('_shuttle_booking_id')); });",
+              "if (seat) { pm.environment.set('_shuttle_booking2_id', seat.id); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 2: cancels their seat",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider2_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/{{_shuttle_booking2_id}}/cancel",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"reasonCode\": \"OTHER\", \"reasonStage\": \"OnConfirm\", \"additionalInfo\": \"integration test: the second rider cancels their seat\", \"reallocate\": false}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('seat cancelled (the run keeps its other seat)', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('_shuttle_cancel_attempts', 0);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 2: the seat is cancelled",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider2_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/{{_shuttle_booking2_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var attempts = Number(pm.environment.get('_shuttle_cancel_attempts') || 0) + 1; pm.environment.set('_shuttle_cancel_attempts', attempts);",
+              "if (pm.response.code === 200 && d.status !== 'CANCELLED' && attempts < 3) { console.log('seat not cancelled yet, attempt ' + attempts); setTimeout(function () {}, 3000); pm.execution.setNextRequest('Rider 2: the seat is cancelled'); } else {",
+              "  pm.test('the second seat is CANCELLED', function () { pm.response.to.have.status(200); pm.expect(d.status).to.eql('CANCELLED'); pm.expect(d.sharedRun.session).to.eql('MORNING'); });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: one seat left on the run",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/sessionStatus?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle",
+              "setTimeout(function () {}, 3000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('one seat cancelled, one confirmed on the run, the run still on the route (only the last seat cancels a run)', function () { pm.response.to.have.status(200); pm.response.to.have.status(200); var before = Number(pm.environment.get('_shuttle_confirmed_before_cancel')); var cancelledBefore = Number(pm.environment.get('_shuttle_cancelled_before_cancel')); pm.expect(d.finalised).to.eql(true); pm.expect(d.confirmed, 'one seat fewer').to.eql(before - 1); pm.expect(d.cancelled, 'one seat more cancelled').to.eql(cancelledBefore + 1); pm.expect(d.runsPending).to.eql(0); pm.expect(d.routes).to.include(pm.environment.get('_shuttle_route_code')); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 1: still booked",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/rideBooking/{{_shuttle_booking_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('the first seat is still CONFIRMED on the same run', function () { pm.response.to.have.status(200); pm.expect(d.status).to.eql('CONFIRMED'); pm.expect(d.sharedRun).to.be.an('object'); pm.expect(d.sharedRun.tripId).to.eql(pm.environment.get('_shuttle_trip_id')); pm.expect(d.sharedRun.canCancel).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: subscriptions for the day show the rider coming",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/subscriptions?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle\nsetTimeout(function () {}, 3000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('COMING on the route, the session finalised', function () { pm.response.to.have.status(200); pm.expect(d.finalised).to.eql(true); var mine = d.subscriptions.filter(function (s) { return s.personId === pm.environment.get('shuttle_rider_id'); })[0]; pm.expect(mine).to.be.an('object'); pm.expect(mine.attendance).to.eql('COMING'); pm.expect(mine.routeId).to.eql(pm.environment.get('_shuttle_route_code')); pm.expect(mine.tripStatus).to.eql('CONFIRMED'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: the history of the day",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/history?from={{_shuttle_service_date}}&to={{_shuttle_service_date}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('the morning session: rider 1 confirmed, rider 2 cancelled', function () { pm.response.to.have.status(200); var s = d.sessions.filter(function (x) { return x.session === 'MORNING'; })[0]; pm.expect(s).to.be.an('object'); pm.expect(s.confirmed).to.be.above(0); pm.expect(s.cancelled).to.be.above(0); pm.expect(s.riders.some(function (r) { return r.personId === pm.environment.get('shuttle_rider_id') && r.status === 'CONFIRMED'; })).to.eql(true); pm.expect(s.riders.some(function (r) { return r.personId === pm.environment.get('shuttle_rider2_id') && r.status === 'CANCELLED'; })).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Restore RiderConfig Rollout (BAP)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
+        "body": {
+          "mode": "raw",
+          "raw": "{{_shuttle_rider_rollout_snapshot}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RiderConfig rollout restored', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "event": []
+}

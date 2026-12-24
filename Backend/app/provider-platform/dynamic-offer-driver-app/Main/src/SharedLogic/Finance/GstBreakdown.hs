@@ -3,9 +3,13 @@ module SharedLogic.Finance.GstBreakdown
     gstPlaceOfSupply,
     computeGstBreakdownForPerson,
     computeGstBreakdownGSTIN,
+    computeGstBreakdownByState,
+    equalSplitGstRates,
+    splitSubscriptionGst,
   )
 where
 
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
 import qualified Data.Text as T
 import qualified Domain.Types.DriverInformation as DI
@@ -119,6 +123,32 @@ computeGstBreakdownGSTIN gstBreakup sellerGstin buyerGstin =
     jurisdiction =
       fromMaybe Finance.IntraState $
         Finance.compareIndianGstinStateCode sellerGstin buyerGstin
+
+equalSplitGstRates :: DTC.GstBreakup
+equalSplitGstRates = DTC.GstBreakup {cgstPercentage = Just 1, sgstPercentage = Just 1, igstPercentage = Nothing}
+
+splitSubscriptionGst ::
+  MonadFlow m =>
+  Text ->
+  DMOC.MerchantOperatingCity ->
+  DTC.TransporterConfig ->
+  HighPrecMoney ->
+  (DTC.GstBreakup -> m (Maybe Finance.GstAmountBreakdown)) ->
+  m (Maybe Finance.GstAmountBreakdown)
+splitSubscriptionGst reference merchantOperatingCity transporterConfig totalGst splitWith = do
+  mbBreakdown <- splitWith transporterConfig.taxConfig.subscriptionGst
+  if isNothing mbBreakdown && totalGst > 0 && transporterConfig.taxConfig.taxRegime /= Just Tax.VAT
+    then do
+      logError $
+        "GST breakdown: subscriptionGst rates missing for merchantOpCityId="
+          <> merchantOperatingCity.id.getId
+          <> "; splitting GST "
+          <> show totalGst
+          <> " of "
+          <> reference
+          <> " as equal CGST/SGST, or IGST across states"
+      splitWith equalSplitGstRates
+    else pure mbBreakdown
 
 resolveFleetOwnerAddressState ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>

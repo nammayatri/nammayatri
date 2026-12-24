@@ -17,7 +17,6 @@
 module SharedLogic.JobScheduler where
 
 import Data.Singletons.TH
-import Data.Time (Day)
 import Domain.Types.Booking
 import qualified Domain.Types.BookingStatus as DEB
 import qualified Domain.Types.EmailTemplate as DET
@@ -33,11 +32,10 @@ import qualified Domain.Types.Ride as DR
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.SavedReqLocation as DSRL
-import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import Kernel.Prelude
 import Kernel.Types.Id
-import Kernel.Types.Price
 import Kernel.Utils.Dhall (FromDhall)
+import qualified Lib.Finance.Domain.Types.Transfer as DT
 import qualified Lib.Payment.Payout.StatusCheck as PSC
 import Lib.Scheduler
 import qualified Lib.Yudhishthira.Types as LYT
@@ -50,7 +48,6 @@ data RiderJobType
   | CallPoliceApi
   | CheckExotelCallStatusAndNotifyBPP
   | SafetyCSAlert
-  | ExecutePaymentIntent
   | ExecuteCashRideCashbackPayout
   | OtherJobTypes
   | MetroIncentivePayout
@@ -81,13 +78,13 @@ data RiderJobType
   | PassExpiryReminderMaster
   | SettlementReportIngestion
   | ReconcileRewardInflight
-  | BookingDepositExpiry
+  | RiderChargeDeadline
   | SilentReallocationExpiry
   | SendLegalPolicyNotification
   | SendRideInvoiceEmail
   | FinaliseShuttleSessions
   | FavouriteBusCardStart
-  | FavouriteBusCardTick
+  | FavouriteBusRouteTick
   | FRFSTripCancel
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
@@ -108,8 +105,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SOtherJobTypes jobData = AnyJobInfo <$> restoreJobInfo SOtherJobTypes jobData
   restoreAnyJobInfo SMetroIncentivePayout jobData = AnyJobInfo <$> restoreJobInfo SMetroIncentivePayout jobData
   restoreAnyJobInfo SScheduledRidePopupToRider jobData = AnyJobInfo <$> restoreJobInfo SScheduledRidePopupToRider jobData
-  restoreAnyJobInfo SBookingDepositExpiry jobData = AnyJobInfo <$> restoreJobInfo SBookingDepositExpiry jobData
-  restoreAnyJobInfo SExecutePaymentIntent jobData = AnyJobInfo <$> restoreJobInfo SExecutePaymentIntent jobData
+  restoreAnyJobInfo SRiderChargeDeadline jobData = AnyJobInfo <$> restoreJobInfo SRiderChargeDeadline jobData
   restoreAnyJobInfo SExecuteCashRideCashbackPayout jobData = AnyJobInfo <$> restoreJobInfo SExecuteCashRideCashbackPayout jobData
   restoreAnyJobInfo SDaily jobData = AnyJobInfo <$> restoreJobInfo SDaily jobData
   restoreAnyJobInfo SWeekly jobData = AnyJobInfo <$> restoreJobInfo SWeekly jobData
@@ -143,7 +139,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SFinaliseShuttleSessions jobData = AnyJobInfo <$> restoreJobInfo SFinaliseShuttleSessions jobData
   restoreAnyJobInfo SSendRideInvoiceEmail jobData = AnyJobInfo <$> restoreJobInfo SSendRideInvoiceEmail jobData
   restoreAnyJobInfo SFavouriteBusCardStart jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusCardStart jobData
-  restoreAnyJobInfo SFavouriteBusCardTick jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusCardTick jobData
+  restoreAnyJobInfo SFavouriteBusRouteTick jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusRouteTick jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -344,26 +340,21 @@ instance JobInfoProcessor 'ScheduledRidePopupToRider
 
 type instance JobContent 'ScheduledRidePopupToRider = ScheduledRidePopupToRiderJobData
 
-newtype BookingDepositExpiryJobData = BookingDepositExpiryJobData
-  { bookingId :: Id Booking
+-- | The two deadlines a rider Charge (a finance-kernel INTERNAL transfer, Lib.Finance.Charge) can carry: its expiry, when a Charge that
+--   must be funded before confirm still is not (or holds a booking nobody staffed), and its
+--   settlement, when a held Charge settles after its policy's delay. One job for every purpose.
+data ChargeDeadline = ChargeExpiry | ChargeSettlement
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+data RiderChargeDeadlineJobData = RiderChargeDeadlineJobData
+  { chargeId :: Id DT.Transfer,
+    deadline :: ChargeDeadline
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
-instance JobInfoProcessor 'BookingDepositExpiry
+instance JobInfoProcessor 'RiderChargeDeadline
 
-type instance JobContent 'BookingDepositExpiry = BookingDepositExpiryJobData
-
-data ExecutePaymentIntentJobData = ExecutePaymentIntentJobData
-  { rideId :: Id DRide.Ride,
-    personId :: Id Person,
-    fare :: Price,
-    applicationFeeAmount :: HighPrecMoney
-  }
-  deriving (Generic, Show, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'ExecutePaymentIntent
-
-type instance JobContent 'ExecutePaymentIntent = ExecutePaymentIntentJobData
+type instance JobContent 'RiderChargeDeadline = RiderChargeDeadlineJobData
 
 data ExecuteCashRideCashbackPayoutJobData = ExecuteCashRideCashbackPayoutJobData
   { personId :: Id Person
@@ -550,8 +541,8 @@ instance JobInfoProcessor 'SendRideInvoiceEmail
 
 type instance JobContent 'SendRideInvoiceEmail = SendRideInvoiceEmailJobData
 
--- | Corporate shuttle: fixes each session's plan showRideBeforeSec before its first departure (the city's
--- rider_config.corporateShuttleConfig) and records every rider's trip. Runs every intervalSeconds per city.
+-- | Corporate shuttle: finalises each session finaliseBeforeSec before its first departure (the city's
+-- rider_config.corporateShuttleConfig): the riders' seats and the drivers' runs. Runs every intervalSeconds per city.
 data FinaliseShuttleSessionsJobData = FinaliseShuttleSessionsJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
@@ -560,18 +551,13 @@ data FinaliseShuttleSessionsJobData = FinaliseShuttleSessionsJobData
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
 -- | How often the job runs. The sessions' timings are the city's rider_config.corporateShuttleConfig, not the job's.
--- target: one date and session whose plan is fixed at targetCutoff, whatever the date (the control centre's demo
--- window); every other session is still fixed by the city's config.
-data ShuttleSessionConfig = ShuttleSessionConfig
-  { intervalSeconds :: Int,
-    targetDate :: Maybe Day,
-    targetSession :: Maybe DShuttleTrip.ShuttleSession,
-    targetCutoff :: Maybe UTCTime
+newtype ShuttleSessionConfig = ShuttleSessionConfig
+  { intervalSeconds :: Int
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
 defaultShuttleSessionConfig :: ShuttleSessionConfig
-defaultShuttleSessionConfig = ShuttleSessionConfig {intervalSeconds = 300, targetDate = Nothing, targetSession = Nothing, targetCutoff = Nothing}
+defaultShuttleSessionConfig = ShuttleSessionConfig {intervalSeconds = 300}
 
 instance JobInfoProcessor 'FinaliseShuttleSessions
 
@@ -595,14 +581,15 @@ instance JobInfoProcessor 'FavouriteBusCardStart
 
 type instance JobContent 'FavouriteBusCardStart = FavouriteBusCardStartJobData
 
--- | Updates one running card every few seconds until its hour is over. `startedAt` names the run, so a tick left over
--- from an earlier run (or after the favourite was edited or deleted) stops by itself.
-data FavouriteBusCardTickJobData = FavouriteBusCardTickJobData
-  { savedLocationId :: Id DSRL.SavedReqLocation,
-    startedAt :: UTCTime
+data FavouriteBusRouteTickJobData = FavouriteBusRouteTickJobData
+  { merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    integratedBppConfigId :: Id DIntegratedBPPConfig.IntegratedBPPConfig,
+    routeCode :: Text,
+    shard :: Int,
+    chainId :: Text
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
-instance JobInfoProcessor 'FavouriteBusCardTick
+instance JobInfoProcessor 'FavouriteBusRouteTick
 
-type instance JobContent 'FavouriteBusCardTick = FavouriteBusCardTickJobData
+type instance JobContent 'FavouriteBusRouteTick = FavouriteBusRouteTickJobData

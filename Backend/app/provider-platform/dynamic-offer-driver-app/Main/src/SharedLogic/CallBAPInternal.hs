@@ -167,7 +167,9 @@ data SharedRunPassenger = SharedRunPassenger
     dropped :: Bool,
     fare :: HighPrecMoney,
     mobileNumber :: Maybe Text,
-    mobileCountryCode :: Maybe Text
+    mobileCountryCode :: Maybe Text,
+    -- the rider's choice in the rider app to share their number with the driver
+    consentToShareMobileNumber :: Maybe Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 

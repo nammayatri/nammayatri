@@ -233,9 +233,9 @@ Quote:
   sqlType:
     requestId: character varying(255)
     vehicleIconUrl: character varying(255)
-    estimatedFare: numeric(30,10)
-    discount: numeric(30,2)
-    estimatedTotalFare: numeric(30,2)
+    estimatedFare: numeric(30,10) # numeric
+    discount: numeric(30,2) # numeric
+    estimatedTotalFare: numeric(30,2) # numeric
     estimatedPickupDuration: integer
     providerId: character varying(255)
     vehicle_variant: character varying(60)
@@ -250,6 +250,9 @@ Quote:
     distanceUnit: character varying(255)
     quoteBreakupListJson: "json"
     riderTaxRates: "json"
+    bookingDeposit: double precision # numeric
+    selectedOfferDiscountAmount: double precision # numeric
+    tollCharges: double precision # numeric
 
   default:
     fareProductType: "'ONE_WAY'"

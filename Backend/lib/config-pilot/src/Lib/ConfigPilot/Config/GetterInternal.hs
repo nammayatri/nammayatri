@@ -3,9 +3,12 @@ module Lib.ConfigPilot.Config.GetterInternal
   ( getConfigImpl,
     selectActiveElementVersions,
     invalidateConfigInMem,
+    invalidateConfigsInMem,
     configPilotInMemKey,
     getCodeVersion,
     PersonIdKey (..),
+    ValidatedEntityKey (..),
+    OwnershipCheckEnabledKey (..),
   )
 where
 
@@ -44,6 +47,20 @@ data PersonIdKey = PersonIdKey
   deriving anyclass (ToJSON, FromJSON)
 
 instance OptionEntity PersonIdKey Text
+
+-- | Per-request cache of an ownership check result, keyed by entity id.
+data ValidatedEntityKey = ValidatedEntityKey Text
+  deriving stock (Generic, Typeable, Show, Eq)
+  deriving anyclass (ToJSON, FromJSON)
+
+instance OptionEntity ValidatedEntityKey Bool
+
+-- | False skips the automatic ownership check (IsOwner) for this request. Absent means enforced.
+data OwnershipCheckEnabledKey = OwnershipCheckEnabledKey
+  deriving stock (Generic, Typeable, Show, Eq)
+  deriving anyclass (ToJSON, FromJSON)
+
+instance OptionEntity OwnershipCheckEnabledKey Bool
 
 -- | Per-request selection of the active dynamic-logic element versions for a
 -- config domain.
@@ -176,3 +193,17 @@ invalidateConfigInMem cfgType = do
     timeOfDayFromUTCTime t =
       let dayTime = utctDayTime t
        in timeToTimeOfDay dayTime
+
+invalidateConfigsInMem :: (MonadFlow m, CacheFlow m r, CoreMetrics m, HasInMemEnv r) => [ConfigType] -> m ()
+invalidateConfigsInMem cfgTypes = do
+  mapM_ invalidateConfigInMem cfgTypes
+  when (length cfgTypes > 1) $
+    whenJust (find (\name -> all (name `T.isSuffixOf`) typeNames) typeNames) $ \keyInfix -> do
+      now <- getCurrentTime
+      let val = A.object ["forceCleanupTimestamp" .= timeToTimeOfDay (utctDayTime now), "forceCleanupKeyPrefix" .= keyInfix]
+      Hedis.setExp "inmem:force:cleanup:timeofday" val 600
+      Hedis.withCrossAppRedis $ Hedis.setExp "inmem:force:cleanup:timeofday" val 600
+      IM.refreshInMem keyInfix
+      logDebug $ "InMemKey Key Deleted : " <> keyInfix
+  where
+    typeNames :: [Text] = map show cfgTypes

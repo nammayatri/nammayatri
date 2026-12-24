@@ -108,12 +108,15 @@ data SConfigType (cfg :: ConfigType) where
   SPassCategory :: SConfigType 'PassCategory
   SIntegratedBPPConfig :: SConfigType 'IntegratedBPPConfig
   SIssueConfigRider :: SConfigType 'IssueConfigRider
+  SRiderChargePolicy :: SConfigType 'RiderChargePolicy
   SIssueConfigDriver :: SConfigType 'IssueConfigDriver
   SMonetaryRewardConfig :: SConfigType 'MonetaryRewardConfig
   SDocumentVerificationStagesConfig :: SConfigType 'DocumentVerificationStagesConfig
   SRideFeedbackConfig :: SConfigType 'RideFeedbackConfig
   SFleetConfig :: SConfigType 'FleetConfig
   SRideEditChargeConfig :: SConfigType 'RideEditChargeConfig
+  SFinanceAccountConfig :: SConfigType 'FinanceAccountConfig
+  SSupportRefundConfig :: SConfigType 'SupportRefundConfig
 
 deriving instance Show (SConfigType cfg)
 

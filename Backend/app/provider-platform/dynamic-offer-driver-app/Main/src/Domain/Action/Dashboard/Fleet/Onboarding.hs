@@ -38,6 +38,7 @@ import qualified Domain.Types.FleetOwnerDocumentVerificationConfig
 import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.Person
+import Domain.Types.TranslationKey (optionalTranslatedText, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleRegistrationCertificate as Fields
@@ -138,8 +139,8 @@ getOnboardingFleetTypes merchantShortId opCity mbDashboardLanguage = do
   configuredFleetTypes <- map (.fleetType) <$> getConfig (FleetOwnerDocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, role = Nothing}) Nothing
   let isAvailable fleetType = DFO.AnyFleet `elem` configuredFleetTypes || DFO.Fleet fleetType `elem` configuredFleetTypes
       fleetTypes = filter isAvailable [minBound .. maxBound]
-  (textOf, _) <- CQTranslations.findTranslatedTextsCached merchantOpCityId (fromMaybe ENGLISH mbDashboardLanguage) (concatMap (\fleetType -> [FleetType_Title fleetType, FleetType_Description fleetType]) fleetTypes)
-  pure $ map (mkFleetTypeAPIEntity textOf) fleetTypes
+  texts <- CQTranslations.findTextsByKeysInBatch merchantOpCityId (fromMaybe ENGLISH mbDashboardLanguage) (concatMap (\fleetType -> [FleetType_Title fleetType, FleetType_Description fleetType]) fleetTypes)
+  pure $ map (mkFleetTypeAPIEntity (\key fallback -> translatedTextWithFallback fallback (texts key))) fleetTypes
   where
     mkFleetTypeAPIEntity textOf fleetType =
       let (fleetVehicleType, fleetVehicleOwnership, fleetCompanyOwnership) = DFO.fleetTypeDims fleetType
@@ -156,6 +157,7 @@ getOnboardingFleetTypes merchantShortId opCity mbDashboardLanguage = do
       DFO.RENTAL_FLEET -> ("Rental Fleet", "The fleet owns commercial vehicles and rents them to drivers who each run their own company. Rides are driven and invoiced under the driver's company, so each driver submits personal and company documents. The fleet provides the vehicles and their documents.")
       DFO.BUSINESS_FLEET -> ("Business Fleet", "The fleet is a company that owns commercial vehicles and has drivers drive them for it. Rides are invoiced under the fleet's company, so the fleet submits its company, tax and bank documents along with the vehicle documents. Drivers submit only personal documents.")
       DFO.NORMAL_FLEET -> ("Fleet", "The fleet owns commercial vehicles and assigns drivers to them. No company is involved, so rides are not invoiced under a company. The fleet submits the vehicle documents and drivers submit only personal documents.")
+      DFO.DRIVER_PAID_FLEET -> ("Driver-paid Fleet", "The fleet manages commercial vehicles that its drivers own and assigns drivers to them. Each driver receives their own ride money, so rides, payouts and invoices are under the driver. The fleet submits the vehicle documents and drivers submit only personal documents.")
       DFO.NORMAL_PRIVATE_VEHICLE_FLEET -> ("Private Vehicle Fleet", "The fleet owns private (non-commercial) vehicles and assigns drivers to them. No company is involved, so rides are not invoiced under a company. The fleet submits the vehicle documents and drivers submit only personal documents.")
 
 castOnboardingFlowAPIEntity :: Onboarding.OnboardingFlowAPIEntity -> CommonOnboarding.OnboardingFlowAPIEntity
@@ -167,6 +169,7 @@ castFleetRoleToPersonRole = \case
   CommonOnboarding.BUSINESS_FLEET -> FLEET_BUSINESS
   CommonOnboarding.RENTAL_FLEET -> FLEET_OWNER
   CommonOnboarding.NORMAL_PRIVATE_VEHICLE_FLEET -> FLEET_OWNER
+  CommonOnboarding.DRIVER_PAID_FLEET -> FLEET_OWNER
 
 castFleetRoleToFleetType :: CommonOnboarding.Role -> DFO.FleetType
 castFleetRoleToFleetType = \case
@@ -174,6 +177,7 @@ castFleetRoleToFleetType = \case
   CommonOnboarding.BUSINESS_FLEET -> DFO.BUSINESS_FLEET
   CommonOnboarding.RENTAL_FLEET -> DFO.RENTAL_FLEET
   CommonOnboarding.NORMAL_PRIVATE_VEHICLE_FLEET -> DFO.NORMAL_PRIVATE_VEHICLE_FLEET
+  CommonOnboarding.DRIVER_PAID_FLEET -> DFO.DRIVER_PAID_FLEET
 
 filterByStage ::
   Maybe OnboardingExtra.DocumentOnboardingStage ->
@@ -226,9 +230,9 @@ castOnboardingStageAPIEntity Onboarding.DocumentOnboardingStageAPIEntity {..} =
 mkFleetOwnerDocumentVerificationConfigAPIEntity :: Language -> [CommonOnboarding.DocumentOnboardingStageAPIEntity] -> Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig -> Environment.Flow CommonOnboarding.DocumentVerificationConfigAPIEntity
 mkFleetOwnerDocumentVerificationConfigAPIEntity language onboardingStages Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwnerDocumentVerificationConfig {..} = do
   translatedFields <- traverse (DOnboarding.translateDocumentFields merchantOperatingCityId language documentType) documentFields
-  translatedTitle <- CQTranslations.findTranslatedText (Just merchantOperatingCityId) language (FleetOwnerDocument_Title documentType) title
-  translatedDescription <- CQTranslations.findOptionalTranslatedText (Just merchantOperatingCityId) language (FleetOwnerDocument_Description documentType) description
-  translatedDisableWarning <- forM disableWarning $ CQTranslations.findTranslatedText (Just merchantOperatingCityId) language (FleetOwnerDocument_DisableWarning documentType)
+  translatedTitle <- translatedTextWithFallback title <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (FleetOwnerDocument_Title documentType)
+  translatedDescription <- optionalTranslatedText description <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (FleetOwnerDocument_Description documentType)
+  translatedDisableWarning <- forM disableWarning $ \fallback -> translatedTextWithFallback fallback <$> CQTranslations.findTextByKey (Just merchantOperatingCityId) language (FleetOwnerDocument_DisableWarning documentType)
   return $
     CommonOnboarding.DocumentVerificationConfigAPIEntity
       { title = translatedTitle,

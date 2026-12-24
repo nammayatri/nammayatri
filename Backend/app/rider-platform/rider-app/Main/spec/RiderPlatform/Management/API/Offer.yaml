@@ -7,6 +7,7 @@ imports:
   DiscountType: Lib.Payment.Domain.Types.Offer
   OfferFrequency: Lib.Payment.Domain.Types.Offer
   DriverRedemptionMethod: Lib.Payment.Domain.Types.Offer
+  MinAppVersions: Lib.Payment.Domain.Types.Offer
   UTCTime: Kernel.Prelude
 
 module: Offer
@@ -82,6 +83,8 @@ types:
     - fixedPriceIncludedCharges: Maybe [Text]
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
+    - minAppVersions: Maybe MinAppVersions
+    - budgetAmount: Maybe HighPrecMoney
     - derive: "'HideSecrets"
 
   UpdateOfferReq:
@@ -104,6 +107,8 @@ types:
     - fixedPriceIncludedCharges: Maybe [Text]
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
+    - minAppVersions: Maybe MinAppVersions
+    - budgetAmount: Maybe HighPrecMoney
     - derive: "'HideSecrets"
 
   OfferResp:
@@ -131,6 +136,9 @@ types:
     - fixedPriceIncludedCharges: "Maybe [!Text]"
     - driverRedemptionMethod: Maybe DriverRedemptionMethod
     - driverMessages: Maybe Value
+    - minAppVersions: Maybe MinAppVersions
+    - budgetAmount: Maybe HighPrecMoney
+    - budgetSpent: HighPrecMoney
     - createdAt: UTCTime
     - updatedAt: UTCTime
 

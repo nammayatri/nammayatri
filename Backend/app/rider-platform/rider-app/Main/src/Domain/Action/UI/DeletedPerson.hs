@@ -2,6 +2,7 @@ module Domain.Action.UI.DeletedPerson (postDeletedPerson) where
 
 import qualified API.Types.UI.DeletedPerson
 import qualified API.Types.UI.RidePayment as Fields
+import Domain.Action.UI.FavouriteBus (endLiveCard)
 import qualified Domain.Action.UI.OpenMeter as DOpenMeter
 import Domain.Types.DeletedPerson
 import qualified Domain.Types.Merchant
@@ -14,9 +15,8 @@ import qualified Kernel.Types.APISuccess as APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM, throwError)
-import SharedLogic.FavouriteBusCardSender (endCard)
-import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.PersonPTStats as SPersonPTStats
+import qualified SharedLogic.RiderPayment.Dues as Dues
 import qualified SharedLogic.SocialLogin as SSocialLogin
 import qualified SharedLogic.Utils as SLUtils
 import qualified Storage.Queries.DeletedPerson as QD
@@ -35,7 +35,7 @@ postDeletedPerson ::
 postDeletedPerson (mbPersonId, merchantId) (API.Types.UI.DeletedPerson.DeletedPersonReq {reasonToDelete}) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  dues <- SPayment.getDuesForPerson person
+  dues <- Dues.duesView person
   when (dues.totalDueAmount > 0) $
     throwError (PersonHasPendingDues dues.totalDueAmount)
   now <- getCurrentTime
@@ -52,7 +52,7 @@ postDeletedPerson (mbPersonId, merchantId) (API.Types.UI.DeletedPerson.DeletedPe
   SSocialLogin.deleteSocialIdentities personId
   -- Open meter rides are kept. A running one is auto-ended, because no device can end it once the account is gone.
   DOpenMeter.autoEndRunningRides personId
-  QSRL.findAllBusRouteByRiderId personId >>= mapM_ (endCard person)
+  QSRL.findAllBusRouteByRiderId personId >>= mapM_ (endLiveCard person)
   _ <- QP.deleteById personId
   _ <- QSRL.deleteAllByRiderId personId
   pure APISuccess.Success

@@ -70,6 +70,7 @@ import qualified Domain.Types.DriverInformation as DriverInfo
 import qualified Domain.Types.DriverLicense as Fields
 import qualified Domain.Types.Extra.Plan as DEP
 import qualified Domain.Types.IntegratedBPPConfig as Fields
+import Domain.Types.Lockable (lockable)
 import qualified Domain.Types.Merchant as DO
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
@@ -510,6 +511,7 @@ authWithOtp isDashboard req' mbBundleVersion mbClientVersion mbClientConfigVersi
       SP.AADHAAR -> throwError $ InvalidRequest "Not implemented yet"
       SP.GIMS_EMAIL_PASSWORD -> throwError $ InvalidRequest "GIMS_EMAIL_PASSWORD does not use OTP auth"
       SP.GIMS_EMPLOYEE_ID_PASSWORD -> throwError $ InvalidRequest "GIMS_EMPLOYEE_ID_PASSWORD does not use OTP auth"
+      SP.NO_LOGIN -> throwError $ InvalidRequest "This account has no login of its own"
 
   transporterConfig <-
     getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
@@ -629,12 +631,12 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
             canDowngradeToSedan = transporterConfig.canDowngradeToSedan,
             canDowngradeToHatchback = transporterConfig.canDowngradeToHatchback,
             canDowngradeToTaxi = transporterConfig.canDowngradeToTaxi,
-            canSwitchToRental = transporterConfig.canSwitchToRental,
-            canSwitchToInterCity = transporterConfig.canSwitchToInterCity,
+            canSwitchToRental = lockable transporterConfig.canSwitchToRental,
+            canSwitchToInterCity = lockable transporterConfig.canSwitchToInterCity,
             enableForAirport = DriverInfo.ENABLED,
             airportBlockExpiryTime = Nothing,
-            canSwitchToIntraCity = True,
-            enableCashRide = Just True,
+            canSwitchToIntraCity = lockable True,
+            enableCashRide = lockable (Just True),
             aadhaarVerified = False,
             blockedReason = Nothing,
             blockExpiryTime = Nothing,
@@ -770,6 +772,8 @@ makePerson req transporterConfig mbBundleVersion mbClientVersion mbClientConfigV
       -- Conductor/driver identified by the GIMS badge token (set on the Person right
       -- after this); no email or mobile is captured for the employeeId login.
       SP.GIMS_EMPLOYEE_ID_PASSWORD -> pure (Nothing, Nothing, Nothing)
+      -- An entity that is a scope and not a login, such as a fleet, has no phone or email of its own.
+      SP.NO_LOGIN -> pure (Nothing, Nothing, Nothing)
   safetyCohortNewTag <- Yudhishthira.fetchNammaTagExpiry (cast merchantOperatingCityId) $ LYT.TagNameValue "SafetyCohort#New"
   return $
     SP.Person
@@ -1340,6 +1344,8 @@ getToken req = do
   mbPersonId <- TempAppCode.redeemTempAppCode redeemCfg req.appSecretCode
   personId <- Id <$> mbPersonId & fromMaybeM (InvalidRequest "Invalid or expired code")
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  -- A code is only ever made for a driver. Refuse anything else, with the same answer as a bad code.
+  unless (person.role == SP.DRIVER) $ throwError (InvalidRequest "Invalid or expired code")
   -- An unverified token (a pending or failed OTP login) is refused by every authenticated API.
   mbToken <- List.find (.verified) <$> QR.findAllByPersonId personId.getId
   case mbToken of

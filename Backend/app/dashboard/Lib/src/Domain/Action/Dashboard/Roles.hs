@@ -15,7 +15,10 @@
 module Domain.Action.Dashboard.Roles where
 
 import Dashboard.Common
+import Data.List (nub)
+import qualified Domain.Action.Dashboard.AssignmentSync as AssignSync
 import qualified Domain.Types.Person.Type as Fields
+import qualified Domain.Types.PersonRoleAssignment as DPRA
 import Domain.Types.Role
 import qualified Domain.Types.Role as DRole
 import Kernel.Beam.Functions as B
@@ -30,6 +33,7 @@ import qualified Kernel.Utils.Predicates as P
 import Kernel.Utils.Validation
 import Storage.Beam.BeamFlow (BeamFlow)
 import qualified Storage.Queries.Person as QP
+import qualified Storage.Queries.PersonRoleAssignment as QPRA
 import qualified Storage.Queries.Role as QRole
 import Tools.Auth.Dashboard
 import Tools.Error (RoleError (..))
@@ -112,7 +116,27 @@ disableRole _ roleId req = do
   unless (roleToDisable.dashboardAccessType == replacementRole.dashboardAccessType) $
     throwError RoleAccessTypeMismatch
   persons <- QP.findAllByRole roleId
-  forM_ persons $ \person -> QP.updatePersonRole person.id replacementRole
+  QP.updatePersonsRole (map (.id) persons) replacementRole
+  AssignSync.syncPersonsAssignments (map (.id) persons)
+  -- What others hold on the disabled role through assignments (a fleet role, a role granted on a city) moves to the
+  -- replacement as well, keeping its scope and status, so a disabled role grants nothing. Where the person already
+  -- holds the replacement on that scope, that row stays: it is made to count as the moved one did, and the old row
+  -- is revoked.
+  open <- QPRA.findAllOpenByRoleId roleId
+  onReplacement <- filter ((== replacementRole.id) . (.roleId)) <$> QPRA.findAllByPersonIds (nub (map (.personId) open))
+  let sameScope a b = a.personId == b.personId && a.scopeType == b.scopeType && a.scopeId == b.scopeId && a.merchantId == b.merchantId
+      paired = [(assignment, find (sameScope assignment) onReplacement) | assignment <- open]
+      -- The replacement row takes the moved row's status when that counts for more.
+      raiseTo status =
+        [ existing.id
+          | (assignment, Just existing) <- paired,
+            assignment.status == status,
+            existing.status == DPRA.REVOKED || (existing.status == DPRA.INVITED && assignment.status == DPRA.ACTIVE)
+        ]
+  QPRA.updateRoleIdByIds replacementRole.id [assignment.id | (assignment, Nothing) <- paired]
+  QPRA.updateStatusByIds DPRA.ACTIVE (raiseTo DPRA.ACTIVE)
+  QPRA.updateStatusByIds DPRA.INVITED (raiseTo DPRA.INVITED)
+  QPRA.updateStatusByIds DPRA.REVOKED [assignment.id | (assignment, Just _) <- paired]
   QRole.markRoleAsDisabled roleId
   pure Success
 

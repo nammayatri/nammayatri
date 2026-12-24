@@ -1,0 +1,38 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  EntityType: Domain.Types.ReviewRequest
+
+ApplicationEvent:
+  tableName: application_event
+
+  types:
+    ActorType:
+      enum: "APPLICANT, OFFICIAL"
+
+  fields:
+    id: Id ApplicationEvent
+    entityType: EntityType
+    entityId: Text
+    eventType: Text
+    actorType: ActorType
+    actorId: Text
+    actorName: Maybe Text
+    reason: Maybe Text
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+    entityId: SecondaryKey
+
+  queries:
+    findAllByEntityTypeAndEntityId:
+      kvFunction: findAllWithOptionsKV
+      where:
+        and: [entityType, entityId]
+      orderBy:
+        field: createdAt
+        order: asc
+

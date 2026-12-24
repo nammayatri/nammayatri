@@ -46,6 +46,7 @@ import qualified Lib.Payment.Payout.Request as PayoutRequest
 import Lib.Payment.Payout.StatusCheck (isPayoutOrderFailed)
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
+import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import SharedLogic.Payment (applyPseudoClientId)
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import qualified Storage.Queries.Person as QP
@@ -101,10 +102,11 @@ mkWalletPayoutRail payoutServiceFlow payoutRequest mbTransferAmount currency pay
           PayoutRequest.Executed order
             | payoutServiceFlow == IPayout.BulkFlow ->
               pure Rail.RailQueued {railOrderId = order.orderId, railStatus = show order.status}
-            -- Stripe's interface turns any error after the platform transfer into a FAILURE with no payout
-            -- id. The transfer may have moved money, so it goes to review, not in flight with a failed status.
             | payoutServiceFlow == IPayout.StripeFlow && isNothing order.idAssignedByServiceProvider && isPayoutOrderFailed order.status ->
-              pure (Rail.RailAmbiguous ("Stripe payout call failed after the platform transfer: " <> show order.status))
+              QPayoutOrder.findByOrderId order.orderId <&> \mbSaved ->
+                if isJust (mbSaved >>= (.transferId))
+                  then Rail.RailAccepted {railOrderId = order.orderId, railStatus = show order.status}
+                  else Rail.RailAmbiguous ("Stripe payout call failed: " <> show order.status)
             | otherwise ->
               pure Rail.RailAccepted {railOrderId = order.orderId, railStatus = show order.status}
           PayoutRequest.ConfirmedFailure msg -> do

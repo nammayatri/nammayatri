@@ -57,7 +57,7 @@ module SharedLogic.SpecialZoneDriverDemand
 where
 
 import Control.Monad.Extra (mapMaybeM, partitionM)
-import Data.List (nub, partition, sortOn)
+import Data.List (nubBy, partition, sortOn)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
@@ -91,6 +91,7 @@ import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSL
 import qualified Lib.Types.GateInfoExtra as DGI
 import qualified Lib.Types.SpecialLocation as SL
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.External.LocationTrackingService.Types (HasLocationService)
 import qualified SharedLogic.External.LocationTrackingService.Types as Fields
@@ -103,6 +104,7 @@ import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformationExtra as QDI
 import qualified Storage.Queries.FareProduct as QFareProduct
+import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.SpecialZoneQueueRequest as QSZQR
 import qualified Storage.Queries.VehicleExtra as QV
 import qualified Tools.Fields as Fields
@@ -368,7 +370,7 @@ incrementGateSearchDemand ::
   m ()
 incrementGateSearchDemand gateId variant ttlInSec = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkGateSearchDemandKey gateId variant
-  void $ Redis.incr key
+  void $ Redis.incr Redis.ApproxCounter key
   Redis.expire key ttlInSec
 
 -- | Decrement the gate demand counter (clamp at 0). Called when demand is fulfilled or retracted.
@@ -381,7 +383,7 @@ decrementGateSearchDemand ::
   m ()
 decrementGateSearchDemand gateId variant = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkGateSearchDemandKey gateId variant
-  newVal <- Redis.decr key
+  newVal <- Redis.decr Redis.ApproxCounter key
   when (newVal < 0) $ void $ Redis.set key (0 :: Int)
 
 -- | Idempotent demand decrement keyed by bookingId. Prevents double-decrement on retries.
@@ -412,7 +414,7 @@ incrementGateSearchSupply ::
   m ()
 incrementGateSearchSupply gateId variant = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkGateSearchSupplyKey gateId variant
-  void $ Redis.incr key
+  void $ Redis.incr Redis.ApproxCounter key
   Redis.expire key 86400
 
 -- | Decrement the gate supply counter (clamp at 0).
@@ -425,7 +427,7 @@ decrementGateSearchSupply ::
   m ()
 decrementGateSearchSupply gateId variant = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkGateSearchSupplyKey gateId variant
-  newVal <- Redis.decr key
+  newVal <- Redis.decr Redis.ApproxCounter key
   when (newVal < 0) $ void $ Redis.set key (0 :: Int)
 
 -- | Idempotent supply increment keyed by pickup-zone requestId. Called when a driver accepts.
@@ -468,7 +470,7 @@ incrementQueueSkipCount ::
   m Int
 incrementQueueSkipCount specialLocationId driverId ttlInSec = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkQueueSkipCountKey specialLocationId driverId.getId
-  newCount <- Redis.incr key
+  newCount <- Redis.incr Redis.ApproxCounter key
   when (newCount == 1) $ Redis.expire key ttlInSec
   pure $ fromIntegral newCount
 
@@ -543,7 +545,7 @@ recordTriggerRequests _ [] = pure ()
 recordTriggerRequests trid reqs = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let requestedKey = mkTriggerRequestedCountKey trid
       pendingKey = mkTriggerPendingZSetKey trid
-  void $ Redis.incrby requestedKey (fromIntegral (length reqs))
+  void $ Redis.incrby Redis.ApproxCounter requestedKey (fromIntegral (length reqs))
   Redis.expire requestedKey triggerCounterTtlSec
   Redis.zAdd pendingKey [(utcToScore validTill, reqId) | (reqId, validTill) <- reqs]
   Redis.expire pendingKey triggerCounterTtlSec
@@ -554,7 +556,7 @@ recordTriggerRequests trid reqs = Redis.runInMasterCloudRedisCellWithCrossAppRed
 incrementTriggerAcceptCount :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Text -> m ()
 incrementTriggerAcceptCount trid reqId = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkTriggerAcceptCountKey trid
-  void $ Redis.incr key
+  void $ Redis.incr Redis.ApproxCounter key
   Redis.expire key triggerCounterTtlSec
   Redis.zRem' (mkTriggerPendingZSetKey trid) [reqId]
 
@@ -563,14 +565,14 @@ incrementTriggerAcceptCount trid reqId = Redis.runInMasterCloudRedisCellWithCros
 decrementTriggerAcceptCount :: (Redis.HedisFlow m r, MonadFlow m) => Text -> m ()
 decrementTriggerAcceptCount trid = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkTriggerAcceptCountKey trid
-  newVal <- Redis.decr key
+  newVal <- Redis.decr Redis.ApproxCounter key
   when (newVal < 0) $ void $ Redis.set key (0 :: Int)
 
 -- | Driver explicitly rejected: bump the reject counter and drop from pending ZSET.
 incrementTriggerRejectCount :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Text -> m ()
 incrementTriggerRejectCount trid reqId = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkTriggerRejectCountKey trid
-  void $ Redis.incr key
+  void $ Redis.incr Redis.ApproxCounter key
   Redis.expire key triggerCounterTtlSec
   Redis.zRem' (mkTriggerPendingZSetKey trid) [reqId]
 
@@ -824,10 +826,10 @@ checkAndNotifyDriverDemand merchantOpCityId merchantId gate variant mbServiceTie
             sortedDriversByVariant <-
               forM calloutVariants $ \cv -> do
                 queueResp <- measuringDurationToLog INFO ("checkAndNotifyDriverDemand.getQueueDrivers cv=" <> show cv) $ LTSFlow.getQueueDrivers specialLocationId (show cv)
-                pure (show cv, sortOn (.queuePosition) queueResp.drivers)
-            let allSortedDrivers = concatMap snd sortedDriversByVariant
-                queueVariantMap = mkQueueVariantMap sortedDriversByVariant
-                queueDriverIds = nub $ map (.driverId) allSortedDrivers
+                pure (show cv, queueResp.drivers)
+            let mergedQueue = mergeQueuesByEntryTime sortedDriversByVariant
+                queueVariantMap = Map.fromList [(d.driverId, cv) | (cv, d) <- mergedQueue]
+                queueDriverIds = map (\(_, d) -> d.driverId) mergedQueue
             logInfo $
               "Notifying drivers gateId=" <> gateId <> " variant=" <> variant
                 <> " needed="
@@ -901,10 +903,10 @@ forceNotifyDriverDemand merchantOpCityId merchantId gate vehicleType needed mbPr
             sortedDriversByVariant <-
               forM calloutVariants $ \cv -> do
                 queueResp <- measuringDurationToLog INFO ("forceNotifyDriverDemand.getQueueDrivers cv=" <> show cv) $ LTSFlow.getQueueDrivers specialLocationId (show cv)
-                pure (show cv, sortOn (.queuePosition) queueResp.drivers)
-            let allSortedDrivers = concatMap snd sortedDriversByVariant
-                queueVariantMap = mkQueueVariantMap sortedDriversByVariant
-                queueDriverIds = nub $ filter (`notElem` priorityDriverIds) $ map (.driverId) allSortedDrivers
+                pure (show cv, queueResp.drivers)
+            let mergedQueue = filter (\(_, d) -> d.driverId `notElem` priorityDriverIds) $ mergeQueuesByEntryTime sortedDriversByVariant
+                queueVariantMap = Map.fromList [(d.driverId, cv) | (cv, d) <- mergedQueue]
+                queueDriverIds = map (\(_, d) -> d.driverId) mergedQueue
             eligibleNearGate <- filterInBatches 50 remaining specialLocationId vehicleType gateId gate.enableQueueFilter merchantId gate queueVariantMap queueDriverIds
             notifyDrivers merchantOpCityId merchantId gate specialLocationId vehicleType mbServiceTier cooldown triggerSource mbIsDemandHigh mbTriggerRequestId (take remaining eligibleNearGate)
           else pure 0
@@ -1175,18 +1177,15 @@ filterEligibleDrivers merchantId specialLocationId vehicleType gateId mbFilterAi
   let driverVariantMap = Map.union queueVariantMap (Map.fromList [(v.driverId, show v.variant) | v <- vehicles])
       mbTier = readMaybe (T.unpack vehicleType) :: Maybe DVST.ServiceTierType
       vehicleAirportFilterEnabled = fromMaybe False (Map.lookup vehicleType =<< mbFilterAirport)
-  let vehicleEligibleDriverIds = case mbTier of
-        Nothing -> driverIds
-        Just tier ->
-          let eligibleSet =
-                Set.fromList
-                  [ v.driverId
-                    | v <- vehicles,
-                      tier `elem` v.selectedServiceTiers,
-                      not vehicleAirportFilterEnabled
-                  ]
-           in filter (`Set.member` eligibleSet) driverIds
-      eligibleDrivers =
+  vehicleEligibleDriverIds <- case mbTier of
+    Nothing -> pure driverIds
+    Just _ | vehicleAirportFilterEnabled -> pure []
+    Just tier -> do
+      persons <- QPerson.getDriversByIdIn (map (.driverId) vehicles)
+      lockedDrivers <- DPLocks.findAllWithPreferenceLocks (DPLocks.driverRecords persons driverInfos vehicles)
+      let eligibleSet = Set.fromList [locked.records.vehicle.driverId | locked <- lockedDrivers, tier `elem` locked.selectedServiceTiers]
+      pure $ filter (`Set.member` eligibleSet) driverIds
+  let eligibleDrivers =
         filter
           ( \d ->
               not (Set.member (cooldownKeyFor d) inCooldownKeys)
@@ -1215,9 +1214,24 @@ filterEligibleDrivers merchantId specialLocationId vehicleType gateId mbFilterAi
         removeDriverFromQueue specialLocationId (Map.lookup driver driverVariantMap) merchantId driver reason
   pure (eligibleDrivers, driverVariantMap)
 
-mkQueueVariantMap :: [(Text, [Fields.QueueDriverEntry])] -> Map.Map (Id DP.Person) Text
-mkQueueVariantMap sortedDriversByVariant =
-  Map.fromListWith (flip const) [(d.driverId, cv) | (cv, ds) <- sortedDriversByVariant, d <- ds]
+-- | Merge per-variant LTS queues into one list ordered by queue entry timestamp
+--   (oldest-waiting driver first), deduped by driverId. Entries missing a
+--   queueEntryTime (legacy LTS) fall back to the per-variant queuePosition and
+--   land after timestamped entries, so a rolling LTS deploy degrades gracefully.
+mergeQueuesByEntryTime :: [(Text, [Fields.QueueDriverEntry])] -> [(Text, Fields.QueueDriverEntry)]
+mergeQueuesByEntryTime variantEntries =
+  let flat = [(cv, d) | (cv, ds) <- variantEntries, d <- ds]
+      ordered =
+        sortOn
+          ( \(_, d) ->
+              ( isNothing d.queueEntryTime,
+                d.queueEntryTime,
+                d.queuePosition,
+                d.driverId.getId
+              )
+          )
+          flat
+   in nubBy ((==) `on` (\(_, d) -> d.driverId)) ordered
 
 removeDriverFromQueue ::
   ( CoreMetrics m,

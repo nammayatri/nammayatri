@@ -29,6 +29,7 @@ library
       Tools.DynamicLogic
       Tools.SharedRedisKeys
       Utils.Common.CrossCloudProxy
+      Utils.Common.CrossCloudProxy.CloudRoute
       Utils.Common.CrossCloudProxy.LoginRoutes
       Utils.Common.CrossCloudProxy.SignedClientIp
       Utils.Common.Events
@@ -36,6 +37,7 @@ library
       Utils.Common.JWT.TransitClaim
       Utils.Common.RateLimit
       Utils.Common.RateLimit.Redis
+      Utils.Common.Text
       Utils.QRCode.Encoder
       Utils.QRCode.Scanner
   other-modules:

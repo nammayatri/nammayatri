@@ -38,6 +38,7 @@ imports:
   TollAPIEntity: Dashboard.Common.Merchant
   Toll: Toll.Domain.Types.Toll
   ServiceNames: Dashboard.Common.Merchant
+  Currency: Kernel.Types.Common
   Vector: Data.Vector
   ConfigFailoverReq: Dashboard.Common.Merchant
   ConfigNames: Dashboard.Common.Merchant
@@ -177,6 +178,7 @@ apis:
       query:
         - documentType: DocumentType
         - vehicleCategory: VehicleCategory
+        - role: DocumentVerificationConfigRole
       auth: ApiAuthV2
       response:
         type: DocumentVerificationConfigRes
@@ -186,6 +188,8 @@ apis:
       mandatoryQuery:
         - documentType: DocumentType
         - category: VehicleCategory
+      query:
+        - role: DocumentVerificationConfigRole
       request:
         type: DocumentVerificationConfigUpdateReq
       response:
@@ -196,6 +200,8 @@ apis:
       mandatoryQuery:
         - documentType: DocumentType
         - category: VehicleCategory
+      query:
+        - role: DocumentVerificationConfigRole
       request:
         type: DocumentVerificationConfigCreateReq
       response:
@@ -849,6 +855,10 @@ types:
     - driverCoolOffPeriod: Maybe Seconds
     - rideEvidenceConfig: Maybe RideEvidenceConfigItem
     - manualTollChargeConfig: Maybe ManualTollChargeConfigItem
+    - currency: Maybe Currency
+    - timeDiffFromUtc: Maybe Seconds
+    - showGrossFares: Maybe Bool
+    - enableFleetOperatorDashboardAnalytics: Maybe Bool
     - createdAt: UTCTime
     - updatedAt: UTCTime
   MerchantCommonConfigUpdateReq:
@@ -1096,7 +1106,7 @@ types:
   VehicleClassCheckType:
     - enum: "Infix, Prefix, Suffix, Exact"
   DocumentType:
-    - enum: "RC, DL, Permissions, SubscriptionPlan, ProfilePhoto, AadhaarCard, PanCard, VehiclePermit, VehicleFitnessCertificate, VehicleInsurance, VehiclePUC, ProfileDetails, SocialSecurityNumber, VehicleInspectionForm, DriverInspectionForm, TrainingForm, UploadProfile, GSTCertificate, BackgroundVerification, VehicleFront, VehicleBack, VehicleRight, VehicleLeft, VehicleFrontInterior, VehicleBackInterior, VehicleNOC, BusinessLicense, Odometer, InspectionHub, DriverInspectionHub, KIWADriverCard, KIWATaxiPermit, KvKChamberOfCommerceRegistration, TAXDetails, BankingDetails, VehicleDetails, SchipolAirportAgreement, SchipolSmartcardProof, TXQualityMark, TaxiDriverPermit, TaxiTransportLicense, FinnishIDResidencePermit, BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLink,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof,BusinessAgreement"
+    - enum: "RC, DL, Permissions, SubscriptionPlan, ProfilePhoto, AadhaarCard, PanCard, VehiclePermit, VehicleFitnessCertificate, VehicleInsurance, VehiclePUC, ProfileDetails, SocialSecurityNumber, VehicleInspectionForm, DriverInspectionForm, TrainingForm, UploadProfile, GSTCertificate, BackgroundVerification, VehicleFront, VehicleBack, VehicleRight, VehicleLeft, VehicleFrontInterior, VehicleBackInterior, VehicleNOC, BusinessLicense, Odometer, InspectionHub, DriverInspectionHub, KIWADriverCard, KIWATaxiPermit, KvKChamberOfCommerceRegistration, TAXDetails, BankingDetails, VehicleDetails, SchipolAirportAgreement, SchipolSmartcardProof, TXQualityMark, TaxiDriverPermit, TaxiTransportLicense, FinnishIDResidencePermit, BusinessRegistrationExtract,PersonalId,LDCCertificate,TDSCertificate,TANCertificate,UDYAMCertificate,LocalResidenceProof,PoliceVerificationCertificate,DrivingSchoolCertificate,PanAadhaarLink,VoterIdCard,OperatorPartnerCode,MedicalCertificate,Rating,BotApproval,NomineeDetails,DriverVehicleNOC,FleetRegistration,NationalID,WorkingHoursMeter,IndividualLegalEntityId,IndividualTAXDetails,IndividualCompanyDetails,LegalEntityLegalEntityId,LegalEntityTAXDetails,LegalEntityCompanyDetails,TermsAndConditions,LedgerAdjustmentProof,BusinessAgreement,RoadTax,SpeedLimiter,ChallanStatus,ApplicantAadhaar,DriverAadhaar"
     - derive: "HttpInstance"
   DocumentFlowGrouping:
     - enum: "COMMON, STANDARD"
@@ -1510,6 +1520,9 @@ types:
     - geom: "Maybe !Text"
   MerchantDocumentRoleT:
     - enum: "Driver,FleetOwner,Operator,Rider,Admin"
+    - derive: "HttpInstance"
+  DocumentVerificationConfigRole:
+    - enum: "FLEET_OWNER,FLEET_BUSINESS"
     - derive: "HttpInstance"
   MerchantDocumentItem:
     - id: "!Text"

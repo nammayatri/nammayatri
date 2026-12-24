@@ -27,6 +27,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.LocationUpdates.Internal as LU
 import qualified SharedLogic.External.LocationTrackingService.Types as LTS
 import SharedLogic.FarePolicy
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Quote as QQuote
@@ -59,7 +60,7 @@ getPriceBreakup (_, _, merchantOpCityId) rideId = do
         DOVT.RateCardItem
           { title,
             price = priceObject.amountInt,
-            priceWithCurrency = mkPriceAPIEntity priceObject
+            priceWithCurrency = mkPriceItemAPIEntity priceObject
           }
 
 postMeterRidePrice ::
@@ -72,7 +73,7 @@ postMeterRidePrice ::
     Environment.Flow API.Types.UI.PriceBreakup.MeterRidePriceRes
   )
 postMeterRidePrice (Nothing, _, _) rideId _ = throwError . InternalError $ "PersonId is requried while fetching meter ride fare: " <> rideId.getId
-postMeterRidePrice (Just driverId, merchantId, merchantOpCityId) rideId req = do
+postMeterRidePrice (Just driverId, merchantId, merchantOpCityId) rideId req = withCityCurrencyRounding merchantOpCityId $ do
   ride <- B.runInReplica $ QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
   booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   let tripStartTime = ride.tripStartTime

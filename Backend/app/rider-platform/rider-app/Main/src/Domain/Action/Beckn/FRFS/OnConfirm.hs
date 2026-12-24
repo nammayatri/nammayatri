@@ -163,7 +163,7 @@ validateRequest DOrder {..} = do
         whenJust mbBookingPayment $ \bookingPayment ->
           void $ SPayment.markRefundPendingAndSyncOrderStatus merchantId booking.riderId bookingPayment.paymentOrderId
       let updatedBooking = booking {Booking.bppOrderId = Just bppOrderId}
-      void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False Nothing updatedBooking
+      void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False False Nothing updatedBooking
       throwM $ InvalidRequest "Booking expired, initated cancel request"
     else return (merchant, booking, quoteCategories)
 
@@ -215,7 +215,7 @@ onConfirmFailure bapConfig ticketBooking = do
       whenJust mbBookingPayment $ \bookingPayment -> void $ SPayment.markRefundPendingAndSyncOrderStatus merchant.id ticketBooking.riderId bookingPayment.paymentOrderId
   -- enforceCap=False: this is a Technical cancellation, so it must not consume the rider's
   -- cancellation allowance (see ExternalBPP.CallAPI.Cancel).
-  void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False Nothing ticketBooking
+  void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False False Nothing ticketBooking
 
 onConfirm ::
   ( CacheFlow m r,
@@ -269,7 +269,7 @@ onConfirm merchant booking' quoteCategories dOrder = do
   unless (booking.status == Booking.CONFIRMED) $
     Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show Booking.CONFIRMED) ""
   unless (booking.status == Booking.CONFIRMED) $
-    fork "remove new user namma tag" $ CQP.removeNewUserTag person
+    fork "mark not new user namma tag" $ CQP.markNotNewUser person
   -- Debit the pass here, once the ticket exists. Everything between a debit and the ticket -- a
   -- thrown BPP call, a pod restart, a journey the rider abandons -- used to strand the trip with
   -- nothing left to release it. Swallowed so a metering failure can never undo a confirmed ticket.

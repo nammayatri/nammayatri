@@ -5,9 +5,12 @@ module Tools.EventTracking
 where
 
 import Data.Aeson (object, (.=))
+import Data.Aeson.Types (Pair)
 import qualified Data.Map.Strict as Map
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantServiceConfig as DMSC
+import qualified Domain.Types.Person as DP
+import qualified Domain.Types.Ride as DRide
 import qualified Kernel.External.EventTracking as EventTracking
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -15,6 +18,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
+import qualified Storage.Queries.Person as QPerson
 import qualified Tools.Fields as Fields
 
 -- | Driver-side events sent to external analytics providers (Clevertap, ...).
@@ -24,7 +28,7 @@ import qualified Tools.Fields as Fields
 data TrackingEvent
   = DriverSignedUp Text Text -- driverId, city
   | DriverFirstRideCompleted Text (Maybe Text) -- driverId, vehicleCategory
-  | DriverRideCompleted Text Text (Maybe Text) -- driverId, rideId, vehicleCategory
+  | DriverRideCompleted Text (Maybe Text) DRide.Ride -- driverId, vehicleCategory, completed ride
   | DriverRideCancelled Text Text Text -- driverId, rideId, cancelledBy
 
 -- | Sends the event to every provider enabled for the city in
@@ -48,6 +52,8 @@ trackEvent merchantOpCityId event = do
         else do
           now <- getCurrentTime
           let (customerId, actionName, attrs) = eventToAction event
+          mbPerson <- QPerson.findById (Id customerId :: Id DP.Person)
+          let mbPlatform = (.deviceType) <$> (mbPerson >>= (.clientDevice))
               -- An event absent from the overrides map goes to every provider
               -- enabled in this city. When present, the override can only narrow
               -- that list, never activate a provider the city has not enabled.
@@ -62,7 +68,8 @@ trackEvent merchantOpCityId event = do
                     EventTracking.attributes = attrs,
                     EventTracking.timestamp = Just now,
                     EventTracking.appInstanceId = Nothing,
-                    EventTracking.platform = Nothing
+                    EventTracking.platform = mbPlatform,
+                    EventTracking.appPackageName = mbPerson >>= (.clientId)
                   }
           forM_ targetProviders $ \provider ->
             sendToProvider merchantOpCityId provider actionName req
@@ -101,10 +108,35 @@ eventToAction = \case
     (driverId, "ny_driver_signed_up", object ["city" .= city, "identifiers" .= driverIdentifiers driverId])
   DriverFirstRideCompleted driverId vehicleCategory ->
     (driverId, "ny_driver_first_ride_completed", object (["identifiers" .= driverIdentifiers driverId] <> maybe [] (\cat -> ["vehicle_category" .= cat]) vehicleCategory))
-  DriverRideCompleted driverId rideId vehicleCategory ->
-    (driverId, "ny_driver_ride_completed", object (["identifiers" .= driverIdentifiers driverId, "ride_id" .= rideId] <> maybe [] (\cat -> ["vehicle_category" .= cat]) vehicleCategory))
+  DriverRideCompleted driverId vehicleCategory ride ->
+    (driverId, "ny_driver_ride_completed", object (["identifiers" .= driverIdentifiers driverId, "ride_id" .= ride.id.getId] <> maybe [] (\cat -> ["vehicle_category" .= cat]) vehicleCategory <> rideCompletedProperties ride))
   DriverRideCancelled driverId rideId cancelledBy ->
     (driverId, "ny_driver_ride_cancelled", object ["identifiers" .= driverIdentifiers driverId, "ride_id" .= rideId, "cancelled_by" .= cancelledBy])
+
+data TollStatus = NO_TOLL | SAME_TOLL | TOLL_ADDED | TOLL_REMOVED | TOLL_CHANGED
+  deriving (Show, Eq, Generic, ToJSON)
+
+tollStatus :: DRide.Ride -> TollStatus
+tollStatus ride
+  | estimated == final = if final > 0 then SAME_TOLL else NO_TOLL
+  | estimated <= 0 = TOLL_ADDED
+  | final <= 0 = TOLL_REMOVED
+  | otherwise = TOLL_CHANGED
+  where
+    estimated = fromMaybe 0 ride.estimatedTollCharges
+    final = fromMaybe 0 ride.tollCharges
+
+rideCompletedProperties :: DRide.Ride -> [Pair]
+rideCompletedProperties ride =
+  [ "fare" .= ride.fare,
+    "toll_status" .= tollStatus ride,
+    "driver_deviated_to_toll_route" .= ride.driverDeviatedToTollRoute,
+    "chargeable_distance_meters" .= ride.chargeableDistance,
+    "traveled_distance_meters" .= ride.traveledDistance,
+    "distance_calculation_failed" .= ride.distanceCalculationFailed,
+    "pickup_drop_outside_threshold" .= ride.pickupDropOutsideOfThreshold,
+    "trip_category" .= ride.tripCategory
+  ]
 
 -- | Providers that link an event to a profile (Breeze) read this object from
 -- @properties.identifiers@. Only types the provider's tenant has declared count,

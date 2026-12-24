@@ -146,10 +146,15 @@ IntegratedBPPConfig:
     isTicketValidOnMultipleRoutes: "true"
     passOverrideApplicable: "false"
     sortQuotesByRouteServiceTiers: "false"
+    vehicleCategory: "'BUS'"
+    platformType: "'APPLICATION'"
+    feedKey: "'UNKNOWN'"
+    agencyKey: "'UNKNOWN'"
+    autoEnforceFRFSPass: "true"
 
   types:
     PlatformType:
-      enum: "MULTIMODAL, PARTNERORG, APPLICATION"
+      enum: "MULTIMODAL, PARTNERORG, APPLICATION, CORPORATE" # CORPORATE: a closed feed (a company's shuttle routes), served to its members, never in the public listings
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
     ProviderConfig:
       enum: "EBIX EBIXConfig, DIRECT DIRECTConfig, CMRL CMRLConfig, CMRLV2 CMRLV2Config, ONDC ONDCBecknConfig, CRIS CRISConfig, KMRL KMRLConfig"
@@ -187,18 +192,14 @@ IntegratedBPPConfig:
   extraIndexes:
     - columns: [agencyKey]
       unique: false
+    - columns: [feedKey]
+      unique: false
 
   extraOperations:
     - EXTRA_DOMAIN_TYPE_FILE
     - EXTRA_QUERY_FILE
     - GENERATE_INDEXES
 
-  default:
-    vehicleCategory: "'BUS'"
-    platformType: "'APPLICATION'"
-    feedKey: "'UNKNOWN'"
-    agencyKey: "'UNKNOWN'"
-    autoEnforceFRFSPass: "true"
 
   queries:
     findById:

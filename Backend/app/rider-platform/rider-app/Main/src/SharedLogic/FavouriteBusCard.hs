@@ -21,7 +21,7 @@ module SharedLogic.FavouriteBusCard
     CardState (..),
     CardAttributes (..),
     mkCardState,
-    shouldPush,
+    cardKey,
     isUrgent,
     maxCardBuses,
     maxListedBusesPerRoute,
@@ -30,11 +30,14 @@ module SharedLogic.FavouriteBusCard
     pickScheduledBuses,
     PushKind (..),
     pushContent,
+    arrivingBuses,
+    arrivingPushParams,
   )
 where
 
+import BecknV2.FRFS.Enums (ServiceTierType)
 import Data.Aeson (Options (..), defaultOptions)
-import Data.List (elemIndex, nubBy, sortOn)
+import Data.List (elemIndex, nubBy, sort, sortOn)
 import qualified Data.Text as T
 import Data.Time (addUTCTime, defaultTimeLocale, formatTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
@@ -51,14 +54,18 @@ data StopEta = StopEta
 data CandidateBus = CandidateBus
   { vehicleNumber :: Text,
     isActiveTrip :: Bool,
-    stopEtas :: [StopEta]
+    stopEtas :: [StopEta],
+    serviceTierType :: Maybe ServiceTierType,
+    serviceTierName :: Maybe Text
   }
   deriving (Show, Eq)
 
 data CardBus = CardBus
   { vehicleNumber :: Text,
     etaSeconds :: Maybe Integer,
-    arrivalUnix :: Maybe Integer
+    arrivalUnix :: Maybe Integer,
+    serviceTierType :: Maybe ServiceTierType,
+    serviceTierName :: Maybe Text
   }
   deriving (Show, Eq, Generic, FromJSON)
 
@@ -90,13 +97,12 @@ mkCardState live scheduledBuses
   | otherwise = CardState NONE []
 
 visibleKey :: CardState -> (CardMode, [(Text, Maybe Integer, Maybe Integer)])
-visibleKey state = (state.mode, [(b.vehicleNumber, minutes <$> b.etaSeconds, b.arrivalUnix) | b <- state.buses])
+visibleKey state = (state.mode, sort [(b.vehicleNumber, minutes <$> b.etaSeconds, b.arrivalUnix) | b <- state.buses])
   where
     minutes secs = max 0 ((secs + 30) `div` 60)
 
--- | Push only on a visible change: ETAs are compared in rounded minutes.
-shouldPush :: Maybe CardState -> CardState -> Bool
-shouldPush lastSent new = fmap visibleKey lastSent /= Just (visibleKey new)
+cardKey :: CardState -> Text
+cardKey = show . visibleKey
 
 isUrgent :: CardState -> Bool
 isUrgent state = state.mode == LIVE && any (maybe False (< urgentEtaSeconds) . (.etaSeconds)) (take 1 state.buses)
@@ -132,7 +138,8 @@ pickLiveBuses nowUnix stop thresholdSecs routeStops buses =
       (stopsToGo, stopEta) <- findStop stop bus.stopEtas
       let eta = liveEtaSeconds nowUnix stopEta
       guard (eta < thresholdSecs)
-      pure ((stopsToGo, eta, bus.vehicleNumber), CardBus {vehicleNumber = bus.vehicleNumber, etaSeconds = Just eta, arrivalUnix = Nothing})
+      -- (sort key: fewest stops away, then soonest, then vehicle number; the card row)
+      pure ((stopsToGo, eta, bus.vehicleNumber), toCardBus bus (Just eta) Nothing)
     -- Only judged when both stops are on the route's list, as on the screen.
     crossed :: CandidateBus -> Bool
     crossed bus = fromMaybe False $ do
@@ -151,13 +158,25 @@ pickScheduledBuses nowUnix stop thresholdSecs routeStops buses =
       (_, stopEta) <- findStop stop bus.stopEtas
       let wait = stopEta.arrivalUnix - nowUnix
       guard (wait > 0 && wait < thresholdSecs)
-      pure ((stopEta.arrivalUnix, bus.vehicleNumber), CardBus {vehicleNumber = bus.vehicleNumber, etaSeconds = Nothing, arrivalUnix = Just stopEta.arrivalUnix})
+      -- (sort key: earliest arrival, then vehicle number; the card row)
+      pure ((stopEta.arrivalUnix, bus.vehicleNumber), toCardBus bus Nothing (Just stopEta.arrivalUnix))
     -- A stop missing from the route's list counts as before every stop, as on the screen.
     startsBeyondStop :: CandidateBus -> Bool
     startsBeyondStop bus =
       positionOf stop < maybe (-1) (positionOf . (.stopCode)) (listToMaybe bus.stopEtas)
     positionOf :: Text -> Int
     positionOf code = fromMaybe (-1) (elemIndex code routeStops)
+
+-- | A live bus has an ETA, a scheduled one an arrival time.
+toCardBus :: CandidateBus -> Maybe Integer -> Maybe Integer -> CardBus
+toCardBus bus etaSeconds arrivalUnix =
+  CardBus
+    { vehicleNumber = bus.vehicleNumber,
+      etaSeconds,
+      arrivalUnix,
+      serviceTierType = bus.serviceTierType,
+      serviceTierName = bus.serviceTierName
+    }
 
 findStop :: Text -> [StopEta] -> Maybe (Int, StopEta)
 findStop stop stopEtas = listToMaybe [(i, e) | (i, e) <- zip [0 ..] stopEtas, e.stopCode == stop]
@@ -185,3 +204,18 @@ pushContent timeDiffFromUtc attributes state = case state.mode of
     timeText unix =
       T.pack . formatTime defaultTimeLocale "%-I:%M %p" . addUTCTime (secondsToNominalDiffTime timeDiffFromUtc) $
         posixSecondsToUTCTime (fromInteger unix)
+
+-- | Live buses within @alertSecs@ of the stop, unless already closer than @minSecs@. 0 turns it off.
+arrivingBuses :: Integer -> Integer -> CardState -> [CardBus]
+arrivingBuses alertSecs minSecs state
+  | state.mode /= LIVE || alertSecs <= 0 = []
+  | otherwise = [bus | bus <- state.buses, Just eta <- [bus.etaSeconds], eta <= alertSecs && eta >= minSecs]
+
+arrivingPushParams :: CardAttributes -> CardBus -> [(Text, Text)]
+arrivingPushParams attributes bus =
+  [ ("routeName", attributes.routeShortName),
+    ("stopName", attributes.stopName),
+    ("vehicleNumber", bus.vehicleNumber),
+    ("serviceTierName", fromMaybe "" bus.serviceTierName),
+    ("etaMinutes", maybe "" (\secs -> show (max 1 ((secs + 59) `div` 60))) bus.etaSeconds)
+  ]

@@ -13,8 +13,9 @@ types:
 
   NearestRoadWaypoint:
     location: LatLong
-    name: Maybe Text
+    name: "Maybe !Text"
     distance: Double
+    derive: "Show, Eq"
 
 apis:
   - POST:

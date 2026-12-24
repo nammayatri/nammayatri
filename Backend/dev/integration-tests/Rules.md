@@ -130,3 +130,41 @@ Newman reports those steps as `skipped`, not `failed`, so the collection still e
 2. Reuse the same collection prerequest for random number generation
 3. Follow the step naming convention: `Verb + Object (Context)` e.g., `Get Booking Status (Trigger Confirm)`
 4. Add mock override steps where external service behavior needs to be controlled
+
+## Keeping a local run fast
+
+- The dev stack reads Config Pilot and dashboard config through Redis only (`enableInMem = False` in the dev
+  dhall of both apps): a rollout or config change made by a suite is visible at once, so a suite waits a
+  few seconds for it, never a minute. Prod keeps the in-memory layer; the test waits are not a measure of it.
+- Local-only windows are short: the ride fare settle delay is 5 s (feature migration 0106), the free
+  cancellation window is 30 s (0006), and a suite that rolls out its own fault-verdict rule uses a 20 s
+  `timeSinceBooking` threshold.
+- `trim-stack.sh` stops the processes no API suite touches (analytics, metrics, Kafka consumers, dashboards,
+  config sync) so a laptop does not swap; `trim-stack.sh --restore` starts them again.
+- `check-migrations-rerun.sh [app]` applies every after-release migration twice in a rolled-back transaction
+  against the local database: a migration that cannot run twice fails a config-sync replay and a retried deploy.
+- A collection pinned to one city declares `_suite_env` (a collection variable, e.g. `NY_Bangalore`); the
+  generic flow runner skips it under every other environment file.
+
+## Rebuilding the local database from scratch
+
+`rm -rf data && , run-mobility-stack-dev` gives a schema-only database; the apps register every migration at
+start. Then `DEV=true python3 dev/config-sync/config_transfer.py import --from prod_international --to local`
+loads the config bundle and runs the feature migrations. One ordering gap remains: the after-release
+migrations that derive rows from config (rider 0006/0013/0014/0015: charge policies and wallet classes;
+driver 0015: driver wallet classes; the service-config seeds) already ran against an empty database, so
+after the import apply the after-release migrations once more with `psql -f` (they are re-runnable; see
+`check-migrations-rerun.sh`) and then re-run feature migrations 0106 and 0107. Apply `dev/local-testing-data/*.sql` (dashboard tokens,
+merchant access; test-context-api does this when it is running). Then restart rider-app, driver-app, the
+allocator and the rider scheduler: the per-merchant HTTP signature managers are built at startup from the
+merchant table, so a merchant imported after start fails every BECKN call with `HttpManagerNotFound`. Flush
+Redis as well so nothing the apps cached before the import survives, but flush BEFORE the schedulers come up (or
+restart `rider-app-scheduler-exe` and `driver-offer-allocator-exe` after the flush): the job streams'
+consumer groups (`Available_Jobs_Rider`/`myGroup_Rider`, `Available_Jobs`/`myGroup`, Redis cluster) are
+created only at scheduler startup, and without them every scheduled job (settle deadlines, no-show
+timers) sits in the stream unread while the apps log `NOGROUP`. Recreate by hand with
+`redis-cli -c -p 30001 XGROUP CREATE Available_Jobs_Rider myGroup_Rider 0 MKSTREAM` (same for `Available_Jobs myGroup`).
+
+The prod_international bundle carries the European cities only. Bangalore exists in that database as the dev
+seed's merchant city with no fare or dispatch config, so a suite pinned to `NY_Bangalore` needs the master or
+prod bundle imported instead.

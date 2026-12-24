@@ -23,6 +23,8 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (defaultTimeLocale, parseTimeM)
 import qualified Data.Vector as V
+import qualified Domain.Action.UI.DriverAreaPreference as DAreaPref
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Kernel.Beam.Lib.UtilsTH (HasSchemaName)
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
@@ -36,6 +38,7 @@ import qualified Lib.IncentiveJourney.Domain.Types.Common as Common
 import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.Queries.BulkUserCohortMappingRunExtra as QBulkRunExtra
+import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMappingExtra as QUCMExtra
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.DB.Table (SchedulerJobT)
@@ -226,7 +229,7 @@ processChunk jobId jobData = do
         when (null chunk) $
           logInfo $ "BulkUserCohortMappingUpload: no rows left at offset=" <> show offset <> " total=" <> show total
         safeUpdateProgress runId DBulkRun.Running offset (Just total) 0 0 (Just jobId.getId) Nothing
-        (processedCount, skipped, distinctUserIds) <- processAssignRows chunk
+        (processedCount, skipped, distinctUserIds) <- processAssignRows jobData.merchantOperatingCityId chunk
         pure (total, processedCount, skipped, distinctUserIds)
       OpUnassign -> do
         rows <- parseUnassignCsvOrThrow csvText
@@ -283,10 +286,11 @@ processChunk jobId jobData = do
       pure Complete
 
 processAssignRows ::
-  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m) =>
+  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
+  Id DMOC.MerchantOperatingCity ->
   [AssignCSVRow] ->
   m (Int, Int, [Id Common.Person])
-processAssignRows chunk = do
+processAssignRows jobCityId chunk = do
   rowResults <- forM chunk $ \row ->
     case ( parseId row.userId,
            parseId row.cohortMappingId,
@@ -294,19 +298,26 @@ processAssignRows chunk = do
            parseBool row.enabled
          ) of
       (Just userIdText, Just cohortMappingIdText, Just validTill, Just enabled) -> do
+        let cjmId = Id cohortMappingIdText :: Id DCJM.CohortJourneyMapping
         insertedUserId <-
           QUCMExtra.insertUserCohortMappingIgnoringConflict
             (Id userIdText)
-            (Id cohortMappingIdText :: Id DCJM.CohortJourneyMapping)
+            cjmId
             enabled
             validTill
-        pure (Just (Id userIdText), insertedUserId)
+        pure (Just (Id userIdText), (cjmId,enabled,) <$> insertedUserId)
       _ -> pure (Nothing, Nothing)
   let parsedUserIds = mapMaybe fst rowResults
-      insertedUserIds = mapMaybe snd rowResults
-      insertedCount = length insertedUserIds
+      inserted = mapMaybe snd rowResults
+      insertedCount = length inserted
       skipped = length chunk - insertedCount
       distinctUserIds = List.nub parsedUserIds
+      -- A CSV can mix campaigns: each campaign is loaded once for its newly joined drivers.
+      joinedByCampaign = M.fromListWith (<>) [(cjmId, [cast userId]) | (cjmId, True, userId) <- inserted]
+  -- Areas only for campaigns in this job's city: rows aren't otherwise scoped to the uploader's city.
+  inJobCity <- flip filterM (M.toList joinedByCampaign) $ \(cjmId, _) ->
+    maybe False ((== cast jobCityId) . (.merchantOperatingCityId)) <$> QCJMExtra.findCohortJourneyMappingById cjmId
+  forM_ inJobCity $ uncurry (DAreaPref.applyCampaignAreaPreference DAreaPref.OnEnrolment)
   pure (insertedCount, skipped, distinctUserIds)
 
 processUnassignRows ::

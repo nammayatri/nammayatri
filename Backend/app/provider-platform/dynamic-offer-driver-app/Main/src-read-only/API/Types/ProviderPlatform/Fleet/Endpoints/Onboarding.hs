@@ -308,6 +308,7 @@ data Role
   | BUSINESS_FLEET
   | RENTAL_FLEET
   | NORMAL_PRIVATE_VEHICLE_FLEET
+  | DRIVER_PAID_FLEET
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
@@ -412,12 +413,12 @@ type GetOnboardingDocumentConfigs =
          "documentOnboardingStage"
          API.Types.ProviderPlatform.Fleet.Endpoints.OnboardingExtra.DocumentOnboardingStage
     :> Get
-         '[JSON]
+         ('[JSON])
          DocumentVerificationConfigList
 
-type GetOnboardingDocumentFlows = "document" :> "flows" :> Get '[JSON] [OnboardingFlowAPIEntity]
+type GetOnboardingDocumentFlows = "document" :> "flows" :> Get ('[JSON]) [OnboardingFlowAPIEntity]
 
-type GetOnboardingFleetTypes = "fleetTypes" :> Get '[JSON] [FleetTypeAPIEntity]
+type GetOnboardingFleetTypes = "fleetTypes" :> Get ('[JSON]) [FleetTypeAPIEntity]
 
 type GetOnboardingRegisterStatus =
   "register" :> "status" :> QueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
@@ -438,7 +439,7 @@ type GetOnboardingRegisterStatus =
          "rcNo"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          StatusRes
 
 type GetOnboardingRegisterVehicleStatus =
@@ -447,18 +448,18 @@ type GetOnboardingRegisterVehicleStatus =
          "rcId"
          Kernel.Prelude.Text
     :> QueryParam "enableDocumentMetadata" Kernel.Prelude.Bool
-    :> Get '[JSON] RcVerifyStatusResp
+    :> Get ('[JSON]) RcVerifyStatusResp
 
-type PostOnboardingVerify = "verify" :> Capture "verifyType" VerifyType :> ReqBody '[JSON] VerifyReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostOnboardingVerify = "verify" :> Capture "verifyType" VerifyType :> ReqBody ('[JSON]) VerifyReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetOnboardingVehicleDocuments =
   "vehicle" :> "documents" :> QueryParam "rcNo" Kernel.Prelude.Text :> QueryParam "rcId" Kernel.Prelude.Text
     :> QueryParam
          "enableDocumentMetadata"
          Kernel.Prelude.Bool
-    :> Get '[JSON] VehicleDocumentStatusRes
+    :> Get ('[JSON]) VehicleDocumentStatusRes
 
-type GetOnboardingGetReferralDetails = "get" :> "referralDetails" :> MandatoryQueryParam "referralCode" Kernel.Prelude.Text :> Get '[JSON] ReferralInfoRes
+type GetOnboardingGetReferralDetails = "get" :> "referralDetails" :> MandatoryQueryParam "referralCode" Kernel.Prelude.Text :> Get ('[JSON]) ReferralInfoRes
 
 data OnboardingUserActionType
   = GET_ONBOARDING_DOCUMENT_CONFIGS
@@ -472,10 +473,10 @@ data OnboardingUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''DocumentApplicableType)
+$(mkHttpInstancesForEnum (''DocumentApplicableType))
 
-$(mkHttpInstancesForEnum ''Role)
+$(mkHttpInstancesForEnum (''Role))
 
-$(mkHttpInstancesForEnum ''VerifyType)
+$(mkHttpInstancesForEnum (''VerifyType))
 
-$(Data.Singletons.TH.genSingletons [''OnboardingUserActionType])
+$(Data.Singletons.TH.genSingletons [(''OnboardingUserActionType)])

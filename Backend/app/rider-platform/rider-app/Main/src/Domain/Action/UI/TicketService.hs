@@ -2525,7 +2525,7 @@ tryChangeMaxCapacity categoryId newMaxCapacity visitDate = do
   let change = fromIntegral $ newMaxCapacity - oldMaxCapacity
   if change > 0
     then do
-      _ <- Redis.incrby (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) change
+      _ <- Redis.incrby Redis.StrictCounter (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) change
       QTSM.updateMaxCapacity (Just newMaxCapacity) categoryId visitDate
     else do
       seatM <- QTSM.findByTicketServiceCategoryIdAndDate categoryId visitDate >>= fromMaybeM (InternalError "Seat Management not found during negative change")
@@ -2536,14 +2536,14 @@ tryChangeMaxCapacity categoryId newMaxCapacity visitDate = do
         then do
           throwError $ InvalidRequest "Cannot decrease max capacity as there might be more blocked + booked seats than the new max capacity"
         else do
-          res <- Redis.decrby (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) (abs change)
+          res <- Redis.decrby Redis.StrictCounter (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) (abs change)
           -- fallback if booked + block > newMaxCapacity
           mbNewBookedSeats <- Redis.get (mkTicketServiceCategoryBookedCountKey categoryId visitDate)
           let newBookedSeats = fromMaybe seatM.booked mbNewBookedSeats
           newBlockedCount <- getBlockCountInWindow categoryId visitDate
           if newBookedSeats + newBlockedCount > fromIntegral res
             then do
-              _ <- Redis.incrby (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) (abs change)
+              _ <- Redis.incrby Redis.StrictCounter (mkTicketServiceAllowedMaxCapacityKey categoryId visitDate) (abs change)
               throwError $ InvalidRequest "Cannot decrease max capacity as there might be more blocked + booked seats than the new max capacity"
             else do
               QTSM.updateMaxCapacity (Just newMaxCapacity) categoryId visitDate
@@ -2574,10 +2574,10 @@ tryChangeBookedSeats categoryId newBookedSeats visitDate = do
           throwError $ InvalidRequest "Cannot change max capacity as there might be more blocked + booked seats than the new max capacity"
         else do
           -- update and fallback
-          res <- Redis.incrby (mkTicketServiceCategoryBookedCountKey categoryId visitDate) change
+          res <- Redis.incrby Redis.StrictCounter (mkTicketServiceCategoryBookedCountKey categoryId visitDate) change
           if res > (fromIntegral maxCapacity)
             then do
-              _ <- Redis.decrby (mkTicketServiceCategoryBookedCountKey categoryId visitDate) change
+              _ <- Redis.decrby Redis.StrictCounter (mkTicketServiceCategoryBookedCountKey categoryId visitDate) change
               throwError $ InvalidRequest "Cannot change max capacity as there might be more blocked + booked seats than the new max capacity"
             else do
               QTSM.safeUpdateBookedSeats newBookedSeats categoryId visitDate
@@ -2612,16 +2612,16 @@ tryBlockSeat personId visitDate (categoryId, numberOfUnits) = withActiveRequestC
 
     withActiveRequestCounter :: (Int -> Environment.Flow a) -> Environment.Flow a
     withActiveRequestCounter action = do
-      requestCount <- Redis.incrby (mkTicketServiceCategoryActiveBlockRequestKey categoryId visitDate) (fromIntegral numberOfUnits)
+      requestCount <- Redis.incrby Redis.StrictCounter (mkTicketServiceCategoryActiveBlockRequestKey categoryId visitDate) (fromIntegral numberOfUnits)
       res <- action (fromIntegral requestCount)
-      _ <- Redis.decrby (mkTicketServiceCategoryActiveBlockRequestKey categoryId visitDate) (fromIntegral numberOfUnits)
+      _ <- Redis.decrby Redis.StrictCounter (mkTicketServiceCategoryActiveBlockRequestKey categoryId visitDate) (fromIntegral numberOfUnits)
       return res
 
     withConflictResolverCounter :: (Int -> Environment.Flow a) -> Environment.Flow a
     withConflictResolverCounter action = do
-      conflictResolverCount <- Redis.incrby (mkTicketServiceCategoryConflictResolverKey categoryId visitDate) (fromIntegral numberOfUnits)
+      conflictResolverCount <- Redis.incrby Redis.StrictCounter (mkTicketServiceCategoryConflictResolverKey categoryId visitDate) (fromIntegral numberOfUnits)
       res <- action (fromIntegral conflictResolverCount)
-      _ <- Redis.decrby (mkTicketServiceCategoryConflictResolverKey categoryId visitDate) (fromIntegral numberOfUnits)
+      _ <- Redis.decrby Redis.StrictCounter (mkTicketServiceCategoryConflictResolverKey categoryId visitDate) (fromIntegral numberOfUnits)
       return res
 
 extractCount :: BS.ByteString -> Int
@@ -2655,11 +2655,11 @@ bookAndReleaseBlock personId tbsc = withLogTag "Redis" $ do
       mbAllowedMaxCapacity :: Maybe Integer <- Redis.get (mkTicketServiceAllowedMaxCapacityKey scId date)
       case mbAllowedMaxCapacity of
         Just allowedMaxCapacity -> do
-          res <- Redis.incrby (mkTicketServiceCategoryBookedCountKey scId date) (fromIntegral tbsc.bookedSeats)
+          res <- Redis.incrby Redis.StrictCounter (mkTicketServiceCategoryBookedCountKey scId date) (fromIntegral tbsc.bookedSeats)
           releaseBlock personId date [(scId, tbsc.bookedSeats)]
           if res > allowedMaxCapacity
             then do
-              void $ Redis.decrby (mkTicketServiceCategoryBookedCountKey scId date) (fromIntegral tbsc.bookedSeats)
+              void $ Redis.decrby Redis.StrictCounter (mkTicketServiceCategoryBookedCountKey scId date) (fromIntegral tbsc.bookedSeats)
               return LockBookingFailed
             else do
               fork "Ticket Booking Garbage collection" $ garbageCollect scId date
@@ -2681,7 +2681,7 @@ isBlockFailed (BlockFailed _) = True
 isBlockFailed _ = False
 
 revertBookings :: [RevertInfo] -> Environment.Flow ()
-revertBookings = mapM_ (\rInfo -> void $ Redis.decrby rInfo.revertKey (fromIntegral rInfo.decrementBy))
+revertBookings = mapM_ (\rInfo -> void $ Redis.decrby Redis.StrictCounter rInfo.revertKey (fromIntegral rInfo.decrementBy))
 
 extractRevertInfo :: [LockBookingResult] -> [RevertInfo]
 extractRevertInfo =
@@ -2843,7 +2843,7 @@ getTicketDashboardAgreement merchant templateName = do
           ( MerchantOperatingCityNotFound $
               "merchantId: " <> merchant.id.getId <> " ,city: " <> show merchant.defaultCity
           )
-  merchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKey merchantOperatingCityId messageKey Nothing >>= fromMaybeM (InvalidRequest "Template not found")
+  merchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOperatingCityId messageKey Nothing Nothing >>= fromMaybeM (InvalidRequest "Template not found")
   return $ Tickets.TicketDashboardAgreementTemplateResp {template = merchantMessage.message}
   where
     getMessageKey = \case

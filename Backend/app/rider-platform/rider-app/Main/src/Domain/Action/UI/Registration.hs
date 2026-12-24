@@ -35,6 +35,7 @@ module Domain.Action.UI.Registration
     logout,
     generateCustomerReferralCode,
     createPersonWithPhoneNumber,
+    mobileNumberAuthReq,
     buildPerson,
     getRegistrationTokenE,
     passwordBasedAuth,
@@ -52,6 +53,10 @@ module Domain.Action.UI.Registration
     resolvePasswordAuthMerchantAndCity,
     resolveSignatureAuthMerchantAndCity,
     resolveAttestKeyMerchantAndCity,
+    findAuthMerchant,
+    findAuthPerson,
+    restorePassesInBackground,
+    blockIfDeviceBlocked,
   )
 where
 
@@ -67,6 +72,7 @@ import Data.Maybe (listToMaybe)
 import Data.OpenApi hiding (email, info, tags)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Domain.Action.UI.FavouriteBus (endLiveCard, refreshLiveTokens)
 import qualified Domain.Action.UI.OpenMeter as DOpenMeter
 import qualified Domain.Action.UI.Person as Person
 import qualified Domain.Types.CustomerBlockTransactions as DCBT
@@ -127,7 +133,6 @@ import qualified SharedLogic.AppAttestation as SAttestation
 import qualified SharedLogic.External.Nandi.Flow as NandiFlow
 import SharedLogic.External.Nandi.Types (GimsVerifyReq (..))
 import qualified SharedLogic.External.Nandi.Types as Fields
-import SharedLogic.FavouriteBusCardSender (endCard)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MerchantConfig as SMC
 import qualified SharedLogic.OTP as SOTP
@@ -1193,14 +1198,10 @@ verify tokenId req mbClientId mbXForwardedFor = do
       SSL.linkPendingIdentity unlinkedPerson linkToken
       checkPersonExists entityId
   whenJust req.commsConsent $ \commsConsent -> PersonExtra.updateCommsConsent person.id commsConsent
-  when (isNothing person.clientId && isJust mbClientId) $ Person.updateClientId mbClientId person.id
+  when (isJust mbClientId && person.clientId /= mbClientId) $ Person.updateClientId mbClientId person.id
   let deviceToken = Just req.deviceToken
-  personWithSameDeviceToken <- listToMaybe <$> runInReplica (Person.findBlockedByDeviceToken deviceToken)
-  let isBlockedBySameDeviceToken = maybe False (.blocked) personWithSameDeviceToken
   cleanCachedTokens person.id
-  when isBlockedBySameDeviceToken $ do
-    merchantConfig <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (MerchantServiceUsageConfigNotFound $ "merchantOperatingCityId:- " <> person.merchantOperatingCityId.getId)
-    when merchantConfig.useFraudDetection $ SMC.blockCustomer person.id ((.blockedByRuleId) =<< personWithSameDeviceToken) (Just "Blocked due to fraud detection (blocked device token)") DCBT.Application Nothing
+  blockIfDeviceBlocked person deviceToken
   void $ RegistrationToken.setVerified True tokenId
   fork "Decrement Auth IP Counter" $ do
     mbClientIP <- extractClientIP mbXForwardedFor
@@ -1208,6 +1209,7 @@ verify tokenId req mbClientId mbXForwardedFor = do
       merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) (Nothing)
       SMC.decrementCustomerAuthCountersByIP clientIP merchantConfigs
   void $ Person.updateDeviceToken deviceToken person.id
+  refreshLiveTokens person deviceToken Nothing
   personAPIEntity <- verifyFlow person regToken req.whatsappNotificationEnroll deviceToken
   -- verifyFlow ended the rider's other sessions, so nothing can end their open meter rides any more.
   DOpenMeter.autoEndRunningRides person.id
@@ -1219,9 +1221,27 @@ verify tokenId req mbClientId mbXForwardedFor = do
     checkIfReferralCodeExists <- Person.findPersonByCustomerReferralCode (Just newCustomerReferralCode)
     when (isNothing checkIfReferralCodeExists) $
       void $ Person.updateCustomerReferralCode person.id newCustomerReferralCode
-  -- Restore purchased passes if this person previously deleted their account
-  -- and re-registered with the same mobile number. Runs in a fork so login
-  -- is never blocked even if the migration encounters an error.
+  restorePassesInBackground person
+  return $ AuthVerifyRes token personAPIEntity
+  where
+    checkForExpiry authExpiry updatedAt =
+      whenM (isExpired (realToFrac (authExpiry * 60)) updatedAt) $
+        throwError TokenExpired
+
+-- | Blocks the rider if a blocked rider has the same device. This also ends the rider's sessions.
+blockIfDeviceBlocked :: (CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r) => SP.Person -> Maybe Text -> m ()
+blockIfDeviceBlocked person deviceToken = do
+  personWithSameDeviceToken <- listToMaybe <$> runInReplica (Person.findBlockedByDeviceToken deviceToken)
+  let isBlockedBySameDeviceToken = maybe False (.blocked) personWithSameDeviceToken
+  when isBlockedBySameDeviceToken $ do
+    merchantConfig <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (MerchantServiceUsageConfigNotFound $ "merchantOperatingCityId:- " <> person.merchantOperatingCityId.getId)
+    when merchantConfig.useFraudDetection $ SMC.blockCustomer person.id ((.blockedByRuleId) =<< personWithSameDeviceToken) (Just "Blocked due to fraud detection (blocked device token)") DCBT.Application Nothing
+
+-- | Restore purchased passes if this person previously deleted their account and re-registered
+-- with the same mobile number. Runs in a fork so login is never blocked even if the migration
+-- encounters an error. Call it only once the number is verified.
+restorePassesInBackground :: (CacheFlow m r, EsqDBFlow m r, DB.EsqDBReplicaFlow m r, EncFlow m r) => SP.Person -> m ()
+restorePassesInBackground person =
   fork "restore_purchased_passes" $ do
     mbPhone <- mapM decrypt person.mobileNumber
     whenJust mbPhone $ \phone ->
@@ -1229,11 +1249,6 @@ verify tokenId req mbClientId mbXForwardedFor = do
         >>= \case
           Left err -> logError $ "PassRestore: migration failed for personId=" <> person.id.getId <> " error=" <> show err
           Right _ -> pure ()
-  return $ AuthVerifyRes token personAPIEntity
-  where
-    checkForExpiry authExpiry updatedAt =
-      whenM (isExpired (realToFrac (authExpiry * 60)) updatedAt) $
-        throwError TokenExpired
 
 callWhatsappOptApi ::
   ( CacheFlow m r,
@@ -1326,7 +1341,7 @@ createPerson req identifierType notificationToken mbBundleVersion mbClientVersio
       m ()
     addNammaTags hasPreviousBookings person tagData = do
       newPersonTags <- withTryCatch "computeNammaTagsWithExpiry:Login" (LYDL.computeNammaTagsWithExpiryAndDebugLog LYDL.Rider (cast person.merchantOperatingCityId) Yudhishthira.Login Nothing tagData)
-      let tags = nub (fromMaybe [] person.customerNammaTags <> fromMaybe [] (eitherToMaybe newPersonTags) <> [CQP.newUserTag | not hasPreviousBookings])
+      let tags = nub (fromMaybe [] person.customerNammaTags <> fromMaybe [] (eitherToMaybe newPersonTags) <> [if hasPreviousBookings then CQP.notNewUserTag else CQP.newUserTag])
       CQP.updateCustomerTags (Just tags) tagData.id
 
     hasCompletedRidesOnDeletedAccounts :: (EsqDBFlow m r, CacheFlow m r) => Text -> m Bool
@@ -1491,7 +1506,7 @@ endRunningFavouriteBusCards personId =
       running <- filter (isJust . (.activityStartedAt)) <$> QSavedReqLocation.findAllBusRouteByRiderId personId
       unless (null running) $ do
         person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-        for_ running $ endCard person
+        for_ running $ endLiveCard person
 
 authHitOTPChannel :: Id SP.Person -> Text
 authHitOTPChannel personId = "BAP:Registration:auth" <> getId personId <> ":OtpChannel"
@@ -1518,6 +1533,36 @@ generateCustomerReferralCode = do
   let referralCode = "C" <> aplhaNumericCode
   pure referralCode
 
+-- | A login or sign-up by phone number, with nothing else known about the rider.
+mobileNumberAuthReq :: ShortId DMerchant.Merchant -> Text -> Text -> AuthReq
+mobileNumberAuthReq merchantShortId countryCode mobileNumber =
+  AuthReq
+    { mobileNumber = Just mobileNumber,
+      mobileCountryCode = Just countryCode,
+      identifierType = Just SP.MOBILENUMBER,
+      merchantId = merchantShortId,
+      deviceToken = Nothing,
+      notificationToken = Nothing,
+      whatsappNotificationEnroll = Nothing,
+      firstName = Nothing,
+      middleName = Nothing,
+      lastName = Nothing,
+      email = Nothing,
+      businessEmail = Nothing,
+      language = Nothing,
+      gender = Nothing,
+      otpChannel = Nothing,
+      registrationLat = Nothing,
+      registrationLon = Nothing,
+      enableOtpLessRide = Nothing,
+      allowBlockedUserLogin = Nothing,
+      isOperatorReq = Nothing,
+      reuseToken = Nothing,
+      operatorBadgeToken = Nothing,
+      deviceSerialNumber = Nothing,
+      vehicleType = Nothing
+    }
+
 createPersonWithPhoneNumber ::
   ( HasFlowEnv m r '["version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
     EncFlow m r,
@@ -1539,36 +1584,9 @@ createPersonWithPhoneNumber merchantId phoneNumber countryCode' = do
   case findPerson of
     Just foundPerson -> return $ foundPerson.id
     Nothing -> do
-      let authReq =
-            AuthReq
-              { mobileNumber = Just phoneNumber,
-                mobileCountryCode = Just countryCode,
-                identifierType = Just SP.MOBILENUMBER,
-                merchantId = merchant.shortId,
-                deviceToken = Nothing,
-                notificationToken = Nothing,
-                whatsappNotificationEnroll = Nothing,
-                firstName = Nothing,
-                middleName = Nothing,
-                lastName = Nothing,
-                email = Nothing,
-                businessEmail = Nothing,
-                language = Nothing,
-                gender = Nothing,
-                otpChannel = Nothing,
-                registrationLat = Nothing,
-                registrationLon = Nothing,
-                enableOtpLessRide = Nothing,
-                allowBlockedUserLogin = Nothing,
-                isOperatorReq = Nothing,
-                reuseToken = Nothing,
-                operatorBadgeToken = Nothing,
-                deviceSerialNumber = Nothing,
-                vehicleType = Nothing
-              }
       cloudType <- asks (.cloudType)
       createdPerson <-
-        createPerson authReq SP.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing cloudType merchant Nothing Nothing
+        createPerson (mobileNumberAuthReq merchant.shortId countryCode phoneNumber) SP.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing cloudType merchant Nothing Nothing
       pure $ createdPerson.id
 
 ---------- Business Email Verification --------
@@ -1620,9 +1638,13 @@ sendBusinessEmailVerification personId merchantId merchantOperatingCityId = do
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist $ "merchantOperatingCityId:- " <> merchantOperatingCityId.getId)
   emailBusinessVerificationConfig <- riderConfig.emailBusinessVerificationConfig & fromMaybeM (RiderConfigNotFound $ "emailBusinessVerificationConfig not found for merchantOperatingCityId:- " <> merchantOperatingCityId.getId)
   emailServiceConfig <- asks (.emailServiceConfig)
+  -- a dev stack (useFakeSms) and a static-OTP test account (useFakeOtp) take the fixed code and send no email, as every
+  -- other OTP of the app does
+  smsCfg <- asks (.smsCfg)
+  let useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
 
   -- Generate BOTH OTP and magic link token
-  otp <- generateOTPCode
+  otp <- maybe generateOTPCode pure useFakeOtpM
   verificationToken <- L.generateGUID
   rtid <- L.generateGUID
   now <- getCurrentTime
@@ -1654,11 +1676,14 @@ sendBusinessEmailVerification personId merchantId merchantOperatingCityId = do
   void $ RegistrationToken.create regToken
 
   -- Send email with BOTH OTP and magic link
-  withLogTag ("personId_" <> getId personId) $ do
-    result <- withTryCatch "sendBusinessEmailVerification" $ L.runIO $ Email.sendBusinessVerificationEmail emailServiceConfig emailBusinessVerificationConfig [decryptedBusinessEmail] otp verificationToken
-    case result of
-      Left err -> throwError $ mapEmailError err
-      Right _ -> return ()
+  withLogTag ("personId_" <> getId personId) $
+    if isJust useFakeOtpM
+      then logInfo $ "business email verification: fixed OTP for " <> decryptedBusinessEmail <> ", no email sent"
+      else do
+        result <- withTryCatch "sendBusinessEmailVerification" $ L.runIO $ Email.sendBusinessVerificationEmail emailServiceConfig emailBusinessVerificationConfig [decryptedBusinessEmail] otp verificationToken
+        case result of
+          Left err -> throwError $ mapEmailError err
+          Right _ -> return ()
 
   return AP.Success
 
@@ -1778,8 +1803,10 @@ resendBusinessEmailVerification personId _merchantId merchantOperatingCityId = d
   whenM (isExpired (realToFrac (regToken.authExpiry * 60)) regToken.updatedAt) $
     throwError $ InvalidRequest "Verification token expired. Please request a new verification."
 
-  -- Generate new OTP and magic link token
-  newOtp <- generateOTPCode
+  -- Generate new OTP and magic link token (the fixed code on a dev stack or a static-OTP test account, with no email)
+  smsCfg <- asks (.smsCfg)
+  let useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
+  newOtp <- maybe generateOTPCode pure useFakeOtpM
   newVerificationToken <- L.generateGUID
   now <- getCurrentTime
 
@@ -1787,10 +1814,13 @@ resendBusinessEmailVerification personId _merchantId merchantOperatingCityId = d
   void $ RegistrationToken.updateOtpAndToken regToken.id newOtp newVerificationToken (regToken.attempts - 1) now
 
   -- Send email with new OTP and magic link
-  withLogTag ("personId_" <> getId personId) $ do
-    result <- withTryCatch "resendBusinessEmailVerification" $ L.runIO $ Email.sendBusinessVerificationEmail emailServiceConfig emailBusinessVerificationConfig [decryptedBusinessEmail] newOtp newVerificationToken
-    case result of
-      Left err -> throwError $ mapEmailError err
-      Right _ -> return ()
+  withLogTag ("personId_" <> getId personId) $
+    if isJust useFakeOtpM
+      then logInfo $ "business email verification: fixed OTP for " <> decryptedBusinessEmail <> ", no email sent"
+      else do
+        result <- withTryCatch "resendBusinessEmailVerification" $ L.runIO $ Email.sendBusinessVerificationEmail emailServiceConfig emailBusinessVerificationConfig [decryptedBusinessEmail] newOtp newVerificationToken
+        case result of
+          Left err -> throwError $ mapEmailError err
+          Right _ -> return ()
 
   return AP.Success

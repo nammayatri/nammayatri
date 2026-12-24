@@ -293,7 +293,7 @@ resolveFleetOwner verb personId = do
       else pure FleetCtx {fcId = personId, fcInfo = info, fcRcAssociations = False, fcDriverAssociations = False, fcOperatorAssociations = False}
 
 fleetExitVerbs :: [ActionVerb]
-fleetExitVerbs = [UnlinkFromFleet, DeactivateFromFleet]
+fleetExitVerbs = [UnlinkFromFleet, DeactivateFromFleet, UnlinkVehicle]
 
 -- | Only the teardown verbs care, so the ride lookups stay off every other path.
 liveRideVerbs :: [ActionVerb]
@@ -428,9 +428,6 @@ whenConfig predicate guardFlow = ask >>= \ctx -> when (predicate ctx.gcConfig) g
 blocksDriverOwnRc :: DTC.TransporterConfig -> Bool
 blocksDriverOwnRc transporterConfig = transporterConfig.blockDriverOwnRCForFleetDrivers == Just True
 
-allowsFleetToLinkIndividual :: DTC.TransporterConfig -> Bool
-allowsFleetToLinkIndividual transporterConfig = transporterConfig.allowFleetToLinkIndividualDriver == Just True
-
 -------------------------------------------------------------------------------
 -- The flow: verb, actor, target, guard -- every matching line runs, in order.
 -------------------------------------------------------------------------------
@@ -449,12 +446,11 @@ onboardingFlow = do
   unified $ check LinkVehicle FleetAndDriverActor VehicleTarget actingDriverActiveInActorFleet -- acting driver belongs to the fleet
   unified $ check LinkVehicle FleetActor VehicleTarget vehicleNotInAnotherFleet
   unified $ check UnlinkVehicle FleetActor VehicleTarget vehicleInActorFleet -- vehicle belongs to the fleet
-  unified $ ask >>= \ctx -> check View FleetActor AnyTarget (actorScopeOverTarget (allowsFleetToLinkIndividual ctx.gcConfig)) -- a fleet reads what it holds, a driver looking for a fleet, or one it may take
+  unified $ check View FleetActor AnyTarget actorScopeOverTarget -- a fleet reads what it holds, or a driver with no fleet who is not self-employed
   forM_ liveRideVerbs $ \verb -> check verb AnyActor AnyTarget noLiveRide -- no change under a live ride
   check [LinkToFleet, RequestToFleet, InviteToFleet, LinkToOperator] AnyActor DriverTarget ensureNoActiveFleetAssociation -- no live fleet or operator association
   check Delete AnyActor DriverTarget driverDeletable -- driver strands no association
   check Delete AnyActor FleetTarget fleetDeletable -- fleet strands no association
-  ask >>= \ctx -> check SetOnboardingAs FleetActor DriverTarget (driverOnboardingSettableByFleet (allowsFleetToLinkIndividual ctx.gcConfig)) -- a fleet takes a self-employed driver only by config, never a live one
   whenConfig blocksDriverOwnRc $ checkM LinkVehicle AnyActor FleetVehicleTarget rcNotActiveWithAnotherDriver -- RC taken into a fleet is not driven by someone else
   unified $ checkV AnyVerb FleetActor AnyTarget actingFleetOwnerFit -- acting fleet owner is live
   unified $ check LinkVehicle DriverActor AnyTarget actingDriverFit -- acting driver is live
@@ -517,15 +513,20 @@ onboardingFlow = do
     vehicleInActorFleet :: ActorFleetCtx -> VehicleCtx -> Either GuardViolation ()
     vehicleInActorFleet _ vehicleCtx =
       ensure vehicleCtx.vcInActorFleet "FR-MISSING" "vehicle is not part of this fleet"
-    actorScopeOverTarget :: Bool -> ActorFleetCtx -> TargetCtx -> Either GuardViolation ()
-    actorScopeOverTarget fleetTakesIndividual actorFleet targetCtx = case targetCtx.tcEntity of
+    actorScopeOverTarget :: ActorFleetCtx -> TargetCtx -> Either GuardViolation ()
+    actorScopeOverTarget actorFleet targetCtx = case targetCtx.tcEntity of
       EDriver driverCtx -> driverScope driverCtx
       EDriverVehicle driverCtx _ -> driverScope driverCtx
       EVehicle vehicleCtx -> ensure (vehicleCtx.vcRc.fleetOwnerId == Just actorFleet.afId.getId) "SCOPE-VEHICLE" "vehicle is not part of this fleet"
       EFleet fleetCtx -> ensure (fleetCtx.fcId == actorFleet.afId) "SCOPE-FLEET" "fleet owner is not the acting fleet owner"
       EUnresolved -> ok
       where
-        driverScope driverCtx = ensure (isAssociatedWith actorFleet.afId driverCtx || lookingForFleet driverCtx || fleetMayTake fleetTakesIndividual actorFleet driverCtx) "SCOPE-DRIVER" "driver is not part of this fleet"
+        -- A self-employed driver joins a fleet by their own consent (the joining OTP sent to them, or accepting its
+        -- invite), so the refusal tells them apart from a driver the fleet does not hold.
+        driverScope driverCtx
+          | isAssociatedWith actorFleet.afId driverCtx || nonIndividualWithoutAssociation driverCtx = ok
+          | driverCtx.dcInfo.onboardingAs == Just DI.INDIVIDUAL = violate "SCOPE-SELF-EMPLOYED" "driver is self-employed; they join this fleet with the joining OTP sent to them"
+          | otherwise = violate "SCOPE-DRIVER" "driver is not part of this fleet"
     noLiveRide :: () -> TargetCtx -> Either GuardViolation ()
     noLiveRide _ targetCtx = ensure (not targetCtx.tcHasLiveRide) "LIVE-RIDE" "a live ride is in progress, cannot change association"
     ensureNoActiveFleetAssociation :: () -> DriverCtx -> Either GuardViolation ()
@@ -595,11 +596,6 @@ onboardingFlow = do
     driverOnboardingSettable _ driverCtx = do
       ensure (not driverCtx.dcInfo.blocked) "DI-9" "driver is blocked"
       ensure (isNothing driverCtx.dcInfo.disabledReasonFlag) "DI-10" "driver is disabled"
-    driverOnboardingSettableByFleet :: Bool -> ActorFleetCtx -> DriverCtx -> Either GuardViolation ()
-    driverOnboardingSettableByFleet fleetTakesIndividual _ driverCtx =
-      when (driverCtx.dcInfo.onboardingAs == Just DI.INDIVIDUAL) $ do
-        ensure fleetTakesIndividual "OA-ADMIN" "driver is self-employed; only an admin can change the onboarding type"
-        ensure (not driverCtx.dcInfo.enabled) "OA-ENABLED" "driver is self-employed and already enabled; they can send the fleet a request themself"
     driverLinkableToFleet :: () -> DriverCtx -> Either GuardViolation ()
     driverLinkableToFleet _ driverCtx =
       unless (fleetDriverWithoutActiveAssociation driverCtx) $
@@ -644,15 +640,10 @@ onboardingFlow = do
     fleetDriverWithoutActiveAssociation driverCtx =
       driverCtx.dcInfo.onboardingAs == Just DI.FLEET_DRIVER && not (hasActiveFleetAssociation driverCtx)
 
-    lookingForFleet :: DriverCtx -> Bool
-    lookingForFleet driverCtx =
-      driverCtx.dcInfo.onboardingAs == Just DI.FLEET_DRIVER && null driverCtx.dcFleetAssociations
-
-    -- A fleet looks up a self-employed driver it may take: the SetOnboardingAs rule decides both.
-    fleetMayTake :: Bool -> ActorFleetCtx -> DriverCtx -> Bool
-    fleetMayTake fleetTakesIndividual actorFleet driverCtx =
-      driverCtx.dcInfo.onboardingAs == Just DI.INDIVIDUAL
-        && either (const False) (const True) (driverOnboardingSettableByFleet fleetTakesIndividual actorFleet driverCtx)
+    -- A fleet driver, or a driver who has picked no type, with no fleet yet.
+    nonIndividualWithoutAssociation :: DriverCtx -> Bool
+    nonIndividualWithoutAssociation driverCtx =
+      driverCtx.dcInfo.onboardingAs /= Just DI.INDIVIDUAL && null driverCtx.dcFleetAssociations
 
 guardOnboardingAction :: OnboardingFlow m r => DTC.TransporterConfig -> Actor -> ActionVerb -> GuardTarget -> m ()
 guardOnboardingAction transporterConfig actor verb target =

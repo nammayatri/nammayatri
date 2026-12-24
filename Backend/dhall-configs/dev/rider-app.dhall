@@ -4,7 +4,7 @@ let sec = ./secrets/rider-app.dhall
 
 let globalCommon = ../generic/common.dhall
 
-let riderAppPort = Natural/show (env:SERVICE_PORT ? 8013)
+let riderAppPort = Natural/show (env:RIDER_APP_PORT ? (env:SERVICE_PORT ? 8013))
 
 let mockServerPort = Natural/show (env:MOCK_SERVER_PORT ? 8080)
 
@@ -300,7 +300,6 @@ let RiderJobType =
       | CallPoliceApi
       | SafetyCSAlert
       | CheckExotelCallStatusAndNotifyBPP
-      | ExecutePaymentIntent
       | OtherJobTypes
       | MetroIncentivePayout
       | Daily
@@ -330,14 +329,14 @@ let RiderJobType =
       | PassExpiryReminderMaster
       | SettlementReportIngestion
       | ReconcileRewardInflight
-      | BookingDepositExpiry
+      | RiderChargeDeadline
       | SilentReallocationExpiry
       | SendLegalPolicyNotification
       | SendRideInvoiceEmail
       | FinaliseShuttleSessions
       | FRFSTripCancel
       | FavouriteBusCardStart
-      | FavouriteBusCardTick
+      | FavouriteBusRouteTick
       >
 
 let jobRetryOnExceptionMapx =
@@ -353,7 +352,6 @@ let jobInfoMapx =
         , mapValue = False
         }
       , { mapKey = RiderJobType.SafetyIVR, mapValue = False }
-      , { mapKey = RiderJobType.ExecutePaymentIntent, mapValue = True }
       , { mapKey = RiderJobType.CallPoliceApi, mapValue = False }
       , { mapKey = RiderJobType.SafetyCSAlert, mapValue = False }
       , { mapKey = RiderJobType.CheckExotelCallStatusAndNotifyBPP
@@ -389,12 +387,12 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.PassExpiryReminderMaster, mapValue = True }
       , { mapKey = RiderJobType.SettlementReportIngestion, mapValue = True }
       , { mapKey = RiderJobType.ReconcileRewardInflight, mapValue = False }
-      , { mapKey = RiderJobType.BookingDepositExpiry, mapValue = True }
+      , { mapKey = RiderJobType.RiderChargeDeadline, mapValue = True }
       , { mapKey = RiderJobType.SilentReallocationExpiry, mapValue = True }
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
       , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
-      , { mapKey = RiderJobType.FavouriteBusCardTick, mapValue = False }
+      , { mapKey = RiderJobType.FavouriteBusRouteTick, mapValue = False }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -439,7 +437,7 @@ let dashboardClickhouseCfg = riderClickhouseCfg
 
 let tsServiceConfig = { url = "http://0.0.0.0:3001/" }
 
-let inMemConfig = { enableInMem = True, maxInMemSize = +100000000 }
+let inMemConfig = { enableInMem = False, maxInMemSize = +100000000 }
 
 let disableViaPointTimetableCheck = False
 
@@ -505,12 +503,12 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
-    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , twoFaFixedCode = Some "123456"
     , controlCentreUrl = Some "http://localhost:5173"
     , hedisCfg = hcfg
     , hedisClusterCfgs =
@@ -545,6 +543,7 @@ in  { esqDBCfg
       [ "dev/migrations-read-only/rider-app"
       , "dev/ddl-migrations/scheduler"
       , env:RIDER_APP_MIGRATION_PATH as Text ? "dev/ddl-migrations/rider-app"
+      , "dev/migrations-after-release/rider-app"
       ]
     , autoMigrate = True
     , coreVersion = "0.9.4"
@@ -580,6 +579,7 @@ in  { esqDBCfg
     , dashboardToken = sec.dashboardToken
     , driverDashboardToken = Some sec.driverDashboardToken
     , issueLookupToken = Some sec.issueLookupToken
+    , routePolylinesAPIKey = Some sec.routePolylinesAPIKey
     , cacheConfig
     , cacheTranslationConfig
     , cacheFeedbackFormConfig

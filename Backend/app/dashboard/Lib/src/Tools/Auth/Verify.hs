@@ -9,6 +9,9 @@
 module Tools.Auth.Verify
   ( VerifiedUser (..),
     verifyDashboardUser,
+    verifyDashboardUserForPerson,
+    verifyDashboardS2SUser,
+    resolveS2SKeyPerson,
     verifyPersonCredentials,
     verifyAccessLevel,
     verifyServerWithPair,
@@ -17,11 +20,15 @@ module Tools.Auth.Verify
   )
 where
 
+import qualified Domain.Types.Capability as DC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantPair as Fields
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Role as DRole
+import qualified Domain.Types.S2sApiKey as DS2SK
+import qualified Domain.Types.S2sClient as DS2SC
 import qualified Domain.Types.ServerName as DSN
+import Kernel.External.Encryption (getDbHash)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Beckn.City as City
@@ -30,12 +37,17 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Servant (parseUrlPiece)
 import Storage.Beam.BeamFlow
+import qualified Storage.CachedQueries.Auth as CQAuth
+import Storage.CachedQueries.AuthKeys (AuthVersions, authVersions)
 import qualified Storage.Queries.Merchant as QM
 import qualified Storage.Queries.MerchantAccess as QAccess
 import qualified Storage.Queries.MerchantPair as QMerchantPair
-import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.S2sApiKey as QS2SApiKey
+import qualified Storage.Queries.S2sClient as QS2SClient
 import qualified Tools.Auth.Capability as Capability
 import qualified Tools.Auth.Common as Common
+import qualified Tools.Auth.FleetScope as FleetScope
+import qualified Utils.Common.RateLimit as RL
 
 -- | What the auth path establishes about the caller, minus anything that names
 -- the dashboard's API action types.
@@ -43,7 +55,12 @@ data VerifiedUser = VerifiedUser
   { personId :: Id DP.Person,
     merchant :: DM.Merchant,
     city :: City.City,
-    person :: DP.Person
+    person :: DP.Person,
+    -- | The cities and fleets the caller's active assignments hold. Empty unless the merchant has
+    -- scoped assignments switched on.
+    scope :: FleetScope.AuthorizedScope,
+    -- | The fleets this session has chosen to work on, empty meaning all the person holds.
+    fleetSelection :: [Text]
   }
 
 verifyDashboardUser ::
@@ -60,7 +77,44 @@ verifyDashboardUser ::
   m VerifiedUser
 verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
   personId <- Common.verifyPerson token
-  person <- verifyPersonCredentials personId
+  -- The auth cache's versions, read once for every cached read below ('AuthVersions').
+  versions <- authVersions personId
+  person <- verifyPersonCredentialsWith versions personId
+  authorizePerson versions requiredServerAccess endpointId pathSegments (Just token) person
+
+-- | The authorization core, keyed by an already-resolved + credential-checked person so the
+-- identity step (session token or S2S api-key) and its person read happen once, in the caller.
+-- For a caller with no session (an S2S api-key): it has chosen no fleets and was not opened by an OTP.
+verifyDashboardUserForPerson ::
+  ( Common.AuthFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  DSN.ServerName ->
+  Text ->
+  [Text] ->
+  DP.Person ->
+  m VerifiedUser
+verifyDashboardUserForPerson requiredServerAccess endpointId pathSegments person = do
+  versions <- authVersions person.id
+  authorizePerson versions requiredServerAccess endpointId pathSegments Nothing person
+
+-- | 'verifyDashboardUserForPerson' with the session token of a session login, which fleet scope reads the
+-- session's state by (its fleet selection, whether a phone OTP opened it).
+authorizePerson ::
+  ( Common.AuthFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  AuthVersions ->
+  DSN.ServerName ->
+  Text ->
+  [Text] ->
+  Maybe RegToken ->
+  DP.Person ->
+  m VerifiedUser
+authorizePerson versions requiredServerAccess endpointId pathSegments mbToken person = do
+  let personId = person.id
   -- One token per person: the token is identity-only, so the merchant and city
   -- being acted on come from the URL, not the token. resolveScopeFromUrl reads
   -- them from the fixed @direct-dashboard/{merchant}/{city}@ positions and
@@ -68,11 +122,23 @@ verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
   -- Whether the person may act on that merchant/city is the handler-entry gate
   -- 'Tools.Auth.Scope.enforceMerchantCityAccess' (with SUPER_ADMIN bypass); Layer
   -- C below keys off the same URL merchant/city.
-  verified <- resolveScopeFromUrl requiredServerAccess personId person pathSegments
-  access <- Capability.resolveAccess verified.person.id verified.person.roleId
+  urlVerified <- resolveScopeFromUrl versions requiredServerAccess personId person pathSegments
+  -- Fleet scope: the session's own state, read from its row (an ended session has none). A session a
+  -- phone OTP opened is refused once its holder holds a role an OTP may not open on this merchant. A merchant
+  -- with fleet scope OFF reads no row, as before fleet scope: ending a session there clears the token cache and
+  -- deletes the row, so the next request is refused by 'Common.verifyPerson'. A call with no session (an S2S
+  -- api-key) has chosen no fleets and was not opened by an OTP.
+  session <- maybe (pure FleetScope.SessionState {openedByOtp = False, fleetSelection = []}) (FleetScope.sessionStateFor urlVerified.merchant versions personId) mbToken
+  let verified = urlVerified {fleetSelection = session.fleetSelection}
+  ownAccess <- Capability.resolveAccess verified.person.id verified.person.roleId
   endpoints <- Capability.endpointCapabilities endpointId
+  -- What the fleet scope checks below need about the caller, read once for all of them.
+  holdings <- FleetScope.loadCallerHoldings versions verified.merchant person endpoints ownAccess session
+  FleetScope.assertOtpSessionStillAllowedWith versions holdings session verified.merchant person
+  let access = FleetScope.withAssignedRoleAccess verified.merchant verified.city verified.person endpoints holdings ownAccess
   Capability.enforce access endpoints verified.person endpointId -- Layer A -- may this operator call this endpoint at all
   Capability.enforceResourceScopeFromRequest -- Layer C -- and may they touch the specific resource named in the path
+    versions
     access
     endpoints
     verified.person
@@ -80,7 +146,68 @@ verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
     verified.merchant.id
     verified.city
     pathSegments
-  pure verified
+  scope <- FleetScope.resolveFleetScope verified.merchant verified.city verified.person endpointId endpoints access holdings verified.fleetSelection
+  limit <-
+    if ownAccess.adminTier == DC.superAdminTier || FleetScope.allowsEndpoint ownAccess endpoints
+      then pure Nothing
+      else pure . Just $ FleetScope.addedRoleCities verified.merchant verified.person endpoints holdings
+  pure verified {scope = scope {FleetScope.limitedToCities = limit}}
+
+-- | Server-to-server auth: an x-api-key takes the static-key path (hash + look up + enabled/expiry
+-- + per-key IP allow-list, then the shared core as the client's MERCHANT_SERVER account); else a
+-- token is the usual operator session. Lives here so both app servers share one implementation.
+verifyDashboardS2SUser ::
+  ( Common.AuthFlow m r,
+    Redis.HedisFlow m r,
+    EncFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  DSN.ServerName ->
+  Text ->
+  [Text] ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Text ->
+  m VerifiedUser
+verifyDashboardS2SUser requiredServerAccess endpointId pathSegments mbApiKey mbToken mbXff =
+  case mbApiKey of
+    Just apiKey -> do
+      person <- resolveS2SKeyPerson apiKey mbXff
+      verifyDashboardUserForPerson requiredServerAccess endpointId pathSegments person
+    Nothing -> case mbToken of
+      Just token -> verifyDashboardUser requiredServerAccess endpointId pathSegments token
+      Nothing -> throwError $ InvalidToken "missing token / x-api-key"
+
+-- | The S2S identity half: validate the key (hash, enabled, expiry) and its client (enabled,
+-- per-key IP allow-list), run the credential gates, and assert the backing person is a
+-- MERCHANT_SERVER service account. Returns the person. Shared by both S2S combinators.
+resolveS2SKeyPerson ::
+  ( BeamFlow m r,
+    EncFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  Text ->
+  Maybe Text ->
+  m DP.Person
+resolveS2SKeyPerson apiKey mbXff = do
+  keyHash <- getDbHash apiKey
+  (s2sKey :: DS2SK.S2sApiKey) <- QS2SApiKey.findByKeyHash keyHash >>= fromMaybeM (InvalidToken "invalid api key")
+  unless s2sKey.enabled $ throwError (InvalidToken "api key disabled")
+  now <- getCurrentTime
+  whenJust s2sKey.expiresAt $ \expiry -> when (expiry < now) $ throwError (InvalidToken "api key expired")
+  (client :: DS2SC.S2sClient) <- QS2SClient.findById s2sKey.s2sClientId >>= fromMaybeM (InvalidToken "s2s client not found")
+  unless client.enabled $ throwError (InvalidToken "s2s client disabled")
+  -- Per-key IP allow-list; empty means no restriction (the CI case). Otherwise the
+  -- x-forwarded-for client IP must match one of the stored CIDR / exact entries.
+  unless (null client.allowedIps) $ do
+    positionFromRight <- liftIO RL.lookupClientIpPositionFromRight
+    clientIp <- (mbXff >>= RL.clientIpFromXff positionFromRight []) & fromMaybeM AccessDenied
+    unless (any (RL.ipMatchesEntry clientIp) client.allowedIps) $ throwError AccessDenied
+  person <- verifyPersonCredentials client.personId
+  -- A key must authenticate only as a MERCHANT_SERVER service account, never inheriting a human/
+  -- admin role if the person is later reassigned (dashboardAccessType tracks the role).
+  unless (person.dashboardAccessType == Just DRole.MERCHANT_SERVER) $ throwError AccessDenied
+  pure person
 
 -- | Resolve the merchant and city a direct-dashboard request acts on from its
 -- URL. Every route reaching here is mounted as
@@ -96,19 +223,20 @@ verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
 -- statement and is denied there, before any domain action runs.
 resolveScopeFromUrl ::
   BeamFlow m r =>
+  AuthVersions ->
   DSN.ServerName ->
   Id DP.Person ->
   DP.Person ->
   [Text] ->
   m VerifiedUser
-resolveScopeFromUrl requiredServerAccess personId person pathSegments =
+resolveScopeFromUrl versions requiredServerAccess personId person pathSegments =
   case pathSegments of
     ("direct-dashboard" : merchantSeg : citySeg : _)
       | Right urlCity <- parseUrlPiece citySeg -> do
-        merchant <- QM.findByShortId (ShortId merchantSeg) >>= fromMaybeM AccessDenied
+        merchant <- CQAuth.findMerchantByShortId versions (ShortId merchantSeg) >>= fromMaybeM AccessDenied
         unless (requiredServerAccess `elem` merchant.serverNames) $ throwError AccessDenied
         verifyCity merchant urlCity
-        pure VerifiedUser {personId, merchant, city = urlCity, person}
+        pure VerifiedUser {personId, merchant, city = urlCity, person, scope = FleetScope.noScope, fleetSelection = []}
     -- DashboardUserAuth is only ever mounted under direct-dashboard/{m}/{city};
     -- anything else cannot name a merchant/city to authorize against.
     _ -> throwError AccessDenied
@@ -194,7 +322,21 @@ verifyPersonCredentials ::
   Id DP.Person ->
   m DP.Person
 verifyPersonCredentials personId = do
-  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  versions <- authVersions personId
+  verifyPersonCredentialsWith versions personId
+
+-- | 'verifyPersonCredentials' with the auth cache's versions already read for the request.
+verifyPersonCredentialsWith ::
+  ( BeamFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  AuthVersions ->
+  Id DP.Person ->
+  m DP.Person
+verifyPersonCredentialsWith versions personId = do
+  -- From the auth cache, without the person's secrets ('CQAuth.findPersonById'): what is checked here reads only
+  -- whether a password is set, and code that needs the secret itself reads the row.
+  person <- CQAuth.findPersonById versions personId >>= fromMaybeM (PersonNotFound personId.getId)
   -- Unconditional: an admin-assigned password must not authorize anything at any tier.
   Common.checkForcedPasswordChange person
   maybe (pure ()) (\a -> when (a `elem` [DRole.DASHBOARD_ADMIN, DRole.DASHBOARD_USER]) $ Common.checkPasswordExpiry person) person.dashboardAccessType

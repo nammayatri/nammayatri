@@ -79,7 +79,7 @@ sendPasswordResetEmail apiKey merchantShortIdText city req = do
       Nothing -> do
         logInfo $ "City " <> show city <> " not found for merchant " <> merchantShortIdText <> "; using its default city for the " <> show kind <> " password email"
         CQMOC.getMerchantOpCity merchant Nothing
-  mbTemplate <- CQMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCity.id (messageKey kind) Nothing Nothing
+  mbTemplate <- CQMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCity.id (messageKey kind) Nothing Nothing Nothing
   let mbSupportEmail = case merchantOpCity.supportEmails of
         Just (supportEmail : _) -> Just supportEmail
         _ -> Nothing

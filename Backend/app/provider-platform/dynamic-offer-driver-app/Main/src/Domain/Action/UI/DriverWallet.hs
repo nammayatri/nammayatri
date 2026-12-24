@@ -17,6 +17,7 @@
 module Domain.Action.UI.DriverWallet
   ( getWalletBalance,
     getWalletTransactions,
+    groupLedgerItems,
     getWalletTransactions',
     getWalletTransactionHistory,
     getWalletTransactionHistory',
@@ -44,7 +45,7 @@ import qualified API.Types.UI.DriverWallet as WalletPayoutConfig (WalletPayoutCo
 import qualified API.Types.UI.DriverWallet as WalletTransactionHistoryItem (WalletTransactionHistoryItem (..))
 import qualified BecknV2.OnDemand.FareBreakup.SubItems as SubItems
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
-import Data.List (partition, span)
+import Data.List (nub, partition, span)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
@@ -68,7 +69,7 @@ import Domain.Types.Plan (ServiceNames (YATRI_SUBSCRIPTION))
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as DRD
 import qualified Domain.Types.ScheduledPayoutConfig as Fields
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import qualified Domain.Types.Vehicle as Fields
@@ -121,6 +122,7 @@ import qualified Lib.Payment.Payout.PayoutItems as PayoutItems
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequestExtra as QPayoutRequestExtra
 import SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout (findKernelSweepRule)
+import qualified SharedLogic.Finance.OfferPayout as OfferPayout
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, tdsReimbursementReferenceType)
 import qualified SharedLogic.Finance.Rails as Rails
@@ -129,6 +131,7 @@ import qualified SharedLogic.Finance.WalletAccount as WA
 import qualified SharedLogic.Finance.WalletAutopay as WalletAutopay
 import SharedLogic.Finance.WalletPayout (WalletPayoutParams (..), computePayoutFee, ensureInstantPayoutAllowed, ensurePayoutsEnabled, instantPayoutAllowedFor, loadPayoutContext)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import SharedLogic.Payout.Bulk.Driver (runInstantPayout)
 import SharedLogic.Payout.RetimeScheduledBatchPayout (nextQueuedSweepRunAt)
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -169,30 +172,50 @@ getWalletBalance ::
     ) ->
     Environment.Flow DriverWallet.WalletBalanceResponse
   )
-getWalletBalance (mbPersonId, _merchantId, _mocId) = do
+getWalletBalance (mbPersonId, _merchantId, mocId) = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   let counterparty = counterpartyFromRole person.role
-  currentBalance <- fromMaybe 0 <$> getWalletBalanceByOwner counterparty driverId.getId
+  mbWalletAccount <- getWalletAccountByOwner counterparty driverId.getId
+  let currentBalance = maybe 0 (.balance) mbWalletAccount
   -- TODO: Stage, minimum balance, Autopay and withdrawable fields assume the subscription/GST wallet
   -- model. Validate against MSIL and International use cases before relying on them there.
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
   let dwc = transporterConfig.driverWalletConfig
       baseResponse =
         DriverWallet.WalletBalanceResponse
-          { currentBalance = roundAmountByCurrency' transporterConfig.currency currentBalance,
+          { currentBalance = roundAmountByCurrency transporterConfig.currency currentBalance,
             walletStage = Nothing,
             minimumBalance = Nothing,
             blockerEnforced = Nothing,
             isSubscriptionWalletManaged = Nothing,
             withdrawableBalance = Nothing,
-            autopay = Nothing
+            autopay = Nothing,
+            pendingPayouts = Nothing
           }
   if not dwc.enableDriverWallet
     then pure baseResponse
     else do
       withdrawable <- getWithdrawableBalance person counterparty
-      let walletResponse = baseResponse {DriverWallet.withdrawableBalance = roundAmountByCurrency' transporterConfig.currency <$> withdrawable}
+      pendingEntries <- case mbWalletAccount of
+        Nothing -> pure []
+        Just walletAccount -> QLedgerEntry.findPendingToAccountByReferenceTypes walletAccount.id (map fst pendingPayoutKinds)
+      let pendingPayouts =
+            [ DriverWallet.PendingPayoutInfo
+                { kind = kind,
+                  count = length entries,
+                  -- Each entry is rounded as the history shows it, so the total matches its rows.
+                  amount = sum (map (roundAmountByCurrency transporterConfig.currency . (.amount)) entries)
+                }
+              | (referenceType, kind) <- pendingPayoutKinds,
+                let entries = filter ((== referenceType) . (.referenceType)) pendingEntries,
+                not (null entries)
+            ]
+          walletResponse =
+            baseResponse
+              { DriverWallet.withdrawableBalance = roundAmountByCurrency transporterConfig.currency <$> withdrawable,
+                DriverWallet.pendingPayouts = Just pendingPayouts
+              }
       mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
       tiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
       isLive <- WA.isDriverWalletSubscriptionCity transporterConfig
@@ -233,6 +256,11 @@ getWalletBalance (mbPersonId, _merchantId, _mocId) = do
                     DriverWallet.isSubscriptionWalletManaged = Just True,
                     DriverWallet.autopay = Just autopayInfo
                   }
+
+-- | Pending wallet credits shown to the driver, by reference type. Other pending entries (cancellation
+--   fees not collected yet, TDS) aren't money waiting to be paid out, so they aren't listed.
+pendingPayoutKinds :: [(Text, Text)]
+pendingPayoutKinds = [(walletReferenceOfferAmount, "OFFER_AMOUNT")]
 
 -- | What the driver could withdraw right now: the same payable figure the payout uses
 --   ('computePayoutableBalance', resolved by the kernel under the wallet class's
@@ -280,7 +308,7 @@ getWalletTransactions' ::
   Kernel.Prelude.Maybe DriverWallet.AggregationLevel ->
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.Flow DriverWallet.WalletSummaryResponse
-getWalletTransactions' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbAggBy mbFetchEarnings = do
+getWalletTransactions' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbAggBy mbFetchEarnings = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
@@ -310,7 +338,7 @@ walletOwnerFor person transporterConfig = do
 -- | Gives a reference its item name in the reader's language, else the English name passed with it;
 -- the references are read here, each distinct one once.
 walletItemNamer :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Language -> [Text] -> Environment.Flow (Text -> Text -> TranslatedText)
-walletItemNamer mocId language refs = (\textOf ref -> textOf (Wallet_Item ref)) <$> CQTranslations.findTranslatedTexts (Just mocId) language (map Wallet_Item refs)
+walletItemNamer mocId language refs = (\texts ref english -> translatedTextWithFallback english (texts (Wallet_Item ref))) <$> CQTranslations.findTextsByKeys (Just mocId) language (map Wallet_Item refs)
 
 -- | 'walletRowItemName' in the reader's language: a gate fee showing its gate name keeps it, no key can stand in for it.
 translatedRowItemName :: (Text -> Text -> TranslatedText) -> Bool -> Text -> Maybe Text -> TranslatedText
@@ -322,7 +350,7 @@ walletItemGrouper :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.Merch
 walletItemGrouper mocId language mbGroups = do
   let groups = [(key, refs) | SubItems.FareBreakupNode key (SubItems.FareTags refs) <- fromMaybe [] mbGroups]
       groupKeyOfRef = Map.fromListWith (\_ firstKey -> firstKey) [(ref, key) | (key, refs) <- groups, ref <- refs]
-  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) <$> CQTranslations.findTranslatedTextByOpsKey (Just mocId) language key key)
+  names <- Map.fromList <$> forM (Map.keys (Map.fromList groups)) (\key -> (key,) . translatedTextWithFallback key <$> CQTranslations.findTextByKey (Just mocId) language (Untyped_Key key))
   pure $ \ref -> do
     key <- Map.lookup ref groupKeyOfRef <|> Map.lookup (Map.findWithDefault ref ref legacyReferenceTypes) groupKeyOfRef
     (key,) <$> Map.lookup key names
@@ -342,7 +370,10 @@ mergeConfiguredLines lineKeyOf merge items = mapMaybe emit indexed
 groupLedgerItems :: (Text -> Maybe (Text, TranslatedText)) -> [DriverWallet.WalletLedgerEntryItem] -> [DriverWallet.WalletLedgerEntryItem]
 groupLedgerItems groupOf = mergeConfiguredLines lineKeyOf merge
   where
-    lineKeyOf item = (\(key, _) -> (key, item.isCredit, item.isReversal)) <$> groupOf item.itemReference
+    -- Lines fold only with the same status: a VOIDED first attempt and the SETTLED retry of one
+    -- refund must stay two items, or the group reads as one voided line worth both (same key
+    -- shape as historyLineKeyOf).
+    lineKeyOf item = (\(key, _) -> (key, item.isCredit, item.isReversal, item.status)) <$> groupOf item.itemReference
     merge parts =
       let firstPart = NE.head parts
        in case groupOf firstPart.itemReference of
@@ -405,7 +436,7 @@ walletTransactionsFor itemGroupsOf language canWithdraw classCfg counterparty ow
             aggregateWalletRows nameOf groupOf (isVatMerchant transporterConfig) accountIds cutoff rows
           -- PENDING ride holds are still inside the wallet balance; Redis offer holds are too.
           redeemableBalance = max 0 (eligibility.redeemableBalance - dbHoldBalance - offerHoldBalance)
-          rounded = roundAmountByCurrency' transporterConfig.currency
+          rounded = roundAmountByCurrency transporterConfig.currency
           roundedItems =
             map
               ( \item ->
@@ -527,12 +558,13 @@ fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate = do
       Nothing
       Nothing
       mbConcernedIndividualId
-  pure $ filter ((/= FLedgerEntry.VOIDED) . (.status)) entries
+  pure $ filter (\e -> e.status /= FLedgerEntry.VOIDED && not (OfferPayout.isPendingOfferAmount e)) entries
 
 ledgerEntryToWalletRow :: FLedgerEntry.LedgerEntry -> CHLE.WalletEntryRow
 ledgerEntryToWalletRow e =
   CHLE.WalletEntryRow
-    { walletAmount = e.amount,
+    { walletEntryId = e.id,
+      walletAmount = e.amount,
       walletToAccountId = e.toAccountId,
       walletReferenceType = e.referenceType,
       walletTimestamp = e.timestamp
@@ -541,14 +573,18 @@ ledgerEntryToWalletRow e =
 -- | Fetch the same wallet entries from ClickHouse. Used when the transporter
 --   config flag is on so the whole summary response is served from CH.
 fetchWalletRowsFromCH ::
-  (MonadFlow m, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m) =>
+  (BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m) =>
   [Id Account] ->
   Maybe Text ->
   UTCTime ->
   UTCTime ->
   m [CHLE.WalletEntryRow]
-fetchWalletRowsFromCH accountIds mbConcernedIndividualId fromDate toDate =
-  CHLE.findWalletEntries accountIds mbConcernedIndividualId fromDate toDate walletSummaryRefs
+fetchWalletRowsFromCH accountIds mbConcernedIndividualId fromDate toDate = do
+  rows <- CHLE.findWalletEntries accountIds mbConcernedIndividualId fromDate toDate walletSummaryRefs
+  -- ClickHouse has no entry status, so rejected offer amounts are looked up in the ledger.
+  let offerAmountIds = nub [row.walletEntryId | row <- rows, row.walletReferenceType == walletReferenceOfferAmount]
+  rejectedIds <- map (.id) . filter OfferPayout.isRejectedOfferAmount <$> QLedgerEntry.findByIds offerAmountIds
+  pure $ filter ((`notElem` rejectedIds) . (.walletEntryId)) rows
 
 walletSummaryRefs :: [Text]
 walletSummaryRefs =
@@ -736,6 +772,7 @@ allWalletReferences =
     walletReferenceDiscounts,
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
+    walletReferenceNudgePayout,
     walletReferenceCustomerCancellationCharges,
     walletReferenceCommission,
     walletReferenceCancellationCommission,
@@ -757,6 +794,7 @@ allWalletReferences =
     walletReferenceD2DReferral,
     walletReferenceAirportEntryFee,
     walletReferenceWalletIncentive,
+    walletReferenceOfferAmount,
     walletReferenceRideFareRefund,
     walletReferenceTollRefund,
     walletReferenceParkingRefund,
@@ -815,6 +853,8 @@ referenceTypeToItemName isVat storedRef
   | ref == walletReferenceDiscounts = "Discounts Incl. " <> taxLabel
   | ref == walletReferenceMinimumGuaranteeBonus = "Minimum Guarantee Bonus"
   | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
+  | ref == walletReferenceOfferAmount = "Offer Amount"
+  | ref == walletReferenceNudgePayout = "Nudge Ride Payout"
   | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
   | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
   | ref == walletReferenceCommission = "Commission"
@@ -906,7 +946,7 @@ getWalletTransactionHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.Flow DriverWallet.WalletTransactionHistoryResponse
-getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = do
+getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = withCityCurrencyRounding mocId $ do
   validateInput
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
@@ -917,7 +957,7 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
   case mbWalletAcc of
     Nothing -> pure DriverWallet.WalletTransactionHistoryResponse {items = []}
     Just walletAcc -> do
-      entries <- QLedgerEntry.findByAccountsWithOptions [walletAcc.id] [] mbFromDate mbToDate mbLimit mbOffset
+      entries <- filter (not . OfferPayout.isRejectedOfferAmount) <$> QLedgerEntry.findByAccountsWithOptions [walletAcc.id] [] mbFromDate mbToDate mbLimit mbOffset
       let language = fromMaybe ENGLISH (mbLanguage <|> person.language)
       nameOf <- walletItemNamer mocId language (map (.referenceType) entries)
       groupOf <- walletItemGrouper mocId language (itemGroupsOf transporterConfig)
@@ -934,6 +974,16 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
       autopayFees <- QDF.findAllByIds autopayFeeIds
       autopayNotifications <- QNotification.findAllByDriverFeeIds autopayFeeIds
       payoutRequests <- QPayoutRequestExtra.findByIds payoutRequestIds
+      -- Offer amounts are posted under the booking id.
+      let isOfferAmount e = e.referenceType == walletReferenceOfferAmount
+          bookingIds = nub [Id e.referenceId | e <- entries, isOfferAmount e]
+      rides <- if null bookingIds then pure [] else QRide.findRidesByBookingId bookingIds
+      -- A booking can have several rides: the driver's own, else the latest.
+      let preferRide new old
+            | old.driverId == driverId = old
+            | new.driverId == driverId || new.createdAt > old.createdAt = new
+            | otherwise = old
+          rideByBookingId = Map.fromListWith preferRide [(ride.bookingId.getId, ride) | ride <- rides]
       let sources =
             PaymentSources
               { topupTransferByOrderId = Map.fromList [(t.referenceId, t) | t <- topupTransfers],
@@ -949,6 +999,7 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
       let mkItem e =
             let isTopup = e.referenceType == walletReferenceTopup
                 mbReason = e.metadataV2 >>= (.reason)
+                mbRide = if isOfferAmount e then Map.lookup e.referenceId rideByBookingId else Nothing
                 paymentOrder =
                   if isTopup
                     then
@@ -967,7 +1018,10 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
                     paymentOrder = paymentOrder,
                     payment = paymentInfoFor sources e,
                     date = e.timestamp,
-                    reason = mbReason
+                    reason = mbReason,
+                    rideShortId = (.shortId.getShortId) <$> mbRide,
+                    -- Only the ride's driver can open its details.
+                    rideId = (.id.getId) <$> mfilter ((== driverId) . (.driverId)) mbRide
                   }
           historyLineKeyOf (e, item) = (\(key, _) -> (e.referenceId, key, item.isCredit, e.status)) <$> groupOf e.referenceType
           mergeHistoryItems parts =
@@ -1118,7 +1172,7 @@ getWalletLedgerHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.Flow DriverWallet.WalletLedgerEntriesResponse
-getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset mbEntityId = do
+getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset mbEntityId = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   now <- getCurrentTime
   let fromDate = fromMaybe (Data.Time.UTCTime (Data.Time.utctDay now) 0) mbFromDate
@@ -1145,13 +1199,36 @@ getWalletLedgerHistory' itemGroupsOf fetchEarnings (mbPersonId, _merchantId, moc
           mbRide <- QRide.findById (Id entityId)
           pure $ entityId : [ride.bookingId.getId | Just ride <- [mbRide], ride.driverId == driverId]
       let matchesEntity e = e.referenceId `elem` entityIds || maybe False (`elem` entityIds) e.entityReferenceId
-          keepEntry e = if null entityIds then e.status == FLedgerEntry.SETTLED else matchesEntity e
+          keepEntry e = if null entityIds then e.status == FLedgerEntry.SETTLED else matchesEntity e && not (OfferPayout.isPendingOfferAmount e || OfferPayout.isRejectedOfferAmount e)
       entries <-
         if fetchEarnings && null entityIds
           then filter (keepWalletRef True . (.referenceType)) <$> fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate
           else filter keepEntry <$> QLedgerEntry.findByAccountsWithConcernedIndividual accountIds [] (Just fromDate) (Just toDate) Nothing Nothing mbConcernedIndividualId
-      buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId limit offset entries
+      let showBalances =
+            not fetchEarnings
+              && isNothing mbConcernedIndividualId
+              && null entityIds
+              && Data.Time.diffUTCTime now toDate <= fromIntegral (ledgerHistoryMaxDays * 24 * 3600)
+      mbEndingBalance <- if showBalances then Just <$> walletBalanceAt walletAcc toDate else pure Nothing
+      buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId mbEndingBalance limit offset entries
     _ -> pure emptyLedgerEntriesResponse
+
+walletBalanceAt :: (BeamFlow m r) => Account -> UTCTime -> m HighPrecMoney
+walletBalanceAt walletAcc balanceTime = go (2 :: Int)
+  where
+    currentBalance = maybe walletAcc.balance (.balance) <$> FAccountService.getAccount walletAcc.id
+    go retries = do
+      before <- currentBalance
+      now <- getCurrentTime
+      if balanceTime >= now
+        then pure before
+        else do
+          laterEntries <- QLedgerEntry.findSettledByAccountAfter walletAcc.id balanceTime
+          after <- currentBalance
+          if after == before || retries <= 0
+            then pure $ after - sum (map walletEntryDelta laterEntries)
+            else go (retries - 1)
+    walletEntryDelta e = if e.toAccountId == walletAcc.id then e.amount else negate e.amount
 
 buildWalletLedgerResponse ::
   (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
@@ -1159,11 +1236,12 @@ buildWalletLedgerResponse ::
   DTConf.TransporterConfig ->
   Account ->
   Maybe (Id Account) ->
+  Maybe HighPrecMoney ->
   Int ->
   Int ->
   [FLedgerEntry.LedgerEntry] ->
   Environment.Flow DriverWallet.WalletLedgerEntriesResponse
-buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId limit offset entries = do
+buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbControlAccId mbEndingBalance limit offset entries = do
   now <- getCurrentTime
   accountConfig <- FinanceAccountConfig.getAccountConfigForAccount transporterConfig.merchantOperatingCityId.getId walletAcc
   let accountIds = walletAcc.id : maybeToList mbControlAccId
@@ -1181,6 +1259,8 @@ buildWalletLedgerResponse itemGroupsOf person transporterConfig walletAcc mbCont
       { additions = toLedgerTotal additions,
         deductions = toLedgerTotal deductions,
         netAmount,
+        startingBalance = subtract netAmount <$> mbEndingBalance,
+        endingBalance = mbEndingBalance,
         totalGroups = length groups,
         groups = pageGroups
       }
@@ -1194,6 +1274,8 @@ emptyLedgerEntriesResponse =
     { additions = emptyTotal,
       deductions = emptyTotal,
       netAmount = 0,
+      startingBalance = Nothing,
+      endingBalance = Nothing,
       totalGroups = 0,
       groups = []
     }
@@ -1412,17 +1494,17 @@ getWalletPayoutHistory ::
     Kernel.Prelude.Maybe Kernel.Prelude.Int ->
     Environment.Flow DriverWallet.PayoutHistoryResponse
   )
-getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mbLimit mbOffset = do
+getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mbLimit mbOffset = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
-  let rounded = roundAmountByCurrency' transporterConfig.currency
+  let rounded = roundAmountByCurrency transporterConfig.currency
   let statuses = fromMaybe [] mbStatuses
       limit = mbLimit
       offset = mbOffset
 
   refreshNonTerminalWalletPayouts driverId
   -- EXCLUDED rows are for admins (the driver gets a push); dropped in the query so limit/offset stay right.
-  items <- PayoutItems.getPayoutItems driverId.getId mbFrom mbTo statuses [PR.EXCLUDED] limit offset
+  items <- PayoutItems.getPayoutItems driverId.getId mbFrom mbTo statuses [PR.EXCLUDED, PR.APPROVAL_PENDING] limit offset
 
   let apiItems = map (toHistoryItem rounded) items
       totalPaidOut = rounded $ sum [fromMaybe 0 i.amount | i <- items, isPaidOut i.status]
@@ -1523,7 +1605,8 @@ postWalletPayout (mbPersonId, merchantId, mocId) = do
         WalletPayoutParams
           { payoutType = PR.INSTANT,
             mbMinimumPayoutOverride = Nothing, -- the class config's minTransferOutAmount applies
-            throwOnBelowMinimum = True
+            throwOnBelowMinimum = True,
+            mbEntryPayout = Nothing
           }
   runInstantPayout ctx params
   pure APISuccess.Success
@@ -1776,6 +1859,7 @@ recordAirportCashRecharge (driverId, merchantId, mocId) amount referenceId mbRea
                 referenceId = Nothing,
                 lineItems = [InvoiceLineItem {description = "Airport Cash Recharge", descriptionType = Just AirportCashRecharge, quantity = 1, unitPrice = amount, lineTotal = amount, isExternalCharge = False, groupId = Just "g-airport", itemType = Just Fare}],
                 gstBreakdown = Nothing,
+                taxableBaseByEntryRef = mempty, -- single-entry; fallback formula is correct
                 isVat = isVatMerchant transporterConfig,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,

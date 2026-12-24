@@ -16,6 +16,7 @@ import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.FleetDriverAssociation as Fields
 import qualified Domain.Types.FleetOwnerInformation as Fields
 import qualified Domain.Types.FleetOwnership as DFO
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Person as Person
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -259,7 +260,7 @@ backfillEnableCashRide entries = do
   let faMap = HashMap.fromList $ map (\fa -> (cast fa.driverId :: Id Person.Person, fa)) fleetAssocs
       fleetOwnerPersonIds = DL.nub $ map (\fa -> Id @Person.Person fa.fleetOwnerId) fleetAssocs
   dis <- QDI.findAllByDriverIds driverIdTexts
-  let driverFlagMap = HashMap.fromList $ map (\di -> (cast di.driverId :: Id Person.Person, di.enableCashRide)) dis
+  let driverFlagMap = HashMap.fromList $ map (\di -> (cast di.driverId :: Id Person.Person, ownValue di.enableCashRide)) dis
   fleetOwnerInfos <- if null fleetOwnerPersonIds then pure [] else QFOI.findAllByPrimaryKeys fleetOwnerPersonIds
   let fleetOwnerFlagMap = HashMap.fromList $ map (\foi -> (foi.fleetOwnerPersonId, foi.enableCashRide)) fleetOwnerInfos
   now <- getCurrentTime

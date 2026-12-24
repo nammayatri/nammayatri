@@ -165,6 +165,7 @@ import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.MerchantState as DMerchantState
 import qualified Domain.Types.Overlay as DMO
 import qualified Domain.Types.PayoutConfig as DPC
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as Plan
 import qualified Domain.Types.PlanTranslation as PlanTrans
 import qualified Domain.Types.RegistryMapFallback as RMF
@@ -400,12 +401,14 @@ castMerchantStatus = \case
 getMerchantConfigCommon :: ShortId DM.Merchant -> Context.City -> Flow Common.MerchantCommonConfigRes
 getMerchantConfigCommon merchantShortId opCity = do
   merchant <- findMerchantByShortId merchantShortId
-  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  merchantOpCity <- CQMOC.getMerchantOpCity merchant (Just opCity)
+  let merchantOpCityId = merchantOpCity.id
   config <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  pure $ mkMerchantCommonConfigRes config
+  pure $ mkMerchantCommonConfigRes merchantOpCity.currency config
 
-mkMerchantCommonConfigRes :: DTC.TransporterConfig -> Common.MerchantCommonConfigRes
-mkMerchantCommonConfigRes tc@DTC.TransporterConfig {..} = do
+-- Currency comes from the city (not TransporterConfig, which defaults to INR) so it matches the backend's currency checks.
+mkMerchantCommonConfigRes :: Currency -> DTC.TransporterConfig -> Common.MerchantCommonConfigRes
+mkMerchantCommonConfigRes cityCurrency tc@DTC.TransporterConfig {..} = do
   -- Recompute levers are reported at their EFFECTIVE values: resolved from
   -- the unified fareRecomputePolicy (code defaults for absent fields),
   -- exactly as end-ride billing resolves them. Legacy columns are not read.
@@ -427,6 +430,9 @@ mkMerchantCommonConfigRes tc@DTC.TransporterConfig {..} = do
       upwardsRecomputeBufferWithUnit = convertHighPrecMetersToDistance distanceUnit rcfg.cfgUpwardsRecomputeBuffer,
       manualTollChargeConfig = mkManualTollChargeConfigItem <$> manualTollChargeConfig,
       rideEvidenceConfig = mkRideEvidenceConfigItem <$> rideEvidenceConfig,
+      currency = Just cityCurrency,
+      timeDiffFromUtc = Just timeDiffFromUtc,
+      enableFleetOperatorDashboardAnalytics = Just analyticsConfig.enableFleetOperatorDashboardAnalytics,
       ..
     }
 
@@ -1216,11 +1222,12 @@ postMerchantConfigDriverIntelligentPoolUpdate merchantShortId opCity req = do
   pure Success
 
 ---------------------------------------------------------------------
-getMerchantConfigOnboardingDocument :: ShortId DM.Merchant -> Context.City -> Maybe Common.DocumentType -> Maybe Common.VehicleCategory -> Flow Common.DocumentVerificationConfigRes
-getMerchantConfigOnboardingDocument merchantShortId opCity mbReqDocumentType mbCategory = do
+getMerchantConfigOnboardingDocument :: ShortId DM.Merchant -> Context.City -> Maybe Common.DocumentType -> Maybe Common.VehicleCategory -> Maybe Common.DocumentVerificationConfigRole -> Flow Common.DocumentVerificationConfigRes
+getMerchantConfigOnboardingDocument merchantShortId opCity mbReqDocumentType mbCategory mbReqRole = do
+  let role = castDocumentVerificationConfigRole mbReqRole
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing
+  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing
   pure $ mkDocumentVerificationConfigRes <$> configs
 
 mkDocumentVerificationConfigRes :: DVC.DocumentVerificationConfig -> Common.DocumentVerificationConfigItem
@@ -1332,21 +1339,29 @@ castDDocumentType = \case
   DVC.TermsAndConditions -> Common.TermsAndConditions
   DVC.LedgerAdjustmentProof -> Common.LedgerAdjustmentProof
   DVC.BusinessAgreement -> Common.BusinessAgreement
+  DVC.RoadTax -> Common.RoadTax
+  DVC.SpeedLimiter -> Common.SpeedLimiter
+  DVC.ChallanStatus -> Common.ChallanStatus
+  DVC.ApplicantAadhaar -> Common.ApplicantAadhaar
+  DVC.DriverAadhaar -> Common.DriverAadhaar
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentUpdate ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Common.DocumentVerificationConfigRole ->
   Common.DocumentType ->
   Common.VehicleCategory ->
   Common.DocumentVerificationConfigUpdateReq ->
   Flow APISuccess
-postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity reqDocumentType reqCategory req = do
+postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity mbReqRole reqDocumentType reqCategory req = do
+  let role = castDocumentVerificationConfigRole mbReqRole
+  validateDocumentVerificationConfigCategory role reqCategory
   -- runRequestValidation Common.validateDocumentVerificationConfigUpdateReq req
   merchant <- findMerchantByShortId merchantShortId
   let documentType = castDocumentType reqDocumentType
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
+  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
   let updConfig =
         config{DVC.checkExtraction = maybe config.checkExtraction (.value) req.checkExtraction,
                DVC.checkExpiry = maybe config.checkExpiry (.value) req.checkExpiry,
@@ -1380,6 +1395,21 @@ castVehicleClassCheckType = \case
   Common.Prefix -> DVC.Prefix
   Common.Suffix -> DVC.Suffix
   Common.Exact -> DVC.Exact
+
+castDocumentVerificationConfigRole :: Maybe Common.DocumentVerificationConfigRole -> DP.Role
+castDocumentVerificationConfigRole = \case
+  Nothing -> DP.DRIVER
+  Just Common.FLEET_OWNER -> DP.FLEET_OWNER
+  Just Common.FLEET_BUSINESS -> DP.FLEET_BUSINESS
+
+validateDocumentVerificationConfigCategory :: (MonadThrow m, Log m) => DP.Role -> DVC.VehicleCategory -> m ()
+validateDocumentVerificationConfigCategory role category =
+  when (role /= DP.DRIVER && category /= DVC.CAR) $
+    throwError $ InvalidRequest "Only CAR vehicleCategory is allowed for non-DRIVER roles"
+
+roleOnboardingType :: DP.Role -> DFO.OnboardingType
+roleOnboardingType DP.DRIVER = DFO.individualBaseOnboardingType
+roleOnboardingType _ = DFO.FleetOnboarding DFO.AnyFleet
 
 castDocumentType :: Common.DocumentType -> DVC.DocumentType
 castDocumentType = \case
@@ -1454,25 +1484,33 @@ castDocumentType = \case
   Common.TermsAndConditions -> DVC.TermsAndConditions
   Common.LedgerAdjustmentProof -> DVC.LedgerAdjustmentProof
   Common.BusinessAgreement -> DVC.BusinessAgreement
+  Common.RoadTax -> DVC.RoadTax
+  Common.SpeedLimiter -> DVC.SpeedLimiter
+  Common.ChallanStatus -> DVC.ChallanStatus
+  Common.ApplicantAadhaar -> DVC.ApplicantAadhaar
+  Common.DriverAadhaar -> DVC.DriverAadhaar
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentCreate ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Common.DocumentVerificationConfigRole ->
   Common.DocumentType ->
   Common.VehicleCategory ->
   Common.DocumentVerificationConfigCreateReq ->
   Flow APISuccess
-postMerchantConfigOnboardingDocumentCreate merchantShortId opCity reqDocumentType reqCategory req = do
+postMerchantConfigOnboardingDocumentCreate merchantShortId opCity mbReqRole reqDocumentType reqCategory req = do
+  let role = castDocumentVerificationConfigRole mbReqRole
+  validateDocumentVerificationConfigCategory role reqCategory
   -- runRequestValidation Common.validateDocumentVerificationConfigCreateReq req
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let documentType = castDocumentType reqDocumentType
-  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing
+  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing
   whenJust mbConfig $ \_ -> throwError (DocumentVerificationConfigAlreadyExists merchantOpCityId.getId $ show documentType)
-  newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId documentType req
-  isBackfilled <- any ((== DFO.FleetOnboarding DFO.AnyFleet) . (.onboardingType)) <$> QDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId
-  if isBackfilled
+  newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId role documentType req
+  isBackfilled <- any (\c -> c.role == DP.DRIVER && c.onboardingType == DFO.FleetOnboarding DFO.AnyFleet) <$> QDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId
+  if role == DP.DRIVER && isBackfilled
     then do
       CQDVC.create newConfig {DVC.applicableTo = DVC.INDIVIDUAL}
       CQDVC.create newConfig {DVC.onboardingType = DFO.FleetOnboarding DFO.AnyFleet, DVC.applicableTo = DVC.FLEET}
@@ -1486,15 +1524,17 @@ buildDocumentVerificationConfig ::
   MonadTime m =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
+  DP.Role ->
   DVC.DocumentType ->
   Common.DocumentVerificationConfigCreateReq ->
   m DVC.DocumentVerificationConfig
-buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.DocumentVerificationConfigCreateReq {..} = do
+buildDocumentVerificationConfig merchantId merchantOpCityId role documentType Common.DocumentVerificationConfigCreateReq {..} = do
   now <- getCurrentTime
   pure
     DVC.DocumentVerificationConfig
       { aiImageVerificationEnabled = Nothing,
-        onboardingType = DFO.individualBaseOnboardingType,
+        onboardingType = roleOnboardingType role,
+        role = role,
         merchantId = merchantId,
         merchantOperatingCityId = merchantOpCityId,
         vehicleClassCheckType = castVehicleClassCheckType vehicleClassCheckType,
@@ -1508,7 +1548,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
         isMandatory = False,
         isMandatoryForEnabling = Just False,
         title = "Empty title",
-        vehicleCategory = DVC.AUTO_CATEGORY,
+        vehicleCategory = if role == DP.DRIVER then DVC.AUTO_CATEGORY else DVC.CAR,
         order = 0,
         isDefaultEnabledOnManualVerification = fromMaybe True isDefaultEnabledOnManualVerification,
         isImageValidationRequired = fromMaybe True isImageValidationRequired,
@@ -1533,6 +1573,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
         documentOnboardingStage = SDO.castDocumentOnboardingStageFromCommon <$> documentOnboardingStage,
         isDefaultVerifiedOnManualVerification = Nothing,
         allowNonTransportVehicle = Nothing,
+        permitType = Just DVC.NONE,
         ..
       }
   where
@@ -1942,7 +1983,12 @@ data FarePolicyCSVRow = FarePolicyCSVRow
     negotiationFareMinTolerancePct :: Text,
     negotiationFareMaxTolerancePct :: Text,
     platformFeeSlabSetId :: Text,
-    luggageFitEnabled :: Text
+    luggageFitEnabled :: Text,
+    rideTaxConfig :: Text,
+    tollTaxConfig :: Text,
+    parkingTaxConfig :: Text,
+    commissionTaxConfig :: Text,
+    minimumFare :: Text
   }
   deriving (Show)
 
@@ -2060,7 +2106,12 @@ instance ToNamedRecord FarePolicyCSVRow where
           "negotiation_fare_min_tolerance_pct" .= negotiationFareMinTolerancePct,
           "negotiation_fare_max_tolerance_pct" .= negotiationFareMaxTolerancePct,
           "platform_fee_slab_set_id" .= platformFeeSlabSetId,
-          "luggage_fit_enabled" .= luggageFitEnabled
+          "luggage_fit_enabled" .= luggageFitEnabled,
+          "ride_tax_config" .= rideTaxConfig,
+          "toll_tax_config" .= tollTaxConfig,
+          "parking_tax_config" .= parkingTaxConfig,
+          "commission_tax_config" .= commissionTaxConfig,
+          "minimum_fare" .= minimumFare
         ]
     where
       sanitizeNamedField (columnName, value) =
@@ -2174,7 +2225,12 @@ farePolicyCSVHeader =
       "negotiation_fare_min_tolerance_pct",
       "negotiation_fare_max_tolerance_pct",
       "platform_fee_slab_set_id",
-      "luggage_fit_enabled"
+      "luggage_fit_enabled",
+      "ride_tax_config",
+      "toll_tax_config",
+      "parking_tax_config",
+      "commission_tax_config",
+      "minimum_fare"
     ]
 
 instance FromNamedRecord FarePolicyCSVRow where
@@ -2295,6 +2351,11 @@ instance FromNamedRecord FarePolicyCSVRow where
           <*> (r .: "negotiation_fare_max_tolerance_pct" <|> pure "")
           <*> (r .: "platform_fee_slab_set_id" <|> pure "")
           <*> (r .: "luggage_fit_enabled" <|> pure "")
+          <*> (r .: "ride_tax_config" <|> pure "")
+          <*> (r .: "toll_tax_config" <|> pure "")
+          <*> (r .: "parking_tax_config" <|> pure "")
+          <*> (r .: "commission_tax_config" <|> pure "")
+          <*> (r .: "minimum_fare" <|> pure "")
 
 -- | Total UTF-8 decode. TEnc.decodeUtf8 is partial and throws UnicodeException; the CSV paths
 -- must not fail on a byte sequence Postgres happened to accept.
@@ -2732,6 +2793,7 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
           conditionalChargesJson = if null farePolicy.conditionalCharges then "" else TEnc.decodeUtf8 $ LBS.toStrict $ A.encode farePolicy.conditionalCharges
           commissionChargeJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode) farePolicy.commissionChargeConfig
           fareRecomputeCapConfigJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode) farePolicy.fareRecomputeCapConfig
+          taxConfigJson = maybe "" (TEnc.decodeUtf8 . LBS.toStrict . A.encode)
           returnFeeVal = maybe "" showT farePolicy.returnFee
           boothChargesVal = maybe "" showT farePolicy.boothCharges
           schedulingChargeVal = maybe "" showT farePolicy.schedulingCharge
@@ -2969,7 +3031,12 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
                     negotiationFareMinTolerancePct = maybe "" showT farePolicy.negotiationFareMinTolerancePct,
                     negotiationFareMaxTolerancePct = maybe "" showT farePolicy.negotiationFareMaxTolerancePct,
                     platformFeeSlabSetId = fromMaybe "" farePolicy.platformFeeSlabSetId,
-                    luggageFitEnabled = maybe "" showT farePolicy.luggageFitEnabled
+                    luggageFitEnabled = maybe "" showT farePolicy.luggageFitEnabled,
+                    rideTaxConfig = taxConfigJson farePolicy.rideTaxConfig,
+                    tollTaxConfig = taxConfigJson farePolicy.tollTaxConfig,
+                    parkingTaxConfig = taxConfigJson farePolicy.parkingTaxConfig,
+                    commissionTaxConfig = taxConfigJson farePolicy.commissionTaxConfig,
+                    minimumFare = maybe "" showT farePolicy.minimumFare
                   }
        in map buildRow [0 .. numRows - 1]
 
@@ -3396,6 +3463,9 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
       let negotiationFareMinTolerancePct :: (Maybe Double) = readMaybeCSVField idx row.negotiationFareMinTolerancePct "Negotiation Fare Min Tolerance Pct"
       let negotiationFareMaxTolerancePct :: (Maybe Double) = readMaybeCSVField idx row.negotiationFareMaxTolerancePct "Negotiation Fare Max Tolerance Pct"
       let luggageFitEnabled :: (Maybe Bool) = readMaybeCSVField idx row.luggageFitEnabled "Luggage Fit Enabled"
+      let minimumFare :: (Maybe HighPrecMoney) = readMaybeCSVField idx row.minimumFare "Minimum Fare"
+      whenJust minimumFare $ \fare ->
+        when (fare < 0) $ throwError $ InvalidRequest "Minimum Fare must not be negative"
       let validateNegotiationTolerance label mbPct =
             whenJust mbPct $ \pct ->
               when (pct < 0 || pct > FarePolicy.maxNegotiationTolerancePct) $
@@ -3669,6 +3739,7 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
             defaultStepFee :: HighPrecMoney <- readCSVField idx row.defaultStepFee "Default Step Fee"
             return $ NE.nonEmpty [DFPEFB.DriverExtraFeeBounds {..}]
 
+      mbExistingFarePolicy <- CQFP.findFarePolicyFromDB (Id idText)
       let fareRecomputeCapConfigText = cleanMaybeCSVField idx row.fareRecomputeCapConfig "Fare Recompute Cap Config"
       fareRecomputeCapConfig <- case fareRecomputeCapConfigText of
         -- Blank/omitted column: preserve whatever's already on this fare
@@ -3677,14 +3748,25 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
         -- entirely) must not silently wipe an existing cap config out. A
         -- present-but-empty config here is also how capping gets turned off,
         -- since the config's presence IS the on/off switch.
-        Nothing -> (>>= (.fareRecomputeCapConfig)) <$> CQFP.findFarePolicyFromDB (Id idText)
+        Nothing -> return (mbExistingFarePolicy >>= (.fareRecomputeCapConfig))
         Just text -> case A.eitherDecode (LBS.fromStrict $ TEnc.encodeUtf8 text) of
           Left err -> throwError $ InvalidRequest ("Fare Recompute Cap Config parsing failed :: " <> T.pack err)
           Right config -> case FarePolicy.validateFareRecomputeCapConfig config of
             Left validationErr -> throwError $ InvalidRequest ("Fare Recompute Cap Config invalid (row " <> show idx <> ") :: " <> validationErr)
             Right () -> return (Just config)
 
-      return (((Just . mapToBool) row.disableRecompute, (Just . mapToBool) row.disableDownwardRecompute), city, vehicleServiceTier, tripCategory, area, timeBound, searchSource, enabled, FarePolicy.FarePolicy {id = Id idText, description = Just description, platformFee = platformFeeChargeFarePolicyLevel, sgst = platformFeeSgstFarePolicyLevel, cgst = platformFeeCgstFarePolicyLevel, platformFeeChargesBy = fromMaybe FarePolicy.Subscription platformFeeChargesBy, additionalCongestionCharge = 0, merchantId = Just merchantId, merchantOperatingCityId = Just merchantOpCity, conditionalCharges = conditionalCharges, perLuggageCharge = perLuggageCharge, returnFee = returnFee, boothCharges = boothCharges, schedulingCharge = schedulingCharge, commissionChargeConfig = commissionChargeConfig, rideTaxConfig = Nothing, tollTaxConfig = Nothing, parkingTaxConfig = Nothing, commissionTaxConfig = Nothing, fareRecomputeCapConfig = fareRecomputeCapConfig, ..})
+      let parseTaxConfig fieldValue fieldName existingTaxConfig =
+            case cleanMaybeCSVField idx fieldValue fieldName of
+              Nothing -> return (mbExistingFarePolicy >>= existingTaxConfig)
+              Just text -> case A.eitherDecode (LBS.fromStrict $ TEnc.encodeUtf8 text) of
+                Left err -> throwError $ InvalidRequest (fieldName <> " parsing failed (row " <> show idx <> ") :: " <> T.pack err)
+                Right config -> return config
+      rideTaxConfig <- parseTaxConfig row.rideTaxConfig "Ride Tax Config" (.rideTaxConfig)
+      tollTaxConfig <- parseTaxConfig row.tollTaxConfig "Toll Tax Config" (.tollTaxConfig)
+      parkingTaxConfig <- parseTaxConfig row.parkingTaxConfig "Parking Tax Config" (.parkingTaxConfig)
+      commissionTaxConfig <- parseTaxConfig row.commissionTaxConfig "Commission Tax Config" (.commissionTaxConfig)
+
+      return (((Just . mapToBool) row.disableRecompute, (Just . mapToBool) row.disableDownwardRecompute), city, vehicleServiceTier, tripCategory, area, timeBound, searchSource, enabled, FarePolicy.FarePolicy {id = Id idText, description = Just description, platformFee = platformFeeChargeFarePolicyLevel, sgst = platformFeeSgstFarePolicyLevel, cgst = platformFeeCgstFarePolicyLevel, platformFeeChargesBy = fromMaybe FarePolicy.Subscription platformFeeChargesBy, additionalCongestionCharge = 0, merchantId = Just merchantId, merchantOperatingCityId = Just merchantOpCity, conditionalCharges = conditionalCharges, perLuggageCharge = perLuggageCharge, returnFee = returnFee, boothCharges = boothCharges, schedulingCharge = schedulingCharge, commissionChargeConfig = commissionChargeConfig, rideTaxConfig = rideTaxConfig, tollTaxConfig = tollTaxConfig, parkingTaxConfig = parkingTaxConfig, commissionTaxConfig = commissionTaxConfig, fareRecomputeCapConfig = fareRecomputeCapConfig, ..})
 
     validateFarePolicyType farePolicyType = \case
       InterCity _ _ -> unless (farePolicyType `elem` [FarePolicy.InterCity, FarePolicy.Progressive]) $ throwError $ InvalidRequest "Fare Policy Type not supported for intercity"

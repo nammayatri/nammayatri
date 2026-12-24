@@ -29,6 +29,7 @@ import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTax
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
+import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
 import qualified Tools.Fields as Fields
 
 -- | Build + persist the unsigned B2C QR payload for a customer (B2C) invoice when
@@ -44,10 +45,12 @@ generateB2CQRForInvoice transporterConfig invoiceId = do
   mbInvoice <- if qrEnabled then QFInvoice.findById invoiceId else pure Nothing
   whenJust mbInvoice $ \invoice ->
     when (isNothing invoice.unsignedQRCode) $ do
-      mbTaxTxn <- listToMaybe <$> QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
+      -- Each ITT row now carries only a scaled slice of the invoice breakdown;
+      -- summariseInvoiceTaxTxns folds them into an invoice-level view.
+      mbSummary <- summariseInvoiceTaxTxns <$> QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
       -- Nothing when the seller GSTIN is missing — we never persist a QR without
       -- it (a non-compliant QR reads as "done" later, which is worse than none).
-      whenJust (buildB2CQRPayload transporterConfig invoice mbTaxTxn) $ \payload -> do
+      whenJust (buildB2CQRPayload transporterConfig invoice mbSummary) $ \payload -> do
         QFInvoice.updateUnsignedQRCode (Just payload) Nothing Nothing invoice.id
         logInfo $ "B2CQRCode: stored unsigned QR for invoice " <> invoice.id.getId
 
@@ -63,16 +66,16 @@ buildB2CQRPayload ::
   FInvoice.Invoice ->
   Maybe IndirectTax.IndirectTaxTransaction ->
   Maybe Text
-buildB2CQRPayload transporterConfig invoice mbTaxTxn =
+buildB2CQRPayload transporterConfig invoice mbSummary =
   let mbCfg = transporterConfig.invoiceConfig
       mbGstin = nonBlank =<< (invoice.merchantGstin <|> (mbCfg >>= (.ecoGstin)) <|> invoice.supplierGSTIN)
       -- Payee UPI/bank/IFSC to be sourced from merchant config once wired.
       mbUpiId = Nothing :: Maybe Text
       mbBankAcc = Nothing :: Maybe Text
       mbIfsc = Nothing :: Maybe Text
-      igst = maybe 0 (.igstAmount) mbTaxTxn
-      cgst = maybe 0 (.cgstAmount) mbTaxTxn
-      sgst = maybe 0 (.sgstAmount) mbTaxTxn
+      igst = maybe 0 (.igstAmount) mbSummary
+      cgst = maybe 0 (.cgstAmount) mbSummary
+      sgst = maybe 0 (.sgstAmount) mbSummary
       optLine label = maybe [] (\v -> [label <> v])
    in mbGstin <&> \gstin ->
         T.intercalate "\n" $

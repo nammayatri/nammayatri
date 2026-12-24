@@ -16,6 +16,7 @@ module Domain.Action.UI.Booking where
 
 import qualified API.Types.UI.MultimodalConfirm as APITypes
 import qualified API.Types.UI.Pass as PassAPI
+import qualified API.Types.UI.SharedCabInternal as SharedCabAPI
 import qualified Beckn.ACL.Cancel as CancelACL
 import qualified Beckn.ACL.Common as Common
 import qualified Beckn.ACL.Update as ACL
@@ -52,7 +53,9 @@ import qualified Domain.Types.Person as Person
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.Ride as DTR
 import qualified Domain.Types.RideStatus as SRide
+import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import qualified Domain.Types.StopInformation as DSI
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTC
 import Environment
@@ -76,12 +79,17 @@ import Lib.JourneyModule.Base (generateJourneyInfoResponse, getAllLegsInfo)
 import Lib.JourneyModule.Types (GetStateFlow)
 import qualified Lib.JourneyModule.Utils as JMU
 import qualified SharedLogic.Booking as SB
-import qualified SharedLogic.BookingDepositStatus as BookingDepositStatus
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
+import SharedLogic.CorporateShuttle.Planning (stopWaitSeconds)
+import qualified SharedLogic.CorporateShuttle.Sessions as Sessions
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Ride
+import qualified SharedLogic.RiderPayment.Purpose.Deposit as Deposit
 import qualified SharedLogic.Serviceability as Serviceability
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import SharedLogic.Type as SLT
 import Storage.Beam.IssueManagement ()
@@ -176,7 +184,62 @@ bookingStatus bookingId (personId, _merchantId) mbDontNeedFareBreakup = runInMul
   logInfo $ "booking: test " <> show booking
   void $ handleConfirmTtlExpiry booking
   mbSilentCtx <- SilentRealloc.getSilentReallocation booking.riderId
-  SilentRealloc.maskSilentReallocationBooking mbSilentCtx <$> SRB.buildBookingAPIEntity booking booking.riderId (fromMaybe False mbDontNeedFareBreakup)
+  SilentRealloc.maskSilentReallocationBooking mbSilentCtx <$> (SRB.buildBookingAPIEntity booking booking.riderId (fromMaybe False mbDontNeedFareBreakup) >>= withSharedRun booking)
+
+-- | A seat on a shared-route run (a rider's recurring trip on one date) carries the run as the rider sees it: its stop,
+-- trip and times, until when it can be changed, the other times it can move to (SharedLogic.CorporateShuttle.Sessions),
+-- and, once the run has a ride, the other riders on it. Any other booking, and a seat that rode, is left as it is.
+withSharedRun :: SRB.Booking -> SRB.BookingAPIEntity -> Flow SRB.BookingAPIEntity
+withSharedRun booking entity
+  | not (Seats.isSeat booking) || booking.status == SRB.COMPLETED = pure entity
+  | otherwise = do
+    person <- QPerson.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+    Sessions.tripOfSeat person booking >>= \case
+      Nothing -> pure entity
+      Just trip -> do
+        tripView <- Sessions.riderTripView person trip.serviceDate trip.session
+        options <- if tripView.viewCanReschedule then Sessions.rescheduleOptions person trip.serviceDate trip.session else pure []
+        -- only a seat with its ride (the run has a driver) looks up its run
+        passengers <-
+          QR.findActiveByRBId booking.id >>= \case
+            Just ride -> Just . filter (\(p :: SharedCabAPI.SharedRunPassenger) -> p.ticketBookingId /= booking.id.getId) <$> Passengers.runPassengers ride.bppRideId
+            Nothing -> pure Nothing
+        stopWaitSec <- fmap stopWaitSeconds <$> SShuttleConfig.findShuttleConfig booking.merchantOperatingCityId
+        let shown :: DShuttleTrip.ShuttleTrip = fromMaybe trip tripView.viewTrip
+        pure
+          entity
+            { SRB.sharedRun =
+                Just
+                  SRB.SharedRunAPIEntity
+                    { serviceDate = trip.serviceDate,
+                      session = trip.session,
+                      finalised = tripView.viewFinalised,
+                      stopCode = shown.stopCode,
+                      stopName = ((.name) . (.legStop) <$> tripView.viewLeg) <|> shown.stopName,
+                      stopLat = ((.lat) . (.legStop) <$> tripView.viewLeg) <|> shown.stopLat,
+                      stopLon = ((.lon) . (.legStop) <$> tripView.viewLeg) <|> shown.stopLon,
+                      routeId = shown.routeId,
+                      tripId = shown.tripId,
+                      boardingTime = fst <$> tripView.viewTimes,
+                      arrivalTime = snd <$> tripView.viewTimes,
+                      canCancel = tripView.viewCanCancel,
+                      canReschedule = not (null options),
+                      rescheduleOptions =
+                        [ SRB.SeatRescheduleOption
+                            { routeId = o.optionRouteId,
+                              tripId = o.optionTripId,
+                              boardingTime = o.optionBoardingAt,
+                              arrivalTime = o.optionArrivalAt,
+                              freeSeats = o.optionFreeSeats
+                            }
+                          | o <- options
+                        ],
+                      officeName = shown.officeName,
+                      plan = shown.chosenPlan,
+                      passengers,
+                      stopWaitSec
+                    }
+            }
 
 bookingStatusPolling :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> Flow SRB.BookingStatusAPIEntity
 bookingStatusPolling bookingId _ = runInMultiCloud $ do
@@ -197,8 +260,10 @@ handleConfirmTtlExpiry booking = do
   let ttlInInt = initTtl + confirmTtl + confirmBufferTtl
       ttlToNominalDiffTime = intToNominalDiffTime ttlInInt
       ttlUtcTime = addDurationToUTCTime booking.createdAt ttlToNominalDiffTime
-      isFeePending = booking.requiresPaymentBeforeConfirm && isJust booking.bookingDepositAmount
-  when (booking.status == SRB.NEW && (ttlUtcTime < now) && not isFeePending) do
+  -- a booking waiting for its before-confirm payment is ended by its own expiry job, not the TTL; a shuttle seat the
+  -- driver platform has not acknowledged is its session's to send again or cancel (SharedLogic.CorporateShuttle.Trips)
+  let unsentSeat = Seats.isSeat booking && isNothing booking.bppBookingId
+  when (booking.status == SRB.NEW && (ttlUtcTime < now) && not booking.requiresPaymentBeforeConfirm && not unsentSeat) do
     dCancelRes <- DCancel.cancel booking Nothing cancelReq SBCR.ByApplication
     void . withShortRetry $ CallBPP.cancelV2 booking.merchantId dCancelRes.bppUrl =<< CancelACL.buildCancelReqV2 dCancelRes Nothing
     throwError $ RideInvalidStatus "Booking Invalid"
@@ -302,12 +367,12 @@ bookingList (mbPersonId, merchantId) mbAgentId onlyDashboard mbLimit mbOffset mb
           then SilentRealloc.includeSilentReallocationBooking personId rbList
           else pure (rbList, Nothing)
       returnResonseAndClearStuckRides allbookings rbListWithSilent personId mbSilentCtx
-    Nothing -> BookingListRes <$> traverse (\booking -> SRB.buildBookingAPIEntity booking booking.riderId (fromMaybe False mbDontNeedFareBreakup)) rbList
+    Nothing -> BookingListRes <$> traverse (\booking -> SRB.buildBookingAPIEntity booking booking.riderId (fromMaybe False mbDontNeedFareBreakup) >>= withSharedRun booking) rbList
   where
     returnResonseAndClearStuckRides allbookings rbList personId mbSilentCtx = do
       fork "booking list status update" $ checkBookingsForStatus allbookings
       logInfo $ "rbList: test " <> show rbList
-      BookingListRes <$> traverse (\booking -> SilentRealloc.maskSilentReallocationBooking mbSilentCtx <$> SRB.buildBookingAPIEntity booking personId (fromMaybe False mbDontNeedFareBreakup)) rbList
+      BookingListRes <$> traverse (\booking -> SilentRealloc.maskSilentReallocationBooking mbSilentCtx <$> (SRB.buildBookingAPIEntity booking personId (fromMaybe False mbDontNeedFareBreakup) >>= withSharedRun booking)) rbList
 
 getPassList :: Id Merchant.Merchant -> Id Person.Person -> Maybe Int -> Maybe Int -> Maybe Integer -> Maybe Integer -> Maybe Bool -> Maybe [Domain.Types.PassType.PassEnum] -> Flow [DPurchasedPass.PurchasedPass]
 getPassList merchantId personId limitIntMaybe mbInitialPassOffsetInt mbFromDate' mbToDate' mbSendEligiblePassIfAvailable mbPassTypes = do
@@ -602,7 +667,7 @@ buildApiEntityForRideOrJourneyOrPassWithCounts personId finalLimit bookings jour
       where
         go _ [] acc = pure (toList acc)
         go riderId' (MBooking booking : ls) acc = do
-          bookingEntity <- SRB.buildBookingAPIEntity booking riderId' dontNeedFareBreakup >>= BookingDepositStatus.withBookingDeposit booking
+          bookingEntity <- SRB.buildBookingAPIEntity booking riderId' dontNeedFareBreakup >>= Deposit.withBookingDeposit booking >>= withSharedRun booking
           go riderId' ls (acc Seq.|> Ride bookingEntity)
         go riderId' (MJourney journey : ls) acc = do
           mbJourneyEntity <- JMU.measureLatency (buildJourneyApiEntity journey) (show journey.id <> " buildJourneyApiEntity measureLatency: ")
@@ -773,7 +838,7 @@ requestOneWayStopChange personId merchantId booking details maxStops minDistance
     throwStopChangeError :: (Text -> StopChangeError) -> RiderTranslationKey -> Text -> Flow a
     throwStopChangeError mkError key english = do
       person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-      CQTranslations.findTextByKeyWithFallback booking.merchantOperatingCityId person.language key english >>= throwError . mkError
+      CQTranslations.findTextByKey booking.merchantOperatingCityId person.language key >>= throwError . mkError . fromMaybe english . storedText
 
     buildCheckedStop merchant stopReq = do
       validateStopCity booking stopReq merchant

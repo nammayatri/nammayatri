@@ -25,7 +25,6 @@ import qualified Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.Location as Location
 import qualified Domain.Types.LocationAddress as Fields
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
-import qualified Domain.Types.RiderConfig as DRC
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Beckn.Gps as Gps
@@ -100,9 +99,9 @@ mkStops origin mDestination mStartOtp mEndOtp intermediateStops startTime mbSche
           ]
           <> (map (\(location, order) -> UCommon.mkIntermediateStop location order (order - 1)) $ zip intermediateStops [1 ..])
 
-mkPayment :: Maybe DMPM.PaymentInstrument -> Maybe DMPM.PaymentMethodInfo -> DBC.BecknConfig -> DRC.RiderConfig -> Context.City -> Bool -> Maybe DMPM.PaymentMode -> [Spec.Payment]
-mkPayment mbPaymentInstrument mbPaymentMethodInfo bapConfig riderConfig city isStripe mPaymentMode = do
-  let mkParams = SLMPM.mkBknPaymentParams mbPaymentMethodInfo bapConfig riderConfig
+mkPayment :: Maybe DMPM.PaymentInstrument -> Maybe DMPM.PaymentMethodInfo -> DBC.BecknConfig -> Bool -> Context.City -> Bool -> Maybe DMPM.PaymentMode -> [Spec.Payment]
+mkPayment mbPaymentInstrument mbPaymentMethodInfo bapConfig instrumentDecidesFunding city isStripe mPaymentMode = do
+  let mkParams = SLMPM.mkBknPaymentParams mbPaymentMethodInfo bapConfig instrumentDecidesFunding
   singleton $ OUP.mkPayment (show city) (show bapConfig.collectedBy) Enums.NOT_PAID Nothing Nothing mkParams bapConfig.settlementType bapConfig.settlementWindow bapConfig.staticTermsUrl bapConfig.buyerFinderFee isStripe mPaymentMode (show <$> mbPaymentInstrument)
 
 castDPaymentType :: DMPM.PaymentType -> Text

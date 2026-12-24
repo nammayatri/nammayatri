@@ -645,6 +645,7 @@ mkTopupInvoiceConfig isVat order =
       referenceId = Nothing,
       lineItems = [InvoiceLineItem {description = "Wallet Top-up", descriptionType = Just WalletTopup, quantity = 1, unitPrice = order.amount, lineTotal = order.amount, isExternalCharge = False, groupId = Just "g-topup", itemType = Just Fare}],
       gstBreakdown = Nothing,
+      taxableBaseByEntryRef = mempty, -- single-entry invoice; fallback formula is correct
       isVat = isVat,
       issuedToTaxNo = Nothing,
       issuedByTaxNo = Nothing,
@@ -824,23 +825,24 @@ processSubscriptionPurchasePayment merchantId person subscriptionPurchase = do
         -- addressState from local residence proof.
         subscriptionGstBreakdown <-
           if person.role == DP.FLEET_BUSINESS && isJust sellerGstin && isJust buyerGstin
-            then
-              let igst = SLDriverFee.calculatePlatformIgst latestPurchase.planFee transporterConfig.taxConfig.subscriptionGst
-               in pure $
-                    computeGstBreakdownGSTIN
-                      transporterConfig.taxConfig.subscriptionGst
-                      sellerGstin
-                      buyerGstin
-                      igst
-            else
-              computeGstBreakdownForPerson
-                transporterConfig.taxConfig.subscriptionGst
-                merchantOperatingCity
-                person.id
-                isFleetOwner
-                mbFleetInfo
-                Nothing
-                (cgst + sgst)
+            then do
+              let configIgst = SLDriverFee.calculatePlatformIgst latestPurchase.planFee transporterConfig.taxConfig.subscriptionGst
+              igst <-
+                if configIgst <= 0 && cgst + sgst > 0 && not (isVatMerchant transporterConfig)
+                  then do
+                    logError $
+                      "GST breakdown: subscriptionGst igstPercentage missing for merchantOpCityId="
+                        <> merchantOperatingCity.id.getId
+                        <> "; using the plan's GST "
+                        <> show (cgst + sgst)
+                        <> " for "
+                        <> referenceId
+                    pure (cgst + sgst)
+                  else pure configIgst
+              splitSubscriptionGst referenceId merchantOperatingCity transporterConfig igst $ \gstRates ->
+                pure $ computeGstBreakdownGSTIN gstRates sellerGstin buyerGstin igst
+            else splitSubscriptionGst referenceId merchantOperatingCity transporterConfig (cgst + sgst) $ \gstRates ->
+              computeGstBreakdownForPerson gstRates merchantOperatingCity person.id isFleetOwner mbFleetInfo Nothing (cgst + sgst)
         mbPanCard <- QPanCard.findByDriverId person.id
         (_newBalance, mbInvoiceId) <-
           creditPrepaidBalance
@@ -910,14 +912,8 @@ updatePrepaidBalanceAndExpiry merchantId person driverFee = do
   let totalGst = driverFee.platformFee.cgst + driverFee.platformFee.sgst
       isFleetOwner = DCommon.checkFleetOwnerRole person.role
   gstBreakdown <-
-    computeGstBreakdownForPerson
-      transporterConfig.taxConfig.subscriptionGst
-      merchantOperatingCity
-      person.id
-      isFleetOwner
-      Nothing
-      Nothing
-      totalGst
+    splitSubscriptionGst referenceId merchantOperatingCity transporterConfig totalGst $ \gstRates ->
+      computeGstBreakdownForPerson gstRates merchantOperatingCity person.id isFleetOwner Nothing Nothing totalGst
   let vehicleCategoryScopedPrepaidEnabled = fromMaybe False transporterConfig.subscriptionConfig.vehicleCategoryScopedPrepaidEnabled
       mbVehicleCategory = if vehicleCategoryScopedPrepaidEnabled then Just driverFee.vehicleCategory else Nothing
   if isFleetOwner

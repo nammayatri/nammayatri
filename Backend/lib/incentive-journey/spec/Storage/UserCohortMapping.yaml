@@ -17,7 +17,6 @@ UserCohortMapping:
     # Null = invited / eligible but not active for eval. Just = opted in for this period.
     optedInAt: Maybe UTCTime
     optedInBy: Maybe Text
-    termsAcceptedAt: Maybe UTCTime
     createdAt: UTCTime
     updatedAt: UTCTime
 
@@ -25,7 +24,6 @@ UserCohortMapping:
     optInPeriod: "NULL"
     optedInAt: "NULL"
     optedInBy: "NULL"
-    termsAcceptedAt: "NULL"
 
   constraints:
     id: PrimaryKey

@@ -2,7 +2,8 @@ module Domain.Action.Dashboard.RideBooking.DriverRegistration
   ( postDriverRegistrationAuth,
     postDriverRegistrationVerify,
     auth,
-    verify,
+    verifyDriverOtp,
+    linkDriverToFleet,
   )
 where
 
@@ -77,10 +78,18 @@ postDriverRegistrationVerify merchantShortId opCity authId mbFleet fleetOwnerId 
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  verify authId mbFleet fleetOwnerId Nothing transporterConfig req
+  driverId <- verifyDriverOtp authId mbFleet transporterConfig req
+  -- 'linkDriverToFleet' runs under the driver's onboarding lock, so the onboarding type it sets is not raced.
+  when mbFleet $
+    SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.SetOnboardingAs (SGuard.TargetDriver driverId) $
+      void $ linkDriverToFleet driverId fleetOwnerId Nothing transporterConfig
+  pure Success
 
-verify :: Text -> Bool -> Text -> Maybe (Id SP.Person) -> TransporterConfig -> Common.AuthVerifyReq -> Flow APISuccess
-verify authId mbFleet fleetOwnerId mbOperatorId transporterConfig req = do
+-- | Checks the code a joining driver was sent and signs them in, and refuses a driver who cannot join a fleet
+-- because of a live ride. A caller that ends the driver's current links has to call this first, so that a wrong
+-- or used code, or such a driver, leaves those links as they are.
+verifyDriverOtp :: Text -> Bool -> TransporterConfig -> Common.AuthVerifyReq -> Flow (Id SP.Person)
+verifyDriverOtp authId mbFleet transporterConfig req = do
   let regId = Id authId :: Id SR.RegistrationToken
   res <-
     DReg.verify
@@ -98,28 +107,37 @@ verify authId mbFleet fleetOwnerId mbOperatorId transporterConfig req = do
       merchantOpCity <- CQMOC.findById transporterConfig.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound transporterConfig.merchantOperatingCityId.getId)
       SOnbCommon.sendOnboardingLinkSms merchantOpCity transporterConfig driver Nothing
   when mbFleet $ do
-    checkAssoc <- runInReplica $ QFDV.findByDriverIdAndFleetOwnerId res.person.id fleetOwnerId True
-    when (isJust checkAssoc) $ throwError (InvalidRequest "Driver already associated with fleet")
     -- Check if driver has any active rides (not completed or cancelled)
     mbActiveRide <- B.runInReplica $ QRideExtra.getUpcomingOrActiveByDriverId res.person.id
     when (isJust mbActiveRide) $ throwError (InvalidRequest "Driver has active rides. Please complete or cancel all rides before adding to fleet")
-    wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig res.person.id
-    QFDV.createFleetDriverAssociationWithLTSSync res.person.id (Id fleetOwnerId) mbOperatorId (Just transporterConfig.merchantId) (Just transporterConfig.merchantOperatingCityId)
-    fleetLinkDriver <- QP.findById res.person.id >>= fromMaybeM (PersonNotFound res.person.id.getId)
-    SOnboardingComms.setOnboardingAs transporterConfig SGuard.None fleetLinkDriver DDI.FLEET_DRIVER
-    when wasIndividual $
-      fork "Fleet subscription activated notification" $
-        SA.notifyOnFleetSubscriptionActivated transporterConfig.merchantOperatingCityId fleetLinkDriver fleetOwnerId
-    when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
-      whenM (isJust <$> QFDV.resolveFinanceFleetOwnerId res.person.id (Just fleetOwnerId)) $ QDBA.deleteById res.person.id
-    Analytics.handleDriverAnalyticsAndFlowStatus
-      transporterConfig
-      res.person.id
-      Nothing
-      ( \_ -> do
-          Analytics.incrementFleetOwnerAnalyticsActiveDriverCount transporterConfig (Just fleetOwnerId) res.person.id
-      )
-      ( \driverInfo -> do
-          DDriverMode.incrementFleetOperatorStatusKeyForDriver SP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
-      )
-  pure Success
+  pure res.person.id
+
+-- | Links a driver whose code 'verifyDriverOtp' has accepted to a fleet. Its steps: the
+-- individual-driver check read before the association, the association (synced to location tracking), the
+-- FLEET_DRIVER onboarding type, the fleet-subscription notification, the bank-account cleanup and the analytics.
+-- Callers hold the driver's onboarding lock ('SGuard.withOnboardingAction'), which is not re-entrant, so the
+-- onboarding type is set without taking it again.
+linkDriverToFleet :: Id SP.Person -> Text -> Maybe (Id SP.Person) -> TransporterConfig -> Flow SP.Person
+linkDriverToFleet driverId fleetOwnerId mbOperatorId transporterConfig = do
+  checkAssoc <- runInReplica $ QFDV.findByDriverIdAndFleetOwnerId driverId fleetOwnerId True
+  when (isJust checkAssoc) $ throwError (InvalidRequest "Driver already associated with fleet")
+  wasIndividual <- SA.isIndividualDriverForFleetLink transporterConfig driverId
+  QFDV.createFleetDriverAssociationWithLTSSync driverId (Id fleetOwnerId) mbOperatorId (Just transporterConfig.merchantId) (Just transporterConfig.merchantOperatingCityId)
+  fleetLinkDriver <- QP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  SOnboardingComms.setOnboardingAsWithoutLock transporterConfig fleetLinkDriver DDI.FLEET_DRIVER
+  when wasIndividual $
+    fork "Fleet subscription activated notification" $
+      SA.notifyOnFleetSubscriptionActivated transporterConfig.merchantOperatingCityId fleetLinkDriver fleetOwnerId
+  when (transporterConfig.deleteDriverBankAccountWhenLinkToFleet == Just True) $
+    whenM (isJust <$> QFDV.resolveFinanceFleetOwnerId driverId (Just fleetOwnerId)) $ QDBA.deleteById driverId
+  Analytics.handleDriverAnalyticsAndFlowStatus
+    transporterConfig
+    driverId
+    Nothing
+    ( \_ -> do
+        Analytics.incrementFleetOwnerAnalyticsActiveDriverCount transporterConfig (Just fleetOwnerId) driverId
+    )
+    ( \driverInfo -> do
+        DDriverMode.incrementFleetOperatorStatusKeyForDriver SP.FLEET_OWNER fleetOwnerId driverInfo.driverFlowStatus
+    )
+  pure fleetLinkDriver

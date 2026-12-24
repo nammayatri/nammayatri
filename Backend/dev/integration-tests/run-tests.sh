@@ -7,6 +7,7 @@
 #   ./run-tests.sh rides NY_Bangalore                 # Run ride suites for Bangalore only
 #   ./run-tests.sh auto NY_Bangalore 01-AutoRideFlow     # Run specific suite
 #   ./run-tests.sh auth NY_Bangalore                  # Run login / OTP suites for Bangalore
+#   ./run-tests.sh shuttle NY_Bangalore               # Corporate shuttle: recurring trip lifecycle (rider + control centre)
 #   ./run-tests.sh bus                               # Run all bus ticket booking suites for all cities
 #   ./run-tests.sh bus FRFS_Chennai                   # Run bus suites for Chennai only
 #   ./run-tests.sh metro                              # Run all metro ticket booking suites
@@ -60,11 +61,19 @@ RENTAL_DIR="$SCRIPT_DIR/collections/RentalRideFlow"
 SCHEDULED_DIR="$SCRIPT_DIR/collections/ScheduledBookingFlow"
 FLEET_DIR="$SCRIPT_DIR/collections/FleetManagementFlow"
 INTL_ONBOARDING_DIR="$SCRIPT_DIR/collections/InternationalOnboardingFlow"
-PREF_POLICY_DIR="$SCRIPT_DIR/collections/FleetPreferencePolicyFlow"
+# Rider wallet: dues after a declined capture (Helsinki) and the booking deposit on a scheduled rental (Bangalore).
+RIDER_PAYMENT_DIR="$SCRIPT_DIR/collections/RiderPaymentFlow"
+REFUND_REQUEST_DIR="$SCRIPT_DIR/collections/RefundRequestFlow"
+BOOKING_DEPOSIT_DIR="$SCRIPT_DIR/collections/BookingDepositFlow"
+PREF_LOCK_DIR="$SCRIPT_DIR/collections/DriverPreferenceLockFlow"
 SMS_DIR="$SCRIPT_DIR/collections/KaleyraSmsFlow"
 OPHUB_DIR="$SCRIPT_DIR/collections/OperationHubFlow"
 # Login / OTP rules (e.g. SMS OTP country restriction).
 AUTH_DIR="$SCRIPT_DIR/collections/AuthFlow"
+# Corporate shuttle: a rider's recurring trip from request to approval, changes and pauses, and the company's plans.
+SHUTTLE_DIR="$SCRIPT_DIR/collections/CorporateShuttleFlow"
+# shellcheck source=shuttle-gims.sh
+source "$SCRIPT_DIR/shuttle-gims.sh"
 AIRPORT_DIR="$SCRIPT_DIR/collections/AirportTaxiFlow"
 TOLL_CONFIG_DIR="$SCRIPT_DIR/collections/TollConfigFlow"
 TOLL_RIDE_DIR="$SCRIPT_DIR/collections/TollRideFlow"
@@ -328,7 +337,7 @@ sync_config() {
 # ── List ──
 
 list_suites() {
-    for ride_label_dir in "Auto Ride Flow:$AUTO_RIDE_DIR" "Taxi Ride Flow:$TAXI_RIDE_DIR" "Ride Booking Flow:$RIDE_DIR"; do
+    for ride_label_dir in "Auto Ride Flow:$AUTO_RIDE_DIR" "Taxi Ride Flow:$TAXI_RIDE_DIR" "Ride Booking Flow:$RIDE_DIR" "Corporate Shuttle Flow (shuttle):$SHUTTLE_DIR"; do
         local ride_label="${ride_label_dir%%:*}"
         local ride_dir="${ride_label_dir#*:}"
         echo "=== $ride_label ==="
@@ -632,7 +641,199 @@ restore_auth_rollouts() {
     return "$rc"
 }
 
+# ── CorporateShuttleFlow: a verified employee asks for a recurring trip ──
+# The work email is verified by an email OTP that only AWS SES delivers, so the runner logs a fresh rider in, sets
+# their work email through the profile API and marks it verified in the database; the suite then rolls the city's
+# corporateShuttleConfig out through Config Pilot, runs, and restores the rollouts it found (snapshot/restore).
+
+SHUTTLE_ROLLOUT_SNAPSHOTS=()
+
+shuttle_env_names() {
+    local filter_env="${1:-}"
+    for env_name in "${RIDE_ENVS[@]}"; do
+        if [ -n "$filter_env" ] && [ "$filter_env" != "$env_name" ]; then
+            continue
+        fi
+        [ -f "$SHUTTLE_DIR/Local/Local_${env_name}.postman_environment.json" ] && echo "$env_name"
+    done
+    return 0
+}
+
+# One env value out of a postman environment file.
+env_value_of() {
+    python3 -c 'import json,sys
+e=json.load(open(sys.argv[1]))
+print(next((v.get("value","") for v in e.get("values",[]) if v.get("key")==sys.argv[2]),""))' "$1" "$2" 2>/dev/null | sed -E 's/\$\{([A-Z_]+):([0-9]+)\}/\2/g'
+}
+
+# A rider of the city whose work email is verified: logged in over the API, the email set on their profile, the
+# verification flag set in the database (KV is off locally, so the app reads it at once). Prints "token personId number".
+prepare_shuttle_rider() {
+    local env_file="$1"
+    local base domain number auth_id token person_id email
+    base=$(env_value_of "$env_file" baseUrl_app)
+    domain=$(env_value_of "$env_file" shuttle_company_domain)
+    number="8$(python3 -c 'import random; print(random.randint(100000000, 999999999))')"
+    auth_id=$(curl -sS -X POST "$base/auth" -H 'Content-Type: application/json' \
+        -d "{\"mobileNumber\":\"$number\",\"mobileCountryCode\":\"+91\",\"merchantId\":\"$(env_value_of "$env_file" bap_short_id)\"}" \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin).get("authId",""))')
+    [ -n "$auth_id" ] || { echo "ERROR: rider auth failed" >&2; return 1; }
+    token=$(curl -sS -X POST "$base/auth/$auth_id/verify" -H 'Content-Type: application/json' \
+        -d "{\"otp\":\"$(env_value_of "$env_file" login_otp)\",\"deviceToken\":\"shuttle-test-device\"}" \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))')
+    [ -n "$token" ] || { echo "ERROR: rider OTP verify failed" >&2; return 1; }
+    email="shuttle.$number@$domain"
+    curl -sS -X POST "$base/profile" -H 'Content-Type: application/json' -H "token: $token" \
+        -d "{\"firstName\":\"Shuttle\",\"lastName\":\"Tester $number\",\"businessEmail\":\"$email\"}" >/dev/null
+    person_id=$(curl -sS "$base/profile" -H "token: $token" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')
+    [ -n "$person_id" ] || { echo "ERROR: rider profile read failed" >&2; return 1; }
+    psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER_SUPER" -d "$DB_NAME" -q \
+        -c "UPDATE atlas_app.person SET business_profile_verified = true WHERE id = '$person_id'" \
+        || { echo "ERROR: could not mark the rider's work email verified" >&2; return 1; }
+    echo "$token $person_id $number"
+}
+
+# Earlier runs' test riders ("Shuttle Tester …", made by prepare_shuttle_rider, the second rider of the GIMS-backed group
+# too) keep approved trips at the same home; their trips are ended so the planner of the GIMS-backed suites plans one
+# vehicle for the run's own riders alone.
+retire_shuttle_test_riders() {
+    local n
+    n=$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER_SUPER" -d "$DB_NAME" -tAc \
+        "UPDATE atlas_app.recurring_trip t SET status = 'ENDED', updated_at = now() FROM atlas_app.person p WHERE p.id = t.rider_id AND p.first_name = 'Shuttle' AND p.last_name LIKE 'Tester %' AND t.status IN ('APPROVED', 'REQUESTED', 'REJECTED') RETURNING 1" | wc -l | tr -d ' ')
+    echo "Retired $n recurring trips of earlier test riders"
+}
+
+snapshot_shuttle_rollouts() {
+    local env_file="$1"
+    local env_name
+    env_name=$(basename "$env_file" .postman_environment.json)
+    local snapshot_env="$REPORTS_DIR/shuttle_rollout_snapshot_${env_name}.postman_environment.json"
+    rm -f "$snapshot_env"
+    echo "Capturing config rollouts ($env_name)"
+    newman run "$SHUTTLE_DIR/cleanup/SnapshotShuttleRollouts.json" -e "$(resolve_env_file "$env_file")" \
+        --bail --timeout-request 60000 --reporters cli --export-environment "$snapshot_env" \
+        || { rm -f "$snapshot_env"; echo "ERROR: could not read the config rollouts for $env_name"; return 1; }
+    SHUTTLE_ROLLOUT_SNAPSHOTS+=("$snapshot_env")
+}
+
+restore_shuttle_rollouts() {
+    local rc=0
+    local snapshot_env
+    for snapshot_env in "${SHUTTLE_ROLLOUT_SNAPSHOTS[@]+"${SHUTTLE_ROLLOUT_SNAPSHOTS[@]}"}"; do
+        echo ""
+        echo "Restoring config rollouts ($(basename "$snapshot_env"))"
+        newman run "$SHUTTLE_DIR/cleanup/RestoreShuttleRollouts.json" -e "$snapshot_env" --timeout-request 60000 --reporters cli \
+            || { echo "WARNING: could not restore config rollouts from $snapshot_env"; rc=1; }
+    done
+    SHUTTLE_ROLLOUT_SNAPSHOTS=()
+    return "$rc"
+}
+
+run_shuttle() {
+    local filter_env="${1:-}"
+    local filter_suite="${2:-}"
+    skip_if_parked "$SHUTTLE_DIR" && return 0
+    seed_mock_fcm_tokens
+    mkdir -p "$REPORTS_DIR"
+    local passed=0 failed=0 failed_suites=""
+    local env_name
+    for env_name in $(shuttle_env_names "$filter_env"); do
+        local env_file="$SHUTTLE_DIR/Local/Local_${env_name}.postman_environment.json"
+        echo ""
+        echo "════════════════════════════════════════════════════════════"
+        echo "  $env_name (corporate shuttle)"
+        echo "════════════════════════════════════════════════════════════"
+        local group="" chain_env="" rider_token="" rider_id="" rider_number=""
+        # the GIMS-backed group has a second rider at the same home: both seats share one run, and 02b cancels one of them
+        local rider2_token="" rider2_id="" rider2_number=""
+        local files=("$SHUTTLE_DIR"/*.json)
+        local idx
+        for idx in "${!files[@]}"; do
+            local f="${files[$idx]}"
+            local suite_name
+            suite_name=$(basename "$f" .json)
+            if [ -n "$filter_suite" ] && [ "$filter_suite" != "${suite_name%%[a-z]-*}" ] && [ "$filter_suite" != "$suite_name" ]; then
+                continue
+            fi
+            local this_group="${suite_name:0:2}"
+            # GIMS-backed suites (02*) need the local GIMS and its CLI
+            if [ "$this_group" = "02" ] && ! gims_available; then
+                echo "  SKIP: $suite_name (no local GIMS at $GIMS_URL with $GIMS_FEED_CLI; see shuttle-gims.sh)"
+                continue
+            fi
+            echo ""
+            echo "------------------------------------------------------------"
+            echo "  $env_name / $suite_name"
+            echo "------------------------------------------------------------"
+            if [ "$this_group" != "$group" ]; then
+                # a new group: restore the last group's rollouts, prepare a fresh rider, snapshot the rollouts
+                restore_shuttle_rollouts || true
+                group="$this_group"; chain_env=""
+                # the GIMS-backed group plans one vehicle for one rider: the test riders of earlier runs are retired first
+                [ "$this_group" = "02" ] && retire_shuttle_test_riders
+                local rider
+                if ! rider=$(prepare_shuttle_rider "$env_file"); then
+                    failed=$((failed + 1)); failed_suites="$failed_suites $env_name/$suite_name"; continue
+                fi
+                read -r rider_token rider_id rider_number <<<"$rider"
+                echo "Rider prepared: $rider_id"
+                rider2_token=""; rider2_id=""; rider2_number=""
+                if [ "$this_group" = "02" ]; then
+                    local rider2
+                    if ! rider2=$(prepare_shuttle_rider "$env_file"); then
+                        failed=$((failed + 1)); failed_suites="$failed_suites $env_name/$suite_name"; continue
+                    fi
+                    read -r rider2_token rider2_id rider2_number <<<"$rider2"
+                    echo "Second rider prepared: $rider2_id"
+                fi
+                if ! snapshot_shuttle_rollouts "$env_file"; then
+                    failed=$((failed + 1)); failed_suites="$failed_suites $env_name/$suite_name"; continue
+                fi
+            fi
+            trap 'trap - INT TERM; restore_shuttle_rollouts || true; exit 130' INT TERM
+            local verbose_flags=()
+            if [ "$VERBOSE" = true ]; then verbose_flags+=(--verbose); fi
+            local run_env="${chain_env:-$(resolve_env_file "$env_file")}"
+            local out_env="$REPORTS_DIR/shuttle_env_${env_name}_${suite_name}.json"
+            if newman run "$f" -e "$run_env" --export-environment "$out_env" \
+                --env-var "shuttle_rider_token=$rider_token" --env-var "shuttle_rider_id=$rider_id" --env-var "shuttle_rider_number=$rider_number" \
+                --env-var "shuttle_rider2_token=$rider2_token" --env-var "shuttle_rider2_id=$rider2_id" --env-var "shuttle_rider2_number=$rider2_number" \
+                --bail --timeout-request 60000 --timeout-script 300000 --reporters cli \
+                "${verbose_flags[@]+"${verbose_flags[@]}"}"; then
+                echo "PASSED: $suite_name ($env_name)"; passed=$((passed + 1))
+                chain_env="$out_env"
+                # a suite that published a feed hands it to GIMS for the suites after it
+                [ -f "$out_env" ] && { gims_seed_from_env "$out_env" || { echo "FAILED: GIMS seeding after $suite_name"; failed=$((failed + 1)); failed_suites="$failed_suites $env_name/$suite_name(gims)"; }; }
+                # the sessions suite ends with a run on the driver platform
+                case "$suite_name" in *SessionsAndRuns*) check_shuttle_runs || { failed=$((failed + 1)); failed_suites="$failed_suites $env_name/$suite_name(runs)"; } ;; esac
+            else
+                echo "FAILED: $suite_name ($env_name)"; failed=$((failed + 1)); failed_suites="$failed_suites $env_name/$suite_name"
+                chain_env=""
+            fi
+            trap - INT TERM
+        done
+        restore_shuttle_rollouts || true
+    done
+    echo ""
+    echo "════════════════════════════════════════════════════════════"
+    # the suites' riders stay out of the city's planning after the run (their programme is the city's)
+    retire_shuttle_test_riders
+    echo "  CORPORATE SHUTTLE RESULTS: $passed passed, $failed failed"
+    if [ -n "$failed_suites" ]; then
+        echo "  Failed:$failed_suites"
+    fi
+    echo "════════════════════════════════════════════════════════════"
+    [ "$failed" -eq 0 ]
+}
+
 # ── FRFS Ticket Booking (generic for bus/metro/subway) ──
+
+# The `_suite_env` collection variable of a collection, if it has one (see run_frfs).
+suite_env_of() {
+    python3 -c 'import json,sys
+c=json.load(open(sys.argv[1]))
+print(next((v.get("value","") for v in c.get("variable",[]) if v.get("key")=="_suite_env"),""))' "$1" 2>/dev/null
+}
 
 run_frfs() {
     local flow_dir="$1"
@@ -671,6 +872,15 @@ run_frfs() {
             suite_name=$(basename "$f" .json)
 
             if [ -n "$filter_suite" ] && [ "$filter_suite" != "$suite_name" ]; then
+                continue
+            fi
+
+            # A collection pinned to one city (a `_suite_env` collection variable, e.g. NY_Bangalore)
+            # runs only against that city's environment file.
+            local suite_env
+            suite_env=$(suite_env_of "$f")
+            if [ -n "$suite_env" ] && [ "$suite_env" != "$env_name" ]; then
+                echo "  (skip $suite_name: pinned to $suite_env)"
                 continue
             fi
 
@@ -767,7 +977,10 @@ run_rental() { run_frfs "$RENTAL_DIR" "RENTAL" "${1:-}" "${2:-}"; }
 run_scheduled() { run_frfs "$SCHEDULED_DIR" "SCHEDULED BOOKING" "${1:-}" "${2:-}"; }
 run_fleet() { run_frfs "$FLEET_DIR" "FLEET MANAGEMENT" "${1:-}" "${2:-}"; }
 run_intl_onboarding() { run_frfs "$INTL_ONBOARDING_DIR" "INTERNATIONAL ONBOARDING" "${1:-}" "${2:-}"; }
-run_pref_policy() { run_frfs "$PREF_POLICY_DIR" "FLEET PREFERENCE POLICY" "${1:-}" "${2:-}"; }
+run_rider_payment() { run_frfs "$RIDER_PAYMENT_DIR" "RIDER PAYMENT" "${1:-}" "${2:-}"; }
+run_refund_request() { run_frfs "$REFUND_REQUEST_DIR" "REFUND REQUEST" "${1:-}" "${2:-}"; }
+run_booking_deposit() { run_frfs "$BOOKING_DEPOSIT_DIR" "BOOKING DEPOSIT" "${1:-}" "${2:-}"; }
+run_pref_locks() { run_frfs "$PREF_LOCK_DIR" "DRIVER PREFERENCE LOCKS" "${1:-}" "${2:-}"; }
 run_sms() {
     echo ""
     echo "  NOTE: OTP tests run with useFakeSms (no real SMS sent)."
@@ -920,6 +1133,9 @@ show_help() {
     echo "  online              Run online (Stripe) ride booking suites"
     echo "  online-offers       Run online ride discount offer suites"
     echo "  international       Run international (Helsinki) ride booking suites"
+    echo "  rider-payment       Run rider wallet suites (dues after a declined capture; Helsinki)"
+    echo "  refund-request      Run refund request suites (settled fare refunds, cancellation fee; Helsinki)"
+    echo "  booking-deposit     Run the booking deposit suite (scheduled rental deposit; Bangalore)"
     echo "  offline-offers      Run offline ride cashback offer suites"
     echo "  scheduler           Run scheduler job integration tests"
     echo "  easy                Run easy booking ride suites"
@@ -929,7 +1145,7 @@ show_help() {
     echo "  rental              Run rental ride suites (Bangalore 4hr/40km, normal + airport OTP)"
     echo "  fleet               Run fleet management suites (driver name, association)"
     echo "  intl-onboarding     Run international onboarding suites (rental fleet, business fleet, self-employed)"
-    echo "  pref-policy         Run fleet driver preference lock suites (policy save, locks, apply job)"
+    echo "  pref-locks          Run driver preference lock suites (fleet and campaign locks, saves, driver writes)"
     echo "  sms|kaleyra         Run Kaleyra SMS integration tests (non-OTP needs test_phone_number in env)"
     echo "  ophub               Run operation hub suites (hub requests, driver mobile search)"
     echo "  airport             Run airport taxi booth flow suites (Delhi BHARAT_TAXI)"
@@ -1073,6 +1289,9 @@ case "${1:-}" in
     rides)
         run_rides "${2:-}" "${3:-}"
         ;;
+    shuttle)
+        run_shuttle "${2:-}" "${3:-}"
+        ;;
     auto|auto-rides)
         run_rides "${2:-}" "${3:-}" "$AUTO_RIDE_DIR"
         ;;
@@ -1108,6 +1327,15 @@ case "${1:-}" in
     international)
         run_international "${2:-}" "${3:-}"
         ;;
+    rider-payment)
+        run_rider_payment "${2:-}" "${3:-}"
+        ;;
+    refund-request|refund)
+        run_refund_request "${2:-}" "${3:-}"
+        ;;
+    booking-deposit)
+        run_booking_deposit "${2:-}" "${3:-}"
+        ;;
     online-offers)
         run_online_offers "${2:-}" "${3:-}"
         ;;
@@ -1141,8 +1369,8 @@ case "${1:-}" in
     intl-onboarding)
         run_intl_onboarding "${2:-}" "${3:-}"
         ;;
-    pref-policy)
-        run_pref_policy "${2:-}" "${3:-}"
+    pref-locks)
+        run_pref_locks "${2:-}" "${3:-}"
         ;;
     sms|kaleyra)
         run_sms "${2:-}" "${3:-}"

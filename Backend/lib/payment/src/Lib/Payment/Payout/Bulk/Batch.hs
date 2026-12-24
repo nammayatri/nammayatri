@@ -48,7 +48,7 @@ nextClientRefNo h executionDate = Redis.runInMasterCloudRedisCell $ do
     -- First seed wins. The +1000 skips refs a just-written batch may hold that Postgres does not show
     -- yet (payout_batch is KV-backed); gaps are fine. 25 h outlives the date with an hour of slack.
     void $ Redis.setNxExpire key (25 * 3600) (max 100000 (dbMax + 1000))
-  n <- Redis.incr key
+  n <- Redis.incr Redis.StrictCounter key
   -- Stop before anything is claimed: HDFC would refuse a seven-digit reference.
   when (n > 999999) $
     throwError $ InternalError ("Bulk payout file references exhausted for execution date " <> show executionDate)

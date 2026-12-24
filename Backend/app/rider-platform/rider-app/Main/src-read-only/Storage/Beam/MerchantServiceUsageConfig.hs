@@ -56,6 +56,7 @@ data MerchantServiceUsageConfigT f = MerchantServiceUsageConfigT
     getPlaceDetails :: B.C f Kernel.External.Maps.Types.MapsService,
     getPlaceName :: B.C f Kernel.External.Maps.Types.MapsService,
     getRefunds :: B.C f (Kernel.Prelude.Maybe Kernel.External.Payment.Types.PaymentService),
+    getRouteAtDeparture :: B.C f (Kernel.Prelude.Maybe Kernel.External.Maps.Types.MapsService),
     getRoutes :: B.C f Kernel.External.Maps.Types.MapsService,
     getTripRoutes :: B.C f Kernel.External.Maps.Types.MapsService,
     initiateCall :: B.C f Kernel.External.Call.Types.CallService,

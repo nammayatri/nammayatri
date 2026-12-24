@@ -16,6 +16,15 @@ imports:
   ActorType: Lib.Finance.Core.Types
 
 PgPaymentSettlementReport:
+  sqlType:
+    chargebackAmount: double precision # numeric
+    pgBaseFee: double precision # numeric
+    pgTax: double precision # numeric
+    refundAmount: double precision # numeric
+    refundBaseFee: double precision # numeric
+    refundTax: double precision # numeric
+    settlementAmount: double precision # numeric
+    txnAmount: double precision # numeric
   tableName: pg_payment_settlement_report
   derives: "Generic"
 

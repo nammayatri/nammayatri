@@ -38,8 +38,10 @@ import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (OwnershipCheckEnabledKey (..), PersonIdKey (..), ValidatedEntityKey (..))
 import qualified Sequelize as Se
 import qualified SharedLogic.LocationMapping as SLM
+import SharedLogic.Ownership (isOwnershipCheckEnabled)
 import qualified Storage.Beam.Booking as BeamB
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.Person as BeamP
@@ -239,6 +241,27 @@ instance BeamBackend.BeamSqlBackend be => B.HasSqlEqualityCheck be Common.Bookin
 instance BeamBackend.HasSqlValueSyntax be String => BeamBackend.HasSqlValueSyntax be Common.BookingStatus where
   sqlValueSyntax = autoSqlValueSyntax
 
+instance IsOwner Ride.Ride where
+  isOwner ride = do
+    checkEnabled <- isOwnershipCheckEnabled
+    if not checkEnabled
+      then pure True
+      else do
+        mbCached <- L.getOptionLocal (ValidatedEntityKey ride.id.getId)
+        case mbCached of
+          Just cached -> pure cached
+          Nothing -> do
+            mbUserId <- L.getOptionLocal PersonIdKey
+            result <- case mbUserId of
+              Nothing -> pure True
+              Just userId -> do
+                L.setOptionLocal OwnershipCheckEnabledKey False
+                mbBooking <- QB.findById ride.bookingId
+                L.setOptionLocal OwnershipCheckEnabledKey True
+                pure $ maybe False (\booking -> booking.riderId.getId == userId) mbBooking
+            L.setOptionLocal (ValidatedEntityKey ride.id.getId) result
+            pure result
+
 roundToMidnightUTC :: UTCTime -> UTCTime
 roundToMidnightUTC (UTCTime day _) = UTCTime day 0
 
@@ -264,7 +287,7 @@ findAllRideItems merchantID limitVal offsetVal mbBookingStatus mbRideShortId mbC
       ride' <- findOneWithKV [Se.Is BeamR.shortId $ Se.Eq $ getShortId rideShortId] >>= fromMaybeM (RideNotFound $ "for ride shortId: " <> rideShortId.getShortId)
       booking <- findOneWithKV [Se.Is BeamB.id $ Se.Eq $ getId ride'.bookingId] >>= fromMaybeM (BookingNotFound $ "for ride id: " <> ride'.id.getId)
       person' <- findOneWithKV [Se.Is BeamP.id $ Se.Eq $ getId booking.riderId] >>= fromMaybeM (PersonNotFound $ "for booking id: " <> booking.id.getId)
-      pure $ mkRideItem <$> [(person', ride', booking)]
+      pure $ mkRideItem <$> [(person', ride', booking) | booking.merchantId == merchantID]
     Nothing -> do
       zippedRides <- case mbTo of
         Just toDate | roundToMidnightUTCToDate toDate >= now -> do
@@ -697,8 +720,7 @@ updateDriverNumberFromPlaintext :: (MonadFlow m, EsqDBFlow m r) => Id Ride -> En
 updateDriverNumberFromPlaintext rideId driverNumber =
   updateOneWithKV
     [ Se.Set BeamR.driverNumberEncrypted $ Just (unEncrypted driverNumber.encrypted),
-      Se.Set BeamR.driverNumberHash $ Just driverNumber.hash,
-      Se.Set BeamR.driverMobileNumber Nothing
+      Se.Set BeamR.driverNumberHash $ Just driverNumber.hash
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
@@ -713,13 +735,16 @@ clearPlaintextDriverNumber rideId =
 findAllByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m [Ride]
 findAllByBPPRideId (Id bppRideId) = findAllWithKV [Se.Is BeamR.bppRideId $ Se.Eq bppRideId]
 
--- | The ride on this BPP ride. A shared-route run's seats all share the BPP ride, each with a ride of its own: the one
--- still live is given (the newest when several are), so a message about the run resolves to a seat that is on it.
+-- | The ride on this BPP ride. A shared-route run's seats all share the BPP ride, each with a ride of its own: one on
+-- board (in progress) is given, else one still live, the newest when several are, so a message about the run (a stop
+-- reached, the destination reached) resolves to a seat that is on it rather than one still waiting at a later stop.
 findByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m (Maybe Ride)
 findByBPPRideId bppRideId = do
   rides <- findAllByBPPRideId bppRideId
   let live = filter ((/= Ride.CANCELLED) . (.status)) rides
-  pure (listToMaybe (sortBy (\a b -> compare b.createdAt a.createdAt) (if null live then rides else live)))
+      onBoard = filter ((== Ride.INPROGRESS) . (.status)) live
+      newestFirst = sortBy (\a b -> compare b.createdAt a.createdAt)
+  pure . listToMaybe . newestFirst $ if not (null onBoard) then onBoard else if null live then rides else live
 
 -- | Stops are read only when hasStops is set, so a stop change on a ride booked without stops sets it.
 updateHasStops :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Ride -> Maybe Bool -> m ()

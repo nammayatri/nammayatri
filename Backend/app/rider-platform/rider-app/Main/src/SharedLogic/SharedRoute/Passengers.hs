@@ -20,6 +20,8 @@ module SharedLogic.SharedRoute.Passengers
     runSeatFor,
     unlessRun,
     stopCodeOf,
+    sameStop,
+    matchesStop,
     seatPickup,
     seatDrop,
     ridesOnRun,
@@ -38,10 +40,18 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.Trip as Trip
+import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (decrypt)
+import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Types.Id
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (OwnershipCheckEnabledKey (..))
+import qualified Safety.Domain.Types.SafetySettings as Fields
+import Safety.Storage.BeamFlow (BeamFlow)
+import qualified Safety.Storage.Queries.SafetySettingsExtra as QSafety
+import qualified SharedLogic.Person as SLP
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.PersonExtra as QPersonExtra
 import qualified Storage.Queries.Ride as QRide
@@ -72,6 +82,16 @@ unlessRun what booking standIn act
 stopCodeOf :: DL.Location -> Maybe Text
 stopCodeOf location = DLA.extras location.address
 
+-- | By code when both carry one; else within 30 m (the points come from the same plan, the tolerance only absorbs
+-- coordinate rounding on the way through the driver platform and back).
+sameStop :: DL.Location -> DL.Location -> Bool
+sameStop a = matchesStop (stopCodeOf a) (LatLong a.lat a.lon)
+
+matchesStop :: Maybe Text -> LatLong -> DL.Location -> Bool
+matchesStop code point location = case (code, stopCodeOf location) of
+  (Just a, Just b) -> a == b
+  _ -> getHighPrecMeters (distanceBetweenInMeters point (LatLong location.lat location.lon)) <= 30
+
 seatPickup :: DRB.Booking -> DL.Location
 seatPickup seat = seat.fromLocation
 
@@ -80,21 +100,32 @@ seatDrop seat = case seat.bookingDetails of
   DRB.OneWayDetails details -> Just details.toLocation
   _ -> Nothing
 
--- | Every ride on the run's BPP ride with its seat: the seats that were given this driver.
+-- | Every ride on the run's BPP ride with its seat: the seats that were given this driver. They are other riders'
+-- bookings, read on the run's behalf (a seat's fellow riders, the driver's passenger list), so a rider's request reads
+-- them with its ownership check off, as Storage.Queries.RideExtra reads a ride's booking.
 ridesOnRun :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRide.BPPRide -> m [(DRide.Ride, DRB.Booking)]
 ridesOnRun bppRideId = do
+  checkWasOn <- L.getOptionLocal OwnershipCheckEnabledKey
+  L.setOptionLocal OwnershipCheckEnabledKey False
   rides <- QRide.findAllByBPPRideId bppRideId
-  catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+  seats <- catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+  L.setOptionLocal OwnershipCheckEnabledKey (fromMaybe True checkWasOn)
+  pure seats
 
 -- | The passengers on this ride of the run, cancelled seats left out: what the driver platform's passenger list and a
--- seat's fellow riders (Domain.Types.Booking.API) both show.
-runPassengers :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r) => Id DRide.BPPRide -> m [API.SharedRunPassenger]
+-- seat's fellow riders (Domain.Types.Booking.API) both show. Each comes with the rider's choice to share their number
+-- with the driver (the rider app's safety setting, the one an ordinary ride sends the driver platform at confirm), so
+-- the driver platform shows the number only to a driver the rider agreed to.
+runPassengers :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r, BeamFlow m r) => Id DRide.BPPRide -> m [API.SharedRunPassenger]
 runPassengers bppRideId = do
   seats <- filter onRun <$> ridesOnRun bppRideId
   persons <- QPersonExtra.findAllByIds (map ((.riderId) . snd) seats)
   forM seats $ \(ride, seat) -> do
     let mbPerson = find ((== seat.riderId) . (.id)) persons
     mobileNumber <- maybe (pure Nothing) (mapM decrypt . DP.mobileNumber) mbPerson
+    consentToShareMobileNumber <-
+      (.consentToShareMobileNumber)
+        <$> QSafety.findSafetySettingsWithFallback (cast seat.riderId) (QSafety.getDefaultSafetySettings (cast seat.riderId) (SLP.riderPersonToSafetySettingsPersonDefaults <$> mbPerson))
     pure
       API.SharedRunPassenger
         { ticketBookingId = seat.id.getId,
@@ -106,7 +137,8 @@ runPassengers bppRideId = do
           dropped = ride.status == DRide.COMPLETED,
           fare = seat.estimatedFare.amount,
           mobileNumber,
-          mobileCountryCode = mbPerson >>= (.mobileCountryCode)
+          mobileCountryCode = mbPerson >>= (.mobileCountryCode),
+          consentToShareMobileNumber
         }
   where
     -- the seats on this ride of the run that did not leave it (a dropped seat stays, as dropped)

@@ -4535,6 +4535,13 @@
         "replace": "http://localhost:8013"
       },
       {
+        "_comment": "Prod admin dashboard (Stripe Connect onboarding return URL) -> local rider-app"
+      },
+      {
+        "find": "https://admin.eu.moving.tech",
+        "replace": "http://localhost:8013"
+      },
+      {
         "find": "https://control-center.eu.moving.tech",
         "replace": "http://localhost:8013"
       },

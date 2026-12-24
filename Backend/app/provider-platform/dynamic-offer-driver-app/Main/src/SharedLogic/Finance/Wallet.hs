@@ -85,6 +85,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceTDSDeduction,
     walletReferenceTDSDeductionCancellation,
     cancellationDuesCarriedVoidReason,
+    walletReferenceTDSDeductionThreshold,
     walletReferenceTopup,
     walletReferencePayout,
     walletReferencePayoutSettlement,
@@ -108,6 +109,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
     walletReferenceNudgePayout,
+    walletReferenceOfferAmount,
     walletCreditRefs,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
@@ -245,6 +247,7 @@ import qualified Storage.Queries.Person as QPerson
 import Tools.Encryption (decryptWithDefault)
 import Tools.Error (MerchantPaymentMethodError (..), TransporterError (TransporterConfigNotFound))
 import qualified Tools.Fields as Fields
+import Utils.Common.Text (nonBlank)
 
 -- Reference type constants (PascalCase, abbreviations in all caps)
 
@@ -328,6 +331,9 @@ walletReferenceTDSDeductionCancellation = "TDSDeductionCancellation"
 cancellationDuesCarriedVoidReason :: Text
 cancellationDuesCarriedVoidReason = "CancellationDuesPostedAtRideEnd"
 
+walletReferenceTDSDeductionThreshold :: Text
+walletReferenceTDSDeductionThreshold = "TDSDeductionThreshold"
+
 walletReferenceCommission :: Text
 walletReferenceCommission = "Commission"
 
@@ -397,6 +403,10 @@ walletReferenceIncentiveBonus = "IncentiveBonus"
 
 walletReferenceNudgePayout :: Text
 walletReferenceNudgePayout = "HotspotTravelBonus"
+
+-- | A cash ride's manual fixed-price offer amount: pending from ride end until ops approve its payout.
+walletReferenceOfferAmount :: Text
+walletReferenceOfferAmount = "OfferAmount"
 
 -- Per-component refund refTypes. Same string values as the BAP side
 -- (SharedLogic.Finance.RidePayment) so cap/settlement reconcile across BAP+BPP.
@@ -498,6 +508,7 @@ walletCreditRefs =
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
     walletReferenceNudgePayout,
+    walletReferenceOfferAmount,
     walletReferenceTips,
     walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,
@@ -515,9 +526,9 @@ walletCreditRefs =
 --   instead of waiting for the payout cut-off. A TDS reimbursement refunds tax the owner
 --   already paid. Matched only among the owner's own wallet entries, so the platform-side
 --   entry that shares the "TDSReimbursement" reference type (Prepaid.creditPrepaidBalance) is
---   never picked up.
+--   never picked up. An offer amount settles only when ops approve its payout, which pays it at once.
 alwaysRedeemableWalletRefs :: [Text]
-alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType]
+alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType, walletReferenceOfferAmount]
 
 -- | Reference types for entries that represent merchant-to-driver transfers
 --   (amounts funded by the merchant, not by the rider's payment).
@@ -669,12 +680,6 @@ normaliseBuyerCounterpartyId raw =
 formatStripeAddress :: Stripe.Address -> Text
 formatStripeAddress addr =
   T.intercalate ", " $ mapMaybe nonBlank [addr.line1, addr.line2, addr.city, addr.state, addr.postal_code, addr.country]
-
--- | Treat empty / whitespace-only text as missing so '<|>' falls through to the next source.
-nonBlank :: Maybe Text -> Maybe Text
-nonBlank mbText = do
-  stripped <- T.strip <$> mbText
-  if T.null stripped then Nothing else Just stripped
 
 -- | Resolve online-vs-cash for a booking from its attached payment method.
 --   Cash / BoothOnline → False; any other instrument (Card / Wallet / UPI /

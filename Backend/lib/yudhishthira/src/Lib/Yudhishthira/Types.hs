@@ -467,6 +467,8 @@ isRiderOnlyConfigType = \case
   PassCategory -> True
   TranslationRider -> True
   IssueConfigRider -> True
+  RiderChargePolicy -> True
+  SupportRefundConfig -> True
   _ -> False
 
 isDriverOnlyConfigType :: ConfigType -> Bool
@@ -483,6 +485,7 @@ isDriverOnlyConfigType = \case
   RideFeedbackConfig -> True
   FleetConfig -> True
   RideEditChargeConfig -> True
+  FinanceAccountConfig -> True
   GoHomeConfig -> True
   LeaderBoardConfig -> True
   ReminderConfig -> True

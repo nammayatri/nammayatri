@@ -220,7 +220,10 @@ data EndRideReq = EndRideReq
     uiDistanceCalculationWithoutAccuracy :: Maybe Int,
     odometer :: Maybe Ride.OdometerReading,
     driverGpsTurnedOff :: Maybe Bool,
-    manualTollCharge :: Maybe HighPrecMoney
+    manualTollCharge :: Maybe HighPrecMoney,
+    -- a shared-route run: the seats (rider-platform booking ids) the driver unticked at the end, riders who never
+    -- boarded although their stop was left with them counted on; everyone else on board alights as the run ends
+    noShowBookingIds :: Maybe [Text]
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 

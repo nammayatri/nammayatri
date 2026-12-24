@@ -438,6 +438,7 @@ data BecknTag
   | SHARED_RUN_TRIP_ID -- SHARED_RUN_INFO: the trip (one run of the route on the service day)
   | SHARED_RUN_SERVICE_DATE -- SHARED_RUN_INFO: the service day (YYYY-MM-DD, local to the city)
   | SHARED_RUN_STOPS -- SHARED_RUN_INFO: the run's stops in driving order, JSON [{code,name,lat,lon,time}] with time in UTC
+  | SHARED_RUN_SERVICE_TIER -- SHARED_RUN_INFO: the service tier the route runs with (a ServiceTierType, e.g. SEDAN); none: the city's one run fare product
   | SHARED_RUN_DRIVER_MOBILE -- SHARED_RUN_INFO: manual mode, the driver ops chose for the run, by mobile number
   | SHARED_RUN_DRIVER_COUNTRY_CODE -- SHARED_RUN_INFO: the country code of that number
   | -- ## Payment tags ##
@@ -545,6 +546,7 @@ data BecknTag
   | CUSTOMER_GENDER
   | DASHBOARD_USER
   | CUSTOMER_PHONE_NUMBER
+  | CUSTOMER_PHONE_COUNTRY_CODE -- CUSTOMER_INFO: country code of the rider's phone number
   | CONSENT_TO_SHARE_MOBILE_NUMBER -- CUSTOMER_INFO: rider consented to share their real mobile number with the driver
   | CUSTOMER_CALL_IDENTITY -- CUSTOMER_INFO: rider's per-person Twilio in-app call identity
   | USER_OS_TYPE
@@ -571,6 +573,7 @@ data BecknTag
   | DRIVER_TRACKING_URL
   | DRIVER_ACCOUNT_ID
   | DRIVER_ALTERNATE_NUMBER
+  | DRIVER_PHONE_COUNTRY_CODE -- DRIVER_DETAILS: country code of the driver's phone number
   | IS_ALREADY_FAVOURITE
   | FAVOURITE_COUNT
   | IS_SCHEDULED_RIDE_ACTIVATED -- scheduled ride activated at the BPP (UPCOMING -> NEW)
@@ -720,6 +723,7 @@ instance CompleteTag BecknTag where
     SHARED_RUN_TRIP_ID -> (Just "Shared Run Trip Id", Nothing)
     SHARED_RUN_SERVICE_DATE -> (Just "Shared Run Service Date", Nothing)
     SHARED_RUN_STOPS -> (Just "Shared Run Stops", Nothing)
+    SHARED_RUN_SERVICE_TIER -> (Just "Shared Run Service Tier", Nothing)
     SHARED_RUN_DRIVER_MOBILE -> (Just "Shared Run Driver Mobile", Nothing)
     SHARED_RUN_DRIVER_COUNTRY_CODE -> (Just "Shared Run Driver Country Code", Nothing)
     DISTANCE_INFO_IN_M -> (Just "Distance Information In Meters", Nothing)
@@ -799,6 +803,7 @@ instance CompleteTag BecknTag where
     SHARED_RUN_TRIP_ID -> SHARED_RUN_INFO
     SHARED_RUN_SERVICE_DATE -> SHARED_RUN_INFO
     SHARED_RUN_STOPS -> SHARED_RUN_INFO
+    SHARED_RUN_SERVICE_TIER -> SHARED_RUN_INFO
     SHARED_RUN_DRIVER_MOBILE -> SHARED_RUN_INFO
     SHARED_RUN_DRIVER_COUNTRY_CODE -> SHARED_RUN_INFO
     DRIVER_IDENTITY -> DRIVER_IDENTIFIER
@@ -841,6 +846,7 @@ instance CompleteTag BecknTag where
     CUSTOMER_LANGUAGE -> CUSTOMER_INFO
     CUSTOMER_VEHICLE_CATEGORY -> CUSTOMER_INFO
     CUSTOMER_PHONE_NUMBER -> CUSTOMER_INFO
+    CUSTOMER_PHONE_COUNTRY_CODE -> CUSTOMER_INFO
     CONSENT_TO_SHARE_MOBILE_NUMBER -> CUSTOMER_INFO
     CUSTOMER_CALL_IDENTITY -> CUSTOMER_INFO
     DASHBOARD_USER -> CUSTOMER_INFO
@@ -900,6 +906,7 @@ instance CompleteTag BecknTag where
     DRIVER_TRACKING_URL -> DRIVER_DETAILS
     DRIVER_ACCOUNT_ID -> DRIVER_DETAILS
     DRIVER_ALTERNATE_NUMBER -> DRIVER_DETAILS
+    DRIVER_PHONE_COUNTRY_CODE -> DRIVER_DETAILS
     IS_ALREADY_FAVOURITE -> DRIVER_DETAILS
     FAVOURITE_COUNT -> DRIVER_DETAILS
     IS_SCHEDULED_RIDE_ACTIVATED -> DRIVER_DETAILS

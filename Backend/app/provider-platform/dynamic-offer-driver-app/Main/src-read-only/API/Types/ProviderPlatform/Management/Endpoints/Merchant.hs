@@ -210,6 +210,11 @@ data DocumentType
   | TermsAndConditions
   | LedgerAdjustmentProof
   | BusinessAgreement
+  | RoadTax
+  | SpeedLimiter
+  | ChallanStatus
+  | ApplicantAadhaar
+  | DriverAadhaar
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
@@ -259,6 +264,12 @@ data DocumentVerificationConfigItem = DocumentVerificationConfigItem
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 type DocumentVerificationConfigRes = [DocumentVerificationConfigItem]
+
+data DocumentVerificationConfigRole
+  = FLEET_OWNER
+  | FLEET_BUSINESS
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
 data DocumentVerificationConfigUpdateReq = DocumentVerificationConfigUpdateReq
   { checkExtraction :: Kernel.Prelude.Maybe (Kernel.Types.Value.MandatoryValue Kernel.Prelude.Bool),
@@ -622,6 +633,10 @@ data MerchantCommonConfigRes = MerchantCommonConfigRes
     driverCoolOffPeriod :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     rideEvidenceConfig :: Kernel.Prelude.Maybe RideEvidenceConfigItem,
     manualTollChargeConfig :: Kernel.Prelude.Maybe ManualTollChargeConfigItem,
+    currency :: Kernel.Prelude.Maybe Kernel.Types.Common.Currency,
+    timeDiffFromUtc :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
+    showGrossFares :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enableFleetOperatorDashboardAnalytics :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }
@@ -1283,24 +1298,31 @@ type GetMerchantConfigOnboardingDocument =
     :> QueryParam
          "vehicleCategory"
          Dashboard.Common.VehicleCategory
+    :> QueryParam "role" DocumentVerificationConfigRole
     :> Get '[JSON] DocumentVerificationConfigRes
 
 type PostMerchantConfigOnboardingDocumentUpdate =
-  "config" :> "onboardingDocument" :> "update" :> MandatoryQueryParam "documentType" DocumentType
+  "config" :> "onboardingDocument" :> "update" :> QueryParam "role" DocumentVerificationConfigRole
     :> MandatoryQueryParam
-         "category"
-         Dashboard.Common.VehicleCategory
-    :> ReqBody '[JSON] DocumentVerificationConfigUpdateReq
+         "documentType"
+         DocumentType
+    :> MandatoryQueryParam "category" Dashboard.Common.VehicleCategory
+    :> ReqBody
+         '[JSON]
+         DocumentVerificationConfigUpdateReq
     :> Post
          '[JSON]
          Kernel.Types.APISuccess.APISuccess
 
 type PostMerchantConfigOnboardingDocumentCreate =
-  "config" :> "onboardingDocument" :> "create" :> MandatoryQueryParam "documentType" DocumentType
+  "config" :> "onboardingDocument" :> "create" :> QueryParam "role" DocumentVerificationConfigRole
     :> MandatoryQueryParam
-         "category"
-         Dashboard.Common.VehicleCategory
-    :> ReqBody '[JSON] DocumentVerificationConfigCreateReq
+         "documentType"
+         DocumentType
+    :> MandatoryQueryParam "category" Dashboard.Common.VehicleCategory
+    :> ReqBody
+         '[JSON]
+         DocumentVerificationConfigCreateReq
     :> Post
          '[JSON]
          Kernel.Types.APISuccess.APISuccess
@@ -1746,6 +1768,8 @@ data MerchantUserActionType
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 $(mkHttpInstancesForEnum ''DocumentType)
+
+$(mkHttpInstancesForEnum ''DocumentVerificationConfigRole)
 
 $(mkHttpInstancesForEnum ''MerchantDocumentPlatformTypeT)
 

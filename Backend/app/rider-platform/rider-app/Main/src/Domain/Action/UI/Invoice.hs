@@ -3,6 +3,7 @@ module Domain.Action.UI.Invoice
     getInvoiceList,
     govtChargesTitle,
     rideEditChargeTitle,
+    fareRoundOffTitle,
     taxBreakupItems,
   )
 where
@@ -16,10 +17,11 @@ import qualified Domain.Types.FareBreakupInfo as Fields
 import Domain.Types.Invoice (InvoiceType, IssuedToType (..))
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import EulerHS.Prelude hiding (id)
-import Kernel.External.Types (Language (ENGLISH))
+import Kernel.External.Types (Language)
 import Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
@@ -55,6 +57,7 @@ getInvoice (mbPersonId, merchantId) from to = do
         Just ride -> do
           govtChargesLabel <- govtChargesTitle merchant booking
           rideEditChargeLabel <- rideEditChargeTitle mbLanguage booking
+          fareRoundOffLabel <- fareRoundOffTitle mbLanguage booking
           let breakupItems =
                 [ ("BASE_FARE", "Base Fare"),
                   ("CUSTOMER_SELECTED_FARE", "Customer Selected Fare"),
@@ -88,6 +91,7 @@ getInvoice (mbPersonId, merchantId) from to = do
                   (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
                 ]
                   <> taxBreakupItems govtChargesLabel
+                  <> [(show Enums.FARE_ROUND_OFF, fareRoundOffLabel)]
           mbInfoItems <- CHFBI.findFareBreakupItemsByEntityIdAndType booking.id.getId DFareBreakup.BOOKING booking.createdAt
           fareBreakups <- mapM (getFareBreakup booking mbInfoItems) breakupItems
           gateFeeBreakups <- getGateFeeBreakups booking mbInfoItems
@@ -169,7 +173,7 @@ getInvoiceList (mbPersonId, _) mbInvoiceType mbLimit mbOffset mbReferenceId = do
         )
         <$> InvoiceSvc.findByIssuedTo RIDER riderIdText
   let invoices = Kernel.Prelude.take limit . Kernel.Prelude.drop offset $ matchingInvoices
-  items <- forM invoices $ \inv -> buildInvoiceItem inv <$> QInvoiceExtra.findLinkedInvoices inv
+  items <- forM invoices $ \inv -> roundPriceByCurrency inv.currency . buildInvoiceItem inv <$> QInvoiceExtra.findLinkedInvoices inv
   pure $
     DTInvoice.FinanceInvoiceListRes
       { invoices = items,
@@ -223,7 +227,13 @@ govtChargesTitle merchant booking = do
 -- | Invoice title of the charge a rider's edit during the ride adds to the fare, in the rider's language
 --   (English when the city has no row for it, or the booking carries no city).
 rideEditChargeTitle :: Maybe Language -> CHB.Booking -> Flow Text
-rideEditChargeTitle mbLanguage booking =
-  fromMaybe "Ride Edit Charge" <$> case booking.merchantOperatingCityId of
-    Just cityId -> CQTranslations.findTextByKey cityId (fromMaybe ENGLISH mbLanguage) FareBreakup_Title_RideEditCharge
+rideEditChargeTitle = fareLineTitle FareBreakup_Title_RideEditCharge "Ride Edit Charge"
+
+fareRoundOffTitle :: Maybe Language -> CHB.Booking -> Flow Text
+fareRoundOffTitle = fareLineTitle FareBreakup_Title_FareRoundOff "Round Off"
+
+fareLineTitle :: RiderTranslationKey -> Text -> Maybe Language -> CHB.Booking -> Flow Text
+fareLineTitle key english mbLanguage booking =
+  fromMaybe english <$> case booking.merchantOperatingCityId of
+    Just cityId -> storedText <$> CQTranslations.findTextByKey cityId mbLanguage key
     Nothing -> pure Nothing

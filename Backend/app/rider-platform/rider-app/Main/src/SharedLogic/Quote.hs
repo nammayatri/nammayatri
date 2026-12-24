@@ -12,17 +12,23 @@ import qualified Domain.Action.UI.RentalDetails as DRentalDetails
 import qualified Domain.Action.UI.SpecialZoneQuote as USpecialZoneQuote
 import Domain.Types.BppDetails as DBppDetails
 import qualified Domain.Types.DriverOffer as DDriverOffer
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Quote
 import Domain.Types.QuoteBreakup
 import Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.SpecialZoneQuote as DSpecialZoneQuote
+import Domain.Types.TranslationKey (KeyText, hasTextInUserLanguage, storedText)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTC
+import Kernel.External.Types (Language)
 import Kernel.Prelude
 import Kernel.Types.Common
 import Kernel.Types.Id
+import Kernel.Utils.Common (CacheFlow)
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Settlement as Settlement
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Tools.JSON as J
 import qualified Tools.Schema as S
 
@@ -66,43 +72,44 @@ data QuoteAPIEntity = QuoteAPIEntity
 
 data QuoteBreakupAPIEntity = QuoteBreakupAPIEntity
   { title :: Text,
-    priceWithCurrency :: PriceAPIEntity
+    priceWithCurrency :: PriceItemAPIEntity
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
 makeQuoteAPIEntity :: Maybe PaymentCharge.PaymentChargeDetails -> Quote -> DBppDetails.BppDetails -> Bool -> QuoteAPIEntity
 makeQuoteAPIEntity mbPaymentCharge (Quote {..}) bppDetails isValueAddNP =
-  let agencyCompletedRidesCount = Just 0
-      providerNum = fromMaybe "+91" bppDetails.supportNumber
-      gross fare = mkPrice (Just fare.currency) $ case DTC.tripCategoryToPricingPolicy <$> tripCategory of
-        Just DTC.EstimateBased {} -> fare.amount
-        _ -> Settlement.grossTotalTaxInclusive mbPaymentCharge fare.amount
-      grossComponent component charge = mkPrice (Just charge.currency) (roundAmountByCurrency' charge.currency (Settlement.grossTaxExclusive component mbPaymentCharge riderTaxRates charge.amount))
-   in QuoteAPIEntity
-        { agencyName = bppDetails.name,
-          agencyNumber = Just providerNum,
-          tripTerms = [],
-          quoteDetails = mkQuoteAPIDetails (grossComponent (.rideFare)) (tollChargesInfo <&> (mkPriceAPIEntity . grossComponent (.toll) . (.tollCharges))) quoteDetails,
-          estimatedFare = (gross estimatedFare).amountInt,
-          estimatedTotalFare = (gross estimatedTotalFare).amountInt,
-          discount = discount <&> (.amountInt),
-          estimatedFareWithCurrency = mkRoundedPriceAPIEntity (gross estimatedFare),
-          estimatedTotalFareWithCurrency = mkRoundedPriceAPIEntity (gross estimatedTotalFare),
-          discountWithCurrency = mkRoundedPriceAPIEntity <$> discount,
-          bookingDepositWithCurrency = mkPriceAPIEntity . mkPrice (Just estimatedFare.currency) <$> bookingDeposit,
-          vehicleVariant = vehicleServiceTierType,
-          customerOffers = Nothing,
-          quoteFareBreakup = mkQuoteBreakupAPIEntity <$> FB.withoutHiddenLines (.title) quoteBreakupList,
-          vehicleIconUrl = showBaseUrl <$> vehicleIconUrl,
-          componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> riderTaxRates,
-          ..
-        }
+  roundPriceByCurrency estimatedFare.currency $
+    let agencyCompletedRidesCount = Just 0
+        providerNum = fromMaybe "+91" bppDetails.supportNumber
+        gross fare = mkPrice (Just fare.currency) $ case DTC.tripCategoryToPricingPolicy <$> tripCategory of
+          Just DTC.EstimateBased {} -> fare.amount
+          _ -> Settlement.grossTotalTaxInclusive mbPaymentCharge fare.amount
+        grossComponent component charge = mkPrice (Just charge.currency) (roundAmountByCurrency charge.currency (Settlement.grossTaxExclusive component mbPaymentCharge riderTaxRates charge.amount))
+     in QuoteAPIEntity
+          { agencyName = bppDetails.name,
+            agencyNumber = Just providerNum,
+            tripTerms = [],
+            quoteDetails = mkQuoteAPIDetails (grossComponent (.rideFare)) (tollChargesInfo <&> (mkPriceAPIEntity . grossComponent (.toll) . (.tollCharges))) quoteDetails,
+            estimatedFare = (gross estimatedFare).amountInt,
+            estimatedTotalFare = (gross estimatedTotalFare).amountInt,
+            discount = discount <&> (.amountInt),
+            estimatedFareWithCurrency = mkRoundedPriceAPIEntity (gross estimatedFare),
+            estimatedTotalFareWithCurrency = mkRoundedPriceAPIEntity (gross estimatedTotalFare),
+            discountWithCurrency = mkRoundedPriceAPIEntity <$> discount,
+            bookingDepositWithCurrency = mkPriceAPIEntity . mkPrice (Just estimatedFare.currency) <$> bookingDeposit,
+            vehicleVariant = vehicleServiceTierType,
+            customerOffers = Nothing,
+            quoteFareBreakup = mkQuoteBreakupAPIEntity <$> FB.withoutHiddenLines (.title) quoteBreakupList,
+            vehicleIconUrl = showBaseUrl <$> vehicleIconUrl,
+            componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> riderTaxRates,
+            ..
+          }
 
 mkQuoteBreakupAPIEntity :: QuoteBreakup -> QuoteBreakupAPIEntity
 mkQuoteBreakupAPIEntity QuoteBreakup {..} = do
   QuoteBreakupAPIEntity
     { title = title,
-      priceWithCurrency = mkRoundedPriceAPIEntity price
+      priceWithCurrency = mkPriceItemAPIEntity price
     }
 
 instance ToJSON QuoteAPIDetails where
@@ -144,3 +151,18 @@ mkQuoteAPIDetails grossRate tollCharges = \case
 
 mkQAPIEntityList :: Applicative m => Maybe PaymentCharge.PaymentChargeDetails -> [Quote] -> [DBppDetails.BppDetails] -> [Bool] -> m [QuoteAPIEntity]
 mkQAPIEntityList mbPaymentCharge quotes bppDetailList isValueAddNPList = pure (zipWith3 (makeQuoteAPIEntity mbPaymentCharge) quotes bppDetailList isValueAddNPList)
+
+-- | The text of a service tier (its name or short description). Ops may have translated it under
+-- the English text itself, so the order is:
+--
+-- 1. the keyed row in the reader's language;
+-- 2. the row stored under the English text;
+-- 3. the keyed English row.
+--
+-- The English text is read as a name only when step 1 finds nothing.
+findServiceTierText :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> RiderTranslationKey -> Text -> m KeyText
+findServiceTierText cityId language key text = do
+  keyed <- CQTranslations.findTextByKey cityId (Just language) key
+  if hasTextInUserLanguage keyed
+    then pure keyed
+    else (\underText -> if isJust (storedText underText) then underText else keyed) <$> CQTranslations.findTextByKey cityId (Just language) (Untyped_Key text)

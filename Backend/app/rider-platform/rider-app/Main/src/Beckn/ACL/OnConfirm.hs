@@ -90,7 +90,7 @@ buildOnConfirmReqV2 req isValueAddNP = do
               tagGroups = agentPerson >>= (.personTags)
               tagGroupsFullfillment = order.orderFulfillments >>= listToMaybe >>= (.fulfillmentTags)
               driverImage = agentPerson >>= (.personImage) >>= (.imageUrl)
-              driverMobileCountryCode = Just "+91" -- TODO: check how to get countrycode via ONDC
+              driverMobileCountryCode = Just $ fromMaybe "+91" (BecknV2Utils.getTag Tag.DRIVER_PHONE_COUNTRY_CODE tagGroups)
               driverRating :: Maybe Centesimal = readMaybe . T.unpack =<< BecknV2Utils.getTag Tag.RATING tagGroups
               driverRegisteredAt :: Maybe UTCTime = readMaybe . T.unpack =<< BecknV2Utils.getTag Tag.REGISTERED_AT tagGroups
               isDriverBirthDay = isJust $ BecknV2Utils.getTag Tag.IS_DRIVER_BIRTHDAY tagGroups

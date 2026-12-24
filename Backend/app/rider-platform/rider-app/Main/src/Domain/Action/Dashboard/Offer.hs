@@ -24,6 +24,7 @@ import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Storage.Queries.Offer as QOffer
 import qualified Lib.Yudhishthira.Tools.Utils as LYUtils
@@ -45,7 +46,9 @@ postOfferCreate merchantShortId opCity req = do
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
   validateMinimumAmount req.minimumAmount
   validateMaxApplyCount req.maxApplyCount
+  validateBudgetAmount req.budgetAmount
   validateValidityWindow req.validFrom req.validTill
+  mbMinAppVersions <- mapM validateMinAppVersions req.minAppVersions
   -- offer codes are unique per city (unique_offer_code_per_city); fail here instead of in the KV drainer
   existingOffer <- QOffer.findByOfferCodeAndCity req.offerCode merchantOpCity.id.getId
   when (isJust existingOffer) $
@@ -78,6 +81,8 @@ postOfferCreate merchantShortId opCity req = do
             fixedPriceIncludedCharges = req.fixedPriceIncludedCharges,
             driverRedemptionMethod = req.driverRedemptionMethod,
             driverMessages = req.driverMessages,
+            minAppVersions = join mbMinAppVersions,
+            budgetAmount = req.budgetAmount,
             merchantId = merchant.id.getId,
             merchantOperatingCityId = merchantOpCity.id.getId,
             createdAt = now,
@@ -94,11 +99,12 @@ postOfferUpdate ::
   Common.UpdateOfferReq ->
   Flow APISuccess
 postOfferUpdate merchantShortId opCity offerId req = do
-  _merchant <- QM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
-  _merchantOpCity <- CQMOC.findByMerchantIdAndCity _merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> _merchant.id.getId <> "-city-" <> show opCity)
-  offer <- QOffer.findById offerId >>= fromMaybeM (InvalidRequest $ "Offer not found: " <> offerId.getId)
+  offer <- findOfferInCity merchantShortId opCity offerId
   validateMinimumAmount req.minimumAmount
   validateMaxApplyCount req.maxApplyCount
+  mbMinAppVersions <- mapM validateMinAppVersions req.minAppVersions
+  whenJust req.budgetAmount $ \budgetAmount ->
+    when (budgetAmount < 0) $ throwError (InvalidRequest "budgetAmount cannot be negative; send 0 to remove the budget")
   now <- getCurrentTime
   let updatedOffer =
         offer
@@ -121,12 +127,29 @@ postOfferUpdate merchantShortId opCity offerId req = do
             DOffer.fixedPriceIncludedCharges = req.fixedPriceIncludedCharges <|> offer.fixedPriceIncludedCharges,
             DOffer.driverRedemptionMethod = req.driverRedemptionMethod <|> offer.driverRedemptionMethod,
             DOffer.driverMessages = req.driverMessages <|> offer.driverMessages,
+            DOffer.minAppVersions = fromMaybe offer.minAppVersions mbMinAppVersions,
+            -- 0 removes the budget; null or a missing field keeps it
+            DOffer.budgetAmount = case req.budgetAmount of
+              Just 0 -> Nothing
+              Just budgetAmount -> Just budgetAmount
+              Nothing -> offer.budgetAmount,
             DOffer.updatedAt = now
           }
   validateValidityWindow updatedOffer.validFrom updatedOffer.validTill
   validateFixedPriceOffer updatedOffer
   QOffer.updateByPrimaryKey updatedOffer
   pure Success
+
+-- | The offer, only if it belongs to the merchant and city in the URL. An offer of another city gets the
+--   same error as a missing offer, so its id is not revealed.
+findOfferInCity :: ShortId DM.Merchant -> Context.City -> Id DOffer.Offer -> Flow DOffer.Offer
+findOfferInCity merchantShortId opCity offerId = do
+  merchant <- QM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
+  merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
+  offer <- QOffer.findById offerId >>= fromMaybeM (InvalidRequest $ "Offer not found: " <> offerId.getId)
+  unless (offer.merchantId == merchant.id.getId && offer.merchantOperatingCityId == merchantOpCity.id.getId) $
+    throwError (InvalidRequest $ "Offer not found: " <> offerId.getId)
+  pure offer
 
 validateMinimumAmount :: Maybe HighPrecMoney -> Flow ()
 validateMinimumAmount mbMinimumAmount =
@@ -164,6 +187,23 @@ validateDriverMessages driverMessages = do
   when (any (T.null . T.strip) (Map.elems messages)) $ throwError (InvalidRequest "driverMessages cannot have an empty text")
   unless (Map.member (show ENGLISH) messages) $ throwError (InvalidRequest "driverMessages needs an ENGLISH text")
 
+-- | Nothing when no version is set, which removes the limit.
+validateMinAppVersions :: DOffer.MinAppVersions -> Flow (Maybe DOffer.MinAppVersions)
+validateMinAppVersions DOffer.MinAppVersions {..} = do
+  let minAppVersions = DOffer.MinAppVersions {androidSdkVersion = clean androidSdkVersion, androidBundleVersion = clean androidBundleVersion, iosSdkVersion = clean iosSdkVersion, iosBundleVersion = clean iosBundleVersion}
+      versions = catMaybes [minAppVersions.androidSdkVersion, minAppVersions.androidBundleVersion, minAppVersions.iosSdkVersion, minAppVersions.iosBundleVersion]
+  unless (all DPayment.isVersionText versions) $ throwError (InvalidRequest "minAppVersions must be in x.y.z form with up to 9 digits per part, e.g. 1.2.3")
+  when (isJust minAppVersions.androidSdkVersion /= isJust minAppVersions.androidBundleVersion) $ throwError (InvalidRequest "minAppVersions needs both the Android SDK and bundle versions, or neither")
+  when (isJust minAppVersions.iosSdkVersion /= isJust minAppVersions.iosBundleVersion) $ throwError (InvalidRequest "minAppVersions needs both the iOS SDK and bundle versions, or neither")
+  pure $ if null versions then Nothing else Just minAppVersions
+  where
+    clean = mfilter (not . T.null) . fmap T.strip
+
+validateBudgetAmount :: Maybe HighPrecMoney -> Flow ()
+validateBudgetAmount mbBudgetAmount =
+  whenJust mbBudgetAmount $ \budgetAmount ->
+    when (budgetAmount <= 0) $ throwError (InvalidRequest "budgetAmount must be greater than 0")
+
 validateValidityWindow :: Maybe UTCTime -> Maybe UTCTime -> Flow ()
 validateValidityWindow mbValidFrom mbValidTill =
   when (fromMaybe False ((>=) <$> mbValidFrom <*> mbValidTill)) $
@@ -178,10 +218,12 @@ getOfferList merchantShortId opCity = do
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
   activeOffers <- QOffer.findAllActiveByMerchant merchant.id.getId merchantOpCity.id.getId True
   inactiveOffers <- QOffer.findAllActiveByMerchant merchant.id.getId merchantOpCity.id.getId False
-  pure $ map mkOfferResp (activeOffers <> inactiveOffers)
+  let offers = activeOffers <> inactiveOffers
+  spentByOffer <- DPayment.offersBudgetSpent (map (.id) offers)
+  pure $ map (\offer -> mkOfferResp offer (Map.findWithDefault 0 offer.id.getId spentByOffer)) offers
 
-mkOfferResp :: DOffer.Offer -> Common.OfferResp
-mkOfferResp offer =
+mkOfferResp :: DOffer.Offer -> HighPrecMoney -> Common.OfferResp
+mkOfferResp offer budgetSpent =
   Common.OfferResp
     { id = offer.id,
       offerCode = offer.offerCode,
@@ -207,6 +249,9 @@ mkOfferResp offer =
       fixedPriceIncludedCharges = offer.fixedPriceIncludedCharges,
       driverRedemptionMethod = offer.driverRedemptionMethod,
       driverMessages = offer.driverMessages,
+      minAppVersions = offer.minAppVersions,
+      budgetAmount = offer.budgetAmount,
+      budgetSpent,
       createdAt = offer.createdAt,
       updatedAt = offer.updatedAt
     }
@@ -217,9 +262,7 @@ postOfferToggle ::
   Id DOffer.Offer ->
   Flow APISuccess
 postOfferToggle merchantShortId opCity offerId = do
-  _merchant <- QM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
-  _merchantOpCity <- CQMOC.findByMerchantIdAndCity _merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> _merchant.id.getId <> "-city-" <> show opCity)
-  offer <- QOffer.findById offerId >>= fromMaybeM (InvalidRequest $ "Offer not found: " <> offerId.getId)
+  offer <- findOfferInCity merchantShortId opCity offerId
   now <- getCurrentTime
   QOffer.updateByPrimaryKey offer {DOffer.isActive = not offer.isActive, DOffer.updatedAt = now}
   pure Success

@@ -24,6 +24,7 @@ module Lib.Finance.Balance
     getBalanceAmountsWith,
     getBalanceBreakdownById,
     resolveTransferAmount,
+    exceedsAvailable,
     withAccountBalanceLock,
     accountBalanceLockKey,
     withOwnerLock,
@@ -197,6 +198,12 @@ getProcessingOut account
         account.subLedger
     pure $ maybe 0 (max 0 . (.balance)) mbPayoutAcc
 
+-- | Money compared at cent precision: a balance is the sum of fractional ledger lines and can sit a
+--   floating-point hair below the amount those same lines add up to (6.809999999999998 against a
+--   requested 6.81). Anything short by less than half a cent is not a shortfall.
+exceedsAvailable :: HighPrecMoney -> HighPrecMoney -> Bool
+exceedsAvailable requested available = requested - available > 0.005
+
 -- | Resolve a requested amount against the breakdown. Pure so it can only be called
 --   with a breakdown read under the balance lock.
 --
@@ -214,7 +221,7 @@ resolveTransferAmount cfg breakdown requested = do
     AllAvailable -> Right (breakdown.available, True)
     Exact amt
       | amt <= 0 -> Left $ TransferError INVALID_TRANSFER_AMOUNT ("non-positive amount: " <> show amt)
-      | amt > breakdown.available -> Left $ AccountError InsufficientBalance ("requested " <> show amt <> ", available " <> show breakdown.available)
+      | amt `exceedsAvailable` breakdown.available -> Left $ AccountError InsufficientBalance ("requested " <> show amt <> ", available " <> show breakdown.available)
       | otherwise -> Right (amt, False)
   let (feeAmt, mbBearer) = if feeApplies then computeFee cfg.transferOutFee gross else (0, Nothing)
       net = case mbBearer of

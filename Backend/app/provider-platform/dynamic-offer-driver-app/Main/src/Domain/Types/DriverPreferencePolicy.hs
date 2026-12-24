@@ -23,8 +23,26 @@ data PreferenceValue = ToggleValue Bool | AutoAssignTiers
 data RuleMode = Locked | DefaultOnJoin
   deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
 
-data PreferenceRule = PreferenceRule {preference :: DriverPreference, mode :: RuleMode, value :: Maybe PreferenceValue}
-  deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
+data PreferenceRule = PreferenceRule
+  { preference :: DriverPreference,
+    mode :: RuleMode,
+    value :: Maybe PreferenceValue,
+    -- Ops-authored text the driver app shows when this lock blocks a change (e.g. names the
+    -- campaign/fleet). Data-driven so a new DriverPreference needs no FE change; gated by showToDriver.
+    message :: Maybe Text,
+    showToDriver :: Bool
+  }
+  deriving (Eq, Show, Generic, ToJSON, ToSchema)
+
+-- | Defaults message/showToDriver so policies stored before these fields were added still parse.
+instance FromJSON PreferenceRule where
+  parseJSON = A.withObject "PreferenceRule" $ \o ->
+    PreferenceRule
+      <$> o A..: "preference"
+      <*> o A..: "mode"
+      <*> o .:? "value"
+      <*> o .:? "message"
+      <*> o .:? "showToDriver" .!= False
 
 data PreferencePolicy = PreferencePolicy {hidden :: [DriverPreference], rules :: [PreferenceRule]}
   deriving (Eq, Show, Generic, ToJSON, ToSchema)
@@ -48,6 +66,10 @@ data PreferenceControl = PreferenceControl
     locked :: Bool,
     hidden :: Bool,
     lockedValue :: Maybe PreferenceValue,
-    lockedTiers :: Maybe [ServiceTierType]
+    lockedTiers :: Maybe [ServiceTierType],
+    -- Data-driven lock reason for the driver app: the ops-authored text and whether to surface it.
+    -- A new DriverPreference needs no FE change — FE just renders these for whatever controls it gets.
+    message :: Maybe Text,
+    showToDriver :: Bool
   }
   deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)

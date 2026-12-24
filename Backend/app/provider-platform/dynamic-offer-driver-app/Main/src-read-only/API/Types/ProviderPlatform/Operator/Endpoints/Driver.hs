@@ -48,7 +48,11 @@ data AllTimeOperatorAnalyticsRes = AllTimeOperatorAnalyticsRes
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data CourtRecordResult = CourtRecordResult {result :: Kernel.Prelude.Maybe Kernel.External.Verification.Types.CRCVerificationResponse, errorMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText}
+data CourtRecordResult = CourtRecordResult
+  { result :: Kernel.Prelude.Maybe Kernel.External.Verification.Types.CRCVerificationResponse,
+    errorMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    hasStoredReport :: Kernel.Prelude.Bool
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -150,6 +154,7 @@ data FleetType
   | NORMAL_FLEET
   | BUSINESS_FLEET
   | NORMAL_PRIVATE_VEHICLE_FLEET
+  | DRIVER_PAID_FLEET
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

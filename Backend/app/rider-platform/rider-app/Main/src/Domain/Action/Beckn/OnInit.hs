@@ -35,9 +35,10 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Safety.Domain.Types.Common as SafetyCommon
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import qualified SharedLogic.Person as SLP
+import qualified SharedLogic.RiderPayment.Charge as Charge
+import qualified SharedLogic.RiderPayment.Wallet as Wallet
 import SharedLogic.Utils (generateTwillioCallerIdentity)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -107,7 +108,7 @@ securedDepositAmount booking =
   case booking.bookingDepositAmount of
     Nothing -> pure Nothing
     Just amount -> do
-      holds <- BookingDeposit.findHolds booking.id
+      holds <- Wallet.findHolds Charge.depositHoldRefType booking.id.getId
       pure $ if null holds then Nothing else Just amount
 
 createFareBreakup ::
@@ -156,6 +157,7 @@ onInit req = do
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = decRider.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist decRider.merchantOperatingCityId.getId)
   now <- getLocalCurrentTime riderConfig.timeDiffFromUtc
   mbSecuredDeposit <- securedDepositAmount booking
+  enableOtpLessRide <- SLP.isOtpLessRide booking safetySettings.enableOtpLessRide
   let fromLocation = booking.fromLocation
       mbToLocation = getToLocationFromBookingDetails booking.bookingDetails
       onInitRes =
@@ -184,7 +186,7 @@ onInit req = do
             riderCallIdentity = if fromMaybe False riderConfig.enablePersonCallIdentity then Just (generateTwillioCallerIdentity person.id) else Nothing,
             enableFrequentLocationUpdates = checkSafetySettingConstraint (convertToPersonRideShareOptions <$> safetySettings.aggregatedRideShareSetting) riderConfig now,
             paymentId = req.paymentId,
-            enableOtpLessRide = isBookingMeterRide booking.bookingDetails || fromMaybe False safetySettings.enableOtpLessRide,
+            enableOtpLessRide,
             tripCategory = booking.tripCategory,
             paymentMode = booking.paymentMode,
             driverPreference = booking.driverPreference,
@@ -198,10 +200,6 @@ onInit req = do
   where
     prependZero :: Text -> Text
     prependZero str = "0" <> str
-
-    isBookingMeterRide = \case
-      DRB.MeterRideDetails _ -> True
-      _ -> False
 
     getToLocationFromBookingDetails = \case
       DRB.RentalDetails _ -> Nothing
@@ -252,6 +250,7 @@ buildOnInitResFromBooking bookingId = do
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = decRider.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist decRider.merchantOperatingCityId.getId)
   now <- getLocalCurrentTime riderConfig.timeDiffFromUtc
   mbSecuredDeposit <- securedDepositAmount booking
+  enableOtpLessRide <- SLP.isOtpLessRide booking safetySettings.enableOtpLessRide
   let fromLocation = booking.fromLocation
       mbToLocation = getToLocationFromBookingDetails booking.bookingDetails
   pure
@@ -284,7 +283,7 @@ buildOnInitResFromBooking bookingId = do
         isValueAddNP,
         enableFrequentLocationUpdates = checkSafetySettingConstraint (convertToPersonRideShareOptions <$> safetySettings.aggregatedRideShareSetting) riderConfig now,
         paymentId = Nothing,
-        enableOtpLessRide = isBookingMeterRide booking.bookingDetails || fromMaybe False safetySettings.enableOtpLessRide,
+        enableOtpLessRide,
         tripCategory = booking.tripCategory,
         paymentMode = booking.paymentMode,
         paymentInstrument = booking.paymentInstrument,
@@ -302,10 +301,6 @@ buildOnInitResFromBooking bookingId = do
 
     prependZero :: Text -> Text
     prependZero str = "0" <> str
-
-    isBookingMeterRide = \case
-      DRB.MeterRideDetails _ -> True
-      _ -> False
 
     getToLocationFromBookingDetails = \case
       DRB.RentalDetails _ -> Nothing

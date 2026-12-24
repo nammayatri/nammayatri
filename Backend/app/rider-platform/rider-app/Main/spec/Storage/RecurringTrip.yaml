@@ -1,0 +1,208 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  PassOrganization: Domain.Types.PassOrganization
+  Location: Domain.Types.Location
+  ServiceTierType: Domain.Types.ServiceTierType
+  UTCTime: Data.Time
+  DayOfWeek: Data.Time.Calendar
+  TimeOfDay: Data.Time.LocalTime
+  Day: Data.Time
+
+# A recurring trip: a rider's standing order for rides. They want to travel between two places at a time, on given days,
+# for a while, under a programme (a company, a school; none: on their own) that approves and may pay. This row is the
+# request and its lifecycle; its legs (recurring_trip_leg) are the travel. Every service day each leg of a committed trip
+# becomes an ordinary booking (SharedLogic.RecurringTrip.Trips): the corporate shuttle is one way of fulfilling it, a
+# seat on a shared-route run; a private scheduled ride is another.
+#
+# A change the rider asks for while a version is approved is a new row with `replaces` pointing at it: the approved one
+# stays in force until ops approve the change, which supersedes it. Ops' review is on the row; the rider's acceptance of
+# the offer (their route and stop) is committedAt; payment is a pass term beside it (purchased_pass), not here.
+RecurringTrip:
+  tableName: recurring_trip
+
+  fields:
+    id: Id RecurringTrip
+    riderId: Id Person
+    # the programme that approves (and may pay): a corporate pass organisation; none: the rider alone
+    programId: Maybe (Id PassOrganization)
+    daysOfWeek: "[DayOfWeek]"
+    # the vehicle the rider prefers, a service tier: a hint for ops, the route they ride decides
+    vehiclePreference: Maybe ServiceTierType
+    # REQUESTED: waiting for ops; APPROVED: in force (planned and ridden); REJECTED: ops said no (the rider stays on the
+    # version approved before, if any); SUPERSEDED: a later version was approved; ENDED: the rider or the programme ended it
+    status: RecurringTripStatus
+    # the approved version this request changes; none: the rider's first request, or a change to nothing approved yet
+    replaces: Maybe (Id RecurringTrip)
+    reviewNote: Maybe Text
+    reviewedAt: Maybe UTCTime
+    # the rider accepted the offer (their route, stop and times) and rides from activeFrom; none: not yet
+    committedAt: Maybe UTCTime
+    activeFrom: Maybe Day
+    activeUntil: Maybe Day
+    # paused: not planned from pausedFrom through pausedUntil (local dates); no pausedUntil: stopped until resumed
+    pausedFrom: Maybe Day
+    pausedUntil: Maybe Day
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  types:
+    RecurringTripStatus:
+      enum: "REQUESTED, APPROVED, REJECTED, SUPERSEDED, ENDED"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <RecurringTripStatus>
+    - Custom Kernel.Utils.TH.mkHttpInstancesForEnum <RecurringTripStatus>
+
+  beamType:
+    daysOfWeek: "[Text]"
+
+  toTType:
+    daysOfWeek: map show daysOfWeek|E
+
+  fromTType:
+    daysOfWeek: (read . Data.Text.unpack) <$> daysOfWeek|E
+
+  sqlType:
+    daysOfWeek: "text[]"
+    vehiclePreference: text
+    status: text
+    reviewNote: text
+    activeFrom: date
+    activeUntil: date
+    pausedFrom: date
+    pausedUntil: date
+
+  constraints:
+    id: PrimaryKey
+    riderId: SecondaryKey
+
+  queries:
+    findAllByRiderId:
+      kvFunction: findAllWithKV
+      where: riderId
+
+    findAllByMerchantOperatingCityId:
+      kvFunction: findAllWithOptionsKV
+      where: merchantOperatingCityId
+      orderBy:
+        field: updatedAt
+        order: desc
+
+    findAllByProgramId:
+      kvFunction: findAllWithOptionsKV
+      where: programId
+      orderBy:
+        field: updatedAt
+        order: desc
+
+  excludedFields: [merchantOperatingCityId, merchantId, createdAt, updatedAt]
+
+  extraOperations:
+    - EXTRA_DOMAIN_TYPE_FILE # brings the ToSchema DayOfWeek orphan into scope for the API types
+
+# One direction of a recurring trip: from where to where, leaving when, and how the platform fulfils it. A round trip is
+# two legs; a one-way trip one. direction says which end is the programme's place (its office): TO_HUB is the morning leg
+# to the office, FROM_HUB the evening leg home; none: a point-to-point trip. The rider's own end is their place: the leg
+# keeps how they pinned it and the stop they ride from there (chosen in GIMS, or planned for their own location). The
+# placement is where the planner or ops put the leg: on the saved base (base*, as GIMS serves it) and by hand (ops*).
+RecurringTripLeg:
+  tableName: recurring_trip_leg
+
+  fields:
+    id: Id RecurringTripLeg
+    recurringTripId: Id RecurringTrip
+    direction: Maybe LegDirection
+    originLocationId: Id Location
+    destinationLocationId: Id Location
+    # when the rider wants to leave the origin
+    departAt: TimeOfDay
+    # how the rider pinned their own end: the phone's GPS position (with its accuracy, metres) or an address they searched
+    placeSource: Maybe PlaceSource
+    placeAccuracyMeters: Maybe Double
+    # the stop the rider rides from on their side: one they chose in GIMS (CHOSEN), or the one the planner gave their own
+    # location once approved (PLANNED); none yet. Its name and place are copied from GIMS or the planner
+    stopCode: Maybe Text
+    stopName: Maybe Text
+    stopLat: Maybe Double
+    stopLon: Maybe Double
+    stopSource: Maybe StopSource
+    # the leg on the saved base, as GIMS serves it (none: not on the base); only saving the base changes them
+    baseRouteCode: Maybe Text
+    baseTripId: Maybe Text
+    baseStopCode: Maybe Text
+    # the route and stop ops put the leg on by hand, laid over every plan until ops change it; none: the planner places it
+    opsRouteCode: Maybe Text
+    opsStopCode: Maybe Text
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  types:
+    LegDirection:
+      enum: "TO_HUB, FROM_HUB"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    PlaceSource:
+      enum: "GPS, MANUAL"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+    StopSource:
+      enum: "CHOSEN, PLANNED"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
+
+  domainInstance:
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <LegDirection>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <PlaceSource>
+    - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum <StopSource>
+    - Custom Kernel.Utils.TH.mkHttpInstancesForEnum <LegDirection>
+
+  sqlType:
+    direction: text
+    departAt: time
+    placeSource: text
+    stopCode: text
+    stopName: text
+    stopSource: text
+    baseRouteCode: text
+    baseTripId: text
+    baseStopCode: text
+    opsRouteCode: text
+    opsStopCode: text
+
+  constraints:
+    id: PrimaryKey
+    recurringTripId: SecondaryKey
+
+  queries:
+    findAllByRecurringTripId:
+      kvFunction: findAllWithKV
+      where: recurringTripId
+
+    updateStopById:
+      kvFunction: updateOneWithKV
+      params: [stopCode, stopName, stopLat, stopLon, stopSource]
+      where: id
+
+    updateBasePlacementById:
+      kvFunction: updateOneWithKV
+      params: [baseRouteCode, baseTripId, baseStopCode]
+      where: id
+
+    updateOpsPlacementById:
+      kvFunction: updateOneWithKV
+      params: [opsRouteCode, opsStopCode]
+      where: id
+
+    updateDepartAtById:
+      kvFunction: updateOneWithKV
+      params: [departAt]
+      where: id
+
+  excludedFields: [merchantOperatingCityId, merchantId, createdAt, updatedAt]
+
+  extraOperations:
+    - EXTRA_QUERY_FILE

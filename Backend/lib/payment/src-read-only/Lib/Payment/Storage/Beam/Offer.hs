@@ -14,6 +14,7 @@ import qualified Lib.Payment.Domain.Types.Offer
 
 data OfferT f = OfferT
   { autoApply :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    budgetAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     currency :: B.C f Kernel.Types.Common.Currency,
     description :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
@@ -30,6 +31,7 @@ data OfferT f = OfferT
     maxDiscount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     merchantId :: B.C f Kernel.Prelude.Text,
     merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
+    minAppVersions :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     minimumAmount :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
     offerCode :: B.C f Kernel.Prelude.Text,
     offerEligibilityJsonLogic :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),

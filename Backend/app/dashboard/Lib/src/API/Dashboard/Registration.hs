@@ -25,18 +25,29 @@ import Kernel.Utils.Common
 import Servant
 import Tools.Auth.Dashboard
 import Tools.Auth.DashboardLoginFlow (DashboardLoginFlow, withDashboardDbFlowHandlerAPI)
+import Tools.Servant.DeviceHeaders (DeviceHandler, WithDeviceHeaders, withLoginDevice)
 
 type API =
   "user"
     :> ( "login"
-           :> ReqBody '[JSON] DReg.LoginReq
-           :> Post '[JSON] DReg.LoginRes
+           :> WithDeviceHeaders
+                ( ReqBody '[JSON] DReg.LoginReq
+                    :> Post '[JSON] DReg.LoginRes
+                )
            :<|> "logout"
              :> DashboardAuth 'DASHBOARD_USER
+             :> QueryParam "logoutFromAllDevices" Bool
              :> Post '[JSON] DReg.LogoutRes
            :<|> "logoutAllMerchants"
              :> DashboardAuth 'DASHBOARD_USER
              :> Post '[JSON] DReg.LogoutRes
+           :<|> "otherSessions"
+             :> DashboardAuth 'DASHBOARD_USER
+             :> Get '[JSON] DReg.OtherSessionsRes
+           :<|> "logoutOtherSessions"
+             :> DashboardAuth 'DASHBOARD_USER
+             :> ReqBody '[JSON] DReg.LogoutOtherSessionsReq
+             :> Post '[JSON] DReg.LogoutSessionsRes
            :<|> "initiate2FaSetup"
              :> ReqBody '[JSON] DReg.Initiate2FASetupReq
              :> Post '[JSON] DReg.Initiate2FASetupRes
@@ -57,12 +68,16 @@ type API =
              :> Post '[JSON] APISuccess
            :<|> "switchMerchant"
              :> DashboardAuth 'DASHBOARD_USER
-             :> ReqBody '[JSON] DReg.SwitchMerchantReq
-             :> Post '[JSON] DReg.LoginRes
+             :> WithDeviceHeaders
+                  ( ReqBody '[JSON] DReg.SwitchMerchantReq
+                      :> Post '[JSON] DReg.LoginRes
+                  )
            :<|> "switchMerchantAndCity"
              :> DashboardAuth 'DASHBOARD_USER
-             :> ReqBody '[JSON] DReg.SwitchMerchantAndCityReq
-             :> Post '[JSON] DReg.LoginRes
+             :> WithDeviceHeaders
+                  ( ReqBody '[JSON] DReg.SwitchMerchantAndCityReq
+                      :> Post '[JSON] DReg.LoginRes
+                  )
            -- No login: the user forgot their password. Same answer for every email.
            :<|> "forgotPassword"
              :> ReqBody '[JSON] DForgot.ForgotPasswordReq
@@ -88,8 +103,10 @@ type API =
                       :> ( "options"
                              :> Post '[JSON] DPasskey.RawJSON
                              :<|> "verify"
-                               :> ReqBody '[JSON] DPasskey.RawJSON
-                               :> Post '[JSON] DReg.LoginRes
+                               :> WithDeviceHeaders
+                                    ( ReqBody '[JSON] DPasskey.RawJSON
+                                        :> Post '[JSON] DReg.LoginRes
+                                    )
                          )
                     -- Authed "manage devices": the signed-in user's own enrolled passkeys.
                     :<|> "list"
@@ -100,6 +117,11 @@ type API =
                       :> Capture "passkeyId" (Id DPKC.PasskeyCredential)
                       :> Delete '[JSON] APISuccess
                 )
+           -- The fleets this session works on (fleet scope). The session is the token the request came with.
+           :<|> "switchScope"
+             :> DashboardAuth 'DASHBOARD_USER
+             :> ReqBody '[JSON] DReg.SwitchScopeReq
+             :> Post '[JSON] DReg.SwitchScopeRes
        )
 
 handler :: DashboardLoginFlow r => FlowServerR r API
@@ -107,6 +129,8 @@ handler =
   login
     :<|> logout
     :<|> logoutAllMerchants
+    :<|> otherSessions
+    :<|> logoutOtherSessions
     :<|> initiate2FASetup
     :<|> verify2FASetup
     :<|> twoFaStatus
@@ -121,15 +145,22 @@ handler =
              :<|> passkeyList
              :<|> passkeyDelete
          )
+    :<|> switchScope
 
-login :: DashboardLoginFlow r => DReg.LoginReq -> FlowHandlerR r DReg.LoginRes
-login = withDashboardDbFlowHandlerAPI . DReg.login
+login :: DashboardLoginFlow r => DeviceHandler (DReg.LoginReq -> FlowHandlerR r DReg.LoginRes)
+login = withLoginDevice $ \getDevice req -> withDashboardDbFlowHandlerAPI $ getDevice >>= \device -> DReg.login device req
 
-logout :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DReg.LogoutRes
-logout = withDashboardDbFlowHandlerAPI . DReg.logout
+logout :: DashboardLoginFlow r => TokenInfo -> Maybe Bool -> FlowHandlerR r DReg.LogoutRes
+logout tokenInfo = withDashboardDbFlowHandlerAPI . DReg.logout tokenInfo
 
 logoutAllMerchants :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DReg.LogoutRes
 logoutAllMerchants = withDashboardDbFlowHandlerAPI . DReg.logoutAllMerchants
+
+otherSessions :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DReg.OtherSessionsRes
+otherSessions = withDashboardDbFlowHandlerAPI . DReg.listOtherSessions
+
+logoutOtherSessions :: DashboardLoginFlow r => TokenInfo -> DReg.LogoutOtherSessionsReq -> FlowHandlerR r DReg.LogoutSessionsRes
+logoutOtherSessions tokenInfo = withDashboardDbFlowHandlerAPI . DReg.logoutOtherSessions tokenInfo
 
 initiate2FASetup :: DashboardLoginFlow r => DReg.Initiate2FASetupReq -> FlowHandlerR r DReg.Initiate2FASetupRes
 initiate2FASetup = withDashboardDbFlowHandlerAPI . DReg.initiate2FASetup
@@ -146,11 +177,14 @@ twoFaAdminReset token = withDashboardDbFlowHandlerAPI . DReg.adminResetTwoFa tok
 setTwoFaMode :: DashboardLoginFlow r => TokenInfo -> DReg.TwoFaModeReq -> FlowHandlerR r APISuccess
 setTwoFaMode token = withDashboardDbFlowHandlerAPI . DReg.setTwoFaMode token
 
-switchMerchant :: DashboardLoginFlow r => TokenInfo -> DReg.SwitchMerchantReq -> FlowHandlerR r DReg.LoginRes
-switchMerchant token = withDashboardDbFlowHandlerAPI . DReg.switchMerchant token
+switchMerchant :: DashboardLoginFlow r => TokenInfo -> DeviceHandler (DReg.SwitchMerchantReq -> FlowHandlerR r DReg.LoginRes)
+switchMerchant token = withLoginDevice $ \getDevice req -> withDashboardDbFlowHandlerAPI $ getDevice >>= \device -> DReg.switchMerchant device token req
 
-switchMerchantAndCity :: DashboardLoginFlow r => TokenInfo -> DReg.SwitchMerchantAndCityReq -> FlowHandlerR r DReg.LoginRes
-switchMerchantAndCity token = withDashboardDbFlowHandlerAPI . DReg.switchMerchantAndCity token
+switchMerchantAndCity :: DashboardLoginFlow r => TokenInfo -> DeviceHandler (DReg.SwitchMerchantAndCityReq -> FlowHandlerR r DReg.LoginRes)
+switchMerchantAndCity token = withLoginDevice $ \getDevice req -> withDashboardDbFlowHandlerAPI $ getDevice >>= \device -> DReg.switchMerchantAndCity device token req
+
+switchScope :: DashboardLoginFlow r => TokenInfo -> DReg.SwitchScopeReq -> FlowHandlerR r DReg.SwitchScopeRes
+switchScope token = withDashboardDbFlowHandlerAPI . DReg.switchScope token
 
 forgotPassword :: DashboardLoginFlow r => DForgot.ForgotPasswordReq -> FlowHandlerR r DForgot.ForgotPasswordRes
 forgotPassword = withDashboardDbFlowHandlerAPI . DForgot.forgotPassword
@@ -167,8 +201,8 @@ passkeyRegisterVerify token = withDashboardDbFlowHandlerAPI . DPasskey.passkeyRe
 passkeyLoginOptions :: DashboardLoginFlow r => FlowHandlerR r DPasskey.RawJSON
 passkeyLoginOptions = withDashboardDbFlowHandlerAPI DPasskey.passkeyLoginOptions
 
-passkeyLoginVerify :: DashboardLoginFlow r => DPasskey.RawJSON -> FlowHandlerR r DReg.LoginRes
-passkeyLoginVerify = withDashboardDbFlowHandlerAPI . DPasskey.passkeyLoginVerify
+passkeyLoginVerify :: DashboardLoginFlow r => DeviceHandler (DPasskey.RawJSON -> FlowHandlerR r DReg.LoginRes)
+passkeyLoginVerify = withLoginDevice $ \getDevice req -> withDashboardDbFlowHandlerAPI $ getDevice >>= \device -> DPasskey.passkeyLoginVerify device req
 
 passkeyList :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r [DPasskey.PasskeyInfo]
 passkeyList = withDashboardDbFlowHandlerAPI . DPasskey.passkeyList

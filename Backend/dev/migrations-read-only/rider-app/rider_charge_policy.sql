@@ -1,0 +1,24 @@
+CREATE TABLE atlas_app.rider_charge_policy ();
+
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN auto_refund_unspent_top_up boolean NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN driver_cancel_shortfall text ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN enabled boolean NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN funding_mode text ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN grace_seconds integer ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN hold_grace_seconds integer ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN is_scheduled boolean ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN merchant_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN merchant_operating_city_id character varying(36) NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN order_expiry_minutes integer ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN payment_instrument text ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN purpose text NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN refunds_enabled boolean NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN settle_delay_sec integer ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN shortfall text NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN timing text NOT NULL;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN top_up_shape text ;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
+ALTER TABLE atlas_app.rider_charge_policy ADD COLUMN vehicle_category text ;
+ALTER TABLE atlas_app.rider_charge_policy ADD PRIMARY KEY ( id);

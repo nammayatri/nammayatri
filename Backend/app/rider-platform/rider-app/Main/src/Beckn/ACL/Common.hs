@@ -39,6 +39,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Servant.Client.Core as SCC
 import SharedLogic.Search as SLS
+import qualified Storage.Queries.BookingExtra as QRBE
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -145,7 +146,7 @@ parseBookingDetails order msgId = do
     Common.BookingDetails
       { bppBookingId = Id bppBookingId,
         bppRideId = Id bppRideId,
-        driverMobileCountryCode = Just "+91", -----------TODO needs to be added in agent Tags------------
+        driverMobileCountryCode = Just $ fromMaybe "+91" (Utils.getTag Tag.DRIVER_PHONE_COUNTRY_CODE tagGroups),
         driverRating = realToFrac <$> rating,
         driverRegisteredAt = registeredAt,
         vehicleModel = fromMaybe "UNKWOWN" vehicleModel,
@@ -170,6 +171,21 @@ parseRideAssignedEvent order msgId txnId bppUri = do
       isSafetyPlus = isJust $ Utils.getTag Tag.IS_SAFETY_PLUS tagGroups
       isScheduledRideActivated = isJust $ Utils.getTag Tag.IS_SCHEDULED_RIDE_ACTIVATED tagGroups
       favCount :: Maybe Int = readMaybe . T.unpack =<< Utils.getTag Tag.FAVOURITE_COUNT tagGroups
+      orderTagGroups = order.orderTags
+      bppInvoiceProviderFields =
+        QRBE.BPPInvoiceProviderFields
+          { issuedById = Utils.getTag Tag.ISSUED_BY_ID orderTagGroups,
+            issuedByName = Utils.getTag Tag.ISSUED_BY_NAME orderTagGroups,
+            issuedByAddress = Utils.getTag Tag.ISSUED_BY_ADDRESS orderTagGroups,
+            supplierName = Utils.getTag Tag.SUPPLIER_NAME orderTagGroups,
+            supplierAddress = Utils.getTag Tag.SUPPLIER_ADDRESS orderTagGroups,
+            supplierGSTIN = Utils.getTag Tag.SUPPLIER_GSTIN orderTagGroups,
+            supplierTaxNo = Utils.getTag Tag.SUPPLIER_TAX_NO orderTagGroups,
+            supplierId = Utils.getTag Tag.SUPPLIER_ID orderTagGroups,
+            issuedByGstin = Utils.getTag Tag.ISSUED_BY_GSTIN orderTagGroups,
+            issuedByTaxNo = Utils.getTag Tag.ISSUED_BY_TAX_NO orderTagGroups,
+            issuedByLogoUrl = Utils.getTag Tag.ISSUED_BY_LOGO_URL orderTagGroups
+          }
   let mbFareBreakupsQuotationBreakup = order.orderQuote >>= (.quotationBreakup)
   let fareBreakups = mbFareBreakupsQuotationBreakup <&> (mapMaybe mkDFareBreakup)
   -- Dynamic BPP reallocation re-prices per driver; carry the new quote fare so the BAP can re-bill on reassignment.

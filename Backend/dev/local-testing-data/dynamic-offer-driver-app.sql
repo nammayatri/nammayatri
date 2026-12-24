@@ -696,19 +696,20 @@ WHERE tc.merchant_operating_city_id = c.id
 -- 14. IJ Cash/NetOff wallet for NAMMA_YATRI_PARTNER Bangalore (Local_NY_Bangalore).
 -- Local-only: S3 master_to_local often ships enableDriverWallet=false and omits
 -- finance_account_config. sync_config re-applies this file after import.
+-- Wallet on, and no cash-ride wallet minimum (master_to_local v21 sets it to 1): a minimum
+-- would drop every fresh test driver (wallet 0) from the nearby driver pool.
 -- ────────────────────────────────────────────────────────────────────────
 UPDATE atlas_driver_offer_bpp.transporter_config tc
-SET driver_wallet_config = jsonb_set(
-      COALESCE(tc.driver_wallet_config::jsonb, '{}'::jsonb),
-      '{enableDriverWallet}',
-      'true'::jsonb
+SET driver_wallet_config = (
+      (COALESCE(tc.driver_wallet_config::jsonb, '{}'::jsonb)
+        || '{"enableDriverWallet": true}'::jsonb)   -- turn the wallet on
+      - 'minWalletAmountForCashRides'               -- remove the cash-ride minimum
     )::json
   , updated_at = now()
 FROM atlas_driver_offer_bpp.merchant_operating_city c
 WHERE tc.merchant_operating_city_id = c.id
   AND c.merchant_short_id = 'NAMMA_YATRI_PARTNER'
-  AND c.city = 'Bangalore'
-  AND coalesce((tc.driver_wallet_config::jsonb ->> 'enableDriverWallet')::boolean, false) = false;
+  AND c.city = 'Bangalore';
 
 INSERT INTO atlas_driver_offer_bpp.finance_account_config
   (id, merchant_id, merchant_operating_city_id, account_type, counterparty_type, sub_ledger,
@@ -784,3 +785,30 @@ SET logic = regexp_replace(logic, '"minWalletAmountForCashRides":\s*[0-9.]+', '"
   , updated_at = now()
 WHERE domain = 'DRIVER-CONFIG_TransporterConfig'
   AND logic ~ '"minWalletAmountForCashRides":\s*[0-9]';
+
+-- ────────────────────────────────────────────────────────────────────────
+-- 16. document_verification_config.role
+-- Add Vehicle looks up DRIVER rows. A config-sync that lands role as ''
+-- makes Bangalore return ONBOARDING_DOCUMENT_CONFIG_NOT_FOUND. Drop empty-role
+-- duplicates when a DRIVER row already owns the same key, then fill the rest.
+-- After this, clear Redis ConfigPilot:DocumentVerificationConfig or restart
+-- driver-app: the empty DRIVER list is cached in Config Pilot.
+-- ────────────────────────────────────────────────────────────────────────
+
+-- DONT RUN IN PROD/MASTER - ONLY FOR LOCAL TESTING
+DELETE FROM atlas_driver_offer_bpp.document_verification_config e
+WHERE e.role = ''
+  AND EXISTS (
+    SELECT 1
+    FROM atlas_driver_offer_bpp.document_verification_config d
+    WHERE d.document_type = e.document_type
+      AND d.merchant_operating_city_id = e.merchant_operating_city_id
+      AND d.onboarding_type = e.onboarding_type
+      AND d.permit_type IS NOT DISTINCT FROM e.permit_type
+      AND d.vehicle_category = e.vehicle_category
+      AND d.role = 'DRIVER'
+  );
+
+UPDATE atlas_driver_offer_bpp.document_verification_config
+SET role = 'DRIVER', updated_at = now()
+WHERE role IS NULL OR role = '';

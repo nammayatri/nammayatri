@@ -177,3 +177,9 @@ updateAvailableTripCountIfLowerById availableTripCount id = do
             ]
         ]
     ]
+
+-- | The stop the term is for (the corporate shuttle's pickup stop), set after the purchase.
+updateSourceStopCodeById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe Text -> Id DPurchasedPassPayment.PurchasedPassPayment -> m ()
+updateSourceStopCodeById sourceStopCode (Id paymentId) = do
+  now <- getCurrentTime
+  updateWithKV [Se.Set Beam.sourceStopCode sourceStopCode, Se.Set Beam.updatedAt now] [Se.Is Beam.id $ Se.Eq paymentId]

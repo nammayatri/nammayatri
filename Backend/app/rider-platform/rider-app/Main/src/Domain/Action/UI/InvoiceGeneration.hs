@@ -17,7 +17,6 @@ module Domain.Action.UI.InvoiceGeneration where
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
 import qualified Data.Time as DT
-import Data.Time.Calendar (toGregorian)
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Booking.API as DBAPI
 import qualified Domain.Types.EmailTemplate as DET
@@ -195,37 +194,22 @@ validateInvoiceRequest ::
   m ()
 validateInvoiceRequest GenerateInvoiceReq {..} = do
   now <- getCurrentTime
+  whenJust (listToMaybe $ invoiceDateRangeErrors now startDate endDate) $
+    throwError . InvalidRequest
 
-  let (currentYear, _, _) = toGregorian $ DT.utctDay now
-      _startYear = (\(y, _, _) -> y) $ toGregorian $ DT.utctDay startDate
-      endYear = (\(y, _, _) -> y) $ toGregorian $ DT.utctDay endDate
-
-      daysDiff = diffUTCTime endDate startDate
-      daysCount = daysDiff / DT.nominalDay
-
-  -- Validate: Date range can't be more than 30 days
-  when (daysCount > 31) $
-    throwError $ InvalidRequest "Date range cannot exceed 31 days"
-
-  -- Validate: Start date must not be more than 1 year in the past
-  let oneYearInSeconds = 365 * DT.nominalDay
-      timeSinceStart = diffUTCTime now startDate
-  when (timeSinceStart > oneYearInSeconds) $
-    throwError $ InvalidRequest "Start date cannot be more than 1 year in the past"
-
-  -- Validate: End date must be from current year
-  when (endYear /= currentYear) $
-    throwError $ InvalidRequest "End date must be from current year"
-
-  -- Validate: Start date should be before end date
-  when (startDate >= endDate) $
-    throwError $ InvalidRequest "Start date must be before end date"
-
-  -- Validate: End date shouldn't be in future (compare by date only, not time)
-  let todayDate = DT.utctDay now
-      endDateDay = DT.utctDay endDate
-  when (endDateDay > todayDate) $
-    throwError $ InvalidRequest "End date cannot be in the future"
+-- | What is wrong with an invoice date range, in the order the checks are reported.
+-- The range may end in an earlier year than today: in January "last month" is December.
+invoiceDateRangeErrors :: UTCTime -> UTCTime -> UTCTime -> [Text]
+invoiceDateRangeErrors now startDate endDate =
+  catMaybes
+    [ check (diffUTCTime endDate startDate > 31 * DT.nominalDay) "Date range cannot exceed 31 days",
+      check (diffUTCTime now startDate > 365 * DT.nominalDay) "Start date cannot be more than 1 year in the past",
+      check (startDate >= endDate) "Start date must be before end date",
+      -- Compared by date only, not time.
+      check (DT.utctDay endDate > DT.utctDay now) "End date cannot be in the future"
+    ]
+  where
+    check failed message = if failed then Just message else Nothing
 
 -- | Check if booking has at least one completed ride
 hasExactlyOneRide :: DBAPI.BookingAPIEntity -> Bool

@@ -18,3 +18,15 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"GetZoneLiveBookingsNearbyDrivers","migration":"capability","param":"city-operations.scheduled-bookings.read","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.scheduled-bookings.read', 'DASHBOARD', 'PROVIDER_MANAGEMENT/ZONE_LIVE_BOOKINGS/GET_ZONE_LIVE_BOOKINGS_NEARBY_DRIVERS' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"PostZoneLiveBookingsAssign","migration":"capability","param":"city-operations.scheduled-bookings.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.scheduled-bookings.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/ZONE_LIVE_BOOKINGS/POST_ZONE_LIVE_BOOKINGS_ASSIGN' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostZoneLiveBookingsUnassign","migration":"capability","param":"city-operations.scheduled-bookings.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.scheduled-bookings.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/ZONE_LIVE_BOOKINGS/POST_ZONE_LIVE_BOOKINGS_UNASSIGN' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostZoneLiveBookingsStartOtpRide","migration":"capability","param":"city-operations.scheduled-bookings.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.scheduled-bookings.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/ZONE_LIVE_BOOKINGS/POST_ZONE_LIVE_BOOKINGS_START_OTP_RIDE' ) ON CONFLICT DO NOTHING;

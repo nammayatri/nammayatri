@@ -14,6 +14,7 @@ import Domain.Types.FleetDriverAssociation
 import qualified Domain.Types.FleetDriverAssociation as DFDA
 import qualified Domain.Types.FleetOwnerInformation as Fields
 import qualified Domain.Types.FleetOwnership as DFO
+import Domain.Types.Lockable (lockable, ownValue)
 import Domain.Types.Merchant (Merchant)
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person
@@ -121,7 +122,7 @@ effectiveEnableCashRide ::
   Maybe Bool ->
   Bool
 effectiveEnableCashRide now driverFlag mbFda fleetOwnerFlag = case mfilter (isActiveFleetAssociation now) mbFda of
-  Just fda -> fromMaybe True fleetOwnerFlag && fromMaybe True fda.enableCashRide
+  Just fda -> fromMaybe True fleetOwnerFlag && fromMaybe True (ownValue fda.enableCashRide)
   Nothing -> fromMaybe True driverFlag
 
 createFleetDriverAssociationIfNotExists ::
@@ -164,7 +165,7 @@ createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorI
                   fleetOwnerId = fleetOwnerId.getId,
                   associatedOn = Just now,
                   onboardingVehicleCategory = Just onboardingVehicleCategory,
-                  enableCashRide = Nothing,
+                  enableCashRide = lockable Nothing,
                   onboardedOperatorId,
                   docsVerificationStatusUpdatedAt = mbDriverInfo >>= (.docsVerificationStatusUpdatedAt),
                   createdAt = now,
@@ -175,7 +176,7 @@ createFleetDriverAssociationIfNotExists driverId fleetOwnerId onboardedOperatorI
                   ..
                 }
         createWithKV newAssociation
-        let mbDriverCashRide = if isActive then Nothing else mbDriverInfo >>= (.enableCashRide)
+        let mbDriverCashRide = if isActive then Nothing else mbDriverInfo >>= ownValue . (.enableCashRide)
         syncFleetLinkToLTS now driverId fleetOwnerId mbDriverCashRide (Just newAssociation)
         onCreated
 
@@ -213,7 +214,7 @@ createFleetDriverAssociationWithLTSSync driverId fleetOwnerId onboardedOperatorI
               responseReason = Nothing,
               requestedBy = Just DFDA.Fleet,
               consentGiven = Nothing,
-              enableCashRide = Nothing,
+              enableCashRide = lockable Nothing,
               docsVerificationStatusUpdatedAt = mbDriverInfo >>= (.docsVerificationStatusUpdatedAt),
               merchantId,
               merchantOperatingCityId,
@@ -326,7 +327,7 @@ updateEnableCashRideForAssociations enableCashRide batchSize assocs = do
   ownerFlag <- fleetOwnerEnableCashRideFlags assocs
   syncEnableCashRideToLTS
     batchSize
-    [(a.driverId, effectiveEnableCashRide now Nothing (Just a {DFDA.enableCashRide = enableCashRide}) (join $ M.lookup a.fleetOwnerId ownerFlag)) | a <- assocs]
+    [(a.driverId, effectiveEnableCashRide now Nothing (Just a {DFDA.enableCashRide = lockable enableCashRide}) (join $ M.lookup a.fleetOwnerId ownerFlag)) | a <- assocs]
 
 updateEnableCashRideForDriversWithSync ::
   (MonadFlow m, Forkable m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
@@ -755,7 +756,7 @@ endFleetDriverAssociation fleetOwnerId (Id driverId) = do
       [Se.Set BeamFDVA.associatedTill $ Just now, Se.Set BeamFDVA.isActive False]
       [Se.And [Se.Is BeamFDVA.fleetOwnerId (Se.Eq fleetOwnerId), Se.Is BeamFDVA.associatedTill (Se.GreaterThan $ Just now), Se.Is BeamFDVA.driverId (Se.Eq driverId)]]
     mbDriverInfo <- QDIE.findById (Id driverId)
-    let effective = effectiveEnableCashRide now (mbDriverInfo >>= (.enableCashRide)) Nothing Nothing
+    let effective = effectiveEnableCashRide now (mbDriverInfo >>= ownValue . (.enableCashRide)) Nothing Nothing
     LTSSync.syncDriverPoolDataToLTS (Id driverId) $
       LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
 
@@ -789,9 +790,12 @@ findAllDriversByFleetOwnerIdByMode fleetOwnerId mode mbIsActive limitVal offsetV
 
 ----------------------------- multi fleet owner queries ----------------------------------
 
+-- These read only the drivers of the fleets given. With cities given, a fleet's driver with no city of their own
+-- passes, as on 'findAllActiveDriverByFleetOwnerIdWithDriverInfoMF': the fleet is what places them.
 findAllActiveDriverByFleetOwnerIds ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r, EncFlow m r) =>
   [Text] ->
+  Maybe [Text] ->
   Maybe Int ->
   Maybe Int ->
   Maybe DbHash ->
@@ -805,7 +809,7 @@ findAllActiveDriverByFleetOwnerIds ::
   Maybe OnboardingAs ->
   Maybe Bool ->
   m [(FleetDriverAssociation, Person)]
-findAllActiveDriverByFleetOwnerIds fleetOwnerIds Nothing Nothing mbMobileNumberSearchStringHash mbName mbSearchString mbIsActive mbVerified mbApprovalFilter mbEnabled mbBlocked mbOnboardingAs mbHasRequestReason = do
+findAllActiveDriverByFleetOwnerIds fleetOwnerIds mbCityIds Nothing Nothing mbMobileNumberSearchStringHash mbName mbSearchString mbIsActive mbVerified mbApprovalFilter mbEnabled mbBlocked mbOnboardingAs mbHasRequestReason = do
   now <- getCurrentTime
   dbConf <- getReplicaBeamConfig
   encryptedMobileNumberHash <- mapM getDbHash mbSearchString
@@ -817,6 +821,7 @@ findAllActiveDriverByFleetOwnerIds fleetOwnerIds Nothing Nothing mbMobileNumberS
             B.filter_'
               ( \(fleetDriverAssociation, driver, _, driverInfo) ->
                   B.sqlBool_ (fleetDriverAssociation.fleetOwnerId `B.in_` (B.val_ <$> fleetOwnerIds))
+                    B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\cityIds -> B.sqlBool_ (B.isNothing_ driver.merchantOperatingCityId) B.||?. B.sqlBool_ (driver.merchantOperatingCityId `B.in_` ((B.val_ . Just) <$> cityIds))) mbCityIds
                     B.&&?. B.sqlBool_ (fleetDriverAssociation.associatedTill B.>=. B.val_ (Just now))
                     B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\isActive -> fleetDriverAssociation.isActive B.==?. B.val_ isActive) mbIsActive
                     B.&&?. B.sqlBool_ (fleetDriverAssociation.isActive B.||. B.not_ (pendingInviteSuperseded fleetDriverAssociation.driverId fleetDriverAssociation.id (B.coalesce_ [fleetDriverAssociation.associatedOn] fleetDriverAssociation.createdAt)))
@@ -846,7 +851,7 @@ findAllActiveDriverByFleetOwnerIds fleetOwnerIds Nothing Nothing mbMobileNumberS
     Right fleetDriverList ->
       catMaybes <$> mapM (\(f, d, _, _) -> liftA2 (,) <$> fromTType' f <*> fromTType' d) fleetDriverList
     Left _ -> pure []
-findAllActiveDriverByFleetOwnerIds fleetOwnerIds mbLimit mbOffset mbMobileNumberSearchStringHash mbName mbSearchString mbIsActive mbVerified mbApprovalFilter mbEnabled mbBlocked mbOnboardingAs mbHasRequestReason = do
+findAllActiveDriverByFleetOwnerIds fleetOwnerIds mbCityIds mbLimit mbOffset mbMobileNumberSearchStringHash mbName mbSearchString mbIsActive mbVerified mbApprovalFilter mbEnabled mbBlocked mbOnboardingAs mbHasRequestReason = do
   now <- getCurrentTime
   dbConf <- getReplicaBeamConfig
   encryptedMobileNumberHash <- mapM getDbHash mbSearchString
@@ -862,6 +867,7 @@ findAllActiveDriverByFleetOwnerIds fleetOwnerIds mbLimit mbOffset mbMobileNumber
                 B.filter_'
                   ( \(fleetDriverAssociation, driver, _, driverInfo) ->
                       B.sqlBool_ (fleetDriverAssociation.fleetOwnerId `B.in_` (B.val_ <$> fleetOwnerIds))
+                        B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\cityIds -> B.sqlBool_ (B.isNothing_ driver.merchantOperatingCityId) B.||?. B.sqlBool_ (driver.merchantOperatingCityId `B.in_` ((B.val_ . Just) <$> cityIds))) mbCityIds
                         B.&&?. B.sqlBool_ (fleetDriverAssociation.associatedTill B.>=. B.val_ (Just now))
                         B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\isActive -> fleetDriverAssociation.isActive B.==?. B.val_ isActive) mbIsActive
                         B.&&?. B.sqlBool_ (fleetDriverAssociation.isActive B.||. B.not_ (pendingInviteSuperseded fleetDriverAssociation.driverId fleetDriverAssociation.id (B.coalesce_ [fleetDriverAssociation.associatedOn] fleetDriverAssociation.createdAt)))
@@ -899,7 +905,7 @@ findAllInactiveDriverByFleetOwnerIds fleetOwnerIds mbLimit mbOffset mbMobileNumb
   encryptedMobileNumberHash <- mapM getDbHash mbSearchString
   let limit = fromMaybe 10 mbLimit
       offset = fromMaybe 0 mbOffset
-  allActiveDriverIds <- findAllActiveDriverByFleetOwnerIds fleetOwnerIds Nothing Nothing mbMobileNumberSearchStringHash mbName mbSearchString (Just True) Nothing Nothing Nothing Nothing Nothing Nothing
+  allActiveDriverIds <- findAllActiveDriverByFleetOwnerIds fleetOwnerIds Nothing Nothing Nothing mbMobileNumberSearchStringHash mbName mbSearchString (Just True) Nothing Nothing Nothing Nothing Nothing Nothing
   let allActiveDriverIds' = (\(_, driver) -> driver.id) <$> allActiveDriverIds
   res <-
     L.runDB dbConf $
@@ -930,6 +936,7 @@ findAllInactiveDriverByFleetOwnerIds fleetOwnerIds mbLimit mbOffset mbMobileNumb
 findAllDriverByFleetOwnerIds ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r, EncFlow m r) =>
   [Text] ->
+  Maybe [Text] ->
   Maybe Int ->
   Maybe Int ->
   Maybe DbHash ->
@@ -941,7 +948,7 @@ findAllDriverByFleetOwnerIds ::
   Maybe Bool ->
   Maybe OnboardingAs ->
   m [(FleetDriverAssociation, Person)]
-findAllDriverByFleetOwnerIds fleetOwnerIds mbLimit mbOffset mbMobileNumberSearchStringHash mbName mbSearchString mbVerified mbApprovalFilter mbEnabled mbBlocked mbOnboardingAs = do
+findAllDriverByFleetOwnerIds fleetOwnerIds mbCityIds mbLimit mbOffset mbMobileNumberSearchStringHash mbName mbSearchString mbVerified mbApprovalFilter mbEnabled mbBlocked mbOnboardingAs = do
   dbConf <- getReplicaBeamConfig
   now <- getCurrentTime
   encryptedMobileNumberHash <- mapM getDbHash mbSearchString
@@ -957,6 +964,7 @@ findAllDriverByFleetOwnerIds fleetOwnerIds mbLimit mbOffset mbMobileNumberSearch
                 B.filter_'
                   ( \(fleetDriverAssociation, driver, driverInfo) ->
                       B.sqlBool_ (fleetDriverAssociation.fleetOwnerId `B.in_` (B.val_ <$> fleetOwnerIds))
+                        B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\cityIds -> B.sqlBool_ (B.isNothing_ driver.merchantOperatingCityId) B.||?. B.sqlBool_ (driver.merchantOperatingCityId `B.in_` ((B.val_ . Just) <$> cityIds))) mbCityIds
                         B.&&?. B.sqlBool_ (fleetDriverAssociation.associatedTill B.>=. B.val_ (Just now))
                         B.&&?. (fleetDriverAssociation.isActive B.==?. B.val_ True)
                         B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\name -> B.sqlBool_ (B.lower_ driver.firstName `B.like_` B.lower_ (B.val_ ("%" <> name <> "%")))) mbName
@@ -986,8 +994,8 @@ findAllDriverByFleetOwnerIds fleetOwnerIds mbLimit mbOffset mbMobileNumberSearch
 
 --------------------------------- multi fleet owner queries ----------------------------------
 
-findAllActiveDriverByFleetOwnerIdWithDriverInfoMF :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, EncFlow m r) => [Text] -> Text -> Text -> Int -> Int -> Maybe DbHash -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Bool -> Maybe DI.DriverMode -> Maybe Bool -> Maybe Bool -> Maybe UTCTime -> Maybe UTCTime -> Maybe Bool -> m [(FleetDriverAssociation, Person, DriverInformation)]
-findAllActiveDriverByFleetOwnerIdWithDriverInfoMF fleetOwnerIds merchantId merchantOperatingCityId limit offset mbMobileNumberSearchStringHash mbName mbSearchString mbDriverId mbIsActive mbMode mbHasRequestReason mbEnabled mbFrom mbTo mbApproved = do
+findAllActiveDriverByFleetOwnerIdWithDriverInfoMF :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, EncFlow m r) => [Text] -> Text -> [Text] -> Int -> Int -> Maybe DbHash -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Bool -> Maybe DI.DriverMode -> Maybe Bool -> Maybe Bool -> Maybe UTCTime -> Maybe UTCTime -> Maybe Bool -> m [(FleetDriverAssociation, Person, DriverInformation)]
+findAllActiveDriverByFleetOwnerIdWithDriverInfoMF fleetOwnerIds merchantId merchantOperatingCityIds limit offset mbMobileNumberSearchStringHash mbName mbSearchString mbDriverId mbIsActive mbMode mbHasRequestReason mbEnabled mbFrom mbTo mbApproved = do
   now <- getCurrentTime
   dbConf <- getReplicaBeamConfig
   encryptedMobileNumberHash <- mapM getDbHash mbSearchString
@@ -1010,11 +1018,11 @@ findAllActiveDriverByFleetOwnerIdWithDriverInfoMF fleetOwnerIds merchantId merch
                           )
                             B.&&?. driver.merchantId B.==?. B.val_ merchantId
                             B.&&?. ( B.sqlBool_ (B.isNothing_ driver.merchantOperatingCityId)
-                                       B.||?. driver.merchantOperatingCityId B.==?. B.val_ (Just merchantOperatingCityId)
+                                       B.||?. (if null merchantOperatingCityIds then B.sqlBool_ (B.val_ True) else B.sqlBool_ (driver.merchantOperatingCityId `B.in_` (B.val_ . Just <$> merchantOperatingCityIds)))
                                    )
                             B.&&?. ( B.sqlBool_ (B.isJust_ driver.merchantOperatingCityId)
                                        B.||?. ( driverInformation.merchantId B.==?. B.val_ (Just merchantId)
-                                                  B.&&?. driverInformation.merchantOperatingCityId B.==?. B.val_ (Just merchantOperatingCityId)
+                                                  B.&&?. (if null merchantOperatingCityIds then B.sqlBool_ (B.val_ True) else B.sqlBool_ (driverInformation.merchantOperatingCityId `B.in_` (B.val_ . Just <$> merchantOperatingCityIds)))
                                               )
                                    )
                             B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\driverId -> driver.id B.==?. B.val_ driverId) mbDriverId
@@ -1068,7 +1076,7 @@ findAllActiveDriverByFleetOwnerIdWithDriverInfoMF fleetOwnerIds merchantId merch
                                            B.||?. fleetDriverAssociation.merchantId B.==?. B.val_ (Just merchantId)
                                        )
                                 B.&&?. ( B.sqlBool_ (B.isNothing_ fleetDriverAssociation.merchantOperatingCityId)
-                                           B.||?. fleetDriverAssociation.merchantOperatingCityId B.==?. B.val_ (Just merchantOperatingCityId)
+                                           B.||?. (if null merchantOperatingCityIds then B.sqlBool_ (B.val_ True) else B.sqlBool_ (fleetDriverAssociation.merchantOperatingCityId `B.in_` (B.val_ . Just <$> merchantOperatingCityIds)))
                                        )
                                 B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\driverId -> fleetDriverAssociation.driverId B.==?. B.val_ driverId) mbDriverId
                                 B.&&?. B.sqlBool_ (fleetDriverAssociation.associatedTill B.>=. B.val_ (Just now))
@@ -1106,11 +1114,12 @@ findAllActiveDriverByFleetOwnerIdWithDriverInfoMF fleetOwnerIds merchantId merch
                                   then B.sqlBool_ (B.val_ True)
                                   else B.sqlBool_ (fleetDriverAssociation.fleetOwnerId `B.in_` (B.val_ <$> fleetOwnerIds))
                               )
-                                B.&&?. ( if null fleetOwnerIds
-                                           then
-                                             driver.merchantId B.==?. B.val_ merchantId
-                                               B.&&?. driver.merchantOperatingCityId B.==?. B.val_ (Just merchantOperatingCityId)
-                                           else B.sqlBool_ (B.val_ True)
+                                -- The merchant and cities apply with or without fleets, as on the other two paths, so a
+                                -- name or phone search stays in the cities asked for. A fleet's driver with no city passes, as
+                                -- on the fast path; without fleets the city is required, as before.
+                                B.&&?. driver.merchantId B.==?. B.val_ merchantId
+                                B.&&?. ( (B.sqlBool_ (B.val_ (not (null fleetOwnerIds))) B.&&?. B.sqlBool_ (B.isNothing_ driver.merchantOperatingCityId))
+                                           B.||?. (if null merchantOperatingCityIds then B.sqlBool_ (B.val_ True) else B.sqlBool_ (driver.merchantOperatingCityId `B.in_` (B.val_ . Just <$> merchantOperatingCityIds)))
                                        )
                                 B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\driverId -> driver.id B.==?. B.val_ driverId) mbDriverId
                                 B.&&?. B.sqlBool_ (fleetDriverAssociation.associatedTill B.>=. B.val_ (Just now))
@@ -1193,7 +1202,7 @@ revokeFleetDriverAssociation associationId driverId fleetOwnerId = do
       ]
       [Se.And [Se.Is BeamFDVA.id $ Se.Eq associationId.getId, Se.Is BeamFDVA.driverId $ Se.Eq (driverId.getId), Se.Is BeamFDVA.fleetOwnerId $ Se.Eq fleetOwnerId.getId]]
     mbDriverInfo <- QDIE.findById driverId
-    let effective = effectiveEnableCashRide now (mbDriverInfo >>= (.enableCashRide)) Nothing Nothing
+    let effective = effectiveEnableCashRide now (mbDriverInfo >>= ownValue . (.enableCashRide)) Nothing Nothing
     LTSSync.syncDriverPoolDataToLTS (cast driverId) $
       LTSSync.emptyUpdate {LTSSync.fleetOwnerId = LTSSync.Set Nothing, LTSSync.companyOwnership = LTSSync.Set Nothing, LTSSync.enableCashRide = LTSSync.Set (Just effective)}
 

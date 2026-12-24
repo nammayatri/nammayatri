@@ -20,7 +20,7 @@ import Domain.Types.ServerName
 import Kernel.External.Encryption (EncTools (..))
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto.Config
-import Kernel.Storage.Hedis (HedisCfg, HedisCloudCfg, HedisEnv, connectHedis, connectHedisCluster, connectHedisClusterClouds, disconnectHedis)
+import Kernel.Storage.Hedis (HedisCfg, HedisCloudCfg, HedisEnv, connectHedisCluster, connectHedisClusterClouds, connectHedisMigrationSecondary, disconnectHedis)
 import qualified Kernel.Storage.InMem as IM
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Tools.Slack.Internal
@@ -85,12 +85,15 @@ data AppCfg = AppCfg
     inMemConfig :: InMemConfig,
     metricsPort :: Int,
     incomingAPIResponseTimeout :: Int,
-    is2faMandatory :: Bool, -- Master switch: when False, login skips the second factor entirely.
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text, -- Shown as the account name in Google Authenticator / Authy etc.
+
+    -- | A dev stack's second factor: this code satisfies the authenticator or mobile-OTP step for every user, with no
+    -- enrolment and no SMS. Nothing (every real environment) keeps the real second factor.
+    twoFaFixedCode :: Maybe Text,
     -- Control Centre web address, used for links in dashboard emails (forgot password). Unset = no link emails.
     controlCentreUrl :: Maybe Text
   }
@@ -145,12 +148,12 @@ data AppEnv = AppEnv
     enforceStrongPasswordPolicy :: Bool,
     inMemEnv :: InMemEnv,
     url :: Maybe Text,
-    is2faMandatory :: Bool,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
     totpClockSkew :: Maybe Int,
     twoFaIssuerName :: Text,
+    twoFaFixedCode :: Maybe Text,
     controlCentreUrl :: Maybe Text
   }
   deriving (Generic)
@@ -172,8 +175,8 @@ buildAppEnv authTokenCacheKeyPrefix AppCfg {..} = do
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   let sessionId = Nothing
   let kafkaProducerForART = Just kafkaProducerTools
-  hedisEnv <- connectHedis hedisCfg modifierFunc
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg nonCriticalModifierFunc
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg modifierFunc
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg nonCriticalModifierFunc
   (localHedisClusterEnv, peerHedisClusterEnvs) <- connectHedisClusterClouds hedisClusterCfgs modifierFunc
   hedisClusterEnv <-
     if cutOffHedisCluster

@@ -30,6 +30,7 @@ import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTax
 import qualified Lib.Finance.Storage.Queries.Invoice as QFinanceInvoice
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
+import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
 import SharedLogic.Merchant (findMerchantByShortId)
@@ -58,6 +59,7 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
         Just ride -> do
           govtChargesLabel <- UIInvoice.govtChargesTitle merchant booking
           rideEditChargeLabel <- UIInvoice.rideEditChargeTitle mbLanguage booking
+          fareRoundOffLabel <- UIInvoice.fareRoundOffTitle mbLanguage booking
           let breakupItems =
                 [ ("BASE_FARE", "Base Fare"),
                   ("CUSTOMER_SELECTED_FARE", "Customer Selected Fare"),
@@ -90,6 +92,7 @@ getInvoiceInvoice merchantShortId _ from phoneNumber to = do
                   (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
                 ]
                   <> UIInvoice.taxBreakupItems govtChargesLabel
+                  <> [(show Enums.FARE_ROUND_OFF, fareRoundOffLabel)]
           fareBreakups <- mapM (getFareBreakup booking) breakupItems
           gateFeeBreakups <- getGateFeeBreakups booking
           mbSource <- case booking.fromLocationId of
@@ -210,7 +213,9 @@ getInvoiceFinanceList merchantShortId opCity mbFrom mbInvoiceId mbInvoiceNumber 
       linkedInvoices <- forM linkedGroups $ \(linkedType, linked) -> do
         linkedItems <- mapM (buildFinanceInvoiceItem []) linked
         pure Common.FinanceLinkedInvoices {invoiceType = linkedType, invoices = linkedItems}
-      mbTaxTxn <- listToMaybe <$> QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
+      -- Invoice-level summary across all ITT rows. Picking one row would yield
+      -- a scaled slice of cgst/sgst/igst and a per-component taxable_value.
+      mbTaxTxn <- summariseInvoiceTaxTxns <$> QIndirectTax.findByInvoiceNumber (Just invoice.invoiceNumber)
       mbPaymentMethod <- case invoice.entityReferenceId of
         Just orderId -> do
           txns <- HQPaymentTransaction.findAllByOrderId (Id orderId)
