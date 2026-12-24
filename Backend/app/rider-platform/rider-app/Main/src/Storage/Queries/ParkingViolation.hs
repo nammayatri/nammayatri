@@ -39,14 +39,13 @@ findViolations cityId mbPlaceId mbStatus mbFrom mbTo mbPlate limit offset =
     limit
     offset
 
--- | Approved violations of any of these normalized plates in a city, newest first.
-findApprovedByPlates :: BeamFlow m r => Text -> [Text] -> Int -> Int -> m [DDA.DashboardAlert]
-findApprovedByPlates _ [] _ _ = pure []
-findApprovedByPlates cityId plates limit offset =
+-- | Approved violations of any of these normalized plates, newest first.
+findApprovedByPlates :: BeamFlow m r => [Text] -> Int -> Int -> m [DDA.DashboardAlert]
+findApprovedByPlates [] _ _ = pure []
+findApprovedByPlates plates limit offset =
   findAllWithOptionsKV
     [ Se.And
         [ Se.Is Beam.requestType $ Se.Eq (Just DART.VehicleViolationAlert),
-          Se.Is Beam.merchantOperatingCityId $ Se.Eq cityId,
           Se.Is Beam.status $ Se.Eq DARS.ACCEPTED,
           Se.Is Beam.entityType $ Se.Eq (Just DAET.VehiclePlateEntity),
           Se.Is Beam.entityId $ Se.In (Just <$> plates)

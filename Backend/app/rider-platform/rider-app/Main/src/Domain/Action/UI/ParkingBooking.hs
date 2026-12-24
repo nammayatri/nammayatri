@@ -23,7 +23,6 @@ import qualified Domain.Types.Alert.AlertRequestData as DARD
 import qualified Domain.Types.Alert.AlertRequestStatus as DARS
 import qualified Domain.Types.Alert.AlertRequestType as DART
 import qualified Domain.Types.Alert.VehicleViolation as DVV
-import qualified Domain.Types.Extra.TicketBooking as DTBX
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
 import qualified Domain.Types.ParkingTransaction as DPT
@@ -58,6 +57,7 @@ import qualified Storage.Queries.ParkingTransaction as QPT
 import qualified Storage.Queries.ParkingViolation as QPV
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TicketBooking as QTB
+import qualified Storage.Queries.TicketBookingExtra as QTBE
 import qualified Storage.Queries.TicketBookingService as QTBS
 import qualified Storage.Queries.TicketPlace as QTP
 import qualified Storage.Queries.TicketService as QTicketService
@@ -426,7 +426,7 @@ getParkingViolations (mbPersonId, _) mbLimit mbOffset = do
   plates <- riderPlates person
   let limit = max 1 . min 50 $ fromMaybe 20 mbLimit
       offset = max 0 $ fromMaybe 0 mbOffset
-  QPV.findApprovedByPlates person.merchantOperatingCityId.getId plates limit offset >>= riderViolationViews
+  QPV.findApprovedByPlates plates limit offset >>= riderViolationViews
 
 getParkingViolation ::
   (Kernel.Prelude.Maybe (Id Domain.Types.Person.Person), Id Domain.Types.Merchant.Merchant) ->
@@ -456,8 +456,8 @@ riderOf mbPersonId = do
 -- | Plates on the rider's paid parking bookings (the latest 50), normalized as violations store them.
 riderPlates :: SP.Person -> Environment.Flow [Text]
 riderPlates person = do
-  bookings <- QTB.getAllBookingsByPersonId (Just 50) Nothing person.id person.merchantOperatingCityId
-  rows <- concat <$> mapM (QTBS.findAllByBookingId . (.id)) (filter ((== DTBX.Booked) . (.status)) bookings)
+  bookings <- QTBE.findBookedByPersonId 50 person.id
+  rows <- concat <$> mapM (QTBS.findAllByBookingId . (.id)) bookings
   pure $ Data.List.nub [plate | Just raw <- map (.vehicleNumber) rows, let plate = TicketService.normalizePlate raw, not (Data.Text.null plate)]
 
 -- | An approved violation of one of the rider's plates; any other is "not found", so the route reveals nothing about other vehicles.
