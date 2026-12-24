@@ -436,14 +436,6 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
               paymentId
           when (isNothing resolved) $
             throwError (InvalidRequest $ "Selected pass is not applicable to this booking, purchasedPassPaymentId=" <> paymentId.getId)
-          -- A purse pays only against its own reservation. This path takes purchasedPassPaymentId
-          -- straight from the request and never reserves, so without this gate an ordinary confirm
-          -- carrying a purse's id would issue a fully covered ticket that settles nothing.
-          whenJust resolved $ \(applicablePass, _) ->
-            when (FRFSPassOverride.isPointsPass applicablePass) $ do
-              reserved <- OnePass.hasReservationForSearch applicablePass.purchasedPassPayment passQuote.searchId
-              unless reserved $
-                throwError (InvalidRequest $ "This pass is spent through the One Pass booking flow, purchasedPassPaymentId=" <> paymentId.getId)
           pure resolved
 
     reserveForPointsPass ::
