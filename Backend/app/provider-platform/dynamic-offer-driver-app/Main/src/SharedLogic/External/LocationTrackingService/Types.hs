@@ -34,7 +34,9 @@ data StartRideReq = StartRideReq
     lon :: Double,
     merchantId :: Id DM.Merchant,
     driverId :: Id DP.Person,
-    rideInfo :: Maybe RideInfo
+    rideInfo :: Maybe RideInfo,
+    -- | Epoch seconds. Set only for trips that can outlast the location service's default expiry.
+    expectedEndTs :: Maybe Int64
   }
   deriving (Generic, ToJSON, ToSchema)
 

@@ -29,6 +29,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.LocationUpdates.Internal as LocUpdInternal
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LTS
@@ -176,7 +177,9 @@ postNudgeRideRespond (mbPersonId, merchantId, merchantOpCityId) event = do
                       dropLocation = Just startData.hotspotLoc,
                       isManualArrival = Nothing
                     }
-        void $ LF.rideStart ride.id driverLoc.lat driverLoc.lon booking.providerId (cast driverId) rideInfo
+        -- Nudge rides skip the normal ride start, which clears the previous ride's points; the payout would count them.
+        LocUpdInternal.clearAccumulatedDistanceState driverId
+        void $ LF.rideStart ride.id driverLoc.lat driverLoc.lon booking.providerId (cast driverId) rideInfo Nothing
         pure API.NudgeRideDecisionResult {nudgeRideId = Just ride.id}
       API.CancelNudge cancelData -> do
         merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)

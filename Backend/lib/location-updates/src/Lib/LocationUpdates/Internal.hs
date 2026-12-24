@@ -94,12 +94,20 @@ data RideInterpolationHandler person m = RideInterpolationHandler
 
 --------------------------------------------------------------------------------
 
+-- | How long, in seconds, a ride's distance state survives without GPS. Five days, because intercity and rental trips
+-- can go silent for more than a day; it is cleared at ride start and ride end.
+onRideStateExpiry :: Int
+onRideStateExpiry = 432000
+
+-- | The same for the two GPS point lists. Three days, shorter than the rest because they grow with the ride.
+onRidePointsExpiry :: Int
+onRidePointsExpiry = 259200
+
 wrapDistanceCalculationImplementation :: (C.MonadMask m, Log m, HedisFlow m r) => Id person -> m () -> m ()
 wrapDistanceCalculationImplementation driverId action =
   action `C.catchAll` \e -> C.mask_ $ do
     logError $ "failed distance calculation: " <> show e
-    let oneDayInSeconds = 60 * 60 * 24
-    Hedis.setExp (getFailedDistanceCalculationKey driverId) () oneDayInSeconds
+    Hedis.setExp (getFailedDistanceCalculationKey driverId) () onRideStateExpiry
 
 getFailedDistanceCalculationKey :: Id person -> Text
 getFailedDistanceCalculationKey driverId = mconcat [driverId.getId, ":locationUpdatesFailed"]
@@ -223,7 +231,7 @@ recalcDistanceBatches h@RideInterpolationHandler {..} ending driverId estDist es
       sendTollCrossedUpdateToBAP driverId
   unless (null accWaypoints) $ do
     let currentLastTwoPoints = takeLastTwo (toList accWaypoints)
-    Redis.setExp (lastTwoOnRidePointsRedisKey driverId) currentLastTwoPoints 21600 -- 6 hours
+    Redis.setExp (lastTwoOnRidePointsRedisKey driverId) currentLastTwoPoints onRideStateExpiry
     _ <- processPassedThroughDrop
     let snapToRoadCallCondition = routeDeviation || pickupDropOutsideThreshold || isJust rectifyDistantPointsFailureUsing || isJust estTollCharges || tollRouteDeviation
     if ending
@@ -264,7 +272,7 @@ recalcDistanceBatches h@RideInterpolationHandler {..} ending driverId estDist es
         when (snapToRoadCallCondition && isAtLeastBatchPlusOne) $ do
           currSnapToRoadState <- processSnapToRoadCall mbPreviousRouteSegment
           updateDistance driverId currSnapToRoadState.distanceTravelled currSnapToRoadState.googleSnapToRoadCalls currSnapToRoadState.osrmSnapToRoadCalls currSnapToRoadState.numberOfSelfTuned calculationFailed
-          Redis.setExp (onRideSnapToRoadStateKey driverId) currSnapToRoadState 86400 -- 24 hours
+          Redis.setExp (onRideSnapToRoadStateKey driverId) currSnapToRoadState onRideStateExpiry
   where
     pointsRemaining = (> 0) <$> getWaypointsNumber driverId
     continueCondition = if ending then pointsRemaining else atLeastBatchPlusOne
@@ -301,7 +309,7 @@ recalcDistanceBatches h@RideInterpolationHandler {..} ending driverId estDist es
           <&> fromMaybe (SnapToRoadState 0 0 0 (Just 0) (Just passedThroughDrop) (Just False) Nothing)
       let isPassedThroughDrop = bool prevSnapToRoadState.passThroughDropThreshold (Just True) passedThroughDrop
       let currSnapToRoadState = prevSnapToRoadState {passThroughDropThreshold = isPassedThroughDrop}
-      Redis.setExp (onRideSnapToRoadStateKey driverId) currSnapToRoadState 86400 -- 24 hours
+      Redis.setExp (onRideSnapToRoadStateKey driverId) currSnapToRoadState onRideStateExpiry
 
 recalcDistanceBatchStep ::
   (CacheFlow m r, Monad m, Log m, MonadFlow m) =>
@@ -411,7 +419,7 @@ addPointsImplementation driverId waypoints = do
   let key = makeWaypointsRedisKey driverId
       numPoints = length waypoints
   rPush key waypoints
-  Hedis.expire key 21600 -- 6 hours
+  Hedis.expire key onRidePointsExpiry
   logInfo $ mconcat ["added ", show numPoints, " points for driverId = ", driverId.getId]
 
 makeEditDestinationWaypointsRedisKey :: Id person -> Text
@@ -482,6 +490,7 @@ addInterpolatedPointsImplementation driverId waypoints = do
   let key = makeInterpolatedPointsRedisKey driverId
       numPoints = length waypoints
   rPush key waypoints
+  Hedis.expire key onRidePointsExpiry
   logInfo $ mconcat ["added ", show numPoints, " interpolated points for driverId = ", driverId.getId]
 
 clearInterpolatedPointsImplementation :: HedisFlow m env => Id person -> m ()
@@ -572,4 +581,4 @@ updatePassedThroughDrop driverId = do
   prevSnapToRoadState :: SnapToRoadState <-
     Redis.safeGet (onRideSnapToRoadStateKey driverId)
       <&> fromMaybe (SnapToRoadState 0 0 0 (Just 0) (Just False) (Just False) Nothing)
-  Redis.setExp (onRideSnapToRoadStateKey driverId) prevSnapToRoadState {passThroughDropThreshold = Just False} 86400 -- 24 hours
+  Redis.setExp (onRideSnapToRoadStateKey driverId) prevSnapToRoadState {passThroughDropThreshold = Just False} onRideStateExpiry

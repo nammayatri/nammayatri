@@ -142,7 +142,8 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
                 -- LTS tracks the ride's stops too, so a stop change sends the ride as it is now.
                 rideForLts <- if isStopChange then QR.findById ride.id >>= fromMaybeM (InternalError $ "Ride not found: " <> ride.id.getId) else pure ride
                 rideInfo <- SInternal.mkInProgressRideLtsInfo rideForLts {DRide.toLocation = Just updatedloc} startPoint (mbTransporterConfig >>= (.enableManualArrival))
-                void $ LF.rideStart ride.id startPoint.lat startPoint.lon bookingUpdateReq.merchantId driverId (Just rideInfo)
+                startedAt <- maybe getCurrentTime pure ride.tripStartTime
+                void $ LF.rideStart ride.id startPoint.lat startPoint.lon bookingUpdateReq.merchantId driverId (Just rideInfo) (SInternal.ltsExpectedEndTs updatedBooking.tripCategory startedAt updatedBooking.estimatedDuration updatedBooking.returnTime)
           if isStopChange
             then Notify.notifyStopsChangeAccepted ride.merchantOperatingCityId driver
             else Notify.notifyEditDestination ride.merchantOperatingCityId driver -- when ride.status in [INPROGRESS, NEW]

@@ -30,6 +30,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
+import qualified "location-updates" Lib.LocationUpdates as LocUpd
 import qualified SharedLogic.Allocator as Alloc
 import qualified SharedLogic.CallBAP as BP
 import qualified SharedLogic.DriverSupplyCounter as DSC
@@ -152,6 +153,8 @@ cancelBooking' notifyBAP booking mbDriver transporter = do
           mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig (cast ride.driverId) booking.id
           QDI.updateLatestScheduledBookingAndPickup (fst <$> mbNextHold) (snd <$> mbNextHold) (cast ride.driverId)
       void $ LF.rideDetails ride.id SRide.CANCELLED transporter.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = Nothing}))
+      -- An UPCOMING ride has no pickup leg yet; the buffers belong to whatever ride the driver is on now.
+      unless (ride.status == SRide.UPCOMING) $ LocUpd.resetPickupLegState ride.driverId
 
     -- Terminal system/error cancel (ByApplication source): drop demand and release the
     -- assigned driver's pickup-zone supply commitment. Idempotent on bookingId/requestId,

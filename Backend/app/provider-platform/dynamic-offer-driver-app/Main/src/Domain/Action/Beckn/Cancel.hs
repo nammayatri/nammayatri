@@ -49,6 +49,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Servant.SignatureAuth (SignatureAuthResult (..))
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified "location-updates" Lib.LocationUpdates as LocUpd
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.PickupStall as PickupStall
 import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
@@ -139,6 +140,8 @@ cancel req merchant booking mbActiveSearchTry = do
       Redis.unlockRedis (offerQuoteLockKeyWithCoolDown ride.driverId)
       void $ LF.rideDetails ride.id SRide.CANCELLED merchant.id ride.driverId booking.fromLocation.lat booking.fromLocation.lon Nothing (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = Nothing}))
       QRide.updateStatus ride.id SRide.CANCELLED
+      -- An UPCOMING ride has no pickup leg yet; the buffers belong to whatever ride the driver is on now.
+      unless (ride.status == SRide.UPCOMING) $ LocUpd.resetPickupLegState ride.driverId
       fork "FleetEngine: cancel trip on BAP cancel" $
         FleetEngine.notifyTripCancelled booking.merchantOperatingCityId ride.id
       when (ride.status == SRide.INPROGRESS) $ DSC.recordOnRideChange booking.merchantOperatingCityId False

@@ -2802,6 +2802,7 @@ test-suite driver-app-test
       EmergencyContactAddedTests
       FinanceAccountConfigRulesTests
       GstBreakdownTests
+      LtsExpectedEndTests
       MgMetricsTimeWindowTests
       NavigationRouteChecksTests
       NavigationTilesTests

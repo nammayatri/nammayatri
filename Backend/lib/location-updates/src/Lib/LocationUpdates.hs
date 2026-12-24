@@ -85,7 +85,7 @@ pickupLegDriverId driverId = Id (driverId.getId <> ":pickup")
 --
 -- The pickup leg is only finalized when a ride starts; an assignment that is cancelled or
 -- reallocated before start leaves its waypoints and its cumulative @distanceTravelled@
--- behind for the keys' TTL (6-24h). The next assignment for the same driver then appends
+-- behind for the keys' TTL (3 and 5 days). The next assignment for the same driver then appends
 -- to that leftover state, so its @distanceToPickup@ comes out as the sum of every pickup
 -- leg since the last ride that actually started. Call this at assignment and on
 -- cancellation to keep each leg self-contained.
