@@ -127,6 +127,14 @@ seatsAtFirstStop seat = do
   mbFirstStop <- listToMaybe <$> runStops seat
   filter (\s -> maybe False (`seatBoardsAt` s) mbFirstStop) <$> fellowSeats seat
 
+-- | The seats boarding where the driver picks the run up: its first stop someone still boards at (the ones before it are
+-- not shown to the driver).
+seatsAtPickup :: DRB.Booking -> Flow [DRB.Booking]
+seatsAtPickup seat = do
+  stops <- runStops seat
+  seats <- fellowSeats seat
+  pure $ fromMaybe [] (find (not . null) [filter (seatBoardsAt stop) seats | stop <- stops])
+
 -- | The seat is still waiting for the run at its stop: its ride on the run has not started. A scheduled run's ride is
 -- UPCOMING until the driver activates it at the first stop, NEW after; either way the rider has not boarded.
 seatWaiting :: DRide.Ride -> Bool
@@ -320,6 +328,8 @@ rescheduleSeat seat replacement = do
 data Concern
   = -- | the seats boarding at the run's first stop, not yet on board
     Boarding
+  | -- | the seats boarding where the driver picks the run up ('seatsAtPickup'), not yet on board
+    AtPickup
   | -- | the seats whose ride is in progress
     OnBoard
   | -- | the seats still waiting for the run, whichever stop they board at
@@ -337,12 +347,14 @@ audience concern booking mbRide mbBppRideId
   | otherwise = do
     seats <- case concern of
       Boarding -> seatsAtFirstStop booking
+      AtPickup -> seatsAtPickup booking
       _ -> fellowSeats booking
     pairs <- forM seats $ \seat -> (seat,) <$> maybe (QRide.findActiveByRBId seat.id) (seatRide seat) mbBppRideId
     pure (filter (concerned . snd) pairs)
   where
     concerned mbSeatRide = case concern of
       Boarding -> maybe False seatWaiting mbSeatRide
+      AtPickup -> maybe False seatWaiting mbSeatRide
       OnBoard -> maybe False ((== DRide.INPROGRESS) . (.status)) mbSeatRide
       Waiting -> maybe False seatWaiting mbSeatRide
       Everyone -> True

@@ -79,6 +79,7 @@ import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.ServiceTierType as DVST
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
+import qualified Domain.Types.StopInformation as DSI
 import qualified Environment
 import Kernel.External.Encryption (getDbHash)
 import qualified Kernel.External.Maps.Google.PolyLinePoints as PolyLinePoints
@@ -112,6 +113,7 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSR
+import qualified Storage.Queries.StopInformation as QSI
 import Tools.Error
 import qualified Tools.Maps as Maps
 import qualified Tools.MultiModal as MM
@@ -798,6 +800,7 @@ riderSubscriptions merchantShortId opCity mbServiceDate mbSession = do
       confirmedOn date r = Riders.startedOn date r || not shuttleCfg.requireSubscription
   trips <- maybe (pure []) (\(date, session) -> Trips.findAllByMerchantOperatingCityIdAndServiceDateAndSession merchantOperatingCity.id date session) tripOf
   finalised <- maybe (pure False) (\(date, session) -> isFinalised merchantOperatingCity.id date session) tripOf
+  arrivals <- stopArrivals trips
   -- until the session is finalised a rider has no row (or, after a test reset, one with no route): their trip is the leg
   -- the base gives them, the one finalisation books, so ops see who is planned on each trip before the seats exist
   now <- getCurrentTime
@@ -838,6 +841,7 @@ riderSubscriptions merchantShortId opCity mbServiceDate mbSession = do
   pure
     ShuttleAPI.ShuttleSubscriptionListResp
       { ShuttleAPI.finalised = finalised,
+        ShuttleAPI.arrivals = arrivals <$ tripOf,
         ShuttleAPI.subscriptions =
           [ ShuttleAPI.ShuttleSubscriptionItem
               { ShuttleAPI.personId = r.personId,
@@ -2188,6 +2192,30 @@ runsOfTrips trips = do
   found <- forM (Map.toList byTrip) $ \(tid, rideId) ->
     fmap (\ride -> (tid, TripRun {runDriver = ride.driverName, runVehicle = ride.vehicleNumber, runStatus = show ride.status})) <$> QRide.findByBPPRideId (Id.Id rideId)
   pure (Map.fromList (catMaybes found))
+
+-- | When each trip's driver arrived at its stops, as they said in the driver app: kept for every stop but the last, which is
+-- reached when the ride ends: the last one a rider who rode got off at, as the driver is not sent to the ones after it. The arrival at the pickup (order 0) is at the first stop someone still boarded at then: the
+-- driver is not sent to the ones before it.
+stopArrivals :: [DShuttleTrip.ShuttleTrip] -> Environment.Flow [ShuttleAPI.ShuttleStopArrival]
+stopArrivals trips = concat <$> everyInParallel ofRun (Map.toList (Map.fromList [(tid, rideId) | t <- trips, t.status /= DShuttleTrip.CANCELLED, Just tid <- [t.tripId], Just rideId <- [t.bppRideId]]))
+  where
+    ofRun (tid, rideId) =
+      Seats.ridesOnRun (Id.Id rideId) >>= \case
+        [] -> pure []
+        rides@((_, anySeat) : _) -> do
+          stops <- Seats.runStops anySeat
+          rows <- QSI.findAllByRideId (Id.cast (Seats.runBookingId anySeat))
+          let takenAt = minimum [ride.createdAt | (ride, _) <- rides]
+              ridingAt time ride = ride.status /= DRide.CANCELLED || ride.updatedAt > time
+              pickupAt time = find (\stop -> any (\(ride, seat) -> ridingAt time ride && Seats.seatBoardsAt stop seat) rides) stops
+              -- this driver's only: the run may have had one before
+              reached = [(stop, row.waitingTimeStart) | row <- rows, row.waitingTimeStart >= takenAt, Just stop <- [if row.stopOrder == 0 then pickupAt row.waitingTimeStart else Seats.runStopOfOrder row.stopOrder stops]]
+              over = all (\(ride, _) -> ride.status `elem` [DRide.COMPLETED, DRide.CANCELLED]) rides
+              endedAts = [endedAt | over, (ride, _) <- rides, ride.status == DRide.COMPLETED, Just endedAt <- [ride.rideEndTime]]
+              endStop = find (\stop -> any (\(ride, seat) -> ride.status == DRide.COMPLETED && Seats.seatAlightsAt stop seat) rides) (reverse stops)
+              atEnd = [(stop, maximum endedAts) | not (null endedAts), Just stop <- [endStop]]
+              firstAt = Map.fromListWith min [(code, reachedAt) | (stop, reachedAt) <- reached <> atEnd, Just code <- [Seats.stopCodeOf stop]]
+          pure [ShuttleAPI.ShuttleStopArrival {ShuttleAPI.tripId = tid, ShuttleAPI.stopCode = code, ShuttleAPI.arrivedAt = reachedAt} | (code, reachedAt) <- Map.toList firstAt]
 
 -- | One plan for the control centre: its routes (map), one row per trip with what changed against the base routes
 -- (route table), and its metrics. legs: the riders' legs on this plan (with their buffers and shifts).

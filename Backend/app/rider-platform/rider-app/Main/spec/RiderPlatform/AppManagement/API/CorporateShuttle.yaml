@@ -122,6 +122,13 @@ types:
   ShuttleSubscriptionListResp:
     subscriptions: "[ShuttleSubscriptionItem]"
     finalised: Bool # the session's cancellation window closed and its plan is fixed
+    arrivals: "Maybe [ShuttleStopArrival]" # the stops the session's drivers have reached; none without a date and session
+
+  # A trip's driver arrived at a stop of it, as they said in the driver app.
+  ShuttleStopArrival:
+    tripId: "!Text"
+    stopCode: "!Text"
+    arrivedAt: UTCTime
 
   ShuttlePublishedRoutesResp:
     feedKey: "Maybe !Text" # corp_<city>: the city's corporate feed in GIMS

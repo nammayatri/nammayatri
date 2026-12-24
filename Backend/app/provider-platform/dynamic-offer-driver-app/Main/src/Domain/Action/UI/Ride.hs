@@ -241,7 +241,8 @@ listDriverRides driverId mocId mbLimit mbOffset mbOnlyActive rideStatuses mbDay 
     (False, Just True) -> return []
     _ -> QRide.findAllByDriverId driverId mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays timeDiffFromUtc
 
-  driverRideLis <- forM rides $ buildDriverRideResItem (mbOnlyActive == Just True) driverId driverInfo driverLanguage mbEarningsLabels transporterConfig
+  let showsRunPassengers = mbOnlyActive == Just True || DRide.UPCOMING `elem` rideStatuses
+  driverRideLis <- forM rides $ buildDriverRideResItem showsRunPassengers driverId driverInfo driverLanguage mbEarningsLabels transporterConfig
   filteredRides <- case mbFleetOwnerId of
     Just fleetOwnerId -> do
       isFleetDriver <- FDV.findByDriverIdAndFleetOwnerId driverId fleetOwnerId True

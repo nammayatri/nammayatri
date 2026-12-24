@@ -406,6 +406,10 @@ data ShuttleSessionStatusResp = ShuttleSessionStatusResp
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleStopArrival = ShuttleStopArrival {arrivedAt :: Data.Time.UTCTime, stopCode :: Kernel.Prelude.Text, tripId :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleStopGimsCheckItem = ShuttleStopGimsCheckItem
   { detail :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     options :: [ShuttleStopGimsOption],
@@ -490,7 +494,7 @@ data ShuttleSubscriptionItem = ShuttleSubscriptionItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleSubscriptionListResp = ShuttleSubscriptionListResp {finalised :: Kernel.Prelude.Bool, subscriptions :: [ShuttleSubscriptionItem]}
+data ShuttleSubscriptionListResp = ShuttleSubscriptionListResp {arrivals :: Kernel.Prelude.Maybe [ShuttleStopArrival], finalised :: Kernel.Prelude.Bool, subscriptions :: [ShuttleSubscriptionItem]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
