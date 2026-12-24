@@ -74,6 +74,7 @@ import qualified Tools.ActorInfo as ActorInfo
 import Tools.Auth
 import Tools.Error
 import qualified Tools.Fields as Fields
+import qualified Tools.Notifications as TN
 
 type API =
   "driver"
@@ -290,9 +291,8 @@ otpRideCreateAndStart (requestorId, merchantId, merchantOpCityId) clientId DRide
         >>= fromMaybeM (BookingNotFoundForSpecialZoneOtp rideOtp)
   -- A scheduled booking starts no earlier than an assigned scheduled ride may be activated.
   when booking.isScheduled $
-    whenJust transporterConfig.scheduledRideConfig.driverActivationWindow $ \activationWindow -> do
-      let earliestStartTime = addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime
-      when (now < earliestStartTime) $ throwError $ ScheduledRideActivationTooEarly earliestStartTime
+    whenJust (RideCommon.earliestScheduledActivationTime transporterConfig booking) $ \earliestStartTime ->
+      when (now < earliestStartTime) $ throwError $ ScheduledRideActivationTooEarly (TN.showLocalTime transporterConfig.timeDiffFromUtc earliestStartTime)
   void $ validateOtpRideStartRestriction driverInfo transporterConfig.otpRideStartRestrictionRadius booking.fromLocation
   isLocked <- Redis.tryLockRedis (mkOtpRideLockKey booking.id) 30
   if isLocked

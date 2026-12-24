@@ -1006,7 +1006,10 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           tripScheduledAt = booking.startTime,
           bookingType = if ride.status == DRide.NEW && ride.isAdvanceBooking && maybe False (.hasAdvanceBooking) driverInfo then ADVANCED else CURRENT,
           isScheduled = booking.isScheduled,
-          earliestActivationTime = if ride.status == DRide.UPCOMING && booking.isScheduled then mbTransporterConfig >>= (`earliestScheduledActivationTime` booking) else Nothing,
+          earliestActivationTime = case (booking.isScheduled, ride.status) of
+            (True, DRide.UPCOMING) -> mbTransporterConfig >>= (`earliestScheduledActivationTime` booking)
+            (True, DRide.NEW) -> (\transporterConfig -> addUTCTime (negate transporterConfig.scheduleRideBufferTime) booking.startTime) <$> mbTransporterConfig
+            _ -> Nothing,
           isValueAddNP,
           enableFrequentLocationUpdates = ride.enableFrequentLocationUpdates,
           fleetOwnerId = rideDetails.fleetOwnerId,

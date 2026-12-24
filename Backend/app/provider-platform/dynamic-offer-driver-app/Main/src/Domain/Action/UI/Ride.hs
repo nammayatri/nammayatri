@@ -357,7 +357,7 @@ validateScheduledRideActivationAtPickup activator rideId driverLocation = do
   -- no window configured means the driver may activate any time they are at pickup
   whenJust (RideCommon.earliestScheduledActivationTime transporterConfig booking) $ \earliestActivationTime -> do
     now <- getCurrentTime
-    when (now < earliestActivationTime) $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
+    when (now < earliestActivationTime) $ throwError $ ScheduledRideActivationTooEarly (TN.showLocalTime transporterConfig.timeDiffFromUtc earliestActivationTime)
   let pickupLoc = getCoordinates booking.fromLocation
       distance = distanceBetweenInMeters driverLocation pickupLoc
   unless (distance < transporterConfig.arrivedPickupThreshold) $ throwError $ DriverNotAtPickupLocation ride.driverId.getId
