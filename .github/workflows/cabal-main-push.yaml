@@ -464,7 +464,7 @@ jobs:
         run: |
           curl -sf -X POST "$CONTEXT_API/api/config-sync/import" \
                -H 'Content-Type: application/json' \
-               -d '{"from":"master","forceFetch":true,"version":"v21"}' | jq -e '.started == true'
+               -d '{"from":"master","forceFetch":true,"version":"v23"}' | jq -e '.started == true'
           for i in $(seq 1 80); do           # 80 x 15s = 20 min
             STATUS=$(curl -sf "$CONTEXT_API/api/config-sync/status")
             if [ "$(echo "$STATUS" | jq -r '.running')" = "false" ]; then
