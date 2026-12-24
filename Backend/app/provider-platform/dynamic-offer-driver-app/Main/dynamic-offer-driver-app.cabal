@@ -574,6 +574,7 @@ library
       Domain.Types.Extra.SurgeConfig
       Domain.Types.Extra.TransporterConfig
       Domain.Types.FareParameters
+      Domain.Types.FareParametersAPIEntity
       Domain.Types.FarePolicy
       Domain.Types.FarePolicy.Common
       Domain.Types.FarePolicy.DriverExtraFeeBounds

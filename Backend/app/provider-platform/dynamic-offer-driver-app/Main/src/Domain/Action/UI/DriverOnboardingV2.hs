@@ -505,7 +505,7 @@ getDriverRateCard (mbPersonId, _, merchantOperatingCityId) reqDistance reqDurati
         API.Types.UI.DriverOnboardingV2.RateCardItem
           { title,
             price = priceObject.amountInt,
-            priceWithCurrency = mkPriceAPIEntity priceObject
+            priceWithCurrency = mkPriceItemAPIEntity priceObject
           }
 
     getRateCardForServiceTier :: Maybe Meters -> Maybe Minutes -> Maybe LatLong -> Maybe TransporterConfig -> TripCategory -> DistanceUnit -> Currency -> Domain.Types.Common.ServiceTierType -> Environment.Flow (Maybe API.Types.UI.DriverOnboardingV2.RateCardResp)

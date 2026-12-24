@@ -9,6 +9,7 @@ imports:
   Currency: Kernel.Types.Common
   Centesimal: Kernel.Types.Common
   HighPrecMoney: Kernel.Types.Common
+  PriceItemAPIEntity: Kernel.Types.Common
   TripTransaction: Dashboard.Common
   ServiceNames: Dashboard.Common.Driver
   FCMRecipientToken: Kernel.External.Notification.FCM.Types
@@ -2655,7 +2656,7 @@ types:
   RateCardItem:
     - title: "!Text"
     - price: Money
-    - priceWithCurrency: PriceAPIEntity
+    - priceWithCurrency: PriceItemAPIEntity
   LocationAPIEntity:
     - id: "!Text"
     - lat: Double
