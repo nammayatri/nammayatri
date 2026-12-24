@@ -620,6 +620,7 @@ types:
     - verificationStatus: VerificationStatus
     - rejectReason: "Maybe !Text"
     - documentImageId: "Maybe !Text"
+    - rcId: "Maybe !Text"
     - createdAt: UTCTime
     - updatedAt: UTCTime
   ImageDetails:
