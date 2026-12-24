@@ -122,6 +122,7 @@ data FareParameters = FareParameters
     -- Otherwise it counts as the driver's ride earnings: card payment fee, TDS and the prepaid ride debit apply.
     rideEditCharge :: Maybe HighPrecMoney,
     fareRoundOff :: Maybe HighPrecMoney,
+    minimumFareAddition :: Maybe HighPrecMoney,
     rideTaxCgst :: Maybe HighPrecMoney,
     rideTaxSgst :: Maybe HighPrecMoney,
     rideTaxIgst :: Maybe HighPrecMoney,

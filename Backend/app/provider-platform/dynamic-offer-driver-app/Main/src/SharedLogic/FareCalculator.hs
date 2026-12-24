@@ -218,6 +218,9 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       fareRoundOffCaption = show Enums.FARE_ROUND_OFF
       mbFareRoundOffItem = mkBreakupItem fareRoundOffCaption . mkPrice <$> fareParams.fareRoundOff
 
+      minimumFareAdditionCaption = show Enums.MINIMUM_FARE_ADDITION
+      mbMinimumFareAdditionItem = mkBreakupItem minimumFareAdditionCaption . mkPrice <$> fareParams.minimumFareAddition
+
       detailsBreakups = processFareParamsDetails fareParams.fareParametersDetails
       additionalChargesBreakup = map (\addCharges -> mkBreakupItem (show $ castAdditionalChargeCategoriesToEnum addCharges.chargeCategory) $ mkPrice addCharges.charge) fareParams.conditionalCharges
       gateFeeItemsBreakup =
@@ -255,7 +258,8 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       mbSchedulingChargeItem,
       mbRideEditChargeItem,
       mbAirportEntryFeeItem,
-      mbFareRoundOffItem
+      mbFareRoundOffItem,
+      mbMinimumFareAdditionItem
     ]
     <> detailsBreakups
     <> additionalChargesBreakup
@@ -417,6 +421,7 @@ fareSum fareParams conditionalChargeCategories =
         + fromMaybe 0.0 fareParams.schedulingCharge
         + fromMaybe 0.0 fareParams.rideEditCharge
         + fromMaybe 0.0 fareParams.fareRoundOff
+        + fromMaybe 0.0 fareParams.minimumFareAddition
         + fromMaybe 0.0 (fareParams.cardCharge >>= (.onFare))
         + fromMaybe 0.0 (fareParams.cardCharge >>= (.fixed))
         + fromMaybe 0.0 fareParams.paymentProcessingFee
@@ -651,8 +656,9 @@ calculateFareParametersHandler transporterConfig params = do
         fullRideCostN
           + fromMaybe 0 govtCharges
       cardChargeOnFare = countCardChargeOnFare fullCompleteRideCost <$> (fp.cardCharge >>= (.perDistanceUnitMultiplier))
-      businessDiscount = if params.shouldApplyBusinessDiscount then fp.businessDiscountPercentage >>= computeRideDiscount fareParametersDetails baseFare (Just finalCongestionCharge) resultNightShiftCharge stopCharges else Nothing
-      personalDiscount = if params.shouldApplyPersonalDiscount then fp.personalDiscountPercentage >>= computeRideDiscount fareParametersDetails baseFare (Just finalCongestionCharge) resultNightShiftCharge stopCharges else Nothing
+      minimumFareAddition = if isDropped MinimumFareAdditionComponent then Nothing else mfilter (> 0) $ (\minFare -> minFare - fareSum fareParams {minimumFareAddition = Nothing, businessDiscount = Nothing, personalDiscount = Nothing} Nothing) <$> fp.minimumFare
+      businessDiscount = if params.shouldApplyBusinessDiscount then fp.businessDiscountPercentage >>= computeRideDiscount fareParametersDetails baseFare (Just finalCongestionCharge) resultNightShiftCharge stopCharges minimumFareAddition else Nothing
+      personalDiscount = if params.shouldApplyPersonalDiscount then fp.personalDiscountPercentage >>= computeRideDiscount fareParametersDetails baseFare (Just finalCongestionCharge) resultNightShiftCharge stopCharges minimumFareAddition else Nothing
       fareParams =
         FareParameters
           { id,
@@ -746,6 +752,7 @@ calculateFareParametersHandler transporterConfig params = do
             addOnCharges = params.addOnCharges,
             rideEditCharge = params.rideEditCharge,
             fareRoundOff = Nothing,
+            minimumFareAddition = minimumFareAddition,
             -- Filled in by 'calculateFareParameters' once the full params exist.
             bufferedFare = Nothing,
             rideTaxCgst = Nothing,
@@ -1121,10 +1128,10 @@ calculateFareParametersHandler transporterConfig params = do
       HighPrecMoney (fullCompleteRideCost.getHighPrecMoney * toRational (max 1 cardCharge)) - fullCompleteRideCost
 
 ----------- Discount includes Base Fare, Night Shift Charge, Congestion Charge, pickup charges, Duration Fare, stop charges and distance Fare
-computeRideDiscount :: DFParams.FareParametersDetails -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Double -> Maybe HighPrecMoney
-computeRideDiscount fareParametersDetails baseFare congestionCharge nightShiftCharge stopCharges discountPercentage = do
+computeRideDiscount :: DFParams.FareParametersDetails -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Double -> Maybe HighPrecMoney
+computeRideDiscount fareParametersDetails baseFare congestionCharge nightShiftCharge stopCharges minimumFareAddition discountPercentage = do
   let (partOfNightShiftCharge, notPartOfNightShiftCharge, _) = countFullFareOfParamsDetails fareParametersDetails
-  let fullRideCost = baseFare + partOfNightShiftCharge + notPartOfNightShiftCharge + fromMaybe 0.0 congestionCharge + fromMaybe 0.0 nightShiftCharge + fromMaybe 0.0 stopCharges
+  let fullRideCost = baseFare + partOfNightShiftCharge + notPartOfNightShiftCharge + fromMaybe 0.0 congestionCharge + fromMaybe 0.0 nightShiftCharge + fromMaybe 0.0 stopCharges + fromMaybe 0.0 minimumFareAddition
   return $ HighPrecMoney (fullRideCost.getHighPrecMoney * toRational discountPercentage / 100)
 
 countFullFareOfParamsDetails :: DFParams.FareParametersDetails -> (HighPrecMoney, HighPrecMoney, HighPrecMoney)
@@ -1514,6 +1521,7 @@ buildComponentMap FareParameters {..} =
             (AirportConvenienceFeeComponent, maybeZero airportConvenienceFee),
             (ReturnFeeChargeComponent, maybeZero returnFeeCharge),
             (BoothChargeComponent, maybeZero boothCharge),
+            (MinimumFareAdditionComponent, maybeZero minimumFareAddition),
             (RideExtraTimeFareComponent, maybeZero rideExtraTimeFare),
             (SchedulingChargeComponent, maybeZero schedulingCharge),
             (ParkingTaxComponent, maybeZero parkingChargeTax),

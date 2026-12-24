@@ -19,12 +19,15 @@ import qualified Lib.IncentiveJourney.Assignment as Assignment
 import qualified Lib.IncentiveJourney.Domain.Types.AutoApplyCohortMapping as Fields
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.Common as Common
+import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as DIJ
 import qualified Lib.IncentiveJourney.Domain.Types.UserCohortMapping as DUCM
 import Lib.IncentiveJourney.OptIn (isOptInActiveForLocalTime)
 import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
+import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyExtra as QJourneyExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMappingExtra as QUCMExtra
+import qualified Lib.IncentiveJourney.Streak as Streak
 import Lib.IncentiveJourney.Types.Actor (JourneyActor (..), actorCachePrefix)
 
 -- | Eval / driver UI: OptIn rows only when opted-in for the current local period.
@@ -171,17 +174,44 @@ findUserCohortMappingsByPersonId ::
   Id Common.Person ->
   UTCTime ->
   m [DUCM.UserCohortMapping]
-findUserCohortMappingsByPersonId actor personId now =
-  Hedis.withCrossAppRedis (Hedis.safeGet (makeByPersonIdKey actor personId)) >>= \case
-    Just cached -> do
-      let active = filter (\ucm -> ucm.enabled && ucm.validTill >= now) cached
-      when (length active /= length cached) $ clearCacheByPersonId actor personId
+findUserCohortMappingsByPersonId actor personId now = do
+  cached <- Hedis.withCrossAppRedis (Hedis.safeGet (makeByPersonIdKey actor personId))
+  rows <- case cached of
+    Just cachedRows -> do
+      let active = filter (\ucm -> ucm.enabled && ucm.validTill >= now) cachedRows
+      when (length active /= length cachedRows) $ clearCacheByPersonId actor personId
       pure active
-    Nothing -> do
-      fetched <- QUCMExtra.findActiveByUserId personId now
-      expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-      Hedis.withCrossAppRedis $ Hedis.setExp (makeByPersonIdKey actor personId) fetched expTime
-      pure fetched
+    Nothing -> QUCMExtra.findActiveByUserId personId now
+  repaired <- reconcileValidTills rows
+  when (isNothing cached || map (.validTill) repaired /= map (.validTill) rows) $ do
+    expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
+    Hedis.withCrossAppRedis $ Hedis.setExp (makeByPersonIdKey actor personId) repaired expTime
+  pure repaired
+
+-- | Membership validTill follows the live CJM exclusive end.
+reconcileValidTills ::
+  (BeamFlow m r) =>
+  [DUCM.UserCohortMapping] ->
+  m [DUCM.UserCohortMapping]
+reconcileValidTills [] = pure []
+reconcileValidTills ucms = do
+  cjms <- QCJMExtra.findByIds (map (.cohortMappingId) ucms)
+  journeys <- QJourneyExtra.findByIds (map (.journeyId) cjms)
+  mapM (reconcileOne cjms journeys) ucms
+  where
+    reconcileOne cjms journeys ucm =
+      case find ((== ucm.cohortMappingId) . (.id)) cjms of
+        Nothing -> pure ucm
+        Just cjm ->
+          case find (\(journey :: DIJ.IncentiveJourney) -> journey.id == cjm.journeyId) journeys of
+            Nothing -> pure ucm
+            Just journey -> do
+              let newEnd = Streak.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
+              if ucm.validTill == newEnd
+                then pure ucm
+                else do
+                  QUCMExtra.updateValidTillById ucm.id newEnd
+                  pure ucm {DUCM.validTill = newEnd}
 
 findCohortJourneyMappingById ::
   (BeamFlow m r) =>

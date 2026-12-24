@@ -18,6 +18,7 @@ module Tools.Auth.Capability
     computeEffectiveForRoleGroups,
     resolveAccess,
     assignedRoleCapabilities,
+    holdsCapability,
     adminTierOf,
     isSuperAdmin,
     invalidatePerson,
@@ -189,6 +190,10 @@ assignedRoleCapabilities versions personId roleIds = do
           let stored = [(getId roleId, Set.toList caps) | (roleId, caps) <- pairs] :: [(Text, [Text])]
           Redis.withCrossAppRedis $ Redis.setExp key stored capabilityCacheTtl
           pure pairs
+
+-- | Whether an access set holds a capability; SUPER_ADMIN holds every capability, as in 'enforce'.
+holdsCapability :: CachedAccess -> Text -> Bool
+holdsCapability access capabilityId = access.adminTier == DC.superAdminTier || capabilityId `elem` access.capabilities
 
 -------------------------------------------------------------- enforcement
 

@@ -785,3 +785,30 @@ SET logic = regexp_replace(logic, '"minWalletAmountForCashRides":\s*[0-9.]+', '"
   , updated_at = now()
 WHERE domain = 'DRIVER-CONFIG_TransporterConfig'
   AND logic ~ '"minWalletAmountForCashRides":\s*[0-9]';
+
+-- ────────────────────────────────────────────────────────────────────────
+-- 16. document_verification_config.role
+-- Add Vehicle looks up DRIVER rows. A config-sync that lands role as ''
+-- makes Bangalore return ONBOARDING_DOCUMENT_CONFIG_NOT_FOUND. Drop empty-role
+-- duplicates when a DRIVER row already owns the same key, then fill the rest.
+-- After this, clear Redis ConfigPilot:DocumentVerificationConfig or restart
+-- driver-app: the empty DRIVER list is cached in Config Pilot.
+-- ────────────────────────────────────────────────────────────────────────
+
+-- DONT RUN IN PROD/MASTER - ONLY FOR LOCAL TESTING
+DELETE FROM atlas_driver_offer_bpp.document_verification_config e
+WHERE e.role = ''
+  AND EXISTS (
+    SELECT 1
+    FROM atlas_driver_offer_bpp.document_verification_config d
+    WHERE d.document_type = e.document_type
+      AND d.merchant_operating_city_id = e.merchant_operating_city_id
+      AND d.onboarding_type = e.onboarding_type
+      AND d.permit_type IS NOT DISTINCT FROM e.permit_type
+      AND d.vehicle_category = e.vehicle_category
+      AND d.role = 'DRIVER'
+  );
+
+UPDATE atlas_driver_offer_bpp.document_verification_config
+SET role = 'DRIVER', updated_at = now()
+WHERE role IS NULL OR role = '';

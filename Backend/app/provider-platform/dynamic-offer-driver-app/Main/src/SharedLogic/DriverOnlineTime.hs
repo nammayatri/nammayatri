@@ -26,10 +26,10 @@
 --   * unionCampaignPeriodIntervalsStored - per-period interval union the campaign sync counts from
 --   * pingOnlineIntervalsForPeriodKey - Daily closed-period settle: one-day CH intervals (Week/Month: Nothing)
 --
--- Campaign onlineMinutes come only from this ping stream: Saarthi refresh banks the live period;
--- Daily settle may overwrite from a one-day CH fetch; Weekly/Monthly settle keeps the banked bag
--- (no multi-day CH). The ONLINE/OFFLINE toggle does not write them. It does not replace
--- toggle-based DriverStats/DailyStats.onlineDuration.
+-- /driver/onlineTime/refresh returns ClickHouse totals only. Campaign onlineMinutes come from
+-- LTS via /driver/onlineHours. The ping watermark still advances after a successful totals
+-- cache so the next refresh reads only new pings. It does not replace toggle-based
+-- DriverStats/DailyStats.onlineDuration.
 module SharedLogic.DriverOnlineTime
   ( OnlineTimeResult (..),
     computeDriverOnlineTime,
@@ -194,18 +194,14 @@ computeManyDriversOnlineTime driverIds fromDate toDate maxGapSeconds
     let grouped = foldr (\(d, ts, st) -> Map.insertWith (++) (cast d :: Id DP.Person) [(ts, st)]) Map.empty rows
     pure $ Map.fromList [(pid, computeFromPings maxGapSeconds (Map.findWithDefault [] pid grouped)) | pid <- driverIds]
 
--- | Saarthi /onlineTime/refresh → today's response totals + new credited local intervals for
--- the campaign sync. Past date: computed once, then frozen (no campaign intervals).
--- Today only: at most one CH read of today's window (from the ping watermark when it is still
--- today, else from local midnight). Missed earlier days are not backfilled here — Daily settle
--- recovers a closed day with its own one-day CH fetch; Weekly/Monthly keep whatever refresh
--- already banked. Cache, watermark and campaign credit use the default gap policy only.
--- The ping watermark advances only after the forked campaign sync stores the slice (or
--- immediately when there is nothing to sync).
+-- | Saarthi /onlineTime/refresh → today's ClickHouse totals. Past date: computed once, then
+-- frozen. Today only: at most one CH read of today's window (from the ping watermark when it
+-- is still today, else from local midnight). Cache and watermark use the default gap policy
+-- only. The watermark advances on this thread after the cached totals are stored; campaign
+-- onlineMinutes are not written from this ping slice.
 -- Caller supplies timeDiffFromUtc + now (no config/clock fetch here).
 --
--- Campaign slice: (new local intervals, Maybe watermark UTC to set after a successful sync).
--- When intervals are empty the watermark is set on this thread.
+-- The third tuple field is leftover slice data for the unused ping campaign sync.
 refreshDriverOnlineTimeWithIntervals ::
   Id DP.Person ->
   Maybe Time.Day ->
@@ -256,10 +252,11 @@ refreshDriverOnlineTimeWithIntervals driverId mbDate mbMaxGap timeDiffFromUtc no
               todayComputed = computeFromPings maxGapSeconds todaySamples
               result = (maybe todayComputed (`mergeResults` todayComputed) todayBase) {lastUpdatedAt = Just now}
               mbLastPing = fst <$> listToMaybe (reverse samples)
-              mbWatermarkAfterSync = if null sliceIvals then Nothing else mbLastPing
           cacheRealOnlineResult driverId day result
-          when (null sliceIvals) $ whenJust mbLastPing $ setOnlinePingWatermark driverId
-          pure (day, result, Just (map toLocal sliceIvals, mbWatermarkAfterSync), True)
+          -- Advance after the totals cache so the next refresh resumes from this ping.
+          -- Campaign credit no longer depends on this slice, so there is nothing to wait for.
+          whenJust mbLastPing $ setOnlinePingWatermark driverId
+          pure (day, result, Just (map toLocal sliceIvals, Nothing), True)
 
 -- | Extend the cached running total with an incremental slice fetched from the cached watermark
 -- (inclusive): the watermark ping itself was already counted, hence (slicePingCount - 1).

@@ -249,20 +249,19 @@ processReminderByType reminder driver config merchantId merchantOpCityId =
               let scheduleAfter = fromIntegral $ fromMaybe defaultOnRideRescheduleIntervalSeconds config.reminderOnRideRescheduleIntervalSeconds
               logInfo $ "Driver " <> reminder.driverId.getId <> " on ride, rescheduling vehicle inspection reminder in " <> show scheduleAfter <> " seconds"
               return $ ReSchedule (Time.addUTCTime scheduleAfter now)
-            else
-              processInspectionReminder
-                reminder
-                driver
-                config
-                merchantOpCityId
-                "Vehicle Inspection"
-                FCM.VEHICLE_INSPECTION
-                DMM.VEHICLE_INSPECTION_SMS
-                $ do
-                  let rcId = Id @DVRC.VehicleRegistrationCertificate reminder.entityId
-                  SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire (SGuard.TargetVehicleById rcId) $
-                    invalidateRCAndRemoveVehicleForReminder rcId reminder.driverId merchantOpCityId VehicleInspectionExpiredReminder
-                  logInfo $ "Invalidated RC " <> reminder.entityId <> " and removed vehicle for driver " <> reminder.driverId.getId <> " due to expired mandatory vehicle inspection reminder"
+            else processInspectionReminder
+              reminder
+              driver
+              config
+              merchantOpCityId
+              "Vehicle Inspection"
+              FCM.VEHICLE_INSPECTION
+              DMM.VEHICLE_INSPECTION_SMS
+              $ do
+                let rcId = Id @DVRC.VehicleRegistrationCertificate reminder.entityId
+                SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire (SGuard.TargetVehicleById rcId) $
+                  invalidateRCAndRemoveVehicleForReminder rcId reminder.driverId merchantOpCityId VehicleInspectionExpiredReminder
+                logInfo $ "Invalidated RC " <> reminder.entityId <> " and removed vehicle for driver " <> reminder.driverId.getId <> " due to expired mandatory vehicle inspection reminder"
         DVC.DriverInspectionHub ->
           processInspectionReminder
             reminder
@@ -408,63 +407,65 @@ processDocumentExpiryReminder reminder driver reminderConfig merchantId merchant
     Just currentIntervalMinutes -> do
       let daysBeforeExpiry = currentIntervalMinutes `div` (24 * 60)
 
-      result <- if reminder.dueDate <= now
-        then do
-          -- Reminder has expired - check if mandatory before blocking
-          logInfo $ "Reminder expired for driver " <> driver.id.getId <> " (documentType: " <> documentTypeName <> ")"
+      result <-
+        if reminder.dueDate <= now
+          then do
+            -- Reminder has expired - check if mandatory before blocking
+            logInfo $ "Reminder expired for driver " <> driver.id.getId <> " (documentType: " <> documentTypeName <> ")"
 
-          -- Check if reminder is mandatory (from ReminderConfig)
-          let isMandatory = reminderConfig.isMandatory
-          result <- if isMandatory
-            then do
-              transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-              -- Disable driver when: not vehicle-related, OR vehicle-related but separateDriverVehicleEnablement is not true
-              let isVehicleRelated = reminder.documentType `elem` vehicleRelatedDocumentTypes
-                  shouldDisableDriver = not isVehicleRelated || transporterConfig.separateDriverVehicleEnablement /= Just True
-              when shouldDisableDriver $
-                disableDriverForMandatoryReminder transporterConfig reminder.driverId now documentTypeName
-              -- For all vehicle-related docs: invalidate RC and remove vehicle; then invalidate the specific document
-              if isVehicleRelated
+            -- Check if reminder is mandatory (from ReminderConfig)
+            let isMandatory = reminderConfig.isMandatory
+            result <-
+              if isMandatory
                 then do
-                  let rcId = Id @DVRC.VehicleRegistrationCertificate reminder.entityId
-                      expiryReason = VehicleDocumentExpiredReminder
-                  SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire (SGuard.TargetVehicleById rcId) $ do
-                    invalidateRCAndRemoveVehicleForReminder rcId reminder.driverId merchantOpCityId expiryReason
-                    invalidateExpiredDocument reminder.documentType reminder.entityId merchantId reminder.driverId expiryReason
-                    void $ withTryCatch "processDocumentExpiryReminder:dropRcImagesProcessingAccess" $ dropRcImagesProcessingAccess rcId
-                    logInfo $ "Invalidated RC " <> reminder.entityId <> " (type: " <> documentTypeName <> ") for driver " <> reminder.driverId.getId <> " due to expiry"
+                  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+                  -- Disable driver when: not vehicle-related, OR vehicle-related but separateDriverVehicleEnablement is not true
+                  let isVehicleRelated = reminder.documentType `elem` vehicleRelatedDocumentTypes
+                      shouldDisableDriver = not isVehicleRelated || transporterConfig.separateDriverVehicleEnablement /= Just True
+                  when shouldDisableDriver $
+                    disableDriverForMandatoryReminder transporterConfig reminder.driverId now documentTypeName
+                  -- For all vehicle-related docs: invalidate RC and remove vehicle; then invalidate the specific document
+                  if isVehicleRelated
+                    then do
+                      let rcId = Id @DVRC.VehicleRegistrationCertificate reminder.entityId
+                          expiryReason = VehicleDocumentExpiredReminder
+                      SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire (SGuard.TargetVehicleById rcId) $ do
+                        invalidateRCAndRemoveVehicleForReminder rcId reminder.driverId merchantOpCityId expiryReason
+                        invalidateExpiredDocument reminder.documentType reminder.entityId merchantId reminder.driverId expiryReason
+                        void $ withTryCatch "processDocumentExpiryReminder:dropRcImagesProcessingAccess" $ dropRcImagesProcessingAccess rcId
+                        logInfo $ "Invalidated RC " <> reminder.entityId <> " (type: " <> documentTypeName <> ") for driver " <> reminder.driverId.getId <> " due to expiry"
+                    else do
+                      let target = if SDO.isFleetRole driver.role then SGuard.TargetFleetOwner reminder.driverId else SGuard.TargetDriver reminder.driverId
+                      SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire target $ do
+                        invalidateExpiredDocument reminder.documentType reminder.entityId merchantId reminder.driverId DocumentExpired
+                        logInfo $ "Invalidated document " <> reminder.entityId <> " (type: " <> documentTypeName <> ") due to expiry"
+                  return Complete
                 else do
-                  let target = if SDO.isFleetRole driver.role then SGuard.TargetFleetOwner reminder.driverId else SGuard.TargetDriver reminder.driverId
-                  SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Expire target $ do
-                    invalidateExpiredDocument reminder.documentType reminder.entityId merchantId reminder.driverId DocumentExpired
-                    logInfo $ "Invalidated document " <> reminder.entityId <> " (type: " <> documentTypeName <> ") due to expiry"
-              return Complete
-            else do
-              let rescheduleSeconds = fromMaybe defaultRescheduleIntervalSeconds reminderConfig.reminderRescheduleIntervalSeconds
-                  scheduleAfter = fromIntegral rescheduleSeconds
-                  nextReminderDate = Time.addUTCTime scheduleAfter now
-              QReminder.updateByPrimaryKey reminder {DR.reminderDate = nextReminderDate}
-              logInfo $ "Non-mandatory reminder expired for driver " <> driver.id.getId <> ", rescheduling in " <> show scheduleAfter <> " seconds"
-              return $ ReSchedule nextReminderDate
+                  let rescheduleSeconds = fromMaybe defaultRescheduleIntervalSeconds reminderConfig.reminderRescheduleIntervalSeconds
+                      scheduleAfter = fromIntegral rescheduleSeconds
+                      nextReminderDate = Time.addUTCTime scheduleAfter now
+                  QReminder.updateByPrimaryKey reminder {DR.reminderDate = nextReminderDate}
+                  logInfo $ "Non-mandatory reminder expired for driver " <> driver.id.getId <> ", rescheduling in " <> show scheduleAfter <> " seconds"
+                  return $ ReSchedule nextReminderDate
 
-          -- Send expiry notification (for vehicle-related use current RC-associated drivers; if none, use RC fleet owner and fleet operators)
-          let sendExpiryNotification =
-                if reminder.documentType `elem` vehicleRelatedDocumentTypes
-                  then sendVehicleDocumentExpiryNotification reminder driver merchantOpCityId True Nothing
-                  else sendDocumentExpiryNotification reminder driver merchantOpCityId True Nothing
-          -- The enforcement above is already done, and a repeating reminder must keep repeating, so a failed
-          -- send is logged instead of terminating the job.
-          withTryCatch "processDocumentExpiryReminder:sendExpiryNotification" sendExpiryNotification >>= \case
-            Left err -> logError $ "Expiry notification failed for reminder " <> reminder.id.getId <> ": " <> show err
-            Right () -> pure ()
-          return result
-        else do
-          -- Document is expiring - send reminder notification (for vehicle-related use current RC-associated drivers; if none, use RC fleet owner and fleet operators)
-          logInfo $ "Sending document expiry reminder (documentType: " <> documentTypeName <> ", " <> show daysBeforeExpiry <> " days before expiry)"
-          if reminder.documentType `elem` vehicleRelatedDocumentTypes
-            then sendVehicleDocumentExpiryNotification reminder driver merchantOpCityId False (Just daysBeforeExpiry)
-            else sendDocumentExpiryNotification reminder driver merchantOpCityId False (Just daysBeforeExpiry)
-          return Complete
+            -- Send expiry notification (for vehicle-related use current RC-associated drivers; if none, use RC fleet owner and fleet operators)
+            let sendExpiryNotification =
+                  if reminder.documentType `elem` vehicleRelatedDocumentTypes
+                    then sendVehicleDocumentExpiryNotification reminder driver merchantOpCityId True Nothing
+                    else sendDocumentExpiryNotification reminder driver merchantOpCityId True Nothing
+            -- The enforcement above is already done, and a repeating reminder must keep repeating, so a failed
+            -- send is logged instead of terminating the job.
+            withTryCatch "processDocumentExpiryReminder:sendExpiryNotification" sendExpiryNotification >>= \case
+              Left err -> logError $ "Expiry notification failed for reminder " <> reminder.id.getId <> ": " <> show err
+              Right () -> pure ()
+            return result
+          else do
+            -- Document is expiring - send reminder notification (for vehicle-related use current RC-associated drivers; if none, use RC fleet owner and fleet operators)
+            logInfo $ "Sending document expiry reminder (documentType: " <> documentTypeName <> ", " <> show daysBeforeExpiry <> " days before expiry)"
+            if reminder.documentType `elem` vehicleRelatedDocumentTypes
+              then sendVehicleDocumentExpiryNotification reminder driver merchantOpCityId False (Just daysBeforeExpiry)
+              else sendDocumentExpiryNotification reminder driver merchantOpCityId False (Just daysBeforeExpiry)
+            return Complete
 
       -- Mark as SENT when: not yet expired (pre-expiry reminder sent), or expired and mandatory (terminal state, no reschedule).
       -- Non-mandatory expired reminders are rescheduled above and stay PENDING.

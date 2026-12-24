@@ -472,6 +472,7 @@ library
       Domain.Action.UI.Message
       Domain.Action.UI.MeterRide
       Domain.Action.UI.NudgeRide
+      Domain.Action.UI.OnlineHours
       Domain.Action.UI.OnlineTime
       Domain.Action.UI.OnMessage
       Domain.Action.UI.OperationHub
@@ -574,6 +575,7 @@ library
       Domain.Types.Extra.SurgeConfig
       Domain.Types.Extra.TransporterConfig
       Domain.Types.FareParameters
+      Domain.Types.FareParametersAPIEntity
       Domain.Types.FarePolicy
       Domain.Types.FarePolicy.Common
       Domain.Types.FarePolicy.DriverExtraFeeBounds
@@ -671,9 +673,9 @@ library
       SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.SendSearchRequestToDrivers
       SharedLogic.Allocator.Jobs.Settlement.Lua
       SharedLogic.Allocator.Jobs.Settlement.RideRevenueTotals
+      SharedLogic.Allocator.Jobs.Settlement.SAPDispatchBuilders
       SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
       SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch
-      SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch
       SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion
       SharedLogic.Allocator.Jobs.Settlement.SubscriptionTotals
       SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival
@@ -752,6 +754,7 @@ library
       SharedLogic.DriverOnboarding.VehicleDocs
       SharedLogic.DriverOnboarding.VehicleImageGridVerification
       SharedLogic.DriverOnboardingDocumentVersion
+      SharedLogic.DriverOnlineHours
       SharedLogic.DriverOnlineHoursCache
       SharedLogic.DriverOnlineTime
       SharedLogic.DriverPool
@@ -1474,6 +1477,7 @@ library
       API.Action.UI.MerchantDocument
       API.Action.UI.MeterRide
       API.Action.UI.NudgeRide
+      API.Action.UI.OnlineHours
       API.Action.UI.OnlineTime
       API.Action.UI.OperationHub
       API.Action.UI.Operator
@@ -1689,6 +1693,7 @@ library
       API.Types.UI.MerchantDocument
       API.Types.UI.MeterRide
       API.Types.UI.NudgeRide
+      API.Types.UI.OnlineHours
       API.Types.UI.OnlineTime
       API.Types.UI.OperationHub
       API.Types.UI.PaymentCustomer
@@ -2800,6 +2805,7 @@ test-suite driver-app-test
       MgMetricsTimeWindowTests
       NavigationRouteChecksTests
       NavigationTilesTests
+      OnlineHoursTests
       RideEditChargeTests
       StopChangeTests
       UniqueFieldsTests

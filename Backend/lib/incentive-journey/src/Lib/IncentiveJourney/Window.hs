@@ -14,6 +14,7 @@ module Lib.IncentiveJourney.Window
     currentPeak,
     onlineMinutesInsideOutsideIntervals,
     mergeTouchingIntervals,
+    timeBoundsHourAligned,
   )
 where
 
@@ -118,6 +119,31 @@ mergeTouchingIntervals ivals =
         | s <= ce = go ((cs, max ce e) : acc) xs
         | otherwise = go ((s, e) : (cs, ce) : acc) xs
    in go [] (sortOn fst (filter (uncurry (<)) ivals))
+
+-- | LTS online hours are stored per local hour, then placed at the top of that hour.
+-- A peak that does not start and end on an hour boundary would count the wrong minutes
+-- as inside. Missing / Unbounded windows are fine. End of 23:00-00:00 is hour-aligned.
+timeBoundsHourAligned :: Maybe TB.TimeBound -> Bool
+timeBoundsHourAligned Nothing = True
+timeBoundsHourAligned (Just TB.Unbounded) = True
+timeBoundsHourAligned (Just (TB.BoundedByDay days)) =
+  all (all peakHourAligned . snd) days
+timeBoundsHourAligned (Just (TB.BoundedByWeekday peaks)) =
+  all
+    (all peakHourAligned)
+    [ peaks.monday,
+      peaks.tuesday,
+      peaks.wednesday,
+      peaks.thursday,
+      peaks.friday,
+      peaks.saturday,
+      peaks.sunday
+    ]
+
+peakHourAligned :: (TimeOfDay, TimeOfDay) -> Bool
+peakHourAligned (startTod, endTod) = hourAligned startTod && hourAligned endTod
+  where
+    hourAligned tod = todMin tod == 0 && todSec tod == 0
 
 segmentsForLocalDay :: Maybe TB.TimeBound -> UTCTime -> UTCTime -> Day -> [(UTCTime, Int)]
 segmentsForLocalDay mbTb startLocal endLocal day =

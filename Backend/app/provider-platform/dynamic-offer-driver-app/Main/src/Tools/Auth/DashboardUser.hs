@@ -62,7 +62,6 @@ import "lib-dashboard" Dashboard.Common ()
 import qualified DashboardAlert.Domain.Types.Audience as Fields
 import qualified Data.Text as T
 import qualified "lib-dashboard" Domain.Action.Dashboard.AssignmentSync as AssignSync
-import qualified "lib-dashboard" Domain.Types.Capability as DDashboardCapability
 import qualified Domain.Types.FleetOwnership as DFO
 import qualified "lib-dashboard" Domain.Types.FleetScopeMode as DFSM
 import qualified "lib-dashboard" Domain.Types.Merchant as DDashboardMerchant
@@ -590,4 +589,4 @@ requestorCityAccess dashboardUser merchantShortId cities = runInDashboardDb $ do
 requestorHasCapability :: DashboardAuthFlow m r => DashboardUser -> Text -> m Bool
 requestorHasCapability dashboardUser capabilityId = runInDashboardDb $ do
   access <- DashboardCapability.resolveAccess dashboardUser.personId dashboardUser.person.roleId
-  pure (access.adminTier == DDashboardCapability.superAdminTier || capabilityId `elem` access.capabilities)
+  pure (DashboardCapability.holdsCapability access capabilityId)

@@ -580,7 +580,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
   let bankVerificationStatus' = mbBankAccount <&> mkBankVerificationStatus
   mbIdentityInfo <- B.runInReplica $ QDII.findByDriverId person.id
   let mbCompanyOwnership = QFleetDriver.companyOwnershipWith info mbActiveFda mbActiveFleetOwnerInfo
-  let courtRecord' = (mbIdentityInfo >>= (.courtRecord)) <&> \cr -> Common.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage}
+  let courtRecord' = (mbIdentityInfo >>= (.courtRecord)) <&> \cr -> Common.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage, hasStoredReport = isJust cr.reportFilePath}
   let tdsApplicableFlag' = case mbActiveFda of
         Just _ -> isJust (mbActiveFleetOwnerInfo >>= (.tdsRate))
         Nothing -> isJust driverInfo.tdsRate

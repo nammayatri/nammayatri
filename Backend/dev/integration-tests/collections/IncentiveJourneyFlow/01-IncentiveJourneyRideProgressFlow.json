@@ -42,8 +42,6 @@
           "  pm.collectionVariables.set('_test_roll_cohort_category', 'integration-test-roll');",
           "  pm.collectionVariables.set('_test_roll_journey_name', 'INT_TEST_IJ_ROLL_JOURNEY_' + suffix);",
           "  var now = new Date();",
-          "  var validTill = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);",
-          "  pm.collectionVariables.set('_test_valid_till', validTill.toISOString());",
           "  // Ride eval period keys use the city local day (IST). Streak keys use utctDay(startDate).",
           "  // Midnight UTC on today's IST calendar day keeps Day:YYYY-MM-DD the same for both,",
           "  // and is already <= local time, including runs between midnight and 5:30 PM IST.",
@@ -59,6 +57,8 @@
           "  to.setUTCDate(to.getUTCDate() + 1);",
           "  var toDay = to.getUTCFullYear() + '-' + String(to.getUTCMonth() + 1).padStart(2, '0') + '-' + String(to.getUTCDate()).padStart(2, '0');",
           "  pm.collectionVariables.set('_test_to_date', toDay);",
+          "  // Exclusive campaign end = startDate + streakRange 1 Daily. Membership validTill matches that end.",
+          "  pm.collectionVariables.set('_test_valid_till', toDay + 'T00:00:00.000Z');",
           "  // Roll window: yesterday start + streakRange 1 Daily \u2192 exclusive end = today; roll start = today.",
           "  function isoDayUtc(yy, mm, dd) {",
           "    return yy + '-' + String(mm + 1).padStart(2, '0') + '-' + String(dd).padStart(2, '0') + 'T00:00:00.000Z';",
@@ -3313,7 +3313,7 @@
       ]
     },
     {
-      "name": "Disable Previous Roll CohortJourney Mapping (Cleanup)",
+      "name": "Ended Previous Roll CohortJourney Mapping Cannot Be Updated",
       "request": {
         "method": "PUT",
         "header": [
@@ -3340,7 +3340,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('Disable previous roll mapping 200', function () { pm.response.to.have.status(200); });"
+              "pm.test('Ended previous roll mapping update rejected', function () { pm.response.to.have.status(400); });"
             ]
           }
         }
