@@ -1,7 +1,7 @@
 imports:
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
-  EncryptedHashedWithFallbackField: Kernel.External.Encryption
+  EncryptedHashedWithFallbackField: Kernel.External.Encryption.WithFallback
 
 # Email subscriptions for fare coverage alerts (FarePolicyV2 API).
 # AREA_VEHICLES fires whenever the city's (area x vehicle tier) coverage matrix

@@ -8,6 +8,8 @@ import qualified Domain.Types.FareAlertSubscription
 import qualified Domain.Types.MerchantOperatingCity
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import Kernel.Prelude
 import qualified Kernel.Prelude
 import Kernel.Types.Error
@@ -15,10 +17,11 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Sequelize as Se
 import qualified Storage.Beam.FareAlertSubscription as Beam
-import qualified Tools.Encryption
 
 create :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FareAlertSubscription.FareAlertSubscription -> m ()
-create tbl = do email <- Tools.Encryption.forceEncrypt tbl.email; createWithKV (tbl{Domain.Types.FareAlertSubscription.email = email} :: Domain.Types.FareAlertSubscription.FareAlertSubscription)
+create tbl = do
+  email <- Kernel.External.Encryption.WithFallback.forceEncrypt tbl.email
+  createWithKV (tbl{Domain.Types.FareAlertSubscription.email = email} :: Domain.Types.FareAlertSubscription.FareAlertSubscription)
 
 createMany :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.FareAlertSubscription.FareAlertSubscription] -> m ()
 createMany = traverse_ create
@@ -56,7 +59,7 @@ findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Ty
 
 updateByPrimaryKey :: (EncFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FareAlertSubscription.FareAlertSubscription -> m ()
 updateByPrimaryKey (Domain.Types.FareAlertSubscription.FareAlertSubscription {..}) = do
-  (emailEncrypted, emailHash, emailPlain) <- Tools.Encryption.forceEncryptToTType email
+  (emailEncrypted, emailHash, emailPlain) <- Kernel.External.Encryption.WithFallback.forceEncryptToTType email
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.alertType alertType,
@@ -72,7 +75,7 @@ updateByPrimaryKey (Domain.Types.FareAlertSubscription.FareAlertSubscription {..
 
 instance FromTType' Beam.FareAlertSubscription Domain.Types.FareAlertSubscription.FareAlertSubscription where
   fromTType' (Beam.FareAlertSubscriptionT {..}) = do
-    email' <- Tools.Encryption.fromTTypeEncryptedHashedWithFallback emailEncrypted emailHash email
+    email' <- Kernel.External.Encryption.WithFallback.fromTTypeEncryptedHashedWithFallback emailEncrypted emailHash email
     pure $
       Just
         Domain.Types.FareAlertSubscription.FareAlertSubscription
@@ -88,7 +91,10 @@ instance FromTType' Beam.FareAlertSubscription Domain.Types.FareAlertSubscriptio
 
 instance ToTType' Beam.FareAlertSubscription Domain.Types.FareAlertSubscription.FareAlertSubscription where
   toTType' (Domain.Types.FareAlertSubscription.FareAlertSubscription {..}) = do
-    let (emailEncrypted, emailHash, emailPlain) = Tools.Encryption.toTTypeEncryptedHashedWithFallback email
+    let ( emailEncrypted,
+          emailHash,
+          emailPlain
+          ) = Kernel.External.Encryption.WithFallback.toTTypeEncryptedHashedWithFallback email
     Beam.FareAlertSubscriptionT
       { Beam.alertType = alertType,
         Beam.emailEncrypted = emailEncrypted,

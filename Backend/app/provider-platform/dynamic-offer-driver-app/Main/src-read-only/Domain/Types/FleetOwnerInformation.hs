@@ -11,6 +11,7 @@ import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import qualified Kernel.External.Payment.Stripe.Types
 import Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
@@ -18,13 +19,12 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
-import qualified Tools.Encryption
 import qualified Tools.Error
 
 data FleetOwnerInformationE e = FleetOwnerInformation
   { aadhaarBackImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     aadhaarFrontImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    aadhaarNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
+    aadhaarNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     addressDocumentType :: Kernel.Prelude.Maybe Domain.Types.DriverInformation.AddressDocumentType,
     addressState :: Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.IndianState,
@@ -33,7 +33,7 @@ data FleetOwnerInformationE e = FleetOwnerInformation
     blockReasonFlag :: Kernel.Prelude.Maybe Tools.Error.BlockReasonFlag,
     blocked :: Kernel.Prelude.Bool,
     businessLicenseImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    businessLicenseNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
+    businessLicenseNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     contactEmail :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
     contactMobileCountryCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     contactMobileNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField e Kernel.Prelude.Text),
@@ -48,7 +48,7 @@ data FleetOwnerInformationE e = FleetOwnerInformation
     fleetOwnerPersonId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     fleetType :: Domain.Types.FleetOwnership.FleetType,
     gstImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    gstNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
+    gstNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     initiatedBy :: Kernel.Prelude.Maybe Domain.Types.InitiatedBy.InitiatedBy,
     isBlockedForReferralPayout :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isBlockedForScheduledPayout :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -58,7 +58,7 @@ data FleetOwnerInformationE e = FleetOwnerInformation
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
     panImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    panNumber :: Kernel.Prelude.Maybe (Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
+    panNumber :: Kernel.Prelude.Maybe (Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallbackField e Kernel.Prelude.Text),
     paymentPending :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     payoutRegAmountRefunded :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     payoutRegistrationOrderId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

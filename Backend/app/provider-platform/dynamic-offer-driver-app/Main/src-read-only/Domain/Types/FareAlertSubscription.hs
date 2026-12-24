@@ -7,14 +7,14 @@ import Data.Aeson
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import Kernel.External.Encryption
+import qualified Kernel.External.Encryption.WithFallback
 import Kernel.Prelude
 import qualified Kernel.Types.Id
 import qualified Tools.Beam.UtilsTH
-import qualified Tools.Encryption
 
 data FareAlertSubscriptionE e = FareAlertSubscription
   { alertType :: Domain.Types.FareAlertSubscription.FareAlertType,
-    email :: Tools.Encryption.EncryptedHashedWithFallbackField e Kernel.Prelude.Text,
+    email :: Kernel.External.Encryption.WithFallback.EncryptedHashedWithFallbackField e Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id Domain.Types.FareAlertSubscription.FareAlertSubscription,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
