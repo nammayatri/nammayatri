@@ -51,6 +51,7 @@ module SharedLogic.Navigation.RouteChecks
     previousStopOn,
     stopOnRoute,
     quoteFingerprint,
+    quoteSecondsFor,
     routeTraffic,
   )
 where
@@ -77,7 +78,10 @@ type Line = [Maps.LatLong]
 data SearchRoute = SearchRoute
   { quotedPoints :: Line,
     -- | The quote's length (see 'quoteLength'): always known, so a route is always checked against it.
-    quotedMeters :: Double
+    quotedMeters :: Double,
+    -- | The quote's travel time as cached at search (Google's, where the city's quotes are routed by Google), when
+    -- known: shown as the time left on a route on the quote ('quoteSecondsFor').
+    quotedSeconds :: Maybe Double
   }
 
 -- | The points sent to /match, each with where it landed on the road.
@@ -866,6 +870,16 @@ legOfSteps steps annotation = OSRM.NavigationRouteLeg {distance = sum (map (.dis
 -- replaced when its destination is edited): its point count, length and ends.
 quoteFingerprint :: SearchRoute -> Text
 quoteFingerprint quote = show (length quote.quotedPoints, round quote.quotedMeters :: Int, headMay quote.quotedPoints, lastMay quote.quotedPoints)
+
+-- | The quote's travel time for what is left of it on @route@, a route on the quote, with the quote's whole length,
+-- for the app to count down that time instead of OSRM's when the quote is long enough for it: the quote's time
+-- shared out by length, since a route made after the trip started is cut at the driver and runs only the rest of the
+-- quote. Never more than the quote's whole time. Nothing when the quote has no time cached.
+quoteSecondsFor :: SearchRoute -> OSRM.NavigationRoute -> Maybe (Double, Double)
+quoteSecondsFor quote route = do
+  seconds <- quote.quotedSeconds
+  guard (seconds > 0 && quote.quotedMeters > 0)
+  pure (seconds * min 1 (route.distance / quote.quotedMeters), quote.quotedMeters)
 
 -- Traffic
 

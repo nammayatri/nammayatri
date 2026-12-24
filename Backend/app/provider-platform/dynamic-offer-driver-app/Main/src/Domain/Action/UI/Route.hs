@@ -62,7 +62,7 @@ import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
-import Kernel.Types.Common (HighPrecMeters (..), Meters (..))
+import Kernel.Types.Common (HighPrecMeters (..), Meters (..), Seconds (..))
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
@@ -76,8 +76,8 @@ import qualified Network.HTTP.Client as Http
 import qualified Network.HTTP.Client.TLS as Http
 import qualified Network.HTTP.Types as HttpTypes
 import SharedLogic.ClientFeatures (ClientFeature (IN_APP_NAVIGATION), supportsClientFeature)
-import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp)
-import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersBetween, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, routeLine, routeTraffic)
+import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp, plainCoversAsMuch)
+import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersBetween, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, quoteSecondsFor, routeLine, routeTraffic)
 import SharedLogic.Ride (searchRequestKey)
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
@@ -171,7 +171,13 @@ data NavigationRouteRes = NavigationRouteRes
     -- 'trafficConfig'; empty when the route has no such stretch.
     traffic :: Maybe [TrafficStretch],
     -- | When OSRM gave the speeds the traffic is from: a route made at pickup is as old as that.
-    trafficAsOf :: Maybe UTCTime
+    trafficAsOf :: Maybe UTCTime,
+    -- | On a route on the quote (guided, or OSRM's own on the quote's roads), the quote's travel time for this route
+    -- ('quoteSecondsFor'), which the app counts down as the time left instead of OSRM's on a long enough quote.
+    -- Absent on every other route.
+    googleSeconds :: Maybe Double,
+    -- | The quote's whole length, sent with 'googleSeconds', for the app to tell a long ride from a short one.
+    quoteMeters :: Maybe Double
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -198,8 +204,18 @@ withLeadIn mbTraffic mbLeadIn resp =
         (trafficCfg, _) <- mbTraffic
         route <- listToMaybe resp.routes
         pure [TrafficStretch {fromMeters = stretchStart, toMeters = stretchEnd, level = trafficLevel} | (stretchStart, stretchEnd, trafficLevel) <- routeTraffic trafficCfg route],
-      trafficAsOf = snd <$> mbTraffic
+      trafficAsOf = snd <$> mbTraffic,
+      googleSeconds = Nothing,
+      quoteMeters = Nothing
     }
+
+-- | The response with the quote's travel time for its route and the quote's length ('quoteSecondsFor'), or without.
+withQuoteSeconds :: Maybe (Double, Double) -> NavigationRouteRes -> NavigationRouteRes
+withQuoteSeconds quoteTime res = res {googleSeconds = fst <$> quoteTime, quoteMeters = snd <$> quoteTime}
+
+-- | The quote's travel time for a route, as logged: nothing when the route has none.
+quoteSecondsDetails :: Maybe (Double, Double) -> [(Text, Text)]
+quoteSecondsDetails = maybe [] (\(seconds, _) -> [("googleSeconds", show (round seconds :: Int))])
 
 -- | Returns this city's OSRM route for the request. On the drop leg it keeps to the route quoted at search: the
 -- quote is matched to OSRM's roads (see 'matchCover'), and OSRM's own route is used only when that finds nothing
@@ -243,14 +259,18 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
             <> show (millisBetween startedAt now)
             <> foldMap (\(label, amount) -> " " <> label <> "=" <> amount) details
       trafficAt speedsAt = (,speedsAt) <$> osrmCfg.trafficConfig
-      usePlain why details = logDecision "PLAIN" why details >> pure (withLeadIn (trafficAt startedAt) Nothing plain)
+      usePlainWith quoteSeconds why details =
+        logDecision "PLAIN" why (details <> quoteSecondsDetails quoteSeconds) >> pure (withQuoteSeconds quoteSeconds (withLeadIn (trafficAt startedAt) Nothing plain))
+      usePlain = usePlainWith Nothing
   case dropLegOrReason of
     Left skipReason -> usePlain skipReason []
     Right (rideId, mbLegEnds, searchRoute) -> do
       (cacheState, mbMadeAt, guidedOrReason) <- guidedRouteFor entityId cityId osrmCfg rideId searchRoute plain
       let quoteDetails = [("quoteMeters", show (roundMeters searchRoute.quotedMeters)), ("cached", cacheState)]
       case guidedOrReason of
-        Left reason -> usePlain reason quoteDetails
+        Left reason
+          | reason == plainCoversAsMuch -> usePlainWith (quoteSecondsFor searchRoute =<< listToMaybe plain.routes) reason quoteDetails
+          | otherwise -> usePlain reason quoteDetails
         Right (guided, guidedDetails) -> case legToRequestedStop mbLegEnds req guided of
           Left reason -> usePlain reason (quoteDetails <> guidedDetails)
           Right (legRoute, legDetails) ->
@@ -259,9 +279,10 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
               Right joined -> case endAtRequestedStop (isJust mbLegEnds) req joined.routeResp of
                 Left reason -> usePlain reason (quoteDetails <> guidedDetails <> legDetails)
                 Right (routeResp, stopDetails) -> do
+                  let quoteSeconds = quoteSecondsFor searchRoute =<< listToMaybe routeResp.routes
                   logDecision "GUIDED" "matches_quote" $
-                    quoteDetails <> guidedDetails <> legDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))] <> joined.joinLog <> stopDetails
-                  pure $ withLeadIn (trafficAt (fromMaybe startedAt mbMadeAt)) joined.dots routeResp
+                    quoteDetails <> guidedDetails <> legDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))] <> joined.joinLog <> stopDetails <> quoteSecondsDetails quoteSeconds
+                  pure $ withQuoteSeconds quoteSeconds (withLeadIn (trafficAt (fromMaybe startedAt mbMadeAt)) joined.dots routeResp)
 
 -- | For a ride with stops, its guided route from the stop before the one asked for ('previousStopOn'), as Google Maps
 -- would start the leg there: the driver is joined only on that leg, never on a leg already done that the route comes
@@ -337,7 +358,7 @@ cachedQuote ride = do
   pure $ case mbRouteInfo of
     Nothing -> Left "quote_not_cached"
     Just routeInfo -> case routeInfo.points of
-      Just searchRoutePoints@(_ : _) -> Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = quoteLength routeInfo.distance searchRoutePoints}
+      Just searchRoutePoints@(_ : _) -> Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = quoteLength routeInfo.distance searchRoutePoints, quotedSeconds = (\(Seconds seconds) -> fromIntegral seconds) <$> routeInfo.duration}
       _ -> Left "quote_has_no_points"
 
 -- | The quote's route along OSRM's roads, or why there is none: the one made at pickup when it was made from this
