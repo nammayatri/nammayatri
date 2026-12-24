@@ -289,6 +289,7 @@ apis:
         type: TicketRideListRes
   - GET: # FareBreakUpAPI
       endpoint: /{rideId}/fareBreakUp
+      s2sAccessible: true
       auth: ApiAuthV2
       params:
         rideId: Id Ride

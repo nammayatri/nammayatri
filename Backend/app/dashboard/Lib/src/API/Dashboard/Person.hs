@@ -121,7 +121,7 @@ type API =
        )
     :<|> "user"
       :> ( "profile"
-             :> DashboardAuth 'DASHBOARD_USER
+             :> DashboardAuthS2S 'DASHBOARD_USER
              :> Get '[JSON] DP.PersonAPIEntity
              :<|> "updateProfile"
                :> DashboardAuth 'DASHBOARD_USER
