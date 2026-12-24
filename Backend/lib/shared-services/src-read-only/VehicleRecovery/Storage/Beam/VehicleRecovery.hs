@@ -33,6 +33,7 @@ data VehicleRecoveryT f = VehicleRecoveryT
     id :: (B.C f Data.Text.Text),
     merchantId :: (B.C f Data.Text.Text),
     merchantOperatingCityId :: (B.C f Data.Text.Text),
+    paidAt :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime)),
     parkingFine :: (B.C f Kernel.Types.Common.HighPrecMoney),
     paymentOrderId :: (B.C f (Kernel.Prelude.Maybe Data.Text.Text)),
     paymentStatus :: (B.C f VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus),

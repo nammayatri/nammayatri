@@ -21,7 +21,12 @@ module SharedLogic.Towing
     cancel,
     pay,
     payByRider,
+    isPayable,
     amountDue,
+    stageOfRecovery,
+    isOpenStage,
+    recoveryFeeLines,
+    recoveryStepsOf,
     settlePayment,
     release,
     waive,
@@ -31,8 +36,10 @@ module SharedLogic.Towing
 where
 
 import qualified API.Types.Dashboard.AppManagement.Tickets as API
+import qualified "this" API.Types.UI.ParkingBooking as RiderAPI
 import qualified "this" API.Types.UI.TicketService as TicketAPI
 import qualified AWS.S3 as S3
+import Control.Applicative ((<|>))
 import qualified Dashboard.Common as Common
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified DashboardAlert.Storage.Queries.DashboardAlert as QDA
@@ -49,6 +56,8 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RiderConfig as DRC
 import qualified "this" Domain.Types.TicketBooking as DTTB
 import qualified Domain.Types.TicketPlace as DTP
+import Domain.Types.TranslationKey (translatedTextWithFallback)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
@@ -76,6 +85,7 @@ import Storage.Beam.Payment ()
 import Storage.Beam.VehicleRecovery ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TicketPlace as QTP
@@ -167,6 +177,7 @@ createFromViolation city place alert = case (alert.requestData, recoveryTypeOf a
             paymentOrderId = Nothing,
             cashReceivedBy = Nothing,
             cashReceivedAt = Nothing,
+            paidAt = Nothing,
             receiptNumber = Nothing,
             waivedBy = Nothing,
             waiveReason = Nothing,
@@ -259,6 +270,7 @@ detail recovery = do
           capturedAt = photo.capturedAt
         }
   release' <- releaseView recovery
+  timeline <- timelineOf recovery
   violation <- traverse PV.withTowing . (>>= PV.toView) =<< QDA.findByPrimaryKey (Id recovery.sourceId)
   let feeRunning = recovery.status == feeDueStatus recovery.recoveryType && recovery.paymentStatus == DVR.Unpaid
   pure
@@ -283,20 +295,29 @@ detail recovery = do
             },
         photoViews = photoViews,
         release = release',
-        timeline = timelineOf recovery,
+        timeline = timeline,
         violation = violation
       }
 
-timelineOf :: DVR.VehicleRecovery -> [API.RecoveryTimelineEntry]
-timelineOf recovery =
-  L.sortOn (.time) $
-    [API.RecoveryTimelineEntry {label = "Requested", time = recovery.createdAt}]
-      <> [API.RecoveryTimelineEntry {label = "Accepted", time = time} | Just time <- [recovery.acceptedAt]]
-      <> [API.RecoveryTimelineEntry {label = "Assigned", time = time} | Just time <- [recovery.assignedAt]]
-      <> [API.RecoveryTimelineEntry {label = "Delivered", time = time} | Just time <- [recovery.deliveredAt]]
-      <> [API.RecoveryTimelineEntry {label = "Closed", time = time} | Just time <- [recovery.closedAt]]
-      <> [API.RecoveryTimelineEntry {label = "Cancelled", time = time} | Just time <- [recovery.cancelledAt]]
-      <> [API.RecoveryTimelineEntry {label = "Photo: " <> photo.stage, time = photo.capturedAt} | photo <- recovery.photos]
+-- | The entries of a recovery's timeline, oldest first; each label comes from a translation key, the English word being the fallback.
+timelineOf :: DVR.VehicleRecovery -> Flow [API.RecoveryTimelineEntry]
+timelineOf recovery = do
+  let cityId = cast recovery.merchantOperatingCityId
+      entry key english time = (\label -> API.RecoveryTimelineEntry {label = label, time = time}) <$> (translatedTextWithFallback english <$> CQTranslations.findTextByKey cityId Nothing key)
+      photoKey photoStage = case photoStage of
+        "Pickup" -> Towing_Timeline_Photo_Pickup
+        "Yard" -> Towing_Timeline_Photo_Yard
+        "Clamp" -> Towing_Timeline_Photo_Clamp
+        "ReleaseVehicle" -> Towing_Timeline_Photo_ReleaseVehicle
+        _ -> Towing_Timeline_Photo_Other
+  requested <- entry Towing_Timeline_Requested "Requested" recovery.createdAt
+  accepted <- forM recovery.acceptedAt $ entry Towing_Timeline_Accepted "Accepted"
+  assigned <- forM recovery.assignedAt $ entry Towing_Timeline_Assigned "Assigned"
+  delivered <- forM recovery.deliveredAt $ entry Towing_Timeline_Delivered "Delivered"
+  closed <- forM recovery.closedAt $ entry Towing_Timeline_Closed "Closed"
+  cancelled <- forM recovery.cancelledAt $ entry Towing_Timeline_Cancelled "Cancelled"
+  photos <- forM recovery.photos $ \photo -> entry (photoKey photo.stage) ("Photo: " <> photo.stage) photo.capturedAt
+  pure . L.sortOn (.time) $ requested : catMaybes [accepted, assigned, delivered, closed, cancelled] <> photos
 
 releaseView :: DVR.VehicleRecovery -> Flow (Maybe API.RecoveryReleaseView)
 releaseView recovery = forM recovery.releasedToName $ \name -> do
@@ -330,6 +351,53 @@ currentFee recovery now =
           storageDays = Just days,
           total = recovery.towingFee + recovery.parkingFine + recovery.storageFeePerDay * fromIntegral days
         }
+
+-- | Where a recovery stands for the rider: its status, with the payment overriding it (Paid, Waived) until the vehicle is released
+-- (Closed). Nothing for a cancelled recovery, which carries no fine.
+stageOfRecovery :: DVR.VehicleRecovery -> Maybe RiderAPI.ParkingViolationStage
+stageOfRecovery recovery = case (recovery.status, recovery.paymentStatus) of
+  (DVR.Cancelled, _) -> Nothing
+  (DVR.Closed, _) -> Just RiderAPI.Closed
+  (_, DVR.Paid) -> Just RiderAPI.Paid
+  (_, DVR.Waived) -> Just RiderAPI.Waived
+  (DVR.Clamped, _) -> Just RiderAPI.Clamped
+  (DVR.Delivered, _) -> Just RiderAPI.Delivered
+  (DVR.InTransit, _) -> Just RiderAPI.InTransit
+  (DVR.OnSite, _) -> Just RiderAPI.OnSite
+  (DVR.EnRoute, _) -> Just RiderAPI.EnRoute
+  (DVR.Assigned, _) -> Just RiderAPI.Assigned
+  (DVR.Accepted, _) -> Just RiderAPI.Approved
+  (DVR.Requested, _) -> Just RiderAPI.Approved
+
+-- | A violation still to be dealt with: not rejected, warned, settled or released.
+isOpenStage :: RiderAPI.ParkingViolationStage -> Bool
+isOpenStage stage = stage `notElem` [RiderAPI.Rejected, RiderAPI.Warned, RiderAPI.Waived, RiderAPI.Paid, RiderAPI.Closed]
+
+-- | The parts of a recovery's fee for the rider: the fine, the towing fee, and the storage (its days while it runs). The fee runs while
+-- the recovery is payable, and is what was settled afterwards.
+recoveryFeeLines :: DVR.VehicleRecovery -> UTCTime -> [RiderAPI.ParkingViolationFeeLine]
+recoveryFeeLines recovery now =
+  let fee = if isPayable recovery then currentFee recovery now else storedFee recovery
+      storage = fee.total - fee.parkingFine - fee.towingFee
+   in [RiderAPI.ParkingViolationFeeLine {kind = RiderAPI.Fine, amount = fee.parkingFine, quantity = Nothing} | fee.parkingFine > 0]
+        <> [RiderAPI.ParkingViolationFeeLine {kind = RiderAPI.TowingFee, amount = fee.towingFee, quantity = Nothing} | fee.towingFee > 0]
+        <> [RiderAPI.ParkingViolationFeeLine {kind = RiderAPI.Storage, amount = storage, quantity = fee.storageDays} | storage > 0]
+
+-- | The stages a recovery reached, with the time of each that the staff timed (a photo's time stands for the pickup and the clamp).
+recoveryStepsOf :: DVR.VehicleRecovery -> [RiderAPI.ParkingViolationStep]
+recoveryStepsOf recovery =
+  [step RiderAPI.Approved recovery.createdAt]
+    <> [step RiderAPI.Assigned time | Just time <- [recovery.assignedAt]]
+    <> [step RiderAPI.InTransit photo.capturedAt | Just photo <- [firstPhoto "Pickup"]]
+    <> [step RiderAPI.Delivered time | Just time <- [recovery.deliveredAt]]
+    <> [step RiderAPI.Clamped photo.capturedAt | Just photo <- [firstPhoto "Clamp"]]
+    <> [step RiderAPI.Paid time | Just time <- [recovery.paidAt <|> recovery.cashReceivedAt]]
+    <> [step RiderAPI.Closed time | Just time <- [recovery.closedAt]]
+  where
+    step :: RiderAPI.ParkingViolationStage -> UTCTime -> RiderAPI.ParkingViolationStep
+    step stage time = RiderAPI.ParkingViolationStep {stage = stage, time = time}
+    firstPhoto :: Text -> Maybe DVR.RecoveryPhoto
+    firstPhoto photoStage = listToMaybe . L.sortOn (.capturedAt) $ filter ((== photoStage) . (.stage)) recovery.photos
 
 storedFee :: DVR.VehicleRecovery -> API.RecoveryFeeView
 storedFee recovery =
@@ -448,6 +516,7 @@ pay city place recovery requestorId req = do
               DVR.paymentStatus = DVR.Paid,
               DVR.cashReceivedBy = Just requestorId,
               DVR.cashReceivedAt = Just now,
+              DVR.paidAt = Just now,
               DVR.receiptNumber = Just (T.strip receipt)
             }
       pure (updated, Nothing)
@@ -591,7 +660,8 @@ settlePayment recovery paymentStatusResp = do
   case status of
     Payment.CHARGED
       | recovery.paymentStatus == DVR.Unpaid -> do
-        void $ save recovery {DVR.paymentStatus = DVR.Paid}
+        now <- getCurrentTime
+        void $ save recovery {DVR.paymentStatus = DVR.Paid, DVR.paidAt = Just now}
         pure succeeded
       | settledByThisOrder -> pure succeeded
       | otherwise -> pure (DPayment.FulfillmentFailed, Just recovery.id.getId, Nothing)

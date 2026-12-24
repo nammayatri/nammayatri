@@ -64,16 +64,20 @@ data ParkingExtendReq = ParkingExtendReq {durationMinutes :: Kernel.Prelude.Int}
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ParkingRiderViolation = ParkingRiderViolation
-  { fineAmount :: Kernel.Types.Common.HighPrecMoney,
+  { detail :: Kernel.Prelude.Maybe ParkingViolationDetail,
+    feeLines :: [ParkingViolationFeeLine],
+    fineAmount :: Kernel.Types.Common.HighPrecMoney,
     placeId :: Data.Text.Text,
     placeName :: Kernel.Prelude.Maybe Data.Text.Text,
     recovery :: Kernel.Prelude.Maybe ParkingViolationRecovery,
     reportedAt :: Kernel.Prelude.UTCTime,
+    stage :: ParkingViolationStage,
     status :: Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus,
     vehicleNumber :: Data.Text.Text,
     vehicleType :: Kernel.Prelude.Maybe Data.Text.Text,
     violationId :: Data.Text.Text,
-    violationType :: Domain.Types.Alert.VehicleViolation.VehicleViolationType
+    violationType :: Domain.Types.Alert.VehicleViolation.VehicleViolationType,
+    zoneName :: Kernel.Prelude.Maybe Data.Text.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -111,9 +115,33 @@ data ParkingStopResp = ParkingStopResp {durationMinutes :: Kernel.Prelude.Int, f
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ParkingViolationDetail = ParkingViolationDetail
+  { pickupLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    pickupLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    steps :: [ParkingViolationStep],
+    yardLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    yardLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    yardName :: Kernel.Prelude.Maybe Data.Text.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingViolationFeeKind
+  = Fine
+  | TowingFee
+  | Storage
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingViolationFeeLine = ParkingViolationFeeLine {amount :: Kernel.Types.Common.HighPrecMoney, kind :: ParkingViolationFeeKind, quantity :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ParkingViolationRecovery = ParkingViolationRecovery
   { amount :: Kernel.Types.Common.HighPrecMoney,
     closedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    paidAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    payable :: Kernel.Prelude.Bool,
     paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
     recoveryId :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
     recoveryType :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryType,
@@ -133,5 +161,26 @@ data ParkingViolationReportReq = ParkingViolationReportReq
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ParkingViolationReportResp = ParkingViolationReportResp {violationId :: Data.Text.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingViolationStage
+  = Requested
+  | Rejected
+  | Warned
+  | Approved
+  | Assigned
+  | EnRoute
+  | OnSite
+  | InTransit
+  | Delivered
+  | Clamped
+  | Waived
+  | Paid
+  | Closed
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingViolationStep = ParkingViolationStep {stage :: ParkingViolationStage, time :: Kernel.Prelude.UTCTime}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

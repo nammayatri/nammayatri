@@ -16,6 +16,9 @@ module SharedLogic.ParkingViolation
     toView,
     withTowings,
     withTowing,
+    RiderViolation (..),
+    violationsOfRider,
+    violationOfRider,
   )
 where
 
@@ -24,6 +27,7 @@ import qualified AWS.S3 as S3
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified DashboardAlert.Storage.Queries.DashboardAlert as QDA
 import qualified Data.List as L
+import Data.Ord (Down (..))
 import qualified Data.Text as T
 import qualified Domain.Action.UI.TicketService as TicketService
 import qualified Domain.Types.Alert.AlertEntityType as DAET
@@ -31,10 +35,12 @@ import qualified Domain.Types.Alert.AlertRequestData as DARD
 import qualified Domain.Types.Alert.AlertRequestStatus as DARS
 import qualified Domain.Types.Alert.AlertRequestType as DART
 import Domain.Types.Alert.VehicleViolation (VehicleViolationType (..), ViolationSource (..))
+import qualified Domain.Types.Extra.TicketBooking as DTBX
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RiderConfig as DRC
+import qualified Domain.Types.TicketBooking as DTB
 import qualified Domain.Types.TicketBookingService as DTBS
 import qualified Domain.Types.TicketPlace as DTP
 import qualified Domain.Types.TicketService as DTS
@@ -59,7 +65,9 @@ import Storage.Beam.VehicleRecovery ()
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.ParkingViolation as QPV
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.TicketBooking as QTB
 import qualified Storage.Queries.TicketBookingService as QTBS
+import qualified Storage.Queries.TicketBookingServiceExtra as QTBSE
 import qualified Storage.Queries.TicketPlace as QTicketPlace
 import qualified Storage.Queries.TicketService as QTicketService
 import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
@@ -284,3 +292,63 @@ withTowings views = do
 
 withTowing :: API.ParkingViolation -> Flow API.ParkingViolation
 withTowing view = fromMaybe view . listToMaybe <$> withTowings [view]
+
+-- | A violation the rider may see, and the recovery made once a fine was approved.
+data RiderViolation = RiderViolation
+  { alert :: DDA.DashboardAlert,
+    violation :: DARD.VehicleViolationData,
+    recovery :: Maybe DVR.VehicleRecovery
+  }
+
+-- | The plates of the rider's paid parking bookings (extensions included): one query for the bookings and one for their services.
+riderPlates :: DP.Person -> Flow [Text]
+riderPlates person = do
+  bookings :: [DTB.TicketBooking] <- QTB.getAllBookingsByPersonIdAndStatus Nothing Nothing person.id person.merchantOperatingCityId DTBX.Booked
+  rows <- if null bookings then pure [] else QTBSE.findAllByBookingIds (map (.id) bookings)
+  pure . L.nub $
+    [ plate
+      | row <- rows,
+        row.status `elem` [DTBS.Confirmed, DTBS.Verified],
+        Just raw <- [row.vehicleNumber],
+        let plate = TicketService.normalizePlate raw,
+        not (T.null plate)
+    ]
+
+-- | A fine (clamping, towing) that awaits approval, was approved or was rejected, or an approved warning; any other violation is not shown.
+shown :: DARD.VehicleViolationData -> DARS.AlertRequestStatus -> Bool
+shown d status = case d.violationType of
+  Warning -> status == DARS.ACCEPTED
+  _ -> status `elem` [DARS.AWAITING_APPROVAL, DARS.ACCEPTED, DARS.REJECTED]
+
+-- | The violation data, when the violation is one the rider may see: of a plate of theirs.
+visibleTo :: [Text] -> DDA.DashboardAlert -> Maybe DARD.VehicleViolationData
+visibleTo plates alert = case alert.requestData of
+  DARD.VehicleViolation d
+    | shown d alert.status,
+      Just plate <- alert.entityId,
+      plate `elem` plates ->
+      Just d
+  _ -> Nothing
+
+withRecoveries :: [(DDA.DashboardAlert, DARD.VehicleViolationData)] -> Flow [RiderViolation]
+withRecoveries entries = do
+  let approved = [alert.id.getId | (alert, d) <- entries, alert.status == DARS.ACCEPTED, d.violationType /= Warning]
+  recoveries <- if null approved then pure [] else QVRE.findBySources DVR.ViolationRequest approved
+  pure [RiderViolation {alert = alert, violation = d, recovery = find (\recovery -> recovery.sourceId == alert.id.getId) recoveries} | (alert, d) <- entries]
+
+-- | Every violation of the rider, newest first: those of a plate on their paid parking bookings, in the rider's own city.
+violationsOfRider :: DP.Person -> Flow [RiderViolation]
+violationsOfRider person = do
+  plates <- riderPlates person
+  alerts <- fmap concat . forM plates $ \plate ->
+    QPV.findViolations person.merchantOperatingCityId.getId Nothing Nothing Nothing Nothing (Just plate) Nothing Nothing
+  withRecoveries (L.sortOn (\(alert, _) -> Down alert.createdAt) [(alert, d) | alert <- alerts, Just d <- [visibleTo plates alert]])
+
+-- | One violation by its id; "not found" for a violation that is not the rider's, so the route reveals nothing about other vehicles.
+violationOfRider :: DP.Person -> Text -> Flow RiderViolation
+violationOfRider person violationId = do
+  let notFound = InvalidRequest "Violation not found"
+  plates <- riderPlates person
+  alert <- QDA.findByPrimaryKey (Id violationId) >>= fromMaybeM notFound
+  d <- visibleTo plates alert & fromMaybeM notFound
+  withRecoveries [(alert, d)] >>= maybe (throwError notFound) pure . listToMaybe
