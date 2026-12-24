@@ -5,6 +5,13 @@ module SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
     mkIdempotencyKey,
     isAlreadyDispatched,
     markAsDispatched,
+    categoryClaimTTLSeconds,
+    categoryClaimKey,
+    tryClaimCategoryDispatch,
+    releaseCategoryDispatch,
+    refreshCategoryClaim,
+    withCategoryClaim,
+    localDispatchDay,
 
     -- * Dispatch job shell (unused by callers yet — optional refactor target)
     SAPDispatchShellCfg (..),
@@ -44,13 +51,16 @@ module SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
     skipJvIfAlreadyPostedSuccess,
 
     -- * Account mapping keys (must match MerchantServiceConfig SAP_Journal seed)
+    pgClearingAcct,
     buyerAppReceivableAcct,
+    buyerAppPoolAcct,
     rideFareRevenueAcct,
     driverBalanceAcct,
     payoutClearingAcct,
     tdsPayableAcct,
     tdsReceivableAcct,
-    bankAcct,
+    bankAcctIncoming,
+    bankAcctOutgoing,
     cgstPayableAcct,
     sgstPayableAcct,
     igstPayableAcct,
@@ -64,6 +74,8 @@ module SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
 where
 
 import Control.Applicative ((<|>))
+import qualified Data.Aeson as Aeson
+import qualified Data.ByteString.Lazy as BL
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import Data.Time (timeOfDayToTime)
@@ -120,6 +132,62 @@ isAlreadyDispatched key = do
 
 markAsDispatched :: (CacheFlow m r) => Text -> m ()
 markAsDispatched key = Hedis.setExp key ("1" :: Text) idempotencyTTLSeconds
+
+categoryClaimTTLSeconds :: Int
+categoryClaimTTLSeconds = 900
+
+categoryClaimKey :: Text -> Text -> Text -> Text
+categoryClaimKey mocId dayStr cat =
+  "SAP:CategoryClaim:" <> mocId <> ":" <> dayStr <> ":" <> cat
+
+tryClaimCategoryDispatch :: (CacheFlow m r, MonadFlow m) => Text -> Text -> Text -> m (Maybe Text)
+tryClaimCategoryDispatch mocId dayStr cat = do
+  token <- generateGUID
+  acquired <- Hedis.setNxExpire (categoryClaimKey mocId dayStr cat) categoryClaimTTLSeconds token
+  pure $ if acquired then Just token else Nothing
+
+releaseCategoryDispatch :: (CacheFlow m r) => Text -> Text -> Text -> Text -> m ()
+releaseCategoryDispatch mocId dayStr cat token = do
+  prefKey <- Hedis.buildKey (categoryClaimKey mocId dayStr cat)
+  void $
+    Hedis.runHedis
+      ( RawRedis.eval Lua.cmpAndDelScript [prefKey] [BL.toStrict (Aeson.encode token)] ::
+          RawRedis.Redis (Either RawRedis.Reply Integer)
+      )
+
+refreshCategoryClaim :: (CacheFlow m r) => Text -> Text -> Text -> Text -> m Bool
+refreshCategoryClaim mocId dayStr cat token = do
+  prefKey <- Hedis.buildKey (categoryClaimKey mocId dayStr cat)
+  res <-
+    Hedis.runHedis
+      ( RawRedis.eval
+          Lua.cmpAndExpireScript
+          [prefKey]
+          [BL.toStrict (Aeson.encode token), BL.toStrict (Aeson.encode categoryClaimTTLSeconds)] ::
+          RawRedis.Redis (Either RawRedis.Reply Integer)
+      )
+  pure (res == 1)
+
+withCategoryClaim ::
+  (CacheFlow m r, MonadFlow m, MonadMask m) =>
+  Text ->
+  Text ->
+  Text ->
+  a ->
+  (Text -> m a) ->
+  m a
+withCategoryClaim mocId dayStr cat skipValue action = do
+  mbToken <- tryClaimCategoryDispatch mocId dayStr cat
+  case mbToken of
+    Nothing -> do
+      logInfo $ "SAP dispatch: category " <> cat <> " already claimed for mocId=" <> mocId <> " day=" <> dayStr <> ", skipping"
+      pure skipValue
+    Just token ->
+      action token `finally` releaseCategoryDispatch mocId dayStr cat token
+
+localDispatchDay :: SAPDispatchJobParams -> Text
+localDispatchDay params =
+  show $ utctDay (addUTCTime (secondsToNominalDiffTime params.timeDiffFromUtc) params.startTime)
 
 -- ---------------------------------------------------------------------------
 -- Common job constraints (allocator SAP dispatch jobs)
@@ -477,14 +545,20 @@ padTwo n
 -- AccountMapping keys (must match MerchantServiceConfig SAP_Journal seed)
 -- ---------------------------------------------------------------------------
 
+pgClearingAcct :: Text
+pgClearingAcct = "PG_CLEARING A/C"
+
 buyerAppReceivableAcct :: Text
 buyerAppReceivableAcct = "BUYER_APP_RECEIVABLE A/C"
+
+buyerAppPoolAcct :: Text
+buyerAppPoolAcct = "BUYER_APP_POOL A/C"
 
 rideFareRevenueAcct :: Text
 rideFareRevenueAcct = "RIDE_FARE_REVENUE A/C"
 
 driverBalanceAcct :: Text
-driverBalanceAcct = "DRIVER_BALANCE A/C"
+driverBalanceAcct = "DRIVER/FO_BALANCE A/C"
 
 payoutClearingAcct :: Text
 payoutClearingAcct = "PAYOUT_CLEARING A/C"
@@ -495,8 +569,11 @@ tdsPayableAcct = "TDS_PAYABLE A/C"
 tdsReceivableAcct :: Text
 tdsReceivableAcct = "TDS_RECEIVABLE A/C"
 
-bankAcct :: Text
-bankAcct = "BANK A/C"
+bankAcctIncoming :: Text
+bankAcctIncoming = "BANK_INCOMING A/C"
+
+bankAcctOutgoing :: Text
+bankAcctOutgoing = "BANK_OUTGOING A/C"
 
 cgstPayableAcct :: Text
 cgstPayableAcct = "CGST_PAYABLE A/C"

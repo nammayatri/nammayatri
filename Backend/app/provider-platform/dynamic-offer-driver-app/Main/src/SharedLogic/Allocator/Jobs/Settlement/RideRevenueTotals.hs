@@ -1,15 +1,18 @@
 module SharedLogic.Allocator.Jobs.Settlement.RideRevenueTotals
-  ( RideRevenueTotals (..),
-    RideFareRevRecTotals (..),
+  ( RideFareRevRecTotals (..),
     BuyerAppSettlementTotals (..),
-    DriverEarningAccrualTotals (..),
     PayoutEventTotals (..),
     LedgerAdjustmentJVConfig (..),
     ledgerAdjustmentJVConfigs,
     TdsTotals (..),
     SubscriptionRevenueTotals (..),
     RideRevenueTransactionRow (..),
-    fetchRideRevenueTotals,
+    fetchRideFareRevRecTotals,
+    fetchBuyerAppSettlementTotalsByBapId,
+    fetchPayoutEventTotals,
+    fetchTdsTotals,
+    fetchLedgerAdjustmentTotals,
+    fetchSubscriptionRevenueTotals,
   )
 where
 
@@ -30,16 +33,16 @@ import Kernel.Beam.Functions
 import Kernel.Prelude
 import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
-import qualified Lib.Finance.Domain.Types.Account as AccountDomain
 import qualified Lib.Finance.Domain.Types.DirectTaxTransaction as DDirectTaxTransaction
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as ITTDomain
+import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Domain.Types.JournalEntryTransaction as JET
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LedgerDomain
 import qualified Lib.Finance.Domain.Types.SapJournalEntry as SJE
 import qualified Lib.Finance.Domain.Types.StateTransition as ST
-import qualified Lib.Finance.Storage.Beam.Account as Fields
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Beam.IndirectTaxTransaction as Fields
+import qualified Lib.Finance.Storage.Beam.Invoice as Fields
 import qualified Lib.Finance.Storage.Beam.LedgerEntry as Fields
 import qualified Lib.Finance.Storage.Queries.DirectTaxTransaction as QDirectTaxTransaction
 import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerEntryExtra
@@ -47,7 +50,6 @@ import qualified Lib.Finance.Storage.Queries.StateTransition as QTransition
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon (driverBalanceAcct, tdsPayableAcct)
-import qualified SharedLogic.Finance.Prepaid as Prepaid
 import qualified SharedLogic.Finance.Wallet as Wallet
 import qualified Storage.Beam.Booking as Fields
 import qualified Storage.Beam.Common as BeamCommon
@@ -73,15 +75,20 @@ data RideRevenueTransactionRow = RideRevenueTransactionRow
 -- Per-event aggregates (WS3 ride accounting → SAP GL matrix)
 -- ---------------------------------------------------------------------------
 
--- | Shared fare + GST split for online and offline-cash ride revenue recognition.
---   Online ride revenue recognition: Dr BUYER_APP_RECEIVABLE / Cr RIDE_FARE_REVENUE + GST
---   Offline-cash ride: Dr DRIVER_BALANCE / Cr RIDE_FARE_REVENUE + GST
+-- | Shared fare + GST + TDS split per booking.
+--   Used by three dispatch legs (all keyed on the same ITT + DTT rows per booking):
+--     * Online ride JV           Dr BUYER_APP_RECEIVABLE grossAmount / Cr BUYER_APP_POOL grossAmount
+--     * Online driver-earning JV Dr BUYER_APP_POOL grossAmount / Cr DRIVER_BALANCE (netAmount - tdsAmount)
+--                                                              + Cr GST + Cr TDS_PAYABLE tdsAmount
+--     * Offline-cash tax recov.  Dr DRIVER_BALANCE (GST + tdsAmount) / Cr GST + Cr TDS_PAYABLE tdsAmount
+--   grossAmount = netAmount + cgst + sgst + igst (buyer-side total — TDS is withheld, not added).
 data RideFareRevRecTotals = RideFareRevRecTotals
   { grossAmount :: HighPrecMoney,
     netAmount :: HighPrecMoney,
     cgst :: HighPrecMoney,
     sgst :: HighPrecMoney,
     igst :: HighPrecMoney,
+    tdsAmount :: HighPrecMoney,
     txnCount :: Int
   }
   deriving (Generic, Show, Eq)
@@ -89,13 +96,6 @@ data RideFareRevRecTotals = RideFareRevRecTotals
 -- | Buyer-app settlement: Dr BANK / BUYER_APP_POOL / Cr BUYER_APP_RECEIVABLE
 data BuyerAppSettlementTotals = BuyerAppSettlementTotals
   { settledAmount :: HighPrecMoney,
-    txnCount :: Int
-  }
-  deriving (Generic, Show, Eq)
-
--- | Driver earning accrual: Dr RIDE_FARE_REVENUE / BUYER_APP_POOL / Cr DRIVER_BALANCE
-data DriverEarningAccrualTotals = DriverEarningAccrualTotals
-  { accrualAmount :: HighPrecMoney,
     txnCount :: Int
   }
   deriving (Generic, Show, Eq)
@@ -158,52 +158,7 @@ data SubscriptionRevenueTotals = SubscriptionRevenueTotals
   }
   deriving (Generic, Show, Eq)
 
--- ---------------------------------------------------------------------------
--- Combined daily totals for one merchant operating city
--- ---------------------------------------------------------------------------
-
--- | Aggregates + per-event source rows.
---   onlineRideRevRec and driverEarningAccrual are keyed by bapId so that
---   SAP dispatch can emit a separate JV per buyer app.
-data RideRevenueTotals = RideRevenueTotals
-  { onlineRideRevRec :: M.Map Text (RideFareRevRecTotals, [RideRevenueTransactionRow]),
-    buyerAppSettlement :: M.Map Text (BuyerAppSettlementTotals, [RideRevenueTransactionRow]),
-    offlineCashRide :: (RideFareRevRecTotals, [RideRevenueTransactionRow]),
-    driverEarningAccrual :: M.Map Text (DriverEarningAccrualTotals, [RideRevenueTransactionRow]),
-    payoutInitiated :: (PayoutEventTotals, [RideRevenueTransactionRow]),
-    payoutSettled :: (PayoutEventTotals, [RideRevenueTransactionRow]),
-    payoutFailed :: (PayoutEventTotals, [RideRevenueTransactionRow]),
-    payoutReversed :: (PayoutEventTotals, [RideRevenueTransactionRow]),
-    tds :: (TdsTotals, [RideRevenueTransactionRow], [RideRevenueTransactionRow]),
-    ledgerAdjustments :: [(LedgerAdjustmentJVConfig, (PayoutEventTotals, [RideRevenueTransactionRow]))],
-    subscriptionRideRevenue :: (SubscriptionRevenueTotals, [RideRevenueTransactionRow]),
-    subscriptionExpiryRevenue :: (SubscriptionRevenueTotals, [RideRevenueTransactionRow])
-  }
-  deriving (Generic, Show, Eq)
-
 type RideRevenueTotalsFlow m r = (BeamFlow m r, EsqDBFlow m r, MonadFlow m, CacheFlow m r)
-
-fetchRideRevenueTotals ::
-  (RideRevenueTotalsFlow m r) =>
-  Id DMOC.MerchantOperatingCity ->
-  UTCTime ->
-  UTCTime ->
-  m RideRevenueTotals
-fetchRideRevenueTotals merchantOpCityId fromTime toTime = do
-  (onlineRideRevRec, offlineCashRide) <- fetchRideFareRevRecTotals merchantOpCityId fromTime toTime
-  buyerAppSettlement <- fetchBuyerAppSettlementTotalsByBapId merchantOpCityId fromTime toTime
-  driverEarningAccrual <- fetchDriverEarningAccrualTotalsByBapId merchantOpCityId fromTime toTime
-  payoutInitiated <- fetchPayoutEventTotals merchantOpCityId ST.INITIATE fromTime toTime
-  payoutSettled <- fetchPayoutEventTotals merchantOpCityId ST.SETTLE_AT_BANK fromTime toTime
-  payoutFailed <- fetchPayoutEventTotals merchantOpCityId ST.FAIL fromTime toTime
-  payoutReversed <- fetchPayoutEventTotals merchantOpCityId ST.REVERSE fromTime toTime
-  tds <- fetchTdsTotals merchantOpCityId fromTime toTime
-  ledgerAdjustments <- forM ledgerAdjustmentJVConfigs $ \cfg -> do
-    totalsAndRows <- fetchLedgerAdjustmentTotals merchantOpCityId cfg.category cfg.referenceType fromTime toTime
-    pure (cfg, totalsAndRows)
-  subscriptionRideRevenue <- fetchSubscriptionRevenueTotals Prepaid.subscriptionRideReferenceType merchantOpCityId fromTime toTime
-  subscriptionExpiryRevenue <- fetchSubscriptionRevenueTotals Prepaid.expiryRevenueRecognitionReferenceType merchantOpCityId fromTime toTime
-  pure RideRevenueTotals {..}
 
 -- ---------------------------------------------------------------------------
 -- Ride fare rev-rec (online / offline-cash)
@@ -218,47 +173,81 @@ fetchRideFareRevRecTotals ::
   UTCTime ->
   m (M.Map Text (RideFareRevRecTotals, [RideRevenueTransactionRow]), (RideFareRevRecTotals, [RideRevenueTransactionRow]))
 fetchRideFareRevRecTotals merchantOpCityId fromTime toTime = do
-  rideFareRows <- findRideFareITTRowsByLedgerTaxRefs merchantOpCityId fromTime toTime (Wallet.walletReferenceRideTax Tax.GST) (Wallet.walletReferenceRideTax Tax.VAT)
+  rawIttRows <- findRideFareITTRowsByLedgerTaxRefs merchantOpCityId fromTime toTime (Wallet.walletReferenceRideTax Tax.GST) (Wallet.walletReferenceRideTax Tax.VAT) (Wallet.walletReferenceCustomerCancellationTax Tax.GST)
+  let rideFareRows = aggregateIttByBooking rawIttRows
   bookings <- QBooking.findAllByIds (Id . (\(refId, _, _, _, _, _) -> refId) <$> rideFareRows)
   onlineBookings <- filterM Wallet.resolveIsOnlineFromBooking bookings
+  tdsByBookingId <- fetchRideTdsByBookingIds (map (\(refId, _, _, _, _, _) -> refId) rideFareRows)
   let onlineBookingIds = HS.fromList $ map (.id.getId) onlineBookings
       bapIdByBookingId = M.fromList [(b.id.getId, b.bapId) | b <- onlineBookings]
       (onlineRows, cashRows) = partition (\(refId, _, _, _, _, _) -> refId `HS.member` onlineBookingIds) rideFareRows
-  onlineRevRec <- rideFareRevRecTotalsByBapId bapIdByBookingId onlineRows
-  pure (onlineRevRec, rideFareRevRecTotalsFlat cashRows)
+  onlineRevRec <- rideFareRevRecTotalsByBapId tdsByBookingId bapIdByBookingId onlineRows
+  pure (onlineRevRec, rideFareRevRecTotalsFlat tdsByBookingId cashRows)
 
--- | Flat totals — used for offline-cash ride rev-rec.
-rideFareRevRecTotalsFlat :: [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)] -> (RideFareRevRecTotals, [RideRevenueTransactionRow])
-rideFareRevRecTotalsFlat rawRows =
-  let (totals, txnRowsRev) = foldl' go (RideFareRevRecTotals 0 0 0 0 0 0, []) rawRows
+aggregateIttByBooking ::
+  [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)] ->
+  [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)]
+aggregateIttByBooking rows =
+  M.elems $ foldl' go M.empty rows
+  where
+    go acc row@(refId, _, _, _, _, _) = M.insertWith merge refId row acc
+    merge (rNew, nNew, cNew, sNew, iNew, _stNew) (_rOld, nOld, cOld, sOld, iOld, stOld) =
+      (rNew, nOld + nNew, cOld + cNew, sOld + sNew, iOld + iNew, stOld)
+
+-- | Per-ride TDS withheld (Deducted) from direct_tax_transaction, keyed by bookingId.
+fetchRideTdsByBookingIds ::
+  (RideRevenueTotalsFlow m r) =>
+  [Text] ->
+  m (M.Map Text HighPrecMoney)
+fetchRideTdsByBookingIds [] = pure M.empty
+fetchRideTdsByBookingIds bookingIds = do
+  rideFareRows <- QDirectTaxTransaction.findByReferenceIdsAndTransactionType bookingIds DDirectTaxTransaction.RideFare
+  cancellationRows <- QDirectTaxTransaction.findByReferenceIdsAndTransactionType bookingIds DDirectTaxTransaction.Cancellation
+  pure $
+    M.fromListWith
+      (+)
+      [ (dtt.referenceId, dtt.tdsAmount)
+        | dtt <- rideFareRows <> cancellationRows,
+          dtt.tdsTreatment == DDirectTaxTransaction.Deducted
+      ]
+
+-- | Flat totals — used for offline-cash ride tax recovery (Entry 3).
+rideFareRevRecTotalsFlat :: M.Map Text HighPrecMoney -> [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)] -> (RideFareRevRecTotals, [RideRevenueTransactionRow])
+rideFareRevRecTotalsFlat tdsByBookingId rawRows =
+  let (totals, txnRowsRev) = foldl' go (RideFareRevRecTotals 0 0 0 0 0 0 0, []) rawRows
    in (totals, reverse txnRowsRev)
   where
     go (acc, rs) (refId, netAmt, cgstAmt, sgstAmt, igstAmt, st) =
       let gross = netAmt + cgstAmt + sgstAmt + igstAmt
+          tds = fromMaybe 0 $ M.lookup refId tdsByBookingId
+          cashRowAmount = cgstAmt + sgstAmt + igstAmt + tds
        in ( acc{netAmount = acc.netAmount + netAmt,
                 cgst = acc.cgst + cgstAmt,
                 sgst = acc.sgst + sgstAmt,
                 igst = acc.igst + igstAmt,
+                tdsAmount = acc.tdsAmount + tds,
                 grossAmount = acc.grossAmount + gross,
                 txnCount = acc.txnCount + 1
                },
-            RideRevenueTransactionRow {amount = gross, referenceId = refId, txnStatus = show st} : rs
+            RideRevenueTransactionRow {amount = cashRowAmount, referenceId = refId, txnStatus = show st} : rs
           )
 
 -- | Grouped by bapId — used for online ride rev-rec SAP dispatch.
 rideFareRevRecTotalsByBapId ::
   (MonadThrow m, Log m) =>
+  M.Map Text HighPrecMoney ->
   M.Map Text Text ->
   [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)] ->
   m (M.Map Text (RideFareRevRecTotals, [RideRevenueTransactionRow]))
-rideFareRevRecTotalsByBapId bapIdByBookingId rawRows =
+rideFareRevRecTotalsByBapId tdsByBookingId bapIdByBookingId rawRows =
   M.map (\(t, rs) -> (t, reverse rs)) <$> foldlM go M.empty rawRows
   where
     go acc (refId, netAmt, cgstAmt, sgstAmt, igstAmt, st) = do
       bapId <- M.lookup refId bapIdByBookingId & fromMaybeM (BookingNotFound refId)
       let gross = netAmt + cgstAmt + sgstAmt + igstAmt
+          tds = fromMaybe 0 $ M.lookup refId tdsByBookingId
           row = RideRevenueTransactionRow {amount = gross, referenceId = refId, txnStatus = show st}
-          entry = (RideFareRevRecTotals gross netAmt cgstAmt sgstAmt igstAmt 1, [row])
+          entry = (RideFareRevRecTotals gross netAmt cgstAmt sgstAmt igstAmt tds 1, [row])
       pure $ M.insertWith mergeRevRecEntry bapId entry acc
     mergeRevRecEntry (newT, newR) (oldT, oldR) =
       ( RideFareRevRecTotals
@@ -267,13 +256,14 @@ rideFareRevRecTotalsByBapId bapIdByBookingId rawRows =
             cgst = oldT.cgst + newT.cgst,
             sgst = oldT.sgst + newT.sgst,
             igst = oldT.igst + newT.igst,
+            tdsAmount = oldT.tdsAmount + newT.tdsAmount,
             txnCount = oldT.txnCount + newT.txnCount
           },
         newR ++ oldR
       )
 
--- | List RideFare/Output ITT rows whose booking also has a SETTLED tax ledger
--- with the given online-or-cash reference types.
+-- | List RideFare/Cancellation Output ITT rows whose booking also has a SETTLED
+-- tax ledger with the given online-or-cash reference types.
 -- EXISTS (not inner join): online GST posts two ride-tax legs (BuyerAsset →
 -- BuyerExternal pass-through + BuyerExternal → GovtIndirect); a join would
 -- return the same ITT twice and the fold would double totals.
@@ -284,8 +274,9 @@ findRideFareITTRowsByLedgerTaxRefs ::
   UTCTime ->
   Text ->
   Text ->
+  Text ->
   m [(Text, HighPrecMoney, HighPrecMoney, HighPrecMoney, HighPrecMoney, LedgerDomain.EntryStatus)]
-findRideFareITTRowsByLedgerTaxRefs merchantOpCityId startTime endTime taxRefA taxRefB = do
+findRideFareITTRowsByLedgerTaxRefs merchantOpCityId startTime endTime taxRefA taxRefB taxRefC = do
   dbConf <- getReplicaBeamConfig
   res <-
     L.runDB dbConf $
@@ -303,7 +294,9 @@ findRideFareITTRowsByLedgerTaxRefs merchantOpCityId startTime endTime taxRefA ta
             $ B.filter_'
               ( \itt ->
                   itt.merchantOperatingCityId B.==?. B.val_ merchantOpCityId.getId
-                    B.&&?. itt.transactionType B.==?. B.val_ ITTDomain.RideFare
+                    B.&&?. ( itt.transactionType B.==?. B.val_ ITTDomain.RideFare
+                               B.||?. itt.transactionType B.==?. B.val_ ITTDomain.Cancellation
+                           )
                     B.&&?. itt.gstCreditType B.==?. B.val_ ITTDomain.Output
                     B.&&?. B.sqlBool_ (itt.transactionDate B.>=. B.val_ startTime)
                     B.&&?. B.sqlBool_ (itt.transactionDate B.<=. B.val_ endTime)
@@ -312,20 +305,31 @@ findRideFareITTRowsByLedgerTaxRefs merchantOpCityId startTime endTime taxRefA ta
                           B.filter_
                             ( \le ->
                                 le.referenceId B.==. itt.referenceId
-                                  B.&&. (le.referenceType B.==. B.val_ taxRefA B.||. le.referenceType B.==. B.val_ taxRefB)
+                                  B.&&. (le.referenceType B.==. B.val_ taxRefA B.||. le.referenceType B.==. B.val_ taxRefB B.||. le.referenceType B.==. B.val_ taxRefC)
                                   B.&&. le.merchantOperatingCityId B.==. B.val_ merchantOpCityId.getId
                                   B.&&. le.status B.==. B.val_ LedgerDomain.SETTLED
                                   B.&&. B.isNothing_ le.reversalOf
                             )
                             (B.all_ (BeamCommon.financeLedgerEntry BeamCommon.atlasDB))
                       )
+                    B.&&?. B.sqlBool_
+                      ( B.not_ $
+                          B.exists_ $
+                            B.filter_
+                              ( \inv ->
+                                  B.just_ inv.invoiceNumber B.==. itt.invoiceNumber
+                                    B.&&. inv.status `B.in_` [B.as_ @FInvoice.InvoiceStatus (B.val_ FInvoice.Voided), B.val_ FInvoice.Cancelled]
+                              )
+                              (B.all_ (BeamCommon.financeInvoice BeamCommon.atlasDB))
+                      )
               )
               (B.all_ (BeamCommon.indirectTaxTransaction BeamCommon.atlasDB))
   case res of
-    Right rows -> pure $ (\(refId, net, cgst, sgst, igst) -> (refId, net, cgst, sgst, igst, LedgerDomain.SETTLED)) <$> rows
+    Right rows ->
+      pure [(refId, net, cgst, sgst, igst, LedgerDomain.SETTLED) | (refId, net, cgst, sgst, igst) <- rows]
     Left err -> do
       L.logError ("findRideFareITTRowsByLedgerTaxRefs" :: Text) $
-        "failed for mocId=" <> merchantOpCityId.getId <> " taxRefs=" <> taxRefA <> "/" <> taxRefB <> " error=" <> show err
+        "failed for mocId=" <> merchantOpCityId.getId <> " taxRefs=" <> taxRefA <> "/" <> taxRefB <> "/" <> taxRefC <> " error=" <> show err
       throwError $ RideFareITTRowsFetchFailed (show err)
 
 -- ---------------------------------------------------------------------------
@@ -415,85 +419,6 @@ findSettledRsfOrderRows merchantOpCityId startTime endTime = do
       | Just fare <- mbFare = roundToPaise fare
       | rdStatus == DRide.CANCELLED = roundToPaise (fromMaybe 0 mbCancelCharge)
       | otherwise = roundToPaise estFare
-
--- ---------------------------------------------------------------------------
--- Driver earning accrual
--- ---------------------------------------------------------------------------
-
--- | Driver earning accrual grouped by bapId: SUM BaseRide legs that credit
--- OwnerLiability (BuyerExternal → OwnerLiability). Excludes cash Control
--- tracking and the intermediate BuyerAsset → BuyerExternal pass-through leg.
--- bapId is resolved from bookings in Haskell (same pattern as ITT rev-rec).
-fetchDriverEarningAccrualTotalsByBapId ::
-  (RideRevenueTotalsFlow m r) =>
-  Id DMOC.MerchantOperatingCity ->
-  UTCTime ->
-  UTCTime ->
-  m (M.Map Text (DriverEarningAccrualTotals, [RideRevenueTransactionRow]))
-fetchDriverEarningAccrualTotalsByBapId merchantOpCityId fromTime toTime = do
-  rawRows <- findBaseRideOwnerLiabilityRows merchantOpCityId fromTime toTime
-  bookings <- QBooking.findAllByIds (Id . (\(refId, _, _) -> refId) <$> rawRows)
-  let bapIdByBookingId = M.fromList [(b.id.getId, b.bapId) | b <- bookings]
-      result = foldl' (go bapIdByBookingId) M.empty rawRows
-  pure $ M.map (\(t, rs) -> (t, reverse rs)) result
-  where
-    go bapIdByBookingId acc (refId, amt, st) =
-      let bapId = fromMaybe (error $ "Booking not found for accrual referenceId: " <> refId) $ M.lookup refId bapIdByBookingId
-          row = RideRevenueTransactionRow {amount = amt, referenceId = refId, txnStatus = show st}
-          entry = (DriverEarningAccrualTotals amt 1, [row])
-       in M.insertWith mergeAccrualEntry bapId entry acc
-    mergeAccrualEntry (newT, newR) (oldT, oldR) =
-      ( DriverEarningAccrualTotals
-          { accrualAmount = oldT.accrualAmount + newT.accrualAmount,
-            txnCount = oldT.txnCount + newT.txnCount
-          },
-        newR ++ oldR
-      )
-
--- | List BaseRide legs that credit OwnerLiability.
--- 2-table join (ledger_entry + account); bapId resolved from bookings by caller.
-findBaseRideOwnerLiabilityRows ::
-  (RideRevenueTotalsFlow m r) =>
-  Id DMOC.MerchantOperatingCity ->
-  UTCTime ->
-  UTCTime ->
-  m [(Text, HighPrecMoney, LedgerDomain.EntryStatus)]
-findBaseRideOwnerLiabilityRows merchantOpCityId startTime endTime = do
-  dbConf <- getReplicaBeamConfig
-  res <-
-    L.runDB dbConf $
-      L.findRows $
-        B.select $
-          fmap
-            ( \(le, _acc) ->
-                ( le.referenceId,
-                  le.amount,
-                  le.status
-                )
-            )
-            $ B.filter_'
-              ( \(le, acc) ->
-                  le.merchantOperatingCityId B.==?. B.val_ merchantOpCityId.getId
-                    B.&&?. le.referenceType B.==?. B.val_ Wallet.walletReferenceBaseRide
-                    B.&&?. acc.accountType B.==?. B.val_ AccountDomain.Liability
-                    B.&&?. le.status B.==?. B.val_ LedgerDomain.SETTLED
-                    B.&&?. B.sqlBool_ (le.timestamp B.>=. B.val_ startTime)
-                    B.&&?. B.sqlBool_ (le.timestamp B.<=. B.val_ endTime)
-                    B.&&?. B.sqlBool_ (B.isNothing_ le.reversalOf)
-              )
-              do
-                le <- B.all_ (BeamCommon.financeLedgerEntry BeamCommon.atlasDB)
-                acc <-
-                  B.join_
-                    (BeamCommon.financeAccount BeamCommon.atlasDB)
-                    (\acc -> acc.id B.==. le.toAccountId)
-                pure (le, acc)
-  case res of
-    Right rows -> pure rows
-    Left err -> do
-      L.logError ("findBaseRideOwnerLiabilityRows" :: Text) $
-        "failed for mocId=" <> merchantOpCityId.getId <> " error=" <> show err
-      throwError $ BaseRideOwnerLiabilityRowsFetchFailed (show err)
 
 -- ---------------------------------------------------------------------------
 -- Payout (from finance_state_transition + payout_order)
