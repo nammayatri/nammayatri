@@ -30,6 +30,7 @@ import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Notification.FCM.Types as FCM
+import qualified Kernel.External.Payment.Interface as IPayment
 import qualified Kernel.External.Payout.Interface as IPayout
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
@@ -75,6 +76,7 @@ import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Notifications as Notify
+import qualified Tools.Payment as TPayment
 import qualified Tools.Payout as Payout
 
 data PayoutContext = PayoutContext
@@ -371,6 +373,19 @@ initiateWalletPayoutWithEntry mbEntryPayout ctx payoutableBalance payoutType cov
       when (isNothing mbBatchId) $
         throwError (InvalidRequest "A payout on the bulk rail must belong to a payout batch")
       pure Nothing
+  mbConnectedAvailable <- case (payoutServiceFlow, mbPersonBankAccount) of
+    (IPayout.StripeFlow, Just bankAccount) -> do
+      chargeRouting <- TPayment.fetchEffectiveChargeRouting ctx.person.merchantOperatingCityId bankAccount.paymentMode
+      if chargeRouting /= Just IPayment.PlatformOnlyCharge
+        then pure Nothing
+        else do
+          available <-
+            withTryCatch "getConnectedAccountAvailableBalance" (Payout.getConnectedAccountAvailableBalance payoutServiceName ctx.person.merchantOperatingCityId bankAccount.accountId ctx.transporterConfig.currency)
+              >>= either (\e -> throwError (InvalidRequest $ "Could not read the connected account balance for " <> ctx.driverId.getId <> ": " <> show e)) pure
+          when (available < 0) $
+            throwError (InvalidRequest $ "Connected account " <> bankAccount.accountId <> " has a negative balance of " <> show available <> " for " <> ctx.driverId.getId)
+          pure (Just available)
+    _ -> pure Nothing
   let fee = if isJust mbEntryPayout then 0 else computePayoutFee ctx.transporterConfig.driverWalletConfig.payoutFee payoutableBalance
       -- Floor (not round-half-up) to whole cents so the disbursed amount never exceeds the
       -- wallet balance; otherwise the hold can overdraw the wallet by a sub-cent rounding delta.
@@ -390,7 +405,7 @@ initiateWalletPayoutWithEntry mbEntryPayout ctx payoutableBalance payoutType cov
             amount = netAmount,
             currency = ctx.transporterConfig.currency,
             payoutFee = if isJust mbEntryPayout then Just 0 else if fee > 0 then Just fee else Nothing,
-            transferAmount = Just (min netAmount merchantTransferAmount),
+            transferAmount = Just $ maybe (min netAmount merchantTransferAmount) (\available -> max 0 (netAmount - available)) mbConnectedAvailable,
             merchantId = ctx.merchantId.getId,
             merchantOpCityId = ctx.mocId.getId,
             city = show merchantOperatingCity.city,
