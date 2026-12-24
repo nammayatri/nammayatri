@@ -21,7 +21,6 @@ module SharedLogic.Navigation.MatchCover
   ( MatchedRoute (..),
     matchCover,
     matchedRouteResp,
-    plainCoversAsMuch,
   )
 where
 
@@ -73,15 +72,10 @@ matchCover entityId cityId osrmCfg quote plain = do
   pure $ case mbBest of
     Nothing -> Left "no_match"
     Just best
-      | plainCovered >= best.covered -> Left plainCoversAsMuch
+      | plainCovered >= best.covered -> Left "plain_covers_as_much"
       | otherwise -> Right best
   where
     plainCovered = maybe 0 (coverage quote . routeLine) (listToMaybe plain.routes)
-
--- | Why 'matchCover' gives no match: OSRM's own route covers the quote at least as well, so that route is on the
--- quote's roads.
-plainCoversAsMuch :: Text
-plainCoversAsMuch = "plain_covers_as_much"
 
 matchedRouteResp :: MatchedRoute -> OSRM.NavigationRouteResp
 matchedRouteResp matched = OSRM.NavigationRouteResp {code = "Ok", routes = [matched.route], tollsAvoided = False, followsSearchRoute = True}

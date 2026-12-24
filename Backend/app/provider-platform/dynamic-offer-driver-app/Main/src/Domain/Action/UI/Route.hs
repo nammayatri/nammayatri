@@ -76,7 +76,7 @@ import qualified Network.HTTP.Client as Http
 import qualified Network.HTTP.Client.TLS as Http
 import qualified Network.HTTP.Types as HttpTypes
 import SharedLogic.ClientFeatures (ClientFeature (IN_APP_NAVIGATION), supportsClientFeature)
-import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp, plainCoversAsMuch)
+import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp)
 import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersBetween, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, quoteSecondsFor, routeLine, routeTraffic)
 import SharedLogic.Ride (searchRequestKey)
 import qualified Storage.Queries.Person as QPerson
@@ -172,9 +172,9 @@ data NavigationRouteRes = NavigationRouteRes
     traffic :: Maybe [TrafficStretch],
     -- | When OSRM gave the speeds the traffic is from: a route made at pickup is as old as that.
     trafficAsOf :: Maybe UTCTime,
-    -- | On a route on the quote (guided, or OSRM's own on the quote's roads), the quote's travel time for this route
+    -- | On a guided route (made from the quote's own points), the quote's travel time for this route
     -- ('quoteSecondsFor'), which the app counts down as the time left instead of OSRM's on a long enough quote.
-    -- Absent on every other route.
+    -- Absent on every plain route, OSRM's own even when it covers the quote as well: it may still be another road.
     googleSeconds :: Maybe Double,
     -- | The quote's whole length, sent with 'googleSeconds', for the app to tell a long ride from a short one.
     quoteMeters :: Maybe Double
@@ -259,18 +259,14 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
             <> show (millisBetween startedAt now)
             <> foldMap (\(label, amount) -> " " <> label <> "=" <> amount) details
       trafficAt speedsAt = (,speedsAt) <$> osrmCfg.trafficConfig
-      usePlainWith quoteSeconds why details =
-        logDecision "PLAIN" why (details <> quoteSecondsDetails quoteSeconds) >> pure (withQuoteSeconds quoteSeconds (withLeadIn (trafficAt startedAt) Nothing plain))
-      usePlain = usePlainWith Nothing
+      usePlain why details = logDecision "PLAIN" why details >> pure (withLeadIn (trafficAt startedAt) Nothing plain)
   case dropLegOrReason of
     Left skipReason -> usePlain skipReason []
     Right (rideId, mbLegEnds, searchRoute) -> do
       (cacheState, mbMadeAt, guidedOrReason) <- guidedRouteFor entityId cityId osrmCfg rideId searchRoute plain
       let quoteDetails = [("quoteMeters", show (roundMeters searchRoute.quotedMeters)), ("cached", cacheState)]
       case guidedOrReason of
-        Left reason
-          | reason == plainCoversAsMuch -> usePlainWith (quoteSecondsFor searchRoute =<< listToMaybe plain.routes) reason quoteDetails
-          | otherwise -> usePlain reason quoteDetails
+        Left reason -> usePlain reason quoteDetails
         Right (guided, guidedDetails) -> case legToRequestedStop mbLegEnds req guided of
           Left reason -> usePlain reason (quoteDetails <> guidedDetails)
           Right (legRoute, legDetails) ->
