@@ -4,6 +4,7 @@ module API.Types.UI.TriggerFCM where
 
 import Data.OpenApi (ToSchema)
 import qualified Data.Text
+import qualified Domain.Types.Booking
 import qualified Domain.Types.Person
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
@@ -23,6 +24,7 @@ data MessageSource
 
 data TriggerFcmReq = TriggerFcmReq
   { body :: Data.Text.Text,
+    bookingId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Booking.Booking),
     channelId :: Kernel.Prelude.Maybe Data.Text.Text,
     chatPersonId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     showNotification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
