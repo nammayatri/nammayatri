@@ -49,6 +49,7 @@ import Domain.Types.Station as DTS
 import qualified Domain.Types.Station as DStation
 import qualified Domain.Types.VehicleSeatLayoutMapping as DVSLM
 import Environment
+import qualified EulerHS.Language as L
 import EulerHS.Prelude (safeHead)
 import Kernel.External.Encryption
 import qualified Kernel.External.Maps.Google.MapsClient.Types as Maps
@@ -354,6 +355,9 @@ data LegInfo = LegInfo
   }
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SearchFareTiming = FareAtSearch | FareAtInitiate
+  deriving stock (Show, Eq)
 
 data AppliedPassInfo = AppliedPassInfo
   { purchasedPassPaymentId :: Id DPPP.PurchasedPassPayment,
@@ -2027,6 +2031,17 @@ data Gates = Gates
   deriving stock (Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+concurrentlyBoth :: MonadFlow m => Text -> m a -> m b -> m (a, b)
+concurrentlyBoth label actionA actionB = do
+  awaitableB <- awaitableFork label (withTryCatch label actionB)
+  resultA <- actionA
+  resultB <-
+    L.await Nothing awaitableB >>= \case
+      Right (Right result) -> pure result
+      Right (Left err) -> throwM err
+      Left err -> throwM (InternalError ("forked " <> label <> " failed: " <> show err))
+  pure (resultA, resultB)
+
 getGates ::
   (CacheFlow m r, EncFlow m r, EsqDBFlow m r, MonadFlow m, HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], HasShortDurationRetryCfg r c) =>
   (Maybe KEMIT.MultiModalLeg, KEMIT.MultiModalLeg, Maybe KEMIT.MultiModalLeg) ->
@@ -2034,12 +2049,12 @@ getGates ::
   Id DMOC.MerchantOperatingCity ->
   m (Maybe Gates)
 getGates (mbPrev, currentLeg, mbNext) merchantId merchantOpCityId = do
-  mbEntrances <- maybe (pure Nothing) (fetchStationGatesFromLeg True) mbNext
-  mbExits <- maybe (pure Nothing) (fetchStationGatesFromLeg False) mbPrev
+  (mbEntrances, mbExits) <- case (mbNext, mbPrev) of
+    (Just nextLeg, Just prevLeg) -> concurrentlyBoth "getGates:stationGates" (fetchStationGatesFromLeg True nextLeg) (fetchStationGatesFromLeg False prevLeg)
+    _ -> (,) <$> maybe (pure Nothing) (fetchStationGatesFromLeg True) mbNext <*> maybe (pure Nothing) (fetchStationGatesFromLeg False) mbPrev
   case (mbEntrances, mbExits) of
     (Just entrances, Just exits) -> do
-      (osmEntrance, straightLineEntrance) <- getEntranceGates entrances
-      (osmExit, straightLineExit) <- getExitGates exits
+      ((osmEntrance, straightLineEntrance), (osmExit, straightLineExit)) <- concurrentlyBoth "getGates:nearestGates" (getEntranceGates entrances) (getExitGates exits)
       return $ Just $ Gates {straightLineEntrance = straightLineEntrance, straightLineExit = straightLineExit, osmEntrance = osmEntrance, osmExit = osmExit}
     (Just entrances, Nothing) -> do
       (osmEntrance, straightLineEntrance) <- getEntranceGates entrances
