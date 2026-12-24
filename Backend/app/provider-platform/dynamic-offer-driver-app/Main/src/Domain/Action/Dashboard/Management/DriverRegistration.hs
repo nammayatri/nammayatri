@@ -190,6 +190,7 @@ import qualified Storage.Queries.DriverRCAssociation as QRCAssoc
 import qualified Storage.Queries.DriverSSN as QSSN
 import qualified Storage.Queries.DriverUdyam as QUdyam
 import qualified Storage.Queries.DriverUdyamExtra as QUdyamExtra
+import qualified Storage.Queries.FleetDriverAssociation as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.FleetOwnerInformationExtra as QFOIE
 import qualified Storage.Queries.HyperVergeVerificationExtra as HVQuery
@@ -582,7 +583,7 @@ getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entit
       -- Before the file is read, so nothing is fetched for a caller who may not see it.
       whenJust mbFound checkImageOwner
       image <- mbFound & fromMaybeM (InternalError "Image not found by image id")
-      whenJust mbRequestorId $ \requestorId -> ensureDocumentReadable requestorId image.personId
+      whenJust mbRequestorId $ \requestorId -> ensureDocumentReadable requestorId image.rcId image.personId
       img <- getImage merchant.id imageId
       let docType = maybe image.imageType mapDocumentType mbDocType
       -- A version's own details come first: the row and the other sources only know the current version.
@@ -597,7 +598,7 @@ getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entit
       mbImage <- maybe (pure Nothing) QImage.findById mbImgId
       -- An RC names no driver, so its image's uploader stands for the owner.
       whenJust mbRequestorId $ \requestorId ->
-        (mbOwnerId <|> (mbImage <&> (.personId))) & fromMaybeM AccessDenied >>= ensureDocumentReadable requestorId
+        (mbOwnerId <|> (mbImage <&> (.personId))) & fromMaybeM AccessDenied >>= ensureDocumentReadable requestorId ((mbImage >>= (.rcId)) <|> mbDocRcId)
       -- Before the file is read, so nothing is fetched for a caller who may not see it.
       -- The vehicle the document resolved to counts as well as the image's own, since an older image may name none.
       case (mbImage, mbImgId) of
@@ -711,17 +712,26 @@ getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entit
         mbCd <- QCommonDriverOnboardingDocuments.findById (Id docId)
         pure (mbCd >>= (.documentImageId), mbCd <&> DCommonDocData.renderCommonDocumentData . (.documentData), mbCd >>= (.rejectReason), mbCd <&> (.verificationStatus), Nothing, mbCd >>= (.driverId), mbCd >>= (.rcId) <&> (.getId))
 
--- | Fleet owners and operators reach the documents of drivers and fleets linked to them; anyone else (a driver) only their own.
-ensureDocumentReadable :: Id DP.Person -> Id DP.Person -> Flow ()
-ensureDocumentReadable requestorId ownerId =
+-- | Fleet owners and operators reach the documents of drivers and fleets linked to them; anyone else (a driver) those of
+-- 'readableUploaders'.
+ensureDocumentReadable :: Id DP.Person -> Maybe Text -> Id DP.Person -> Flow ()
+ensureDocumentReadable requestorId mbRcId ownerId =
   unless (requestorId == ownerId) $ do
     requestor <- QPerson.findById requestorId >>= fromMaybeM (PersonNotFound requestorId.getId)
     owner <- QPerson.findById ownerId >>= fromMaybeM (PersonNotFound ownerId.getId)
     allowed <-
       if requestor.role `elem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS, DP.OPERATOR]
         then DFOA.isAssociationBetweenTwoPerson requestor owner
-        else pure False
+        else elem ownerId <$> readableUploaders requestorId mbRcId
     unless allowed $ throwError AccessDenied
+
+-- | Whose uploads a driver may see: their own and, for a vehicle linked to them now, those of the fleet they drive for.
+readableUploaders :: Id DP.Person -> Maybe Text -> Flow [Id DP.Person]
+readableUploaders driverId mbRcId = do
+  now <- getCurrentTime
+  mbLink <- maybe (pure Nothing) (\rcId -> QRCAssoc.findLinkedByRCIdAndDriverId driverId (Id rcId) now) mbRcId
+  fleetLinks <- if isJust mbLink then QFDA.findAllByDriverId driverId True else pure []
+  pure $ driverId : map (Id . (.fleetOwnerId)) fleetLinks
 
 mapDocumentType :: Common.DocumentType -> DVC.DocumentType
 mapDocumentType Common.DriverLicense = DVC.DriverLicense
