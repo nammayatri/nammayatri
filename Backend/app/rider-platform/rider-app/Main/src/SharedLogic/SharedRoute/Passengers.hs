@@ -133,13 +133,15 @@ runStopsInUse booking stops = case booking.bppBookingId of
   where
     numbered = zip [0 ..] stops
 
--- | A shared-route run's stop progress, numbered as the stops shown ('runStopsInUse') are.
+-- | A shared-route run's stop progress, numbered as the stops shown ('runStopsInUse') are. The row of order 0 is the
+-- run's pickup, which its stop id names: a later stop when nobody boards at the first.
 runProgressInUse :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> [DSI.StopInformation] -> m [DSI.StopInformation]
 runProgressInUse _ [] = pure []
 runProgressInUse booking progress = case booking.bookingDetails of
   DRB.OneWayDetails details -> do
-    shown <- map fst <$> runStopsInUse booking details.stops
-    pure [row {DSI.stopOrder = position} | row <- progress, (index, position) <- zip shown [0 ..], index == row.stopOrder]
+    shown <- runStopsInUse booking details.stops
+    let rowOf (index, stop) = find (\row -> row.stopOrder == index && (index /= 0 || row.stopId == stop.id)) progress <|> find (\row -> row.stopOrder == 0 && row.stopId == stop.id) progress
+    pure [row {DSI.stopOrder = position} | (position, Just row) <- zip [0 ..] (map rowOf shown)]
   _ -> pure progress
 
 -- | The passengers on this ride of the run, cancelled seats left out: what the driver platform's passenger list and a

@@ -130,10 +130,14 @@ seatsAtFirstStop seat = do
 -- | The seats boarding where the driver picks the run up: its first stop someone still boards at (the ones before it are
 -- not shown to the driver).
 seatsAtPickup :: DRB.Booking -> Flow [DRB.Booking]
-seatsAtPickup seat = do
+seatsAtPickup seat = maybe [] snd <$> pickupWithSeats seat
+
+-- | Where the driver picks the run up, with the seats boarding there.
+pickupWithSeats :: DRB.Booking -> Flow (Maybe (DL.Location, [DRB.Booking]))
+pickupWithSeats seat = do
   stops <- runStops seat
   seats <- fellowSeats seat
-  pure $ fromMaybe [] (find (not . null) [filter (seatBoardsAt stop) seats | stop <- stops])
+  pure $ find (not . null . snd) [(stop, filter (seatBoardsAt stop) seats) | stop <- stops]
 
 -- | The seat is still waiting for the run at its stop: its ride on the run has not started. A scheduled run's ride is
 -- UPCOMING until the driver activates it at the first stop, NEW after; either way the rider has not boarded.
@@ -163,11 +167,13 @@ runStopOfOrder order = listToMaybe . drop order
 -- | The run's first stop gets no stop event from the driver platform: reaching it is the ride's "arrived at pickup",
 -- leaving it the ride's start. Its progress is written from those callbacks instead, under the run's ride with the
 -- other stops' (Domain.Action.Internal.StopEvents), as the stop of order 0, so a seat boarding later sees the vehicle
--- past it like any other stop. Written once: the run's callbacks reach every seat.
+-- past it like any other stop. The row names the stop the driver was at: a later one when nobody boards at the first.
+-- Written once: the run's callbacks reach every seat.
 firstStopReached :: DRB.Booking -> Flow ()
 firstStopReached seat = do
-  mbFirstStop <- listToMaybe <$> runStops seat
-  whenJust mbFirstStop $ \firstStop -> do
+  mbPickup <- fmap fst <$> pickupWithSeats seat
+  mbReached <- maybe (listToMaybe <$> runStops seat) (pure . Just) mbPickup
+  whenJust mbReached $ \reachedStop -> do
     let runRideId = cast (runBookingId seat)
     rows <- QSI.findAllByRideId runRideId
     unless (any ((== 0) . (.stopOrder)) rows) $ do
@@ -175,7 +181,7 @@ firstStopReached seat = do
       now <- getCurrentTime
       QSI.create
         DSI.StopInformation
-          { stopId = firstStop.id,
+          { stopId = reachedStop.id,
             stopOrder = 0,
             waitingTimeStart = now,
             waitingTimeEnd = Nothing,
