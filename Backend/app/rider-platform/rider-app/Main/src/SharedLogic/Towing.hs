@@ -21,7 +21,6 @@ module SharedLogic.Towing
     cancel,
     pay,
     payByRider,
-    isPayable,
     amountDue,
     settlePayment,
     release,

@@ -4,6 +4,8 @@ module API.Types.UI.ParkingBooking where
 
 import Data.OpenApi (ToSchema)
 import qualified Data.Text
+import qualified Domain.Types.Alert.AlertRequestStatus
+import qualified Domain.Types.Alert.VehicleViolation
 import qualified Domain.Types.Person
 import qualified Domain.Types.ServiceCategory
 import qualified Domain.Types.TicketBooking
@@ -61,17 +63,17 @@ data ParkingExtendReq = ParkingExtendReq {durationMinutes :: Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ParkingFineResp = ParkingFineResp
-  { amount :: Kernel.Types.Common.HighPrecMoney,
-    createdAt :: Kernel.Prelude.UTCTime,
-    payable :: Kernel.Prelude.Bool,
-    paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
-    placeId :: Kernel.Prelude.Maybe Data.Text.Text,
+data ParkingRiderViolation = ParkingRiderViolation
+  { fineAmount :: Kernel.Types.Common.HighPrecMoney,
+    placeId :: Data.Text.Text,
     placeName :: Kernel.Prelude.Maybe Data.Text.Text,
-    recoveryId :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
-    recoveryType :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryType,
-    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus,
-    vehicleNumber :: Data.Text.Text
+    recovery :: Kernel.Prelude.Maybe ParkingViolationRecovery,
+    reportedAt :: Kernel.Prelude.UTCTime,
+    status :: Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus,
+    vehicleNumber :: Data.Text.Text,
+    vehicleType :: Kernel.Prelude.Maybe Data.Text.Text,
+    violationId :: Data.Text.Text,
+    violationType :: Domain.Types.Alert.VehicleViolation.VehicleViolationType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -106,6 +108,17 @@ data ParkingStayStatus
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ParkingStopResp = ParkingStopResp {durationMinutes :: Kernel.Prelude.Int, finalAmount :: Kernel.Types.Common.HighPrecMoney}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingViolationRecovery = ParkingViolationRecovery
+  { amount :: Kernel.Types.Common.HighPrecMoney,
+    closedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
+    recoveryId :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
+    recoveryType :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryType,
+    status :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryStatus
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

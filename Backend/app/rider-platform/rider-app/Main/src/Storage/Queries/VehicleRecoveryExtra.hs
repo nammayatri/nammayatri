@@ -1,4 +1,4 @@
-module Storage.Queries.VehicleRecoveryExtra (findBySource, findBySources, findByPaymentOrderId, findRecoveries, findUnpaidByVehicleNumbers) where
+module Storage.Queries.VehicleRecoveryExtra (findBySource, findBySources, findByPaymentOrderId, findRecoveries) where
 
 import Kernel.Beam.Functions (findAllWithKV, findAllWithOptionsKV, findOneWithKV)
 import Kernel.Prelude
@@ -72,16 +72,3 @@ findRecoveries recoveryType merchantOperatingCityId mbPlaceId mbStatus mbPlate m
     (Se.Desc Beam.createdAt)
 
 -- | Unsettled towings and clampings of these plates that are still open, newest first.
-findUnpaidByVehicleNumbers :: BeamFlow m r => [Text] -> m [DVR.VehicleRecovery]
-findUnpaidByVehicleNumbers [] = pure []
-findUnpaidByVehicleNumbers plates =
-  findAllWithOptionsKV
-    [ Se.And
-        [ Se.Is Beam.vehicleNumber $ Se.In plates,
-          Se.Is Beam.paymentStatus $ Se.Eq DVR.Unpaid,
-          Se.Is Beam.status $ Se.In [DVR.Requested, DVR.Accepted, DVR.Assigned, DVR.EnRoute, DVR.OnSite, DVR.InTransit, DVR.Delivered, DVR.Clamped]
-        ]
-    ]
-    (Se.Desc Beam.createdAt)
-    (Just 50)
-    Nothing

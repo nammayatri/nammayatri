@@ -22,6 +22,8 @@ imports:
   RecoveryType: VehicleRecovery.Domain.Types.VehicleRecovery
   RecoveryStatus: VehicleRecovery.Domain.Types.VehicleRecovery
   RecoveryPaymentStatus: VehicleRecovery.Domain.Types.VehicleRecovery
+  VehicleViolationType: Domain.Types.Alert.VehicleViolation
+  AlertRequestStatus: Domain.Types.Alert.AlertRequestStatus
 
 module: ParkingBooking
 types:
@@ -96,18 +98,27 @@ types:
     finalAmount: HighPrecMoney # tariff for the time actually parked; no refund is issued
     durationMinutes: Int
 
-  # A towing or clamping of a plate the rider has parked with (a plate on one of their paid parking bookings)
-  ParkingFineResp:
+  # The clamping or towing an approved fine became
+  ParkingViolationRecovery:
     recoveryId: Id VehicleRecovery
     recoveryType: RecoveryType
     status: RecoveryStatus
     paymentStatus: RecoveryPaymentStatus
+    amount: HighPrecMoney # due now while unpaid (for a towing its fee and storage too); what was settled once paid
+    closedAt: Maybe UTCTime # clamp removed or vehicle released
+
+  # A violation of a plate the rider has parked with (a plate on one of their paid parking bookings); approved ones only
+  ParkingRiderViolation:
+    violationId: "!Text"
+    violationType: VehicleViolationType
+    status: AlertRequestStatus
     vehicleNumber: "!Text"
-    placeId: "Maybe !Text"
+    vehicleType: "Maybe !Text"
+    placeId: "!Text"
     placeName: "Maybe !Text"
-    amount: HighPrecMoney # due now: the fine, and for a towing its fee and storage
-    payable: Bool # true once the vehicle is clamped, or the towed vehicle is at the yard, and it is unpaid
-    createdAt: UTCTime
+    fineAmount: HighPrecMoney
+    reportedAt: UTCTime
+    recovery: Maybe ParkingViolationRecovery
 
 apis:
   # deprecated: partner booking, replaced by the rider APIs below
@@ -172,25 +183,29 @@ apis:
       response:
         type: API.Types.UI.ParkingBooking.ParkingViolationReportResp
 
-  # Fines of the rider's own plates, paid online without staff; the payment webhook marks the fine paid
+  # Violations of the rider's own plates; an unpaid fine is paid online without staff, and the payment webhook marks it paid
   - GET:
-      endpoint: /parking/fines
+      endpoint: /parking/violations
       auth: TokenAuth
+      query:
+        - limit: Int
+        - offset: Int
       response:
-        type: "[API.Types.UI.ParkingBooking.ParkingFineResp]"
+        type: "[API.Types.UI.ParkingBooking.ParkingRiderViolation]"
 
   - GET:
-      endpoint: /parking/fines/{recoveryId}/status
+      endpoint: /parking/violations/{violationId}
+      name: getParkingViolation
       auth: TokenAuth
       params:
-        recoveryId: Id VehicleRecovery
+        violationId: Text
       response:
-        type: API.Types.UI.ParkingBooking.ParkingFineResp
+        type: API.Types.UI.ParkingBooking.ParkingRiderViolation
 
   - POST:
-      endpoint: /parking/fines/{recoveryId}/pay
+      endpoint: /parking/violations/{violationId}/pay
       auth: TokenAuth
       params:
-        recoveryId: Id VehicleRecovery
+        violationId: Text
       response:
         type: Kernel.External.Payment.Interface.Types.CreateOrderResp
