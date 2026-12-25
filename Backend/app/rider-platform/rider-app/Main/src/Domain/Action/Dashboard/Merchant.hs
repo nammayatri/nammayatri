@@ -154,6 +154,9 @@ import SharedLogic.JobScheduler (DailyPassStatusUpdateJobData (..), ExecuteCashR
 import SharedLogic.Merchant (findMerchantByShortId)
 import SharedLogic.TollDashboard
 import qualified SharedLogic.TollUpsert as TU
+import System.Directory (getTemporaryDirectory, removeFile)
+import System.IO (hClose, openTempFile)
+import qualified Toll.SharedLogic.TollSheet as TollSheet
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.SchedulerJob ()
 import Storage.Beam.SpecialZone ()
@@ -2104,19 +2107,48 @@ postMerchantConfigTollUpsert :: ShortId DM.Merchant -> Context.City -> Common.Up
 postMerchantConfigTollUpsert merchantShortId opCity req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
-  unprocessedEntities <-
-    withTryCatch "upsertTollsFromCsv" (TU.upsertTollsFromCsv opCity merchantOpCity req.file) >>= \case
-      Left err -> pure ["Unable to add toll: " <> show err]
-      Right (Common.APISuccessWithUnprocessedEntities riderUnprocessed) -> pure riderUnprocessed
-  driverAppUnprocessed <-
-    if fromMaybe False req.upsertInDriverApp
-      then do
-        result <- withTryCatch "callDriverAppTollUpsert" $ CallBPPInternal.upsertTollsFromCsv merchant opCity req.file
-        case result of
-          Left err -> pure ["Driver app toll upsert failed: " <> show err]
-          Right resp -> pure resp.unprocessedEntities
-      else pure []
-  pure $ Common.APISuccessWithUnprocessedEntities (unprocessedEntities <> driverAppUnprocessed)
+  converted <- withTryCatch "convertTollUpload" $ csvFileForTollUpload req.file
+  case converted of
+    Left err ->
+      pure $ Common.APISuccessWithUnprocessedEntities ["Unable to add toll: " <> show err]
+    Right (csvFile, mbTempCsv) -> do
+      unprocessedEntities <-
+        withTryCatch "upsertTollsFromCsv" (TU.upsertTollsFromCsv opCity merchantOpCity csvFile) >>= \case
+          Left err -> pure ["Unable to add toll: " <> show err]
+          Right (Common.APISuccessWithUnprocessedEntities riderUnprocessed) -> pure riderUnprocessed
+      driverAppUnprocessed <-
+        if fromMaybe False req.upsertInDriverApp
+          then do
+            result <- withTryCatch "callDriverAppTollUpsert" $ CallBPPInternal.upsertTollsFromCsv merchant opCity csvFile
+            case result of
+              Left err -> pure ["Driver app toll upsert failed: " <> show err]
+              Right resp -> pure resp.unprocessedEntities
+          else pure []
+      whenJust mbTempCsv $ \tmpPath ->
+        void $ withTryCatch "removeTollUploadCsv" $ L.runIO $ removeFile tmpPath
+      pure $ Common.APISuccessWithUnprocessedEntities (unprocessedEntities <> driverAppUnprocessed)
+
+-- Convert an xlsx upload to CSV before local writes and driver forwarding.
+-- An older driver app still decodes the forwarded file as CSV.
+csvFileForTollUpload :: FilePath -> Flow (FilePath, Maybe FilePath)
+csvFileForTollUpload path = do
+  raw <- L.runIO $ BS.readFile path
+  converted <- L.runIO $ TollSheet.spreadsheetToCsv (LBS.fromStrict raw)
+  csv <- case converted of
+    Left err -> throwError $ InvalidRequest err
+    Right bs -> pure bs
+  if csv == LBS.fromStrict raw
+    then pure (path, Nothing)
+    else do
+      tmpPath <- L.runIO $ do
+        tmpDir <- getTemporaryDirectory
+        (tmpPath, tmpHandle) <- openTempFile tmpDir "toll-upload.csv"
+        -- openTempFile creates the file immediately. If close or write fails,
+        -- delete it here: the caller never receives tmpPath, so its later
+        -- cleanup does not run.
+        (hClose tmpHandle >> LBS.writeFile tmpPath csv) `onException` removeFile tmpPath
+        pure tmpPath
+      pure (tmpPath, Just tmpPath)
 
 postMerchantTollUpsert :: ShortId DM.Merchant -> Context.City -> Maybe (Id Toll.Toll) -> Common.UpsertTollReq -> Flow APISuccess
 postMerchantTollUpsert merchantShortId opCity mbTollId request = do

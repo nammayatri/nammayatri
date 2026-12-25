@@ -20,9 +20,10 @@ module Toll.Storage.CachedQueries.Toll
   )
 where
 
+import Kernel.Beam.Functions (runInMasterDb)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
-import Kernel.Utils.Common (CacheConfig (..), CacheFlow)
+import Kernel.Utils.Common (CacheConfig (..), CacheFlow, getCurrentTimestamp)
 import Toll.Domain.Types.Toll
 import Toll.Storage.BeamFlow (BeamFlow)
 import qualified Toll.Storage.Queries.Toll as Queries
@@ -31,23 +32,63 @@ import qualified Toll.Storage.Queries.Toll as Queries
 --   without importing the per-app MerchantOperatingCity domain type. Uses the shared
 --   @BeamFlow@ constraint which carries the @HasSchemaName TollT@ requirement that
 --   each app satisfies via the orphan instance in @Storage.Beam.Toll@.
+
+-- Every city list key embeds the city's cache version, and a toll write bumps
+-- the version instead of deleting keys. Deleting could not win against a lookup
+-- that read storage just before the write and SET its result just after the
+-- delete: that stale entry then lived for configsExpTime. A late SET now lands
+-- under the old version, which nobody reads any more. Lookups must read the
+-- version BEFORE storage, and writers bump it only AFTER their writes. Old
+-- keys are never deleted; they expire with their TTL.
+--
+-- Toll writes stay frozen for the deploy that introduces this cache, so old
+-- pods can keep serving the unversioned city-list key until they are gone.
+getCacheVersion :: Hedis.HedisFlow m r => Text -> m Integer
+getCacheVersion merchantOpCityId = Hedis.withCrossAppRedis $ do
+  let key = makeCacheVersionKey merchantOpCityId
+  Hedis.safeGet key >>= \case
+    Just version -> pure version
+    Nothing -> do
+      nowMs <- round <$> getCurrentTimestamp
+      void $ Hedis.setNx key (nowMs :: Integer)
+      fromMaybe nowMs <$> Hedis.safeGet key
+
+-- Hedis.incr updates only the cluster, and INCR is atomic so a later bump
+-- cannot be overwritten by an earlier read-then-set. During Redis migration,
+-- safeGet can fall back to standalone, so the bump then deletes the standalone
+-- version key. A fallback miss re-seeds the version and reads storage, instead
+-- of serving the city list cached under the old version.
+bumpCacheVersion :: Hedis.HedisFlow m r => Text -> m ()
+bumpCacheVersion merchantOpCityId = Hedis.runInMultiCloudRedisWrite $
+  Hedis.withCrossAppRedis $ do
+    let key = makeCacheVersionKey merchantOpCityId
+    nowMs <- round <$> getCurrentTimestamp
+    void $ Hedis.setNx key (nowMs :: Integer)
+    void $ Hedis.incr key
+    migrating <- asks (.hedisMigrationStage)
+    when migrating $ Hedis.delStandalone [key]
+
+makeCacheVersionKey :: Text -> Text
+makeCacheVersionKey merchantOpCityId = "CachedQueries:Toll:CacheVersion:MerchantOpCityId-" <> merchantOpCityId
+
 findAllTollsByMerchantOperatingCity :: BeamFlow m r => Text -> m [Toll]
-findAllTollsByMerchantOperatingCity merchantOpCityId =
-  Hedis.withCrossAppRedis (Hedis.safeGet $ makeTollsKeyByMerchantOperatingCityId merchantOpCityId) >>= \case
-    Just a -> pure a
-    Nothing -> cacheAllTollsByMerchantOperatingCity merchantOpCityId /=<< Queries.findAllTollsByMerchantOperatingCity (Just merchantOpCityId)
+findAllTollsByMerchantOperatingCity merchantOpCityId = do
+  version <- getCacheVersion merchantOpCityId
+  Hedis.withCrossAppRedis (Hedis.safeGet $ makeTollsKeyByMerchantOperatingCityId version merchantOpCityId) >>= \case
+    Just cached -> pure cached
+    Nothing -> do
+      tolls <- runInMasterDb (Queries.findAllTollsByMerchantOperatingCity (Just merchantOpCityId))
+      cacheAllTollsByMerchantOperatingCity version merchantOpCityId tolls
+      pure tolls
 
-cacheAllTollsByMerchantOperatingCity :: (CacheFlow m r) => Text -> [Toll] -> m ()
-cacheAllTollsByMerchantOperatingCity merchantOpCityId tolls = do
+cacheAllTollsByMerchantOperatingCity :: (CacheFlow m r) => Integer -> Text -> [Toll] -> m ()
+cacheAllTollsByMerchantOperatingCity version merchantOpCityId tolls = do
   expTime <- fromIntegral <$> asks (.cacheConfig.configsExpTime)
-  Hedis.withCrossAppRedis $
-    Hedis.setExp (makeTollsKeyByMerchantOperatingCityId merchantOpCityId) tolls expTime
+  Hedis.withCrossAppRedis $ Hedis.setExp (makeTollsKeyByMerchantOperatingCityId version merchantOpCityId) tolls expTime
 
-makeTollsKeyByMerchantOperatingCityId :: Text -> Text
-makeTollsKeyByMerchantOperatingCityId merchantOpCityId = "CachedQueries:Toll:MerchantOpCityId-" <> merchantOpCityId
+makeTollsKeyByMerchantOperatingCityId :: Integer -> Text -> Text
+makeTollsKeyByMerchantOperatingCityId version merchantOpCityId =
+  "CachedQueries:Toll:MerchantOpCityId-" <> merchantOpCityId <> ":V-" <> show version
 
 clearCache :: Hedis.HedisFlow m r => Text -> m ()
-clearCache merchantOpCityId =
-  Hedis.runInMultiCloudRedisWrite $
-    Hedis.withCrossAppRedis $
-      Hedis.del $ makeTollsKeyByMerchantOperatingCityId merchantOpCityId
+clearCache = bumpCacheVersion

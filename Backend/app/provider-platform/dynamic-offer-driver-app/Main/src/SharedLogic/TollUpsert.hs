@@ -37,6 +37,7 @@ import Kernel.Utils.Common
 import SharedLogic.TollDashboard
 import Storage.Beam.Toll ()
 import qualified Toll.Domain.Types.Toll as Fields
+import qualified Toll.SharedLogic.TollSheet as TollSheet
 import qualified Toll.Storage.Queries.Toll as QToll
 import Tools.Error
 
@@ -103,8 +104,12 @@ upsertTollsFromCsv opCity merchantOpCity csvFile = do
 
 readCsv :: FilePath -> Flow [TollCSVRow]
 readCsv csvFile = do
-  csvData <- L.runIO $ BS.readFile csvFile
-  case decodeByName $ LBS.fromStrict csvData :: Either String (Header, V.Vector TollCSVRow) of
+  raw <- L.runIO $ BS.readFile csvFile
+  converted <- L.runIO $ TollSheet.spreadsheetToCsv (LBS.fromStrict raw)
+  csvData <- case converted of
+    Left err -> throwError $ InvalidRequest err
+    Right bs -> pure bs
+  case decodeByName csvData :: Either String (Header, V.Vector TollCSVRow) of
     Left err -> throwError $ InvalidRequest $ show err
     Right (_, v) -> pure $ V.toList v
 

@@ -170,6 +170,8 @@ library:
     - location-updates
     - mock-registry
     - geojson
+    - xlsx < 1.3
+    - zip-archive
 
 tests:
   shared-services-tests:

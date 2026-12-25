@@ -191,6 +191,9 @@
           openssh # sftp binary for SFTP upload support
           sshpass # For password-based SFTP authentication
           jq
+          bzip2 # cabal needs libbz2 to build xlsx (bzlib-conduit)
+          expat # cabal needs libexpat to build xlsx (hexpat)
+          pkg-config
           gdal
           postgresqlPackages.postgis
           zbar
