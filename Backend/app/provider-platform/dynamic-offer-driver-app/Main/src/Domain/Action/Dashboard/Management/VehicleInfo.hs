@@ -62,6 +62,19 @@ postVehicleInfoUpdate merchantShortId opCity req = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   rc <- findLastVehicleRCWrapper req.rcNo >>= fromMaybeM (VehicleDoesNotExist req.rcNo)
+  -- entity_info has one row per (entityId, entityType, questionId), shared
+  -- across merchants/cities, and the writes below stamp rows with the
+  -- request merchant/city. Reject an RC known to belong to another
+  -- merchant or operating city instead of overwriting/re-attributing its
+  -- inspection answers (or deleting its omitted questions). Legacy RCs
+  -- with merchant/city unset (Nothing) keep working as before this check,
+  -- matching the whenJust guard in Management.Vehicle parking exemption.
+  whenJust rc.merchantId $ \rcMerchantId ->
+    unless (rcMerchantId == merchant.id) $
+      throwError (InvalidRequest "Vehicle does not belong to this merchant")
+  whenJust rc.merchantOperatingCityId $ \rcOpCityId ->
+    unless (rcOpCityId == merchantOpCityId) $
+      throwError (InvalidRequest "Vehicle does not belong to this operating city")
   now <- getCurrentTime
   -- Defined with let, after the do-block bindings it closes over (merchant,
   -- merchantOpCityId, rc, now); a function-level where cannot see them.

@@ -108,15 +108,22 @@ postEntityInfoUpdate merchantShortId opCity req = do
   unless (length (DL.nub questionIds) == length questionIds) $
     throwError (InvalidRequest "questionId should be unique")
   -- Serialize concurrent updates for the same entity so the delete-then-recreate cannot interleave.
-  Redis.whenWithLockRedis ("EntityInfoUpdate:" <> req.entityId) 60 $ do
-    -- Validate + finalize each referenced media first (must be confirmed, present, in-size, unchanged); reject the
-    -- whole update before persisting answers if any is invalid. A finalized media is COMPLETED so the cleanup job
-    -- keeps it; an un-referenced / un-confirmed upload stays PENDING/CONFIRMED and is swept.
-    forM_ req.newInfo $ \info ->
-      whenJust info.mediaFileId $ \mfId -> finalizeInspectionMedia merchantOpCityId (ID.Id mfId)
-    unless (null req.newInfo) $ do
-      deleteAllByEntityIdAndType req.entityId domainEntityType merchant.id
-      forM_ req.newInfo $ updatedEntityInfo req.entityId domainEntityType merchant.id (Just merchantOpCityId) now
+  -- VehicleInfo update shares this lock for RCs; fail on contention instead
+  -- of returning Success without saving (whenWithLockRedis silently skips
+  -- its block when the lock is already held, media finalization included).
+  let updateEntityInfo = do
+        -- Validate + finalize each referenced media first (must be confirmed, present, in-size, unchanged); reject the
+        -- whole update before persisting answers if any is invalid. A finalized media is COMPLETED so the cleanup job
+        -- keeps it; an un-referenced / un-confirmed upload stays PENDING/CONFIRMED and is swept.
+        forM_ req.newInfo $ \info ->
+          whenJust info.mediaFileId $ \mfId -> finalizeInspectionMedia merchantOpCityId (ID.Id mfId)
+        unless (null req.newInfo) $ do
+          deleteAllByEntityIdAndType req.entityId domainEntityType merchant.id
+          forM_ req.newInfo $ updatedEntityInfo req.entityId domainEntityType merchant.id (Just merchantOpCityId) now
+  Redis.whenWithLockRedisAndReturnValue ("EntityInfoUpdate:" <> req.entityId) 60 updateEntityInfo
+    >>= either
+      (\() -> throwError (InvalidRequest "Another entity info update for this entity is already in progress, please retry"))
+      pure
   pure Kernel.Types.APISuccess.Success
   where
     updatedEntityInfo entityId entityType merchantId mbMerchantOpCityId now Common.EntityInfoAPIEntity {..} =
