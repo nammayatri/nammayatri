@@ -96,7 +96,6 @@ library
     , bytestring
     , containers
     , cryptohash
-    , directory
     , euler-hs
     , exceptions
     , filepath
@@ -112,6 +111,7 @@ library
     , servant-client
     , servant-openapi3
     , servant-server
+    , temporary
     , text
     , time
     , uri-encode

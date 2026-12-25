@@ -84,8 +84,8 @@ dependencies:
   - sequelize
   - postgresql-simple
   - process
-  - directory
   - filepath
+  - temporary
   - vector
 
 ghc-options:
