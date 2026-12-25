@@ -74,6 +74,7 @@ import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude (withFile)
 import EulerHS.Types (base64Encode)
+import qualified FileManagement.Common.UploadContentCheck as UploadContentCheck
 import GHC.IO.Handle (hFileSize)
 import GHC.IO.IOMode (IOMode (..))
 import qualified IssueManagement.Domain.Types.MediaFile as MediaFile
@@ -652,7 +653,9 @@ uploadOdometerReading merchantOpCityId rideId UploadOdometerReq {..} = do
   fileSize <- L.runIO $ withFile file ReadMode hFileSize
   when (fileSize > fromIntegral config.mediaFileSizeUpperLimit) $
     throwError $ FileSizeExceededError (show fileSize)
-  mediaFile <- L.runIO $ base64Encode <$> BS.readFile file
+  rawFile <- L.runIO $ BS.readFile file
+  UploadContentCheck.checkUploadContent (fromMaybe False config.enforceUploadFileTypeCheck) "uploadOdometerReading" fileType rawFile
+  let mediaFile = base64Encode rawFile
   filePath <- S3.createFilePath "odometer-reading/" ("rideId-" <> rideId.getId) fileType contentType
   let fileUrl =
         config.mediaFileUrlPattern
@@ -710,7 +713,9 @@ uploadDeliveryImage merchantOpCityId rideId DeliveryImageUploadReq {..} = do
   fileSize <- L.runIO $ withFile file ReadMode hFileSize
   when (fileSize > fromIntegral config.mediaFileSizeUpperLimit) $
     throwError $ FileSizeExceededError (show fileSize)
-  mediaFile <- L.runIO $ base64Encode <$> BS.readFile file
+  rawFile <- L.runIO $ BS.readFile file
+  UploadContentCheck.checkUploadContent (fromMaybe False config.enforceUploadFileTypeCheck) "uploadDeliveryImage" S3.Image rawFile
+  let mediaFile = base64Encode rawFile
   filePath <- S3.createFilePath "delivery/" ("rideId-" <> rideId.getId) S3.Image contentType
   let fileUrl =
         config.mediaFileUrlPattern
