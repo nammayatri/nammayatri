@@ -100,6 +100,10 @@ executeQueryWithRetry pool query' maxAttempts retryDelay firstError = go (maxAtt
               T.pack $
                 "Query execution failed after " ++ show maxAttempts ++ " attempts. Last error: " ++ show lastError
 
+isUniqueViolation :: Text -> Bool
+isUniqueViolation errorMsg =
+  any (`T.isInfixOf` errorMsg) ["sqlState = \"23505\"", "violates unique constraint"]
+
 isConnectionError :: SomeException -> Bool
 isConnectionError e =
   let res = transformException e
