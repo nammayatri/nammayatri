@@ -301,6 +301,7 @@ library
       Domain.Action.Dashboard.Management.Vehicle
       Domain.Action.Dashboard.Management.VehicleDetails
       Domain.Action.Dashboard.Management.VehicleInfo
+      Domain.Action.Dashboard.Management.VehicleRouteMapping
       Domain.Action.Dashboard.Management.Volunteer
       Domain.Action.Dashboard.Management.ZoneLiveBookings
       Domain.Action.Dashboard.Operator.Driver
@@ -1427,6 +1428,7 @@ library
       API.Action.DashboardAuth.Management.Vehicle
       API.Action.DashboardAuth.Management.VehicleDetails
       API.Action.DashboardAuth.Management.VehicleInfo
+      API.Action.DashboardAuth.Management.VehicleRouteMapping
       API.Action.DashboardAuth.Management.Volunteer
       API.Action.DashboardAuth.Management.ZoneLiveBookings
       API.Action.DashboardAuth.Operator
@@ -1615,6 +1617,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.Vehicle
       API.Types.ProviderPlatform.Management.Endpoints.VehicleDetails
       API.Types.ProviderPlatform.Management.Endpoints.VehicleInfo
+      API.Types.ProviderPlatform.Management.Endpoints.VehicleRouteMapping
       API.Types.ProviderPlatform.Management.Endpoints.Volunteer
       API.Types.ProviderPlatform.Management.Endpoints.ZoneLiveBookings
       API.Types.ProviderPlatform.Management.EntityInfo
@@ -1650,6 +1653,7 @@ library
       API.Types.ProviderPlatform.Management.Vehicle
       API.Types.ProviderPlatform.Management.VehicleDetails
       API.Types.ProviderPlatform.Management.VehicleInfo
+      API.Types.ProviderPlatform.Management.VehicleRouteMapping
       API.Types.ProviderPlatform.Management.Volunteer
       API.Types.ProviderPlatform.Management.ZoneLiveBookings
       API.Types.ProviderPlatform.Operator
