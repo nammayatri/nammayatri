@@ -122,6 +122,13 @@ types:
   ShuttleSubscriptionListResp:
     subscriptions: "[ShuttleSubscriptionItem]"
     finalised: Bool # the session's cancellation window closed and its plan is fixed
+    arrivals: "Maybe [ShuttleStopArrival]" # the stops the session's drivers have reached; none without a date and session
+
+  # A trip's driver arrived at a stop of it, as they said in the driver app.
+  ShuttleStopArrival:
+    tripId: "!Text"
+    stopCode: "!Text"
+    arrivedAt: UTCTime
 
   ShuttlePublishedRoutesResp:
     feedKey: "Maybe !Text" # corp_<city>: the city's corporate feed in GIMS
@@ -459,8 +466,8 @@ types:
   # trip leaving at another time (its first pickup, HH:MM); placements: a rider put on a trip at one of its stops (a guest
   # by name and mobile number: one with no app account gets one); crew: the driver who drives a trip, by mobile number;
   # cancellations: a trip not run (its riders' trips are cancelled); offDays: a company's day off ('' = everyone: no trip
-  # runs). A trip is named by its route and trip id (or slot, HH:MM, when it has no trip id). notify: tell the riders whose
-  # trip changed.
+  # runs); vehicles: a route's trips that session run with another vehicle (enough seats for the riders on each). A trip is
+  # named by its route and trip id (or slot, HH:MM, when it has no trip id). notify: tell the riders whose trip changed.
   ShuttleRideChangesReq:
     serviceDate: Day
     session: ShuttleSession
@@ -471,6 +478,7 @@ types:
     crew: "[ShuttleTripCrew]"
     cancellations: "[ShuttleTripCancellation]"
     offDays: "[ShuttleOffDay]"
+    vehicles: "Maybe [ShuttleRouteVehicle]"
     notify: Bool
     derive: "'HideSecrets"
 
@@ -503,6 +511,10 @@ types:
     tripId: Maybe Text
     slot: Maybe Text
     reason: Text
+
+  ShuttleRouteVehicle:
+    routeCode: Text
+    vehicle: ServiceTierType
 
   ShuttleOffDay:
     company: Text # the company's name or one of its email domains; '' = everyone

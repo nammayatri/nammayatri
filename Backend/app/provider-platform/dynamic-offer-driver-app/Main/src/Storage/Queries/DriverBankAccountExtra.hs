@@ -139,3 +139,11 @@ syncBankAccountToPool ownerId chargesEnabled mbPaymentMode = do
           }
   forM_ (chunksOf 100 driverIds) $ \chunk ->
     void $ mapConcurrently (\driverId -> LTSSync.syncDriverPoolDataToLTS (cast driverId) update) chunk
+
+findAllByCity :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Maybe Text -> Int -> Int -> m [DriverBankAccount]
+findAllByCity cityId mbAccountId limit offset =
+  findAllWithOptionsKV
+    [Se.And ([Se.Is Beam.merchantOperatingCityId $ Se.Eq (Just cityId.getId)] <> [Se.Is Beam.accountId $ Se.Eq accountId | Just accountId <- [mbAccountId]])]
+    (Se.Desc Beam.createdAt)
+    (Just limit)
+    (Just offset)

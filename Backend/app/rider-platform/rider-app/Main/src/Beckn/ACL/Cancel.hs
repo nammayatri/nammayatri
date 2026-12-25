@@ -13,7 +13,7 @@
 -}
 {-# LANGUAGE OverloadedLabels #-}
 
-module Beckn.ACL.Cancel (buildCancelReqV2, buildCancelSearchReqV2) where
+module Beckn.ACL.Cancel (buildCancelReqV2, buildSeatLeftReqV2, buildCancelSearchReqV2) where
 
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.Types as Spec
@@ -50,6 +50,19 @@ buildCancelReqV2 res reallocate = do
       { cancelReqContext = context,
         cancelReqMessage = mkCancelMessageV2 res reallocate -- soft cancel and confirm cancel
       }
+
+-- | The cancel of a seat that leaves its shared-route run, with the codes of the stops nobody uses without it (a JSON list)
+-- as the reason's long description.
+buildSeatLeftReqV2 ::
+  (MonadFlow m, HasFlowEnv m r '["nwAddress" ::: BaseUrl], CacheFlow m r, EsqDBFlow m r) =>
+  DCancel.CancelRes ->
+  [Text] ->
+  m Spec.CancelReq
+buildSeatLeftReqV2 res emptyStops = do
+  req <- buildCancelReqV2 res (Just False)
+  let message = req.cancelReqMessage
+      withStops descriptor = descriptor {Spec.descriptorLongDesc = if null emptyStops then Nothing else Just (encodeToText emptyStops)}
+  pure req {Spec.cancelReqMessage = message {Spec.cancelReqMessageDescriptor = withStops <$> message.cancelReqMessageDescriptor}}
 
 mkCancelMessageV2 :: DCancel.CancelRes -> Maybe Bool -> Spec.CancelReqMessage
 mkCancelMessageV2 res reallocate =
