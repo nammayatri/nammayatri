@@ -177,7 +177,7 @@ cityDemandHotspots merchantOpCityId = do
                 expiryTimeForSSObjects = T.addUTCTime (- 1 * 60 * fromIntegral configs.analysisDurationMinutes) now
             mapM_ (\(key, _) -> Redis.zRemRangeByScore key 0 (utcToMilliseconds expiryTimeForSSObjects)) allSortedSetsKeysWithGeohash
             freqWithSortedSetKey :: [(Int, Text)] <- mapM getFrequencyWithSSKey allSortedSetsKeysWithGeohash
-            finalResults <- mapM calculateResult $ take configs.noOfGeohashesToReturn $ sortBy (flip compare) $ filter (\(freq, _) -> freq > 0) freqWithSortedSetKey
+            finalResults <- catMaybes <$> mapM calculateResult (take configs.noOfGeohashesToReturn $ sortBy (flip compare) $ filter (\(freq, _) -> freq > 0) freqWithSortedSetKey)
             let resp =
                   GetDemandHotspotsResp
                     { createdAt = now,
@@ -197,16 +197,20 @@ cityDemandHotspots merchantOpCityId = do
     calculateResult (_, sortedSetKey) = do
       res <- Redis.zRange sortedSetKey 0 1000000
       members :: [HotspotObject] <- mapM (\a -> fromMaybeM (HedisDecodeError $ cs a) . Ae.decode $ cs a) res
-      let freq = length members
-          (sumLat, sumLong) = foldr' (\member (accLat, accLong) -> (accLat + member.hotspotLat, accLong + member.hotspotLon)) (0, 0) members
-          avgLatLong = LatLong (sumLat / fromIntegral freq) (sumLong / fromIntegral freq)
-      return
-        HotspotsDetails
-          { frequency = freq,
-            location = avgLatLong,
-            categories = hotspotCategories members,
-            stopCode = Nothing
-          }
+      case members of
+        [] -> return Nothing
+        _ -> do
+          let freq = length members
+              (sumLat, sumLong) = foldr' (\member (accLat, accLong) -> (accLat + member.hotspotLat, accLong + member.hotspotLon)) (0, 0) members
+              avgLatLong = LatLong (sumLat / fromIntegral freq) (sumLong / fromIntegral freq)
+          return $
+            Just
+              HotspotsDetails
+                { frequency = freq,
+                  location = avgLatLong,
+                  categories = hotspotCategories members,
+                  stopCode = Nothing
+                }
 
     hotspotCategories members =
       let sorted = sortBy (\a b -> compare (categoryKey a) (categoryKey b)) members
