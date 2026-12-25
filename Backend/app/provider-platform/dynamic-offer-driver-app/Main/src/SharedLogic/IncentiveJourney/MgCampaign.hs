@@ -29,6 +29,7 @@ module SharedLogic.IncentiveJourney.MgCampaign
     mgAutoAssignConfigFromSnapshot,
     mgPreferencePolicyValue,
     isAssuredLabelActive,
+    inCampaignHours,
     -- Legacy alias used by older call sites during transition.
     syncMgCampaignSnapshot,
   )
@@ -373,8 +374,7 @@ resolveFromControls localTime membership optedIn = \case
           membershipActive =
             Mg.isMgMembershipActive localTime snap
               && localTime >= controls.campaignStartDate
-          windowOk enableIn =
-            Mg.isControlFeatureActive enableIn localTime snap.timeBounds
+          windowOk enableIn = inCampaignHours localTime enableIn controls
           cancelPerkActive = membershipActive && windowOk snap.cancelEnableIn
           autoAssignPerkActive = membershipActive && windowOk snap.autoAssignEnableIn
           poolingPerkActive = membershipActive && windowOk snap.poolingEnableIn
@@ -390,6 +390,12 @@ resolveFromControls localTime membership optedIn = \case
                 snap.showAssuredLabel
                   && ((autoAssignPerkActive && isJust snap.autoAssign) || (poolingPerkActive && isJust snap.poolingPriority))
             }
+
+-- | Whether a campaign feature with these hours is on at this city-local time: started, and in its hours. The one
+-- test the perks, the lock rows and the auto-accept switch share, so they can't disagree.
+inCampaignHours :: UTCTime -> Mg.ControlFeatureEnableIn -> CampaignControls -> Bool
+inCampaignHours localNow enableIn campaign =
+  campaign.campaignStartDate <= localNow && Mg.isControlFeatureActive enableIn localNow campaign.timeBounds
 
 -- | Merge multi-campaign perk sources: cancel forbidden if any forbids; first AA / pooling / preference policy wins.
 mergePerkSources :: MgPerkSource -> MgPerkSource -> MgPerkSource
