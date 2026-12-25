@@ -64,6 +64,7 @@ import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
@@ -73,6 +74,7 @@ import qualified SharedLogic.FRFSSeatBooking as SeatBooking
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MessageBuilder as MessageBuilder
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.PersonPTStats as SPUS
 import Storage.Beam.Payment ()
@@ -110,7 +112,8 @@ import qualified Utils.QRCode.Scanner as QRScanner
 import Web.JWT hiding (claims)
 
 validateRequest ::
-  ( CacheFlow m r,
+  ( FinanceBeamFlow.BeamFlow m r,
+    CacheFlow m r,
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     EsqDBFlow m r,
     Finance.HasActorInfo m r,
@@ -149,16 +152,17 @@ validateRequest DOrder {..} = do
       logInfo $ "booking is expired: " <> show booking
       merchantOperatingCity <- QMerchOpCity.findById booking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound booking.merchantOperatingCityId.getId)
       bapConfig <- getOneConfig (BecknConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId, merchantId = merchantId.getId, domain = Just (show Spec.FRFS), vehicleCategory = Just (frfsVehicleCategoryToBecknVehicleCategory booking.vehicleType), becknProtocol = Nothing}) (Just (maybeToList <$> CQBC.findByMerchantIdDomainVehicleAndMerchantOperatingCityIdWithFallback merchantOperatingCity.id merchantId (show Spec.FRFS) (frfsVehicleCategoryToBecknVehicleCategory booking.vehicleType))) >>= fromMaybeM (InternalError $ "Beckn Config not found for merchantId:- " <> merchantId.getId)
-      -- Kept, and it is not dead: validateRequest has no status guard at all, so a replayed
-      -- on_confirm for a booking that already reached CONFIRMED -- and therefore already debited --
-      -- lands here once validTill has passed and gets marked FAILED. The release is guarded on
-      -- CONFIRMED internally, so it is a no-op on the ordinary pre-confirm expiry.
+      -- validateRequest has no status guard at all, so a replayed on_confirm for a booking that
+      -- already reached CONFIRMED -- and therefore already debited -- can land here once validTill
+      -- has passed. reverseRedemption voids a still-pending hold exactly as releaseRedemption did,
+      -- but also credits back a settled one instead of silently losing the rider's points.
       void $ QTBooking.updateBPPOrderIdAndStatusById (Just bppOrderId) Booking.FAILED booking.id
       -- Guarded like markFRFSBookingStatus: this path has no status guard, so a replayed on_confirm
       -- on an already-FAILED booking re-runs it and would count the same failure twice.
       unless (booking.status == Booking.FAILED) $
         Metrics.incrementFRFSBookingCount booking.merchantId.getId booking.merchantOperatingCityId.getId (show booking.vehicleType) (show Booking.FAILED) "expired_on_confirm_validate"
       void $ withTryCatch "onConfirmValidate:releaseTrip" (FRFSPassOverride.releasePassOverrideTripOnFailure booking)
+      void $ withTryCatch "onConfirmValidate:reverseRedemption" (OnePass.reverseRedemption booking "FRFS confirm was rejected")
       when (isNothing booking.parentBookingId) $
         whenJust mbBookingPayment $ \bookingPayment ->
           void $ SPayment.markRefundPendingAndSyncOrderStatus merchantId booking.riderId bookingPayment.paymentOrderId
@@ -168,7 +172,8 @@ validateRequest DOrder {..} = do
     else return (merchant, booking, quoteCategories)
 
 onConfirmFailure ::
-  ( CacheFlow m r,
+  ( FinanceBeamFlow.BeamFlow m r,
+    CacheFlow m r,
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     EsqDBFlow m r,
     Finance.HasActorInfo m r,
@@ -200,11 +205,10 @@ onConfirmFailure bapConfig ticketBooking = do
   unless (isJust mbBookingPayment || isFree) $
     throwError (FRFSTicketBookingPaymentNotFound ticketBooking.id.getId)
   void $ FRFSUtils.markFRFSBookingStatus Booking.FAILED "on_confirm_failure" ticketBooking
-  -- The only release left in the codebase, and it is guarded on CONFIRMED for a reason: this is
-  -- the one path where a failure can arrive AFTER a successful on_confirm already debited the
-  -- pass. Everywhere else is pre-CONFIRMED, where nothing has been spent. ticketBooking still
-  -- holds the pre-FAILED status read above, so the guard sees the status that matters.
+  -- This is the one path where a failure can arrive AFTER a successful on_confirm already debited
+  -- the pass; reverseRedemption credits that settled hold back instead of just voiding a pending one.
   void $ withTryCatch "onConfirmFailure:releaseTrip" (FRFSPassOverride.releasePassOverrideTripOnFailure ticketBooking)
+  void $ withTryCatch "onConfirmFailure:reverseRedemption" (OnePass.reverseRedemption ticketBooking "FRFS confirm failed")
   case ticketBooking.parentBookingId of
     Just parentId ->
       logInfo $
@@ -218,7 +222,8 @@ onConfirmFailure bapConfig ticketBooking = do
   void $ cancel merchant merchantOperatingCity bapConfig Spec.CONFIRM_CANCEL Technical False False Nothing ticketBooking
 
 onConfirm ::
-  ( CacheFlow m r,
+  ( FinanceBeamFlow.BeamFlow m r,
+    CacheFlow m r,
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     EsqDBFlow m r,
     MonadFlow m,
@@ -288,6 +293,11 @@ onConfirm merchant booking' quoteCategories dOrder = do
             case other of
               FRFSPassOverride.TripPassUnusable why ->
                 logError $ "FRFSPassOverride: not reversing on an ambiguous debit failure (" <> why <> ") bookingId=" <> booking.id.getId
+              -- One Pass: the points were reserved at confirm, so the ticket is already paid for.
+              -- Settling moves the balance. Swallowed like the trip debit above: a settle that fails
+              -- leaves a PENDING reservation the sweep resolves, and must never undo a live ticket.
+              FRFSPassOverride.PointsRedemptionToSettle termId searchId ->
+                void . withTryCatch "onConfirm:settleRedemption" $ OnePass.settleRedemption termId searchId
               _ -> pure ()
             pure False
           Left err -> do
@@ -361,7 +371,14 @@ onConfirm merchant booking' quoteCategories dOrder = do
         Right () -> pure ()
         Left err -> do
           void $ withTryCatch "onConfirm:teardownFailBooking" (FRFSUtils.markFRFSBookingStatus Booking.FAILED "pass_override_teardown_failed" booking)
-          void $ withTryCatch "onConfirm:teardownReleaseTrip" (FRFSPassOverride.releasePassOverrideTripOnFailure booking {Booking.status = Booking.CONFIRMED})
+          void $
+            withTryCatch
+              "onConfirm:teardownReleaseTrip"
+              (FRFSPassOverride.releasePassOverrideTripOnFailure booking {Booking.status = Booking.CONFIRMED})
+          void $
+            withTryCatch
+              "onConfirm:teardownReverseRedemption"
+              (OnePass.reverseRedemption booking "FRFS booking torn down after confirm")
           logError $ "FRFSPassOverride: teardown did not complete, refund may need reconciling bookingId=" <> booking.id.getId <> " error=" <> show err
     else do
       --
@@ -451,7 +468,14 @@ onConfirm merchant booking' quoteCategories dOrder = do
                   <> show err
               void $ withTryCatch "onConfirm:postConfirmCancelTickets" (QTicket.updateAllStatusByBookingId DFRFSTicketStatus.CANCELLED booking.id)
               void $ withTryCatch "onConfirm:postConfirmReleaseSeats" (FRFSCancel.releaseSeatsIfHeld booking quoteCategories)
-              void $ withTryCatch "onConfirm:postConfirmUndo" (FRFSPassOverride.releasePassOverrideTripOnFailure booking {Booking.status = Booking.CONFIRMED})
+              void $
+                withTryCatch
+                  "onConfirm:postConfirmUndo"
+                  (FRFSPassOverride.releasePassOverrideTripOnFailure booking {Booking.status = Booking.CONFIRMED})
+              void $
+                withTryCatch
+                  "onConfirm:postConfirmUndoRedemption"
+                  (OnePass.reverseRedemption booking "FRFS booking undone after confirm")
               throwM err
   where
     sendTicketBookedSMS mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters =

@@ -8,8 +8,12 @@ import qualified Domain.Types.PersonPTStats as DPUS
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.PersonPTStats as SPUS
+import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Person as CQP
 import qualified Storage.Queries.PersonStats as QPS
 
@@ -17,7 +21,7 @@ import qualified Storage.Queries.PersonStats as QPS
 -- @decrementTicketsBooked@: the rider's tickets-booked counter is reversed (a rescheduled child never counted its own).
 -- Each step but the last is tried alone, so one failure skips nothing after it. Not crash-idempotent for the counters.
 releaseCancelledBooking ::
-  (CacheFlow m r, EsqDBFlow m r, MonadFlow m, EncFlow m r) =>
+  (CacheFlow m r, EsqDBFlow m r, MonadFlow m, EncFlow m r, FinanceBeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
   Bool ->
   Bool ->
   DFRFSTicketBooking.FRFSTicketBooking ->
@@ -26,9 +30,19 @@ releaseCancelledBooking ::
   m ()
 releaseCancelledBooking refundTrip decrementTicketsBooked booking mbPerson quantity = do
   whenJust booking.overrideAppliedEntityId $ \entityId -> do
-    when refundTrip $
+    when refundTrip $ do
       void . withTryCatch "FRFSCancelEffects:refundPassOverrideTrip" $
         FRFSPassOverride.refundPassOverrideTrip booking (Id entityId) quantity
+      -- One Pass: the points, not a trip, come back. A no-op for every other kind of pass, and
+      -- 'reverseRedemption' itself picks a reversal or a plain release by the entry's own state, so a
+      -- cancellation landing before the settle is handled too.
+      void . withTryCatch "FRFSCancelEffects:reverseRedemption" $ do
+        FRFSPassOverride.claimPendingPointsRefund booking.searchId
+        result <- OnePass.reverseRedemption booking "FRFS booking cancelled"
+        -- Only on success: a refused reversal must stay marked, so a replayed cancel retries it.
+        case result of
+          Left _ -> pure ()
+          Right () -> FRFSPassOverride.clearPendingPointsRefund booking.searchId
     void . withTryCatch "FRFSCancelEffects:releaseBookedTrip" $
       whenJust mbPerson $ \person ->
         FRFSPassOverride.releaseBookedTrip person (Id entityId) booking.id.getId (fromMaybe booking.createdAt booking.startTime)

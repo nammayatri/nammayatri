@@ -98,6 +98,7 @@ import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.JourneyModule.RouteServiceability as JMRouteServiceability
 import qualified Lib.JourneyModule.State.Types as JMState
 import qualified Lib.JourneyModule.Types as JMTypes
@@ -127,6 +128,7 @@ import SharedLogic.FRFSUtils
 import SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.Offer as SOffer
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.PTCircuitBreaker as PTCircuitBreaker
 import SharedLogic.RoutePassPricing (stopNameForError)
 import qualified SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper as SeatHold
@@ -1010,7 +1012,7 @@ routeStationsDistance mbRouteStations = do
         _ -> Nothing
 
 enrichQuotesWithPassOverride ::
-  (CacheFlow m r, EsqDBFlow m r) =>
+  (CacheFlow m r, EsqDBFlow m r, FinanceBeamFlow.BeamFlow m r) =>
   DIBC.IntegratedBPPConfig ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
   Domain.Types.FRFSSearch.FRFSSearch ->
@@ -1026,7 +1028,7 @@ enrichQuotesWithPassOverride integratedBppConfig personId search mbClientHasPass
         mbKnownHasPass = if mbClientHasPasses == Just True then Just True else search.hasApplicablePass
     QP.findById personId >>= \case
       Nothing -> pure []
-      Just person -> FRFSPassOverride.getFRFSOverrideApplicablePassesByPersonId integratedBppConfig person search.vehicleType tripTime mbKnownHasPass
+      Just person -> OnePass.applicablePassesWithPoints integratedBppConfig person search.vehicleType tripTime mbKnownHasPass
 
 getFrfsSearchQuote :: (CallExternalBPP.FRFSSearchFlow m r, HasShortDurationRetryCfg r c) => (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Types.Id.Id Domain.Types.FRFSSearch.FRFSSearch -> Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> m [API.Types.UI.FRFSTicketService.FRFSQuoteAPIRes]
 getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = do
@@ -2746,7 +2748,13 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
       throwError (InvalidRequest $ "This pass covers at most " <> show (fromMaybe 1 benefit.maxTicketQuantityPerOverride) <> " ticket(s) per booking")
   merchantOperatingCity <- CQMOC.findById payment.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist payment.merchantOperatingCityId.getId)
   let platformType = fromMaybe DIBC.MULTIMODAL req.platformType
-  integratedBPPConfig <- SIBC.findIntegratedBPPConfig Nothing merchantOperatingCity.id (frfsVehicleCategoryToBecknVehicleCategory passRow.vehicleType) platformType
+  -- A One Pass purse spans modes, so the mode comes from the request; a single-mode pass keeps its own.
+  mbPointsConfig <- FRFSPassOverride.pointsConfigForPayment payment
+  let coveredVehicleTypes = maybe [passRow.vehicleType] (.applicableVehicleTypes) mbPointsConfig
+      vehicleType = fromMaybe passRow.vehicleType req.vehicleType
+  unless (vehicleType `elem` coveredVehicleTypes) $
+    throwError (InvalidRequest $ "This pass cannot be used on " <> show vehicleType)
+  integratedBPPConfig <- SIBC.findIntegratedBPPConfig Nothing merchantOperatingCity.id (frfsVehicleCategoryToBecknVehicleCategory vehicleType) platformType
   when (FRFSPassOverride.isOndcConfig integratedBPPConfig) $
     throwError (InvalidRequest "Instant booking on a pass is not available for this operator")
   let recentWindow = max 1 (fromMaybe 300 integratedBPPConfig.passTicketOverlapWarningTime)
@@ -2754,7 +2762,7 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
     existingBookingResp recentWindow False >>= \case
       Just res -> pure res
       Nothing ->
-        Hedis.whenWithLockRedisAndReturnValue (PassInstantBook.lockKey req.purchasedPassPaymentId) 600 (existingBookingResp recentWindow True >>= maybe (instantBook personId merchantOperatingCity.city passRow quantity integratedBPPConfig recentWindow payment) pure) >>= \case
+        Hedis.whenWithLockRedisAndReturnValue (PassInstantBook.lockKey req.purchasedPassPaymentId) 600 (existingBookingResp recentWindow True >>= maybe (instantBook personId merchantOperatingCity.city passRow vehicleType quantity integratedBPPConfig recentWindow payment) pure) >>= \case
           Left _ -> pure $ instantBookResp Nothing [] False True
           Right res -> pure res
   when resp.isRecentBooking $ throwError (PassRecentTicketExists recentWindow)
@@ -2770,8 +2778,8 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
     setInProgress mbSearchId attemptStartedAt =
       Hedis.setExp inProgressKey PassInstantBook.InProgress {PassInstantBook.searchId = mbSearchId, PassInstantBook.startedAt = attemptStartedAt} 600
 
-    recordBooking recentWindow bookingId bookingStatus bookingSearchId bookingCreatedAt =
-      Hedis.hSetExp bookingsKey bookingId.getId PassInstantBook.RecentBooking {PassInstantBook.status = bookingStatus, PassInstantBook.searchId = bookingSearchId, PassInstantBook.createdAt = bookingCreatedAt} recentWindow
+    recordBooking recentWindow bookingId bookingStatus bookingSearchId bookingCreatedAt fromStopCode toStopCode =
+      Hedis.hSetExp bookingsKey bookingId.getId PassInstantBook.RecentBooking {PassInstantBook.status = bookingStatus, PassInstantBook.searchId = bookingSearchId, PassInstantBook.createdAt = bookingCreatedAt, PassInstantBook.fromStopCode = Just fromStopCode, PassInstantBook.toStopCode = Just toStopCode} recentWindow
 
     isIssued booking = booking.status `elem` [DFRFSTicketBooking.CONFIRMING, DFRFSTicketBooking.CONFIRMED]
 
@@ -2780,7 +2788,10 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
       entries <- Hedis.hGetAll bookingsKey :: Environment.Flow [(Text, PassInstantBook.RecentBooking)]
       let (fresh, stale) = partition (\(_, entry) -> Time.diffUTCTime now entry.createdAt <= fromIntegral recentWindow) entries
       Hedis.hDel bookingsKey (map fst stale)
-      liveBookings <- mapMaybeM (\(bookingId, _) -> mfilter (isLiveBooking now) <$> QFRFSTicketBooking.findById (Kernel.Types.Id.Id bookingId)) fresh
+      -- Only bookings for THIS leg warn. A One Pass journey books several legs in a row on one pass,
+      -- and a round-trip route pass books the reverse pair, so a pass-wide warning would refuse both.
+      let sameLeg = filter (PassInstantBook.isSameLeg req.sourceStopCode req.destinationStopCode . snd) fresh
+      liveBookings <- mapMaybeM (\(bookingId, _) -> mfilter (isLiveBooking now) <$> QFRFSTicketBooking.findById (Kernel.Types.Id.Id bookingId)) sameLeg
       pure . map (.id) $ sortOn (Down . (.createdAt)) liveBookings
 
     existingBookingResp recentWindow insideLock = do
@@ -2788,7 +2799,7 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
       whenJust ((.searchId) =<< mbInProgress) $ \attemptSearchId -> do
         now <- getCurrentTime
         mbIssued <- mfilter (\booking -> isLiveBooking now booking && isIssued booking) <$> QFRFSTicketBooking.findBySearchId attemptSearchId
-        whenJust mbIssued $ \booking -> recordBooking recentWindow booking.id booking.status booking.searchId booking.createdAt
+        whenJust mbIssued $ \booking -> recordBooking recentWindow booking.id booking.status booking.searchId booking.createdAt booking.fromStationCode booking.toStationCode
       recentBookingIds <- liveRecentBookingIds recentWindow
       case recentBookingIds of
         (_ : _)
@@ -2798,10 +2809,10 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
           | isJust mbInProgress && not insideLock -> pure . Just $ instantBookResp Nothing recentBookingIds False True
           | otherwise -> pure Nothing
 
-    instantBook personId city passRow quantity integratedBPPConfig recentWindow payment = do
+    instantBook personId city passRow vehicleType quantity integratedBPPConfig recentWindow payment = do
       attemptStartedAt <- getCurrentTime
       setInProgress Nothing attemptStartedAt
-      result <- withTryCatch "postFrfsPassInstantBook:bookNew" (bookNew personId city passRow quantity integratedBPPConfig recentWindow attemptStartedAt payment)
+      result <- withTryCatch "postFrfsPassInstantBook:bookNew" (bookNew personId city passRow vehicleType quantity integratedBPPConfig recentWindow attemptStartedAt payment)
       void $ Hedis.del inProgressKey
       case result of
         Left err -> throwM err
@@ -2826,8 +2837,7 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
                   ]
         && not (booking.status == DFRFSTicketBooking.CONFIRMING && addUTCTime 5 booking.validTill < now)
 
-    bookNew personId city passRow quantity integratedBPPConfig recentWindow attemptStartedAt payment = do
-      let vehicleType = passRow.vehicleType
+    bookNew personId city passRow vehicleType quantity integratedBPPConfig recentWindow attemptStartedAt payment = do
       mbVehicle <- forM req.vehicleNumber $ \vehicleNumber -> do
         mbLive <-
           if mbForceBook == Just True
@@ -2891,15 +2901,15 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
               | quoteCategory <- quoteCategories,
                 let isAdult = quoteCategory.category == ADULT
             ]
-      eConfirmRes <- withTryCatch "postFrfsPassInstantBook:confirm" (postFrfsQuoteV2ConfirmUtil (Just personId, merchantId) quote selections Nothing (Just True) Nothing Nothing integratedBPPConfig req.tripId Nothing req.vehicleNumber Nothing (Just req.purchasedPassPaymentId) True)
+      eConfirmRes <- withTryCatch "postFrfsPassInstantBook:confirm" (postFrfsQuoteV2ConfirmUtil (Just personId, merchantId) quote selections req.crisSdkResponse (Just True) Nothing Nothing integratedBPPConfig req.tripId Nothing req.vehicleNumber Nothing (Just req.purchasedPassPaymentId) True)
       confirmRes <- case eConfirmRes of
         Right res -> pure res
         Left err -> do
           mbBooking <- QFRFSTicketBooking.findBySearchId searchRes.searchId
           whenJust (mfilter isIssued mbBooking) $ \booking ->
-            recordBooking recentWindow booking.id booking.status booking.searchId booking.createdAt
+            recordBooking recentWindow booking.id booking.status booking.searchId booking.createdAt req.sourceStopCode req.destinationStopCode
           throwM err
-      recordBooking recentWindow confirmRes.bookingId confirmRes.status searchRes.searchId confirmRes.createdAt
+      recordBooking recentWindow confirmRes.bookingId confirmRes.status searchRes.searchId confirmRes.createdAt req.sourceStopCode req.destinationStopCode
       bookingStatus <- getFrfsBookingStatus (Just personId, merchantId) confirmRes.bookingId
       pure (bookingStatus, mbRouteCode, mbApplicableRouteCodes)
 
