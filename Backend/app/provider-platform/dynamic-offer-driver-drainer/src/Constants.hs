@@ -182,6 +182,12 @@ drainerFailureRetryDelayEnvKey = "DRAINER_FAILURE_RETRY_DELAY"
 maxDbFailureRetries :: String
 maxDbFailureRetries = "MAX_DB_FAILURE_RETRIES"
 
+uniqueViolationRetryDelayEnvKey :: String
+uniqueViolationRetryDelayEnvKey = "UNIQUE_VIOLATION_RETRY_DELAY_SECONDS"
+
+maxUniqueViolationRetriesEnvKey :: String
+maxUniqueViolationRetriesEnvKey = "MAX_UNIQUE_VIOLATION_RETRIES"
+
 --
 
 drainerExecutionDelayEnvKey :: String
