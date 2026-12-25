@@ -70,10 +70,8 @@ import Domain.Types.VehicleRegistrationCertificate
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as DV
 import Domain.Utils as Reexport
-import Environment
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
-import Kernel.External.Ticket.Interface.Types as Ticket
 import Kernel.External.Types (Language (..), VerificationFlow)
 import qualified Kernel.External.Verification.Idfy.Types.Response as Fields
 import qualified Kernel.External.Verification.Interface as VI
@@ -121,7 +119,6 @@ import qualified Storage.Queries.VehicleRegistrationCertificate as QRC
 import qualified Storage.Queries.VehicleRegistrationCertificateExtra as VRCExtra
 import Text.Regex.Posix ((=~))
 import Tools.Error
-import qualified Tools.Ticket as TT
 import qualified Tools.Verification as Verification
 import qualified Tools.Whatsapp as Whatsapp
 
@@ -154,50 +151,6 @@ domainTableDocumentTypes =
       DVC.GSTCertificate,
       DVC.UDYAMCertificate
     ]
-
-notifyErrorToSupport ::
-  Person ->
-  Id DTM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  Maybe T.Text ->
-  T.Text ->
-  [Maybe DriverOnboardingError] ->
-  Flow ()
-notifyErrorToSupport person merchantId merchantOpCityId driverPhone _ errs = do
-  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  let reasons = catMaybes $ mapMaybe toMsg errs
-  let description = T.intercalate ", " reasons
-  _ <- TT.createTicket merchantId merchantOpCityId (mkTicket description transporterConfig)
-  return ()
-  where
-    toMsg e = toMessage <$> e
-
-    mkTicket description transporterConfig =
-      Ticket.CreateTicketReq
-        { category = "GENERAL",
-          subCategory = Just "DRIVER ONBOARDING ISSUE",
-          disposition = transporterConfig.kaptureDisposition,
-          queue = transporterConfig.kaptureQueue,
-          issueId = Nothing,
-          issueDescription = description,
-          mediaFiles = Nothing,
-          name = Just $ person.firstName <> " " <> fromMaybe "" person.lastName,
-          phoneNo = driverPhone,
-          personId = person.id.getId,
-          classification = Ticket.DRIVER,
-          rideDescription = Nothing,
-          ticketContext = Just Ticket.IssueTicket,
-          becknIssueId = Nothing,
-          xyneChannelId = Nothing,
-          xyneTicketBody = Nothing,
-          xyneSenderName = Nothing,
-          xyneExternalId = Nothing,
-          xyneBotLabel = Nothing,
-          xyneCustomerRating = Nothing,
-          xyneAirportType = Nothing,
-          xyneFormFields = Nothing,
-          xyneAssignedToEmail = Nothing
-        }
 
 throwImageError :: OnboardingFlow m r => Id Domain.Image -> DriverOnboardingError -> m b
 throwImageError id_ err = do
