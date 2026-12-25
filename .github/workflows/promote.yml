@@ -12,7 +12,7 @@ on:
   # TEST TRIGGER (remove before merging to main): GitHub only lets you run a workflow by hand once it is on the
   # default branch, so while this lives on its own branch a push to that branch runs it instead.
   #   - plain push            -> moves `master-test` to the latest main (harmless)
-  #   - commit message with "[promote master]" -> moves `master` itself
+  #   - commit message with "[promote master]" or "[promote master <sha>]" -> moves `master` itself
   push:
     branches: [ci/promote-to-scc-branch]
 
@@ -38,7 +38,12 @@ jobs:
           COMMIT="${INPUT_COMMIT:-}"
           [ -n "$COMMIT" ] || COMMIT="$(git rev-parse origin/main)"
           if [ "$EVENT" = "push" ]; then
-            case "$PUSHED_MESSAGE" in *"[promote master]"*) BRANCH=master ;; *) BRANCH=master-test ;; esac
+            BRANCH=master-test
+            # "[promote master]" = latest main; "[promote master <sha>]" = that commit
+            if [[ "$PUSHED_MESSAGE" =~ \[promote\ master(\ ([0-9a-fA-F]{6,40}))?\] ]]; then
+              BRANCH=master
+              [ -z "${BASH_REMATCH[2]}" ] || COMMIT="${BASH_REMATCH[2]}"
+            fi
           else
             BRANCH="${INPUT_BRANCH:-master}"
           fi
