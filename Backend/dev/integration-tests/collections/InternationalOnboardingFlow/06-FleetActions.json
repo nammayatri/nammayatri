@@ -1672,7 +1672,7 @@
       ]
     },
     {
-      "name": "DR-07 - Edge: getAllDriver Without Member Id",
+      "name": "DR-07 - Edge: getAllDriver Without Member Id Lists The Fleet Scope",
       "request": {
         "method": "GET",
         "header": [
@@ -1698,8 +1698,9 @@
               "  if (x.documentType === 'VehicleRegistrationCertificate') { return { tag: 'Approve', contents: { tag: 'RC', contents: { documentImageId: x.imageId } } }; }",
               "  return { tag: 'Approve', contents: { tag: 'CommonDocument', contents: { documentId: x.documentId } } };",
               "};",
-              "pm.test('returns 400', function () { pm.response.to.have.status(400); });",
-              "pm.test('errorCode INVALID_REQUEST', function () { pm.expect(pm.response.json().errorCode).to.eql('INVALID_REQUEST'); });"
+              "// Since fleet scope (8ea77a6f42) getAllDriver ignores memberPersonId and lists the drivers of the caller's fleet scope.",
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('fleetDriversInfos is a list', function () { pm.expect(pm.response.json().fleetDriversInfos).to.be.an('array'); });"
             ]
           }
         }
