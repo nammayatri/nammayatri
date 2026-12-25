@@ -1252,7 +1252,7 @@ ensure_stack_ready() {
             echo "Stack not ready, tests not started. Required processes not up:"
             echo "$not_ready" | sed 's/^/  /'
             echo "Reset the stack in place (stops every process, wipes data/, starts them in dependency order, syncs config):"
-            echo "  curl -X POST http://localhost:7082/api/stack/reset -H 'Content-Type: application/json' -d '{\"syncFrom\":\"master\",\"version\":\"v21\"}'"
+            echo "  curl -X POST http://localhost:7082/api/stack/reset -H 'Content-Type: application/json' -d '{\"syncFrom\":\"master\",\"version\":\"v23\"}'"
             echo "Restarting a single Pending process can wedge it in Terminating; reset the stack instead."
             echo "Skip this check with --no-wait-ready."
             return 1
