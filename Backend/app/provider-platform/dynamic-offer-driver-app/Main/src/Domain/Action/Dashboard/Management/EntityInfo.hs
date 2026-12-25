@@ -78,7 +78,7 @@ validateEntityOwnership ::
   ID.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
   DRH.EntityType ->
   Text ->
-  Environment.Flow ()
+  Environment.Flow Bool
 validateEntityOwnership merchantId merchantOpCityId DRH.DRIVER entityId = do
   person <- QPerson.findById (ID.Id @DP.Person entityId) >>= fromMaybeM (PersonDoesNotExist entityId)
   unless (person.role == DP.DRIVER) $
@@ -87,6 +87,9 @@ validateEntityOwnership merchantId merchantOpCityId DRH.DRIVER entityId = do
     throwError (InvalidRequest "Driver does not belong to this merchant")
   unless (person.merchantOperatingCityId == merchantOpCityId) $
     throwError (InvalidRequest "Driver does not belong to this operating city")
+  -- Person city is authoritative: rows stamped with a previous city are a
+  -- supported city-change handoff, not another city's live records.
+  pure True
 validateEntityOwnership merchantId merchantOpCityId DRH.RC entityId = do
   rc <- QVRC.findById (ID.Id @DVRC.VehicleRegistrationCertificate entityId) >>= fromMaybeM (RCDoesNotExist entityId)
   whenJust rc.merchantId $ \rcMerchantId ->
@@ -95,6 +98,9 @@ validateEntityOwnership merchantId merchantOpCityId DRH.RC entityId = do
   whenJust rc.merchantOperatingCityId $ \rcOpCityId ->
     unless (rcOpCityId == merchantOpCityId) $
       throwError (InvalidRequest "Vehicle does not belong to this operating city")
+  -- Authoritative only when merchant and city are both known (and matched
+  -- above); legacy RCs keep the strict existing-row city check.
+  pure (isJust rc.merchantId && isJust rc.merchantOperatingCityId)
 
 getEntityInfoList ::
   ID.ShortId Domain.Types.Merchant.Merchant ->
@@ -137,7 +143,7 @@ postEntityInfoUpdate merchantShortId opCity req = do
 
   -- Ensure the target entity exists and belongs to this merchant/city
   -- before updating its extra info or taking its update lock.
-  validateEntityOwnership merchant.id merchantOpCityId domainEntityType req.entityId
+  authoritativeCity <- validateEntityOwnership merchant.id merchantOpCityId domainEntityType req.entityId
 
   -- Serialize concurrent updates for the same entity so replacements
   -- cannot interleave. VehicleInfo update shares this lock for RCs; fail
@@ -156,8 +162,9 @@ postEntityInfoUpdate merchantShortId opCity req = do
         -- Answers stamped with another operating city (e.g. on a legacy
         -- RC) must not be re-attributed or deleted by this city. Rows
         -- with no operating city do not conflict.
-        when (any (\ei -> maybe False (/= merchantOpCityId) ei.merchantOperatingCityId) existing) $
-          throwError (InvalidRequest "Entity does not belong to this operating city")
+        unless authoritativeCity $
+          when (any (\ei -> maybe False (/= merchantOpCityId) ei.merchantOperatingCityId) existing) $
+            throwError (InvalidRequest "Entity does not belong to this operating city")
         -- Validate + finalize each referenced media before persisting answers (must be confirmed, present, in-size, unchanged); reject the
         -- whole update if any is invalid. A finalized media is COMPLETED so the cleanup job
         -- keeps it; an un-referenced / un-confirmed upload stays PENDING/CONFIRMED and is swept.

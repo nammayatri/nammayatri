@@ -90,8 +90,13 @@ postVehicleInfoUpdate merchantShortId opCity req = do
         -- hold answers stamped with another operating city; rewriting or
         -- deleting those would re-attribute/remove that city's records.
         -- Rows with no operating city do not conflict.
-        when (any (\ei -> maybe False (/= merchantOpCityId) ei.merchantOperatingCityId) existing) $
-          throwError (InvalidRequest "Vehicle does not belong to this operating city")
+        -- If RC merchant+city are both known and matched the request above,
+        -- other-city rows are a previous-city handoff: replacement re-stamps
+        -- submitted rows and stale-delete retires the rest. Legacy RCs
+        -- (either field Nothing) keep the strict check.
+        unless (isJust rc.merchantId && isJust rc.merchantOperatingCityId) $
+          when (any (\ei -> maybe False (/= merchantOpCityId) ei.merchantOperatingCityId) existing) $
+            throwError (InvalidRequest "Vehicle does not belong to this operating city")
         now <- getCurrentTime
         -- The update request carries no mediaFileId; keep the media reference
         -- already stored for each question instead of dropping it.
