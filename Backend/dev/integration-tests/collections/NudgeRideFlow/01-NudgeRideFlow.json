@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Nudge Ride Flow",
-    "description": "Provider E2E: Creates a CohortJourneyMapping with NudgePayoutConfig in streakEndRewardMetadata ({payoutAmountPerKm, bufferDistanceKm, maxDeadKm}), assigns a driver, calls POST /driver/demandHotspot to trigger the nudge ride creation, starts the nudge ride with OTP 0000, ends it, and verifies wallet payout is triggered.\n\nPrerequisites:\n  - transporterConfig.demandHotspotsConfig.enableDemandHotspots = true for the test city\n  - Demand hotspot sorted-set data present in Redis (DH:GSK:cityId:<id> and DH:cityId:<id>GH:<hash>). These are seeded by any in-flight rider search near origin_lat/lon. Run the IncentiveJourneyFlow test first, or seed manually.\n  - DEMAND_NUDGE overlay configured via POST /dashboard/overlays for the merchant+city.\n  - Kafka consumers: DriverCoinsAndJourney / RIDE_EVENTS running.\n\nThe overlay/hotspot check is best-effort: if the demandHotspot fork finds no cells or no overlay, the API still returns 200 and the nudge-ride-poll step exits gracefully after the timeout.\n\nSee NudgeRideFlow/README for overlay and demand-hotspot setup instructions.",
+    "description": "Provider E2E: Creates a CohortJourneyMapping with NudgePayoutConfig in streakEndRewardMetadata ({payoutAmountPerKm, bufferDistanceKm, maxDeadKm}), assigns a driver, calls POST /driver/demandHotspot (sends the demand nudge overlay), accepts the nudge with POST /nudge-ride/respond (StartNudge creates the ride), ends it with POST /nudge-ride/{id}/nudgeEvent, and verifies wallet payout is triggered.\n\nPrerequisites:\n  - transporterConfig.demandHotspotsConfig.enableDemandHotspots = true for the test city\n  - Demand hotspot sorted-set data present in Redis (DH:GSK:cityId:<id> and DH:cityId:<id>GH:<hash>). These are seeded by any in-flight rider search near origin_lat/lon. Run the IncentiveJourneyFlow test first, or seed manually.\n  - DEMAND_NUDGE overlay configured via POST /dashboard/overlays for the merchant+city.\n  - Kafka consumers: DriverCoinsAndJourney / RIDE_EVENTS running.\n\nThe overlay/hotspot check is best-effort: if the demandHotspot fork finds no cells or no overlay, the API still returns 200 and the nudge-ride-poll step exits gracefully after the timeout.\n\nSee NudgeRideFlow/README for overlay and demand-hotspot setup instructions.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -155,9 +155,15 @@
               "var destLon = parseFloat(pm.environment.get('dest_lon'));",
               "var city = pm.environment.get('city') || 'Bangalore';",
               "var state = pm.environment.get('state') || 'Karnataka';",
-              "console.log('Firing 99 more rider searches to seed demand hotspot...');",
-              "for (var i = 2; i <= 100; i++) {",
-              "  (function(idx) {",
+              "// Send the 99 searches a few at a time: firing them all at once used up every Postgres",
+              "// connection, so the next step (Driver Auth) timed out. Postman waits for all pending",
+              "// sendRequest calls before it moves to the next step, so no wait is needed here.",
+              "var BATCH = parseInt(pm.environment.get('seed_searches_batch') || '5', 10);",
+              "var LAST = 100;",
+              "var nextIdx = 2;",
+              "var counts = {};",
+              "console.log('Firing 99 more rider searches to seed demand hotspot, ' + BATCH + ' at a time...');",
+              "function makeSearch(idx) {",
               "    var lat = Math.round((originLat + (Math.random() - 0.5) * 0.02) * 1e6) / 1e6;",
               "    var lon = Math.round((originLon + (Math.random() - 0.5) * 0.02) * 1e6) / 1e6;",
               "    var body = JSON.stringify({",
@@ -176,26 +182,45 @@
               "        startTime: new Date().toISOString()",
               "      }",
               "    });",
-              "    pm.sendRequest({",
+              "    return {",
               "      url: base + '/rideSearch',",
               "      method: 'POST',",
               "      header: {'Content-Type': 'application/json', 'token': token},",
               "      body: {mode: 'raw', raw: body}",
-              "    }, function(err, res) {",
-              "      if (!err && res) console.log('Seed search ' + idx + ': HTTP ' + res.code);",
-              "    });",
-              "  })(i);",
+              "    };",
               "}",
-              "var waitMs = parseInt(pm.environment.get('seed_searches_wait_ms') || '15000', 10);",
-              "console.log('Waiting ' + waitMs + 'ms for searches to register in demand hotspot cache...');",
-              "var t0 = Date.now();",
-              "while (Date.now() - t0 < waitMs) {}"
+              "function sendBatch() {",
+              "  var size = Math.min(BATCH, LAST - nextIdx + 1);",
+              "  var done = 0;",
+              "  for (var k = 0; k < size; k++) {",
+              "    (function(idx) {",
+              "      pm.sendRequest(makeSearch(idx), function(err, res) {",
+              "        var code = err ? 'error' : String(res.code);",
+              "        counts[code] = (counts[code] || 0) + 1;",
+              "        if (err || res.code !== 200) console.log('Seed search ' + idx + ': ' + (err ? err.message : 'HTTP ' + res.code + ' ' + res.text().slice(0, 200)));",
+              "        done++;",
+              "        if (done === size) {",
+              "          if (nextIdx <= LAST) sendBatch();",
+              "          else {",
+              "            console.log('Seed search results (HTTP code: count): ' + JSON.stringify(counts));",
+              "            // The driver app keeps working on each search after the rider app has answered.",
+              "            // Wait so that work ends and frees its DB connections before Driver Auth.",
+              "            var SETTLE_MS = parseInt(pm.environment.get('seed_settle_ms') || '10000', 10);",
+              "            console.log('Waiting ' + SETTLE_MS + ' ms for the driver app to finish the seed searches...');",
+              "            setTimeout(function () {}, SETTLE_MS);",
+              "          }",
+              "        }",
+              "      });",
+              "    })(nextIdx++);",
+              "  }",
+              "}",
+              "sendBatch();"
             ]
           }
         }
       ],
       "request": {
-        "description": "Fires 100 ONE_WAY rider searches near origin_lat/lon to populate the demand hotspot Redis cache via the live BAP API. The first search is this step's own request; 99 more fire asynchronously in the test script with ±0.01° variation to cover different geohash cells. Waits seed_searches_wait_ms (default 15 s) before continuing.",
+        "description": "Fires 100 ONE_WAY rider searches near origin_lat/lon to populate the demand hotspot Redis cache via the live BAP API. The first search is this step's own request; 99 more are sent from the test script with ±0.01° variation to cover different geohash cells, seed_searches_batch (default 5) at a time; the next batch starts when the previous one has answered. The step ends when all 99 have answered and logs a count per HTTP code.",
         "method": "POST",
         "header": [
           {
@@ -229,6 +254,18 @@
           "listen": "test",
           "script": {
             "exec": [
+              "// Right after the seed searches the DB can still be out of connections, and auth",
+              "// returns 500. Retry this step on 500 (up to 3 more times, 5 s apart); other errors fail at once.",
+              "var MAX_RETRIES = 3;",
+              "var tries = parseInt(pm.environment.get('_driver_auth_retries') || '0', 10);",
+              "if (pm.response.code === 500 && tries < MAX_RETRIES) {",
+              "  pm.environment.set('_driver_auth_retries', String(tries + 1));",
+              "  console.log('Driver Auth got 500 (' + pm.response.text().slice(0, 200) + '), retry ' + (tries + 1) + '/' + MAX_RETRIES + ' in 5 s');",
+              "  pm.execution.setNextRequest('Driver Auth');",
+              "  setTimeout(function () {}, 5000);",
+              "  return;",
+              "}",
+              "pm.environment.unset('_driver_auth_retries');",
               "var d = pm.response.json();",
               "pm.environment.set('driver_authId', d.authId);",
               "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
@@ -408,7 +445,18 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/payout/payout/vpa/update"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/payout/payout/vpa/update",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{city}}",
+            "payout",
+            "payout",
+            "vpa",
+            "update"
+          ]
         },
         "body": {
           "mode": "raw",
@@ -443,7 +491,17 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohort/create"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohort/create",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{city}}",
+            "incentiveJourney",
+            "cohort",
+            "create"
+          ]
         },
         "body": {
           "mode": "raw",
@@ -480,7 +538,16 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/create",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{city}}",
+            "incentiveJourney",
+            "create"
+          ]
         },
         "body": {
           "mode": "raw",
@@ -518,7 +585,17 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/milestone/create",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{city}}",
+            "incentiveJourney",
+            "milestone",
+            "create"
+          ]
         },
         "body": {
           "mode": "raw",
@@ -556,7 +633,17 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/create",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{city}}",
+            "incentiveJourney",
+            "cohortJourney",
+            "create"
+          ]
         },
         "body": {
           "mode": "raw",
@@ -593,7 +680,16 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/assign",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{city}}",
+            "incentiveJourney",
+            "assign"
+          ]
         },
         "body": {
           "mode": "raw",
@@ -643,13 +739,13 @@
           "raw": ""
         },
         "url": {
-          "raw": "{{baseURL_namma_P}}/plan/{{plan_id}}/subscribe?serviceName=%22YATRI_SUBSCRIPTION%22",
+          "raw": "{{baseURL_namma_P}}/plan/{{car_plan_id}}/subscribe?serviceName=%22YATRI_SUBSCRIPTION%22",
           "host": [
             "{{baseURL_namma_P}}"
           ],
           "path": [
             "plan",
-            "{{plan_id}}",
+            "{{car_plan_id}}",
             "subscribe"
           ],
           "query": [
@@ -736,11 +832,23 @@
           {
             "key": "token",
             "value": "{{driver_token}}"
+          },
+          {
+            "key": "vt",
+            "value": "SEDAN"
+          },
+          {
+            "key": "dm",
+            "value": "ONLINE"
+          },
+          {
+            "key": "mId",
+            "value": "{{driver_merchant_id}}"
           }
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n  \"ts\": \"{{$isoTimestamp}}\",\n  \"acc\": 5.0,\n  \"v\": 0.0\n}"
+          "raw": "[\n  {\n    \"pt\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}},\n    \"ts\": \"{{$isoTimestamp}}\",\n    \"acc\": 5.0,\n    \"v\": 0.0\n  }\n]"
         },
         "url": {
           "raw": "{{baseUrl_lts}}/driver/location",
@@ -774,8 +882,8 @@
             "exec": [
               "pm.test('demandHotspot 200', function () { pm.response.to.have.status(200); });",
               "console.log('demandHotspot response:', pm.response.text());",
-              "// The nudge ride creation is async (fork). Poll for it in the next step.",
-              "// If no demand-hotspot cells are configured, the fork exits early and no ride is created.",
+              "// This only sends the demand nudge overlay (async fork); it creates no ride.",
+              "// The next step accepts the nudge, which creates the ride.",
               "// See collection description for setup requirements."
             ]
           }
@@ -811,166 +919,18 @@
       }
     },
     {
-      "name": "Poll for Nudge Ride",
+      "name": "Start Nudge Ride (driver accepts the nudge)",
       "event": [
         {
           "listen": "prerequest",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "// Wait for the async fork to complete before polling.",
-              "var waitMs = parseInt(pm.environment.get('nudge_fork_wait_ms') || '3000', 10);",
-              "var start = Date.now();",
-              "while (Date.now() - start < waitMs) { /* busy wait */ }"
-            ]
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "var MAX_ATTEMPTS = 8;",
-              "var POLL_MS = 2000;",
-              "var attempt = 0;",
-              "var token = pm.environment.get('driver_token');",
-              "var base = pm.environment.get('baseURL_namma_P');",
-              "var url = base + '/driver/ride/list?limit=5&isActive=true';",
               "pm.environment.set('nudge_ride_found', 'false');",
               "pm.environment.set('nudge_ride_id', '');",
-              "function poll() {",
-              "  pm.sendRequest({url: url, method: 'GET', header: {token: token}}, function (err, res) {",
-              "    attempt++;",
-              "    if (!err && res.code === 200) {",
-              "      var d = res.json();",
-              "      var rides = (d.list || []);",
-              "      var nudge = rides.find(function (r) { return r.bookingType === 'NudgeRide'; });",
-              "      if (nudge) {",
-              "        pm.environment.set('nudge_ride_id', nudge.id);",
-              "        pm.environment.set('nudge_ride_found', 'true');",
-              "        console.log('Nudge ride found:', nudge.id, 'status:', nudge.status);",
-              "        return;",
-              "      }",
-              "    }",
-              "    if (attempt < MAX_ATTEMPTS) {",
-              "      var start = Date.now();",
-              "      while (Date.now() - start < POLL_MS) { /* busy wait */ }",
-              "      poll();",
-              "    } else {",
-              "      console.log('No nudge ride found after', MAX_ATTEMPTS, 'attempts. Demand hotspot data or DEMAND_NUDGE overlay may not be configured. Remaining steps will be skipped.');",
-              "    }",
-              "  });",
-              "}",
-              "poll();",
-              "pm.test('Poll completed', function () { pm.response.to.have.status(200); });"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "token",
-            "value": "{{driver_token}}"
-          }
-        ],
-        "url": {
-          "raw": "{{baseURL_namma_P}}/driver/ride/list?limit=5&isActive=true",
-          "host": [
-            "{{baseURL_namma_P}}"
-          ],
-          "path": [
-            "driver",
-            "ride",
-            "list"
-          ],
-          "query": [
-            {
-              "key": "limit",
-              "value": "5"
-            },
-            {
-              "key": "isActive",
-              "value": "true"
-            }
-          ]
-        }
-      }
-    },
-    {
-      "name": "Cancel Nudge Ride (optional)",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "// Skipped unless nudge_test_cancel=true is set in the environment.",
-              "// Cancel is only valid when ride status is NEW (before StartNudge).",
-              "if (pm.environment.get('nudge_ride_found') !== 'true' || pm.environment.get('nudge_test_cancel') !== 'true') {",
-              "  console.log('[skip] Cancel step skipped (nudge_test_cancel != true or no ride found).');",
-              "  if (pm.execution && typeof pm.execution.skipRequest === 'function') {",
-              "    pm.execution.skipRequest();",
-              "  }",
-              "}"
-            ]
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('Cancel nudge ride 200', function () { pm.response.to.have.status(200); });",
-              "console.log('Nudge ride cancelled.');"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "description": "Cancels a nudge ride that is still in NEW status. Set nudge_test_cancel=true in the environment to run this step. When cancelled, the subsequent Start and Complete steps are also skipped (nudge_ride_found stays true but ride is now COMPLETED).",
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{driver_token}}"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"tag\": \"CancelNudge\", \"contents\": {\"reason\": \"Integration test cancel\"}}"
-        },
-        "url": {
-          "raw": "{{baseURL_namma_P}}/nudge-ride/{{nudge_ride_id}}/nudgeEvent",
-          "host": [
-            "{{baseURL_namma_P}}"
-          ],
-          "path": [
-            "nudge-ride",
-            "{{nudge_ride_id}}",
-            "nudgeEvent"
-          ]
-        }
-      }
-    },
-    {
-      "name": "Start Nudge Ride",
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "if (pm.environment.get('nudge_ride_found') !== 'true' || pm.environment.get('nudge_test_cancel') === 'true') {",
-              "  console.log('[skip] No nudge ride found or cancel test mode \u2014 skipping start.');",
-              "  if (pm.execution && typeof pm.execution.skipRequest === 'function') {",
-              "    pm.execution.skipRequest();",
-              "  }",
+              "if (pm.environment.get('nudge_test_cancel') === 'true') {",
+              "  console.log('[skip] Cancel test mode \\u2014 skipping start.');",
+              "  pm.execution.skipRequest();",
               "}"
             ]
           }
@@ -981,13 +941,17 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Start nudge ride 200', function () { pm.response.to.have.status(200); });",
-              "console.log('Nudge ride started! ID:', pm.environment.get('nudge_ride_id'));"
+              "var d = pm.response.json();",
+              "pm.test('Nudge ride id returned', function () { pm.expect(d.nudgeRideId).to.be.a('string').and.not.empty; });",
+              "pm.environment.set('nudge_ride_id', d.nudgeRideId || '');",
+              "pm.environment.set('nudge_ride_found', d.nudgeRideId ? 'true' : 'false');",
+              "console.log('Nudge ride started! ID:', d.nudgeRideId);"
             ]
           }
         }
       ],
       "request": {
-        "description": "Sends a StartNudge event via POST /nudge-ride/{id}/nudgeEvent. Ride must be in NEW status. point is optional \u2014 omit to use the ride's fromLocation.",
+        "description": "The driver accepts the demand nudge: POST /nudge-ride/respond with StartNudge (hotspotLoc, estimatedFare, estimatedDistanceMeters and the driver's point). This creates the nudge booking and ride (ride INPROGRESS) and returns nudgeRideId. POST /driver/demandHotspot only sends the overlay; it does not create the ride.",
         "method": "POST",
         "header": [
           {
@@ -1001,17 +965,72 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"tag\": \"StartNudge\", \"contents\": {\"point\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}}}"
+          "raw": "{\"tag\": \"StartNudge\", \"contents\": {\"point\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}, \"hotspotLoc\": {\"lat\": {{dest_lat}}, \"lon\": {{dest_lon}}}, \"estimatedFare\": 50, \"estimatedDistanceMeters\": 2000}}"
         },
         "url": {
-          "raw": "{{baseURL_namma_P}}/nudge-ride/{{nudge_ride_id}}/nudgeEvent",
+          "raw": "{{baseURL_namma_P}}/nudge-ride/respond",
           "host": [
             "{{baseURL_namma_P}}"
           ],
           "path": [
             "nudge-ride",
-            "{{nudge_ride_id}}",
-            "nudgeEvent"
+            "respond"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Cancel Nudge (optional)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Skipped unless nudge_test_cancel=true is set in the environment.",
+              "if (pm.environment.get('nudge_test_cancel') !== 'true') {",
+              "  console.log('[skip] Cancel step skipped (nudge_test_cancel != true).');",
+              "  pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Cancel nudge 200', function () { pm.response.to.have.status(200); });",
+              "console.log('Nudge declined.');"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "description": "The driver declines the demand nudge: POST /nudge-ride/respond with CancelNudge (hotspotLoc, point, reason). Records the declined nudge; no ride is started.",
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"tag\": \"CancelNudge\", \"contents\": {\"hotspotLoc\": {\"lat\": {{dest_lat}}, \"lon\": {{dest_lon}}}, \"point\": {\"lat\": {{origin_lat}}, \"lon\": {{origin_lon}}}, \"reason\": \"Integration test cancel\"}}"
+        },
+        "url": {
+          "raw": "{{baseURL_namma_P}}/nudge-ride/respond",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "nudge-ride",
+            "respond"
           ]
         }
       }
@@ -1048,7 +1067,7 @@
         }
       ],
       "request": {
-        "description": "Sends a CompleteNudge event via POST /nudge-ride/{id}/nudgeEvent. Ride must be INPROGRESS. point is optional \u2014 omit to flush waypoints from Redis instead. triggerNudgeRidePayout fires in a fork; payout amount = max(0, (distKm - bufferDistanceKm)) * payoutAmountPerKm.",
+        "description": "Ends the nudge ride: POST /nudge-ride/{id}/nudgeEvent with the driver's point (the ride must be INPROGRESS).",
         "method": "POST",
         "header": [
           {
@@ -1062,7 +1081,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"tag\": \"CompleteNudge\", \"contents\": {\"point\": {\"lat\": {{dest_lat}}, \"lon\": {{dest_lon}}}}}"
+          "raw": "{\"point\": {\"lat\": {{dest_lat}}, \"lon\": {{dest_lon}}}}"
         },
         "url": {
           "raw": "{{baseURL_namma_P}}/nudge-ride/{{nudge_ride_id}}/nudgeEvent",
@@ -1164,7 +1183,7 @@
       "name": "Cleanup: Disable CJM (Dashboard)",
       "request": {
         "description": "Disables the CohortJourneyMapping so it does not affect other tests.",
-        "method": "POST",
+        "method": "PUT",
         "header": [
           {
             "key": "Content-Type",
@@ -1176,7 +1195,17 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/cohortJourney/update",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{city}}",
+            "incentiveJourney",
+            "cohortJourney",
+            "update"
+          ]
         },
         "body": {
           "mode": "raw",
@@ -1212,7 +1241,16 @@
           }
         ],
         "url": {
-          "raw": "{{dashboard_base_url}}/bpp/driver-offer/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign"
+          "raw": "{{dashboard_base_url}}/{{dashboard_merchant_id}}/{{city}}/incentiveJourney/unassign",
+          "host": [
+            "{{dashboard_base_url}}"
+          ],
+          "path": [
+            "{{dashboard_merchant_id}}",
+            "{{city}}",
+            "incentiveJourney",
+            "unassign"
+          ]
         },
         "body": {
           "mode": "raw",
