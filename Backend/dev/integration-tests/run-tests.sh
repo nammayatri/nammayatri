@@ -174,6 +174,17 @@ flush_redis() {
     seed_mock_fcm_tokens
 }
 
+# Each collection starts with fresh dashboard API rate-limit counters
+# (dashboard:apiRateLimit:<personId>, dashboardApiRateLimitOptions = 300 per 60 s).
+# Without this, the calls of earlier collections by the same operator add up,
+# and a later collection gets 429 HITS_LIMIT_EXCEED.
+reset_dashboard_rate_limits() {
+    for port in 6379 30001 30002 30003 30004 30005 30006; do
+        redis-cli -p $port --scan --pattern '*dashboard:apiRateLimit:*' 2>/dev/null \
+            | while read -r key; do redis-cli -c -p $port DEL "$key" > /dev/null 2>&1 || true; done
+    done
+}
+
 check_stuck_entities() {
     echo "Checking for stuck entities..."
     local stuck
@@ -433,6 +444,7 @@ resolve_env_file() {
 # ── Run a single collection with a given environment ──
 
 run_single() {
+    reset_dashboard_rate_limits
     local collection="$1"
     local env_file="$2"
     local suite_name

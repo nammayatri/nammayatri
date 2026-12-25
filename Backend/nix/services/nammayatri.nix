@@ -1985,10 +1985,16 @@ in
                 CREATE USER atlas WITH PASSWORD 'atlas';
               '';
               port = ports.db-primary;
+              # The default (100) is less than the apps' connection pools added up
+              # (dhall-configs/dev: about 190), so a busy moment ran out of slots
+              # ("remaining connection slots are reserved") and the integration tests failed.
+              settings.max_connections = 300;
             };
             extraReplicaDBSettings = { name, ... }: {
               socketDir = "$HOME/NY/socket/${name}";
               port = ports.db-primary-replica;
+              # A standby must allow at least as many connections as its primary.
+              settings.max_connections = 300;
             };
           };
 
