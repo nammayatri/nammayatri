@@ -75,15 +75,30 @@ postVehicleInfoUpdate merchantShortId opCity req = do
   whenJust rc.merchantOperatingCityId $ \rcOpCityId ->
     unless (rcOpCityId == merchantOpCityId) $
       throwError (InvalidRequest "Vehicle does not belong to this operating city")
-  now <- getCurrentTime
   -- Defined with let, after the do-block bindings it closes over (merchant,
-  -- merchantOpCityId, rc, now); a function-level where cannot see them.
+  -- merchantOpCityId, rc); a function-level where cannot see them.
   let updateEntityInfo = do
-        existing <- QEI.findAllByEntityIdAndType rc.id.getId DRH.RC merchant.id
+        existingAll <- QEIExtra.findAllByEntityIdAndTypeAllMerchants rc.id.getId DRH.RC
+        -- A submitted question whose key is already held by another
+        -- merchant's row (e.g. a legacy RC, or one transferred between
+        -- merchants) cannot be created; reject before writing anything
+        -- instead of failing on the primary key partway through.
+        when (any (\ei -> ei.merchantId /= merchant.id && ei.questionId `elem` questionIds) existingAll) $
+          throwError (InvalidRequest "Vehicle inspection answers belong to another merchant")
+        let existing = filter (\ei -> ei.merchantId == merchant.id) existingAll
+        -- Legacy RCs (merchantOperatingCityId = Nothing above) can still
+        -- hold answers stamped with another operating city; rewriting or
+        -- deleting those would re-attribute/remove that city's records.
+        -- Rows with no operating city do not conflict.
+        when (any (\ei -> maybe False (/= merchantOpCityId) ei.merchantOperatingCityId) existing) $
+          throwError (InvalidRequest "Vehicle does not belong to this operating city")
+        now <- getCurrentTime
         -- The update request carries no mediaFileId; keep the media reference
         -- already stored for each question instead of dropping it.
         let existingMediaFileId questionId =
               join $ (.mediaFileId) <$> DL.find (\ei -> ei.questionId == questionId) existing
+            existingCreatedAt questionId =
+              maybe now (.createdAt) $ DL.find (\ei -> ei.questionId == questionId) existing
             isExisting questionId = any (\ei -> ei.questionId == questionId) existing
         -- Write the replacement answers before deleting anything: update rows
         -- that already exist, create the new ones, and only then drop stale
@@ -103,7 +118,7 @@ postVehicleInfoUpdate merchantShortId opCity req = do
                     mediaFileId = existingMediaFileId info.questionId,
                     merchantId = merchant.id,
                     merchantOperatingCityId = Just merchantOpCityId,
-                    createdAt = now,
+                    createdAt = existingCreatedAt info.questionId,
                     updatedAt = now
                   }
           if isExisting info.questionId

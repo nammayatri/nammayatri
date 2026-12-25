@@ -41,3 +41,19 @@ deleteByEntityIdTypeAndQuestionId entityId entityType merchantId questionId = do
           Se.Is Beam.questionId $ Se.Eq questionId
         ]
     ]
+
+-- All rows for an entity, across merchants. The entity_info primary key is
+-- (entityId, entityType, questionId), so a row stored by another merchant
+-- occupies that question key: writers use this only to detect such a
+-- conflict before writing (a create would otherwise fail on the key midway
+-- through a replacement), never to return another merchant's answers.
+findAllByEntityIdAndTypeAllMerchants ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  (Text -> DRH.EntityType -> m [DEI.EntityInfo])
+findAllByEntityIdAndTypeAllMerchants entityId entityType = do
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.entityId $ Se.Eq entityId,
+          Se.Is Beam.entityType $ Se.Eq entityType
+        ]
+    ]
