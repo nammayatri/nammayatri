@@ -412,6 +412,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
           unless (FRFSPassOverride.passOfferAllowed integratedBppConfig (mbPassSearch >>= (.enforceFRFSPass))) $
             throwError (InvalidRequest $ "Passes are not offered on this search, purchasedPassPaymentId=" <> paymentId.getId)
           adultBaseUnitPrice <- maybe adultUnitPriceForOverride (.price) . find (\category -> category.category == ADULT) <$> QFRFSQuoteCategory.findAllByQuoteId passQuote.id
+          let mbPassLegRouteCode = FRFSUtils.getRouteCodeFromRouteStationsJson passQuote.routeStationsJson <|> (mbPassSearch >>= (.routeCode))
           resolved <-
             FRFSPassOverride.resolvePassOverride
               integratedBppConfig
@@ -422,7 +423,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
               adultBaseUnitPrice
               adultUnitPriceForOverride
               (map (\priceItem -> (priceItem.unitPrice, priceItem.quantity)) fareParameters.priceItems)
-              (\applicablePasses -> FRFSUtils.passLegStops integratedBppConfig applicablePasses passQuote.fromStationCode passQuote.toStationCode)
+              (\applicablePasses -> FRFSUtils.passLegStops integratedBppConfig mbPassLegRouteCode applicablePasses passQuote.fromStationCode passQuote.toStationCode)
               paymentId
           when (isNothing resolved) $
             throwError (InvalidRequest $ "Selected pass is not applicable to this booking, purchasedPassPaymentId=" <> paymentId.getId)
