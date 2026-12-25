@@ -63,9 +63,18 @@ postVehicleInfoUpdate merchantShortId opCity req = do
   rc <- findLastVehicleRCWrapper req.rcNo >>= fromMaybeM (VehicleDoesNotExist req.rcNo)
   now <- getCurrentTime
   -- Serialize concurrent updates for the same RC so the delete-then-recreate
-  -- cannot interleave (same lock discipline as EntityInfo update).
-  Redis.whenWithLockRedis ("EntityInfoUpdate:" <> rc.id.getId) 60 $ do
-    unless (null req.newInfo) $ do
+  -- cannot interleave (same lock discipline as EntityInfo update). If another
+  -- update already holds the lock, fail instead of returning Success without
+  -- saving: whenWithLockRedis would silently skip the block. An empty update
+  -- stays a no-op Success and does not need the lock.
+  unless (null req.newInfo) $
+    Redis.whenWithLockRedisAndReturnValue ("EntityInfoUpdate:" <> rc.id.getId) 60 updateEntityInfo
+      >>= either
+        (\() -> throwError (InvalidRequest "Another vehicle info update for this RC is already in progress, please retry"))
+        pure
+  pure Kernel.Types.APISuccess.Success
+  where
+    updateEntityInfo = do
       existing <- QEI.findAllByEntityIdAndType rc.id.getId DRH.RC merchant.id
       -- The update request carries no mediaFileId; keep the media reference
       -- already stored for each question instead of dropping it.
@@ -86,4 +95,3 @@ postVehicleInfoUpdate merchantShortId opCity req = do
               createdAt = now,
               updatedAt = now
             }
-  pure Kernel.Types.APISuccess.Success
