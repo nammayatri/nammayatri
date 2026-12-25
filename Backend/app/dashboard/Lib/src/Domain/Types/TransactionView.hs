@@ -128,6 +128,8 @@ nullaryEndpoints =
     ("DASHBOARD_USER/ROLE_ASSIGN", "DashboardUserRoleAssign"),
     ("DASHBOARD_USER/FORCE_PASSWORD_RESET", "DashboardUserForcePasswordReset"),
     ("DASHBOARD_USER/RESET_PASSWORD_VIA_EMAIL", "DashboardUserResetPasswordViaEmail"),
+    ("DASHBOARD_USER/ROLE_GRANT", "DashboardUserRoleGrant"),
+    ("DASHBOARD_USER/ROLE_REVOKE", "DashboardUserRoleRevoke"),
     ("UNKNOWN_ENDPOINT", "UnknownEndpoint")
   ]
 

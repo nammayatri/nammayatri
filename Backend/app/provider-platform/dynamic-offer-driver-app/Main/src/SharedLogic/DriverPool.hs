@@ -288,7 +288,7 @@ searchTryDispatchCounterTtl = 600
 incrementSearchTryRejectCount :: (Redis.HedisFlow m r) => Id DSTry.SearchTry -> m Int
 incrementSearchTryRejectCount searchTryId = Redis.withCrossAppRedis $ do
   let key = mkSearchTryRejectCountKey searchTryId.getId
-  rejectCount <- Redis.incr key
+  rejectCount <- Redis.incr Redis.ApproxCounter key
   Redis.expire key searchTryDispatchCounterTtl
   pure $ fromIntegral rejectCount
 
@@ -310,7 +310,7 @@ incrementBatchSentCount :: (Redis.HedisFlow m r) => Id DSTry.SearchTry -> Int ->
 incrementBatchSentCount searchTryId batchNum sentCount =
   Redis.withCrossAppRedis $ do
     let key = mkBatchSentCountKey searchTryId.getId batchNum
-    void $ Redis.incrby key (fromIntegral sentCount)
+    void $ Redis.incrby Redis.ApproxCounter key (fromIntegral sentCount)
     Redis.expire key searchTryDispatchCounterTtl
 
 -- | Returns the post-increment count. The INCR is atomic, so of several drivers rejecting at
@@ -318,7 +318,7 @@ incrementBatchSentCount searchTryId batchNum sentCount =
 incrementBatchRejectCount :: (Redis.HedisFlow m r) => Id DSTry.SearchTry -> Int -> m Int
 incrementBatchRejectCount searchTryId batchNum = Redis.withCrossAppRedis $ do
   let key = mkBatchRejectCountKey searchTryId.getId batchNum
-  rejectCount <- Redis.incr key
+  rejectCount <- Redis.incr Redis.ApproxCounter key
   Redis.expire key searchTryDispatchCounterTtl
   pure $ fromIntegral rejectCount
 
@@ -336,7 +336,7 @@ getBatchEpoch searchTryId =
 bumpBatchEpoch :: (Redis.HedisFlow m r) => Id DSTry.SearchTry -> m Int
 bumpBatchEpoch searchTryId = Redis.withCrossAppRedis $ do
   let key = mkBatchEpochKey searchTryId.getId
-  epoch <- Redis.incr key
+  epoch <- Redis.incr Redis.ApproxCounter key
   Redis.expire key searchTryDispatchCounterTtl
   pure $ fromIntegral epoch
 
@@ -453,7 +453,11 @@ removeExpiredSearchRequestInfoFromCache ::
 removeExpiredSearchRequestInfoFromCache merchantId driverIds = do
   now <- getCurrentTime
   let expiredBefore = (realToFrac . utcTimeToPOSIXSeconds) $ addUTCTime (-2) now
-  void $ Redis.withMasterRedis $ Redis.withCrossAppRedis $ Redis.runPipelinedByKey "zRemRangeByScore" (\key -> Hedis.zremrangebyscore key 0 expiredBefore) (mkParallelSearchRequestKey merchantId <$> driverIds)
+  Redis.withMasterRedis $
+    Redis.withCrossAppRedis $
+      Redis.dualWrite "removeExpiredSearchRequestInfoFromCache" (mkParallelSearchRequestKey merchantId <$> driverIds) $ do
+        replies <- Redis.runPipelinedByKey "zRemRangeByScore" (\key -> Hedis.zremrangebyscore key 0 expiredBefore) (mkParallelSearchRequestKey merchantId <$> driverIds)
+        unless (all isJust replies) $ Redis.logRedisWriteFailure "FAILED_TO_ZREMRANGEBYSCORE" "removeExpiredSearchRequestInfoFromCache pipeline failed"
 
 getValidSearchRequestCount ::
   Redis.HedisFlow m r =>
@@ -1020,7 +1024,9 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
           snappedWaypoints = [],
           points = [],
           routeToken = Nothing,
-          trafficSegments = Nothing
+          trafficSegments = Nothing,
+          legDurations = Nothing,
+          legDistances = Nothing
         }
 
     makeDriverPoolWithActualDistResult (driverPoolRes, _, ghrId, mbPreferredSpecialLocId, driverGoHomePoolWithActualDistance) = do
@@ -1895,7 +1901,9 @@ refactorRoutesResp goHomeCfg (nearestDriverRes, route, ghrId, mbPreferredSpecial
           snappedWaypoints = route'.snappedWaypoints,
           boundingBox = route'.boundingBox,
           routeToken = route'.routeToken,
-          trafficSegments = route'.trafficSegments
+          trafficSegments = route'.trafficSegments,
+          legDurations = route'.legDurations,
+          legDistances = route'.legDistances
         }
 
     filterInitPoints (x1 : x2 : xs) = if highPrecMetersToMeters (distanceBetweenInMeters x1 x2) <= goHomeCfg.ignoreWaypointsTill then filterInitPoints (x1 : xs) else x1 : x2 : xs

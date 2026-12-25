@@ -20,6 +20,7 @@ module SharedLogic.DriverPreferenceLocks
     findAllPreferenceLocks,
     driverRecords,
     hasTierSelected,
+    hasCampaignTag,
     tierSelectedWith,
     lockCashRide,
     withLockedCashRide,
@@ -28,11 +29,15 @@ module SharedLogic.DriverPreferenceLocks
     acOnAllowed,
     AutoAssigned (..),
     autoAssignedTiers,
+    servedTierSettings,
+    withTierSettings,
     tripTypesUnderLocks,
     driverLockers,
   )
 where
 
+import Control.Applicative ((<|>))
+import qualified Dashboard.Common as DC
 import qualified Data.Aeson as A
 import qualified Data.HashMap.Strict as HashMap
 import qualified Data.List as DL
@@ -56,6 +61,7 @@ import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.Finance (CounterpartyType (DRIVER))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.IncentiveJourney.CampaignTag (CampaignMembership (..))
 import qualified Lib.IncentiveJourney.MgCampaign as Mg
@@ -63,6 +69,7 @@ import qualified Lib.IncentiveJourney.Window as Window
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
+import SharedLogic.Finance.WalletAccount (getWalletBalanceByOwner)
 import SharedLogic.IncentiveJourney.CampaignControlsCache (CampaignControls (..), getCampaignControls)
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
 import qualified SharedLogic.VehicleServiceTier as SVST
@@ -168,8 +175,10 @@ resolveLocks inputs =
   let campaigns = inputs.campaigns
       findLockRow lockerType lockerId = Map.lookup (lockerType, lockerId) inputs.rows
       fleetRow = inputs.association >>= \assoc -> findLockRow DPL.Fleet assoc.fleetOwnerId
-      openRows = mapMaybe (findLockRow DPL.Campaign . fst) campaigns.openCampaigns
-      closedRows = mapMaybe (findLockRow DPL.Campaign . fst) campaigns.nextOpenings
+      -- A campaign's CampaignAutoAssign row (written from the next release) applies with its Campaign row.
+      campaignRows (cjmId, _) = mapMaybe (`findLockRow` cjmId) [DPL.Campaign, DPL.CampaignAutoAssign]
+      openRows = concatMap campaignRows campaigns.openCampaigns
+      closedRows = concatMap campaignRows campaigns.nextOpenings
       rows = maybeToList fleetRow <> openRows
       locking found = [row.lockerId | row <- found, locksSomething row.policy]
       changes =
@@ -179,7 +188,7 @@ resolveLocks inputs =
         { driverInfo = inputs.driverInfo,
           fleetAssociation = inputs.association,
           policy = mergeLocksByPriority (isJust inputs.association) rows,
-          campaignLocked = [rule.preference | (DPL.Campaign, rule) <- winningRules rows],
+          campaignLocked = [rule.preference | (lockerType, rule) <- winningRules rows, lockerType /= DPL.Fleet],
           recheckAt = if null changes then Nothing else Just (minimum changes)
         }
 
@@ -358,18 +367,20 @@ driverRecords persons infos vehicles =
 
 -- | 'hasTierSelected' for a caller that already has the driver's locked preferences: no read.
 tierSelectedWith :: DV.Vehicle -> Maybe LockedDriver -> ServiceTierType -> Bool
-tierSelectedWith vehicle mbLocked tier = tier `elem` ownValue vehicle.selectedServiceTiers || maybe False (\locked -> tier `elem` locked.selectedServiceTiers) mbLocked
+tierSelectedWith vehicle mbLocked tier = tier `elem` maybe (ownValue vehicle.selectedServiceTiers) (.selectedServiceTiers) mbLocked
 
--- | Whether a driver takes rides of this tier, by their own choice or because a lock adds it. The vehicle is the
--- caller's; the rest is read only when the driver's own choice doesn't already include the tier.
-hasTierSelected :: LockFlow m r => DV.Vehicle -> ServiceTierType -> m Bool
-hasTierSelected vehicle tier
-  | tierSelectedWith vehicle Nothing tier = pure True
-  | otherwise = do
-    mbPerson <- QPerson.findById vehicle.driverId
-    mbInfo <- QDI.findById vehicle.driverId
-    forM (DriverRecords <$> mbPerson <*> mbInfo <*> pure vehicle) (\records -> snd <$> withPreferenceLocks records.person.merchantOperatingCityId records)
-      <&> maybe False (\locked -> tier `elem` locked.selectedServiceTiers)
+-- | Whether a driver takes rides of this tier, with their locks applied: a lock can add a tier or take one away. Pass
+-- the person and driver info the caller already has (the rest is read); locks are looked up only for a driver a fleet
+-- or campaign may lock.
+hasTierSelected :: LockFlow m r => Maybe DP.Person -> Maybe DI.DriverInformation -> DV.Vehicle -> ServiceTierType -> m Bool
+hasTierSelected knownPerson knownInfo vehicle tier = do
+  mbPerson <- maybe (QPerson.findById vehicle.driverId) (pure . Just) knownPerson
+  mbInfo <- maybe (QDI.findById vehicle.driverId) (pure . Just) knownInfo
+  case DriverRecords <$> mbPerson <*> mbInfo <*> pure vehicle of
+    Just records
+      | hasCampaignTag records.person.driverTag || records.driverInfo.onboardingAs == Just DI.FLEET_DRIVER ->
+        (\(_, locked) -> tierSelectedWith vehicle (Just locked) tier) <$> withPreferenceLocks records.person.merchantOperatingCityId records
+    _ -> pure (tierSelectedWith vehicle Nothing tier)
 
 -- | A fleet driver's association with the fleet's cash-ride lock in place of its own value.
 lockCashRide ::
@@ -406,7 +417,7 @@ noPrefetch = LockPrefetch {driverStats = Nothing}
 applyPreferenceLocks :: LockFlow m r => DriverPreferenceLocks -> DriverRecords -> m LockedDriver
 applyPreferenceLocks locks records = fst <$> applyPreferenceLocksWith noPrefetch locks records
 
--- | 'applyPreferenceLocks', also returning the tiers the vehicle serves when a trip-type lock needed them, so a caller
+-- | 'applyPreferenceLocks', also returning the tiers the vehicle serves when a tier or trip-type lock needed them, so a caller
 -- that needs them too does not work them out again.
 applyPreferenceLocksWith :: LockFlow m r => LockPrefetch -> DriverPreferenceLocks -> DriverRecords -> m (LockedDriver, Maybe [(DVST.VehicleServiceTier, Bool)])
 applyPreferenceLocksWith prefetch locks records = do
@@ -419,14 +430,17 @@ applyPreferenceLocksWith prefetch locks records = do
       rentalLock = lockedToggle locks Rental
       interCityLock = lockedToggle locks InterCity
       intraCityLock = lockedToggle locks IntraCity
-      autoAssignLock = lockedValueOf locks ServiceTier == Just AutoAssignTiers
+      tierLock = lockedValueOf locks ServiceTier
+      autoAssignLock = tierLock == Just AutoAssignTiers
+      servedTiersLock = case tierLock of
+        Just ServedTiers {} -> True
+        _ -> False
       tripTypesLocked = isJust rentalLock || isJust interCityLock || isJust intraCityLock
-  if isNothing acLock && isNothing areaLock && not autoAssignLock && not tripTypesLocked
+  if isNothing acLock && isNothing areaLock && not autoAssignLock && not servedTiersLock && not tripTypesLocked
     then pure (lockedDriver records, Nothing)
     else do
       cityTiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
       now <- getCurrentTime
-
       -- 1. AC. Off: turn it off. On: only a campaign's lock, and only when the vehicle can have AC.
       --    Nothing when AC stays as it is.
       let isAcOn = ownValue vehicle.airConditioned /= Just False
@@ -436,9 +450,9 @@ applyPreferenceLocksWith prefetch locks records = do
             Just False | isAcOn -> Just False
             _ -> Nothing
 
-      -- Driver stats are needed only to work out tiers: when AC changes, or a trip type is locked.
+      -- Driver stats are needed only to work out tiers: when AC changes, or tiers or a trip type are locked.
       driverStats <-
-        if isJust newAc || tripTypesLocked
+        if isJust newAc || servedTiersLock || tripTypesLocked
           then maybe (QDriverStats.findById person.id) pure prefetch.driverStats
           else pure Nothing
 
@@ -450,19 +464,48 @@ applyPreferenceLocksWith prefetch locks records = do
                   tiers = SVST.recomputedTiersFrom driverInfo switched cityTiers driverStats person.driverTag Nothing now
                in switched {DV.selectedServiceTiers = lockable tiers}
 
-      -- 2. Auto-assign: the selected tiers auto-accept and go on the AutoAssign tag.
-      let assigned = autoAssignedTiers acVehicle tags
-          lockedVehicle = if autoAssignLock then acVehicle {DV.selectedAutoAcceptTiers = lockable (Just assigned.autoAcceptTiers)} else acVehicle
-          tagsAfterAutoAssign = if autoAssignLock then assigned.tags else tags
+      -- The tiers the vehicle can take (AC included). Trip types and a served-tiers lock both read them. A served-tiers lock
+      -- turns tiers on, so a region-restricted tier needs the driver's permits (read only when the city has one).
+      -- No active RC means no permits, not unknown ones: a region-restricted tier stays off.
+      permitRegions <- if servedTiersLock then Just . fromMaybe [] <$> SVST.fetchPermitRegionsIfNeeded cityTiers person.id else pure Nothing
+      let served = SVST.selectVehicleTierForDriverWithUsageRestriction SVST.AllowedVariants driverInfo acVehicle cityTiers driverStats person.driverTag permitRegions now
 
-      -- 3. Area preference: the locked value goes on its tag.
+      -- 2. Served tiers: each tier the lock sets is on or off whatever the driver chose. Auto-assign on makes it
+      --    auto-accept and puts it on the AutoAssign tag; off leaves the driver's own auto-accept.
+      let ownSelected = ownValue acVehicle.selectedServiceTiers
+          ownAutoAccept = fromMaybe [] (ownValue acVehicle.selectedAutoAcceptTiers)
+          servable = [tier.serviceTierType | (tier, False) <- served]
+          lockSettings = maybe [] (\value -> servedTierSettings value servable ownSelected) tierLock
+          (lockSelected, lockAutoAccept) = withTierSettings lockSettings ownSelected ownAutoAccept
+          addedTiers = DL.nub ((lockSelected DL.\\ ownSelected) <> (lockAutoAccept DL.\\ ownAutoAccept))
+      -- A lock turns on no tier the low-wallet revoke would take off ('SVST.checkAndAutoDisableWalletGatedTiers').
+      walletBlocked <- walletBlockedTiers person cityTiers addedTiers
+      let walletSafe setting = case lookup setting.tier walletBlocked of
+            Just DC.AutoAcceptOnly | setting.tier `notElem` ownSelected -> Nothing -- can't be on without auto-accept
+            Just _ | setting.tier `notElem` ownAutoAccept -> Just (TierSetting setting.tier setting.isOn False)
+            _ -> Just setting
+          walletSettings = mapMaybe walletSafe lockSettings
+          -- Re-checked after the wallet: what it keeps back must not leave the driver no tier on either.
+          settings = if null (fst (withTierSettings walletSettings ownSelected ownAutoAccept)) then [] else walletSettings
+          (tierSelected, tierAutoAccept) = withTierSettings settings ownSelected ownAutoAccept
+          tieredVehicle
+            | null settings = acVehicle
+            | otherwise =
+              acVehicle {DV.selectedServiceTiers = lockable tierSelected, DV.selectedAutoAcceptTiers = lockable (Just tierAutoAccept)}
+          tieredTags = retagAutoAssign [s.tier | s <- settings, s.autoAssign] [s.tier | s <- settings, not s.isOn] tags
+
+      -- 3. Auto-assign: the selected tiers auto-accept and go on the AutoAssign tag.
+      let assigned = autoAssignedTiers tieredVehicle tieredTags
+          lockedVehicle = if autoAssignLock then tieredVehicle {DV.selectedAutoAcceptTiers = lockable (Just assigned.autoAcceptTiers)} else tieredVehicle
+          tagsAfterAutoAssign = if autoAssignLock then assigned.tags else tieredTags
+
+      -- 4. Area preference: the locked value goes on its tag.
       let lockedTags = case areaLock of
             Just enabled -> setTag AreaPref.areaPreferenceEnabledTagName (LYT.TextValue (AreaPref.mkEnabledTagValue enabled)) tagsAfterAutoAssign
             Nothing -> tagsAfterAutoAssign
 
-      -- 4. Trip types: a locked one is on only when a tier the vehicle serves allows it. If that would leave no trip
+      -- 5. Trip types: a locked one is on only when a tier the vehicle serves allows it. If that would leave no trip
       --    type, the driver keeps their own.
-      let served = SVST.selectVehicleTierForDriverWithUsageRestriction SVST.AllowedVariants driverInfo acVehicle cityTiers driverStats person.driverTag Nothing now
       lockedInfo <-
         if not tripTypesLocked
           then pure driverInfo
@@ -479,8 +522,30 @@ applyPreferenceLocksWith prefetch locks records = do
               pure driverInfo
 
       let lockedPerson = if lockedTags == tags then person else person {DP.driverTag = Just lockedTags}
-          servedTiers = if tripTypesLocked then Just served else Nothing
+          servedTiers = if tripTypesLocked || servedTiersLock then Just served else Nothing
       pure (lockedDriver DriverRecords {person = lockedPerson, driverInfo = lockedInfo, vehicle = lockedVehicle}, servedTiers)
+  where
+    -- Of these tiers, the ones the wallet gate keeps from a driver who can't afford them, with their auto-accept mode (the
+    -- low-wallet revoke's rule). Reads the config and wallet only when one of them has a wallet minimum.
+    walletBlockedTiers person cityTiers tiers = do
+      let gated =
+            [ (tier.serviceTierType, cfg.mode, minBalance)
+              | tier <- cityTiers,
+                tier.serviceTierType `elem` tiers,
+                Just cfg <- [tier.autoAcceptanceConfig],
+                cfg.enabled,
+                Just minBalance <- [cfg.minWalletBalance]
+            ]
+      if null gated
+        then pure []
+        else do
+          config <- getOneConfig (TransporterConfigDimensions person.merchantOperatingCityId.getId) Nothing
+          if maybe False (\tc -> fromMaybe False tc.driverWalletConfig.enableWalletGatedTierCheck) config
+            then do
+              mbBalance <- getWalletBalanceByOwner DRIVER person.id.getId
+              -- A lock grants the tier, so a missing wallet blocks it, as the driver's own opt-in does.
+              pure [(tier, mode) | (tier, mode, minBalance) <- gated, maybe True (< minBalance) mbBalance]
+            else pure []
 
 -- | Whether AC may be turned on for this vehicle: its variant has an AC tier, the driver's AC use isn't restricted, and
 -- their AC score meets a tier's threshold. Joining a fleet and applying a lock both decide with this.
@@ -503,15 +568,51 @@ autoAssignedTiers :: DV.Vehicle -> [LYT.TagNameValueExpiry] -> AutoAssigned
 autoAssignedTiers vehicle tags =
   AutoAssigned
     { autoAcceptTiers = DL.nub (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers) <> selected),
-      tags = if null onTag then tags else setTag "AutoAssign" (LYT.ArrayValue (DL.nub (taggedTiers <> map show onTag))) tags
+      tags = retagAutoAssign selected [] tags
     }
   where
     selected = ownValue vehicle.selectedServiceTiers
-    onTag = filter (\t -> not (Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") (show t) tags)) selected
+
+-- | The AutoAssign tag with these tiers added and those removed; the same list when that changes nothing.
+retagAutoAssign :: [ServiceTierType] -> [ServiceTierType] -> [LYT.TagNameValueExpiry] -> [LYT.TagNameValueExpiry]
+retagAutoAssign added removed tags
+  | null onTag && null offTag = tags
+  | null newTiers = Yudhishthira.removeTagName (Just tags) (LYT.TagNameValue "AutoAssign")
+  | otherwise = setTag "AutoAssign" (LYT.ArrayValue newTiers) tags
+  where
+    isTagged tier = Yudhishthira.elemTagValue (LYT.TagName "AutoAssign") tier tags
+    onTag = filter (not . isTagged) (map show added)
+    offTag = filter isTagged (map show removed)
+    newTiers = DL.nub (filter (`notElem` offTag) taggedTiers <> onTag)
     taggedTiers = case Yudhishthira.accessTagKey (LYT.TagName "AutoAssign") (Yudhishthira.convertTags tags) of
       Just (A.String v) -> [v]
       Just (A.Array vs) -> [v | A.String v <- V.toList vs]
       _ -> []
+
+-- | What a 'ServedTiers' lock sets each of these tiers (the ones the vehicle can take) to: the tier's own entry in
+-- perTier, else allOn/allAutoAssign. A tier it doesn't set keeps the driver's own setting. A lock that would leave the
+-- driver (with these tiers selected) no tier on sets nothing, so they keep their own, as trip types do.
+servedTierSettings :: PreferenceValue -> [ServiceTierType] -> [ServiceTierType] -> [TierSetting]
+servedTierSettings value servable selected = case value of
+  ServedTiers {allOn, allAutoAssign, perTier} ->
+    let settings =
+          [ setting
+            | tier <- servable,
+              Just setting <- [find ((== tier) . (.tier)) perTier <|> (\turnedOn -> TierSetting tier turnedOn (turnedOn && allAutoAssign)) <$> allOn]
+          ]
+     in if null (fst (withTierSettings settings selected [])) then [] else settings
+  ToggleValue _ -> []
+  AutoAssignTiers -> []
+
+-- | The driver's selected and auto-accept tiers with these settings applied: a tier set off leaves both, a tier set on
+-- joins the selected ones, and an auto-assigned one joins auto-accept too.
+withTierSettings :: [TierSetting] -> [ServiceTierType] -> [ServiceTierType] -> ([ServiceTierType], [ServiceTierType])
+withTierSettings settings selected autoAccept =
+  ( DL.nub (filter (`notElem` off) selected <> [s.tier | s <- settings, s.isOn]),
+    DL.nub (filter (`notElem` off) autoAccept <> [s.tier | s <- settings, s.autoAssign])
+  )
+  where
+    off = [s.tier | s <- settings, not s.isOn]
 
 -- | The trip types with these locks applied, or Nothing when they would leave the driver no trip type at all (then the
 -- driver keeps their own: the trip-type save has the same guard). A policy can't lock all three off, but a lock can

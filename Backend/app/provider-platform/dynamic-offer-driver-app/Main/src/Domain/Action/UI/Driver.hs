@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# OPTIONS_GHC -freduction-depth=0 #-}
 
 module Domain.Action.UI.Driver
   ( DriverInformationRes (..),
@@ -171,6 +172,7 @@ import qualified Domain.Types.DriverStats as DStats
 import Domain.Types.Estimate
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import Domain.Types.FareParameters
+import Domain.Types.FareParametersAPIEntity (FareParametersAPIEntity, mkFareParametersAPIEntity)
 import qualified Domain.Types.FarePolicy as Fields
 import qualified Domain.Types.FleetConfig as Fields
 import qualified Domain.Types.FleetDriverAssociation as FDA
@@ -758,7 +760,7 @@ data BookingAPIEntity = BookingAPIEntity
     taxRates :: Maybe Tax.DriverTaxRates,
     currency :: Currency,
     estimatedDuration :: Maybe Seconds,
-    fareParams :: FareParameters,
+    fareParams :: FareParametersAPIEntity,
     tollNames :: Maybe [Text],
     billingCategory :: SLT.BillingCategory,
     createdAt :: UTCTime,
@@ -3125,7 +3127,7 @@ resendOtp (personId, merchantId, merchantOpCityId) req = do
     let sender = fromMaybe smsCfg.sender mbSender
     Sms.sendSMS merchantId merchantOpCityId (Sms.SendSMSReq message altphoneNumber sender templateId messageType)
       >>= Sms.checkSmsResult
-  updAttempts <- Redis.decrby (makeAlternateNumberAttemptsKey personId) 1
+  updAttempts <- Redis.decrby Redis.ApproxCounter (makeAlternateNumberAttemptsKey personId) 1
   let updAttempt = fromIntegral updAttempts
   return $ ResendAuth {auth = otpCode, attemptsLeft = updAttempt}
 
@@ -3865,8 +3867,9 @@ buildBookingAPIEntityFromBooking mbLanguage mbDriverLocation booking@DRB.Booking
           luggageChargeItem = mfilter (> 0) fareParams.luggageCharge >>= \luggageCharge -> mkBreakupItem currency luggageChargeCaption (show luggageCharge)
           fareDetails = catMaybes (filter (\item -> fmap (.title) item /= Just luggageChargeCaption) farePolicyBreakups) <> maybeToList luggageChargeItem
       let estimatedFareNet' = netTotalTaxInclusive (if fromMaybe False fareParams.isVatTaxType then Tax.VAT else Tax.GST) (Just (fromMaybe 0 commission + fromMaybe 0 cancellationDuesCommission)) paymentCharge mbBearer (sum (map (fromMaybe 0) ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))) (estimatedFare - (if mbBearer == Just DPCB.PAYMENT_CUSTOMER then fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax else 0))
+          shownEstimatedFare = if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then estimatedFare else estimatedFareNet'
       tierName <- RideCommon.translatedTierName mbLanguage booking
-      return $ Just $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFare = if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then estimatedFare else estimatedFareNet', estimatedFareNet = Just estimatedFareNet', ..} fareDetails
+      return $ Just $ roundPriceByCurrency currency $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFare = shownEstimatedFare, estimatedFareNet = Just shownEstimatedFare, fareParams = mkFareParametersAPIEntity fareParams, ..} fareDetails
 
 mkBreakupItem :: Currency -> Text -> Text -> Maybe DOVT.RateCardItem
 mkBreakupItem currency title valueInText = do
@@ -3875,7 +3878,7 @@ mkBreakupItem currency title valueInText = do
     DOVT.RateCardItem
       { title,
         price = priceObject.amountInt,
-        priceWithCurrency = mkPriceAPIEntity priceObject
+        priceWithCurrency = mkPriceItemAPIEntity priceObject
       }
 
 -- | Keeps the bookings whose group the driver's vehicle can take, given the vehicle's trunk.

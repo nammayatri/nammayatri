@@ -84,6 +84,8 @@ buildOperatorAuthReq merchantId opCity Common.OperatorRegisterReq {..} =
       isOperatorReq = Nothing
     }
 
+-- We aren't using this api anywhere, Just added extra checks to make sure the operator is registered with the correct fleet.
+-- But we should remove this api in the future.
 postRegistrationDashboardRegister ::
   ShortId DM.Merchant ->
   Context.City ->
@@ -98,8 +100,20 @@ postRegistrationDashboardRegister merchantShortId opCity Common.CreateDashboardO
             mobileCountryCode = mobileCountryCode,
             mobileNumber = mobileNumber
           }
+  -- The fleet to link is named by a phone number alone. When several fleets share it the request cannot say which
+  -- one, so it is refused before the operator is created, rather than registering them with no fleet linked.
+  whenJust fleetAssignment $ \fl -> do
+    merchant <- QMerchant.findByShortId merchantShortId >>= fromMaybeM (MerchantNotFound merchantShortId.getShortId)
+    sharing <- FleetManagement.fleetsSharingNumber merchant.id fl.fleetOwnerMobileCountryCode fl.fleetOwnerMobileNo
+    when (sharing > 1) $ throwError severalFleetsOnNumber
   res <- postOperatorRegister merchantShortId opCity req
   whenJust fleetAssignment $ \fl -> do
-    let fleetLinkReq = FleetManagementCommon.FleetOwnerSendOtpReq {mobileNumber = fl.fleetOwnerMobileNo, mobileCountryCode = fl.fleetOwnerMobileCountryCode}
-    void $ FleetManagement.postFleetManagementFleetLinkSendOtpUtil merchantShortId opCity res.personId.getId fleetLinkReq True Nothing
+    let fleetLinkReq = FleetManagementCommon.FleetOwnerSendOtpReq {mobileNumber = fl.fleetOwnerMobileNo, mobileCountryCode = fl.fleetOwnerMobileCountryCode, fleetId = Nothing}
+    linked <- FleetManagement.postFleetManagementFleetLinkSendOtpUtil merchantShortId opCity res.personId.getId fleetLinkReq True Nothing
+    -- A fleet added to the number since the check above: the operator exists now, so say so, and that the fleet is
+    -- linked from fleet management.
+    when (isNothing linked.fleetOwnerId) $
+      throwError $ InvalidRequest "The operator is registered, but several fleets use this phone number. Link the fleet from fleet management."
   return res
+  where
+    severalFleetsOnNumber = InvalidRequest "Several fleets use this phone number. Register the operator without a fleet, then link the fleet from fleet management."

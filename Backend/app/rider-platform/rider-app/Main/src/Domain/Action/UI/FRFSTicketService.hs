@@ -971,8 +971,8 @@ getCrisSdkToken personId merchantOperatingCityId integratedBPPConfig vehicleType
         if config.useRouteFareV4 == Just True
           then
             mkGetSDKDataReq personId >>= \case
-              Just getSDKDataReq -> do
-                getSdkDataResp <- getSDKData config getSDKDataReq
+              Just (mobileNo, deviceID) -> do
+                getSdkDataResp <- getSDKData config mobileNo deviceID
                 return $ Just getSdkDataResp.sdkData
               Nothing -> return Nothing
           else do

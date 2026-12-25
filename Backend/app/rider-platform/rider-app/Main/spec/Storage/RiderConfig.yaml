@@ -118,6 +118,22 @@ RiderConfig:
       maxWalkMetersCap: Maybe Int # 1000: the furthest ops may let a rider walk when they place them past maxWalkMeters (a plan's suggestions)
       extraRidePercentCap: Maybe Int # 60: the most ops may raise extraRidePercent to when they place a rider (a plan's suggestions)
       testMode: Maybe Bool # false: allows short test windows and resetting a session from the control centre; never on in production
+    FavouriteBusConfig:
+      derive: "Eq"
+      cardEnabled: Maybe Bool
+      maxRoutes: Maybe Int
+      maxWindowMins: Maybe Int
+      routeBatchSize: Maybe Int
+      maxShardsPerRoute: Maybe Int
+      pushConcurrency: Maybe Int
+      tickIntervalSecs: Maybe Int
+      liveEtaThresholdSecs: Maybe Int
+      scheduleEtaThresholdSecs: Maybe Int
+      secondPushDelaySecs: Maybe Int
+      arrivalAlertSecs: Maybe Int
+      arrivalAlertMinSecs: Maybe Int
+      maxArrivalAlerts: Maybe Int
+      arrivalAlertGapSecs: Maybe Int
     ParkingConfig:
       derive: "Eq"
       advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)
@@ -197,16 +213,7 @@ RiderConfig:
     kaptureQueue: Text # deprecated
     kaptureConfig: IssueManagement.Common.KaptureConfig
     enableXyneSupportBot: Maybe Bool
-    maxFavouriteBusRoutes: Maybe Int
-    busCardLiveEtaThresholdSecs: Maybe Int
-    busCardScheduleEtaThresholdSecs: Maybe Int
-    busCardSecondPushDelaySecs: Maybe Int
-    busCardTickIntervalSecs: Maybe Int
-    favouriteBusCardEnabled: Maybe Bool
-    favouriteBusMaxWindowMins: Maybe Int
-    favouriteBusArrivalAlertSecs: Maybe Int
-    favouriteBusArrivalAlertMinSecs: Maybe Int
-    favouriteBusMaxArrivalAlerts: Maybe Int
+    favouriteBusConfig: Maybe FavouriteBusConfig
     emailOtpConfig: Maybe Email.Types.EmailOTPConfig
     emailMagicLinkConfig: Maybe Email.Types.EmailMagicLinkConfig
     emailBusinessVerificationConfig: Maybe Email.Types.EmailBusinessVerificationConfig
@@ -465,6 +472,7 @@ RiderConfig:
     variantListForNearByReq: Maybe [Text]
     nearByDriverRingBucketCfg: Maybe Value
     studentPassVerifyConfig: Maybe Value
+    favouriteBusConfig: Maybe Value
     passExtraConfig: Maybe Value
     corporateShuttleConfig: Maybe Value
     parkingConfig: Maybe Value
@@ -537,6 +545,7 @@ RiderConfig:
     variantListForNearByReq: variantListForNearByReq >>= traverse (readMaybe . Data.Text.unpack)|E
     nearByDriverRingBucketCfg: nearByDriverRingBucketCfg >>= Kernel.Utils.JSON.valueToMaybe|E
     studentPassVerifyConfig: studentPassVerifyConfig >>= Kernel.Utils.JSON.valueToMaybe|E
+    favouriteBusConfig: favouriteBusConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     passExtraConfig: passExtraConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     corporateShuttleConfig: corporateShuttleConfig >>= Kernel.Utils.JSON.valueToMaybe|E
     parkingConfig: parkingConfig >>= Kernel.Utils.JSON.valueToMaybe|E
@@ -602,6 +611,7 @@ RiderConfig:
     variantListForNearByReq: variantListForNearByReq >>= Just . map show|E
     nearByDriverRingBucketCfg: nearByDriverRingBucketCfg >>= Just . Data.Aeson.toJSON|E
     studentPassVerifyConfig: studentPassVerifyConfig >>= Just . Data.Aeson.toJSON|E
+    favouriteBusConfig: favouriteBusConfig >>= Just . Data.Aeson.toJSON|E
     passExtraConfig: passExtraConfig >>= Just . Data.Aeson.toJSON|E
     corporateShuttleConfig: corporateShuttleConfig >>= Just . Data.Aeson.toJSON|E
     parkingConfig: parkingConfig >>= Just . Data.Aeson.toJSON|E
@@ -720,6 +730,7 @@ RiderConfig:
 
   sqlType:
     emailOtpConfig: "json"
+    favouriteBusConfig: "json"
     emailMagicLinkConfig: "json"
     emailBusinessVerificationConfig: "json"
     kaptureConfig: "json"

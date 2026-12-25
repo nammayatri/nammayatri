@@ -16,6 +16,7 @@ module SharedLogic.RecurringTrip.Store
     riderTrips,
     riderApproved,
     riderRequest,
+    endedByOps,
     legIn,
     ownPlace,
     hubPlace,
@@ -145,6 +146,11 @@ riderRequest versions =
   listToMaybe [t | t <- versions, t.trip.status `elem` [DRT.REQUESTED, DRT.REJECTED], maybe True ((< t.trip.createdAt) . (.trip.createdAt)) approved]
   where
     approved = find ((== DRT.APPROVED) . (.trip.status)) versions
+
+-- | The rider's trip ops ended (endByOps), among their versions (newest first), when nothing came after it: to ops it is a
+-- rejection. One the rider ended has no note.
+endedByOps :: [Trip] -> Maybe Trip
+endedByOps versions = listToMaybe [t | t <- take 1 versions, t.trip.status == DRT.ENDED, isJust t.trip.reviewNote]
 
 legIn :: DRTL.LegDirection -> Trip -> Maybe Leg
 legIn direction t = find ((== Just direction) . (.leg.direction)) t.legs
@@ -340,7 +346,7 @@ reject t note = do
   now <- getCurrentTime
   QRT.updateByPrimaryKey t.trip {DRT.status = DRT.REJECTED, DRT.reviewNote = Just note, DRT.reviewedAt = Just now, DRT.updatedAt = now}
 
--- | A rejection taken back: the request waits for ops again.
+-- | A rejection (or an end by ops) taken back: the trip waits for ops again.
 reconsider :: Trip -> Flow ()
 reconsider t = do
   now <- getCurrentTime

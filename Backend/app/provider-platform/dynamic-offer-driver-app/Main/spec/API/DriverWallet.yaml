@@ -52,6 +52,8 @@ types:
     processingPayoutBalance: HighPrecMoney
     holdBalance: Maybe HighPrecMoney
     netEarningsBalance: HighPrecMoney
+    redeemableEntryIds: "Maybe [!Text]"
+    payoutCutoffAt: Maybe UTCTime
     payoutConfig: WalletPayoutConfig
     additions: WalletItemGroup
     deductions: WalletItemGroup
@@ -78,6 +80,9 @@ types:
     ledgerTransferAmount: Maybe HighPrecMoney
     merchantTopUpAmount: Maybe HighPrecMoney
     supportReferences: Maybe SupportReferences
+    failureReason: "Maybe !Text"
+    payoutRequestId: "Maybe !Text"
+    ledgerEntryIds: "Maybe [!Text]"
   PayoutHistoryResponse:
     totalPaidOut: HighPrecMoney
     lastPayout: Maybe PayoutHistoryItem
@@ -94,6 +99,7 @@ types:
     blockerEnforced: Maybe Bool
     isSubscriptionWalletManaged: Maybe Bool
     withdrawableBalance: Maybe HighPrecMoney # only when wallet payouts are enabled for the city
+    showWithdrawOption: Maybe Bool # driverWalletConfig.showWithdrawOption: show Withdraw (when withdrawableBalance is set) even before walletStage
     autopay: Maybe WalletAutopayInfo
     pendingPayouts: Maybe [PendingPayoutInfo] # money owed to the driver that isn't sent yet, one item per kind; unset when the driver wallet is off
   PendingPayoutInfo:

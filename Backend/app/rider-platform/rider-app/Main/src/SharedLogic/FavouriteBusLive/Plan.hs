@@ -11,6 +11,7 @@ module SharedLogic.FavouriteBusLive.Plan
     nextRunState,
     stillEnding,
     sameRun,
+    openShards,
   )
 where
 
@@ -24,7 +25,7 @@ import qualified Domain.Types.SavedReqLocation as DSRL
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Version (Device (..), DeviceType (..))
-import SharedLogic.FavouriteBusCard (CardBus (..), CardState, arrivingBus, cardKey)
+import SharedLogic.FavouriteBusCard (CardBus (..), CardState, arrivingBuses, cardKey)
 import SharedLogic.FavouriteBusLive.Types
 
 mkLiveRider :: DP.Person -> DSRL.SavedReqLocation -> UTCTime -> Int -> Maybe LiveRider
@@ -81,6 +82,7 @@ data PlanConfig = PlanConfig
   { arrivalAlertSecs :: Integer,
     arrivalAlertMinSecs :: Integer,
     maxArrivalAlerts :: Int,
+    arrivalAlertGapSecs :: Int,
     secondPushDelaySecs :: Int
   }
   deriving (Show, Eq)
@@ -109,8 +111,8 @@ planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = e
       card <- Map.lookup rider.stopCode cards
       let update = canUpdate rider && (runState.lastSentKey /= Just (cardKey card) || runState.lastSentWindowEnd /= Just rider.windowEnd)
           arriving =
-            if length runState.arrivingVehicles < cfg.maxArrivalAlerts
-              then mfilter (\bus -> bus.vehicleNumber `notElem` runState.arrivingVehicles) (arrivingBus cfg.arrivalAlertSecs cfg.arrivalAlertMinSecs card)
+            if length runState.arrivingVehicles < cfg.maxArrivalAlerts && maybe True (\sentAt -> diffUTCTime now sentAt >= fromIntegral cfg.arrivalAlertGapSecs) runState.lastArrivingAlertAt
+              then find (\bus -> bus.vehicleNumber `notElem` runState.arrivingVehicles) (arrivingBuses cfg.arrivalAlertSecs cfg.arrivalAlertMinSecs card)
               else Nothing
           secondPush =
             rider.platform == IOS
@@ -124,12 +126,13 @@ planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = e
       IOS -> isJust rider.activityToken
       ANDROID -> isJust rider.deviceToken
 
-nextRunState :: RiderAction -> Bool -> Bool -> Bool -> RunState
-nextRunState action updateSent arrivingSent secondSent =
+nextRunState :: UTCTime -> RiderAction -> Bool -> Bool -> Bool -> RunState
+nextRunState now action updateSent arrivingSent secondSent =
   RunState
     { lastSentKey = if updateSent then Just (cardKey action.card) else action.runState.lastSentKey,
       lastSentWindowEnd = if updateSent then Just action.rider.windowEnd else action.runState.lastSentWindowEnd,
       arrivingVehicles = action.runState.arrivingVehicles <> [bus.vehicleNumber | arrivingSent, Just bus <- [action.arriving]],
+      lastArrivingAlertAt = if arrivingSent then Just now else action.runState.lastArrivingAlertAt,
       secondPushSent = secondSent || action.runState.secondPushSent,
       startedAt = action.rider.startedAt
     }
@@ -139,3 +142,6 @@ stillEnding now ended = maybe False (\current -> current.startedAt == ended.star
 
 sameRun :: LiveRider -> Maybe LiveRider -> Bool
 sameRun rider = maybe False (\current -> current.startedAt == rider.startedAt)
+
+openShards :: Int -> [Int] -> Map.Map Int Int -> [Int]
+openShards batchSize shards counts = filter (\shard -> Map.findWithDefault 0 shard counts < batchSize) shards

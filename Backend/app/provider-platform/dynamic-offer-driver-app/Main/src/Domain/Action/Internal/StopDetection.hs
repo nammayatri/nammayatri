@@ -75,7 +75,7 @@ stopDetection StopDetectionReq {..} = do
                 -- a run halts at every stop by design, and there is no BAP booking to alert
                 DTC.SharedRoute _ -> logDebug $ "Skipping safety alert for shared route run with id" <> rideId.getId
                 _ ->
-                  unless (booking.bookingType == DRB.NudgeRide) $
+                  unless (booking.bookingType == Just DRB.NudgeRide) $
                     BP.sendSafetyAlertToBAP booking ride Enums.RIDE_STOPPAGE driver vehicle
               _ -> logDebug $ "Either condition not met or no merchant PN for driver with id" <> driverId.getId
           _ -> logDebug $ "Ride status for rideId:" <> rideId.getId

@@ -63,6 +63,7 @@ SavedReqLocation:
     reminderScheduleVersion: Maybe Int
     reminderWindowMins: Maybe Int
     notifyOnce: Maybe Bool
+    liveShard: Maybe Int
 
   default:
     kind: "'PLACE'"

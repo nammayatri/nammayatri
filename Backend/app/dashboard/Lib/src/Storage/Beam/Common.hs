@@ -24,6 +24,7 @@ import Storage.Beam.MerchantAccess as BeamMA
 import Storage.Beam.PasskeyCredential as BeamPK
 import Storage.Beam.Person as BeamP
 import Storage.Beam.PersonCapability as BeamPC
+import Storage.Beam.PersonRoleAssignment as BeamPRA
 import Storage.Beam.RegistrationToken as BeamRT
 import Storage.Beam.Role as BeamR
 import Storage.Beam.RoleCapability as BeamRC
@@ -42,6 +43,7 @@ atlasDB =
         passkeyCredential = passkeyCredentialTable,
         person = personTable,
         personCapability = personCapabilityTable,
+        personRoleAssignment = personRoleAssignmentTable,
         registrationToken = registrationTokenTable,
         role = roleTable,
         roleCapability = roleCapabilityTable,
@@ -58,6 +60,7 @@ data AtlasDB f = AtlasDB
     passkeyCredential :: f (B.TableEntity BeamPK.PasskeyCredentialT),
     person :: f (B.TableEntity BeamP.PersonT),
     personCapability :: f (B.TableEntity BeamPC.PersonCapabilityT),
+    personRoleAssignment :: f (B.TableEntity BeamPRA.PersonRoleAssignmentT),
     registrationToken :: f (B.TableEntity BeamRT.RegistrationTokenT),
     role :: f (B.TableEntity BeamR.RoleT),
     roleCapability :: f (B.TableEntity BeamRC.RoleCapabilityT),

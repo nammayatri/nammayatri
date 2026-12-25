@@ -324,7 +324,8 @@ data ShuttleRideChangesReq = ShuttleRideChangesReq
     placements :: [ShuttleTripPlacement],
     reschedules :: [ShuttleTripReschedule],
     serviceDate :: Data.Time.Day,
-    session :: Domain.Types.ShuttleTrip.ShuttleSession
+    session :: Domain.Types.ShuttleTrip.ShuttleSession,
+    vehicles :: Kernel.Prelude.Maybe [ShuttleRouteVehicle]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -380,6 +381,10 @@ data ShuttleRoutePlanStop = ShuttleRoutePlanStop
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleRouteVehicle = ShuttleRouteVehicle {routeCode :: Kernel.Prelude.Text, vehicle :: Domain.Types.ServiceTierType.ServiceTierType}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleRoutesPublishReq = ShuttleRoutesPublishReq {edits :: [ShuttleRouteEdit]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -406,6 +411,10 @@ data ShuttleSessionStatusResp = ShuttleSessionStatusResp
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ShuttleStopArrival = ShuttleStopArrival {arrivedAt :: Data.Time.UTCTime, stopCode :: Kernel.Prelude.Text, tripId :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data ShuttleStopGimsCheckItem = ShuttleStopGimsCheckItem
   { detail :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     options :: [ShuttleStopGimsOption],
@@ -417,11 +426,7 @@ data ShuttleStopGimsCheckItem = ShuttleStopGimsCheckItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleStopGimsCheckReq = ShuttleStopGimsCheckReq
-  { personIds :: [Kernel.Types.Id.Id Domain.Types.Person.Person],
-    replan :: Kernel.Prelude.Maybe Domain.Types.ShuttleTrip.ShuttleSession,
-    vehicles :: Kernel.Prelude.Maybe [ShuttleVehicleCount]
-  }
+data ShuttleStopGimsCheckReq = ShuttleStopGimsCheckReq {personIds :: [Kernel.Types.Id.Id Domain.Types.Person.Person], replan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool, vehicles :: Kernel.Prelude.Maybe [ShuttleVehicleCount]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -494,7 +499,7 @@ data ShuttleSubscriptionItem = ShuttleSubscriptionItem
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleSubscriptionListResp = ShuttleSubscriptionListResp {finalised :: Kernel.Prelude.Bool, subscriptions :: [ShuttleSubscriptionItem]}
+data ShuttleSubscriptionListResp = ShuttleSubscriptionListResp {arrivals :: Kernel.Prelude.Maybe [ShuttleStopArrival], finalised :: Kernel.Prelude.Bool, subscriptions :: [ShuttleSubscriptionItem]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

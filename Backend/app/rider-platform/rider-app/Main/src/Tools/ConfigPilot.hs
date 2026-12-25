@@ -52,6 +52,8 @@ import Storage.ConfigPilot.Config.RideRelatedNotificationConfig (RideRelatedNoti
 import Storage.ConfigPilot.Config.RiderChargePolicy (RiderChargePolicyDimensions (..))
 import qualified Storage.ConfigPilot.Config.RiderChargePolicy as CPRiderChargePolicy
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
+import Storage.ConfigPilot.Config.SupportRefundConfig (SupportRefundConfigDimensions (..))
+import qualified Storage.ConfigPilot.Config.SupportRefundConfig as CPSupportRefundConfig
 import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
 import qualified Storage.Queries.HotSpotConfig as SQHSC
@@ -60,6 +62,7 @@ import qualified Storage.Queries.MerchantServiceConfig as SQMSC
 import qualified Storage.Queries.MerchantServiceUsageConfig as SQMSUC
 import qualified Storage.Queries.PassCategory as SQPC
 import qualified Storage.Queries.RiderChargePolicy as SQRCP
+import qualified Storage.Queries.SupportRefundConfig as SQSRC
 import qualified Storage.Queries.Translations as SQTL
 import qualified Storage.Queries.UiRiderConfig as SQU
 import Storage.Queries.UiRiderConfigExtra ()
@@ -79,6 +82,9 @@ returnConfigs cfgType merchantOpCityId merchantId opCity = do
       return LYTU.TableDataResp {configs = map A.toJSON rideRelatedNotificationCfg}
     LYTU.RIDER_CONFIG LYTU.RiderChargePolicy -> do
       cfgs <- getConfigList (RiderChargePolicyDimensions {merchantOperatingCityId = merchantOpCityId.getId, purpose = Nothing, vehicleCategory = Nothing, isScheduled = Nothing, paymentInstrument = Nothing})
+      return LYTU.TableDataResp {configs = map A.toJSON cfgs}
+    LYTU.RIDER_CONFIG LYTU.SupportRefundConfig -> do
+      cfgs <- getConfigList (SupportRefundConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
       return LYTU.TableDataResp {configs = map A.toJSON cfgs}
     LYTU.RIDER_CONFIG LYTU.MerchantConfig -> do
       merchantCfg <- getConfigList (MerchantConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
@@ -146,6 +152,9 @@ returnDBConfigs cfgType merchantOpCityId merchantId opCity = do
     LYTU.RIDER_CONFIG LYTU.RiderChargePolicy -> do
       cfgs <- getConfigFromDB (RiderChargePolicyDimensions {merchantOperatingCityId = merchantOpCityId.getId, purpose = Nothing, vehicleCategory = Nothing, isScheduled = Nothing, paymentInstrument = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON cfgs}
+    LYTU.RIDER_CONFIG LYTU.SupportRefundConfig -> do
+      cfgs <- getConfigFromDB (SupportRefundConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
+      return LYTU.TableDataResp {configs = map A.toJSON cfgs}
     LYTU.RIDER_CONFIG LYTU.MerchantConfig -> do
       merchantCfg <- getConfigFromDB (MerchantConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
       return LYTU.TableDataResp {configs = map A.toJSON merchantCfg}
@@ -206,6 +215,8 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
     LYTU.RIDER_CONFIG LYTU.RiderChargePolicy -> do
       -- conclude writes with updateByPrimaryKey; the city's rows are re-read by id (a concluded change lands through KV)
       handleConfigUpdateViaJson CPRiderChargePolicy.findAllCurrent (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.RiderChargePolicy) >> invalidateConfigInMem LYTU.RiderChargePolicy) SQRCP.updateByPrimaryKey (cast merchantOpCityId)
+    LYTU.RIDER_CONFIG LYTU.SupportRefundConfig -> do
+      handleConfigUpdateViaJson CPSupportRefundConfig.findAllCurrent (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.SupportRefundConfig) >> invalidateConfigInMem LYTU.SupportRefundConfig) SQSRC.updateByPrimaryKey (cast merchantOpCityId)
     LYTU.RIDER_CONFIG LYTU.MerchantConfig -> do
       handleConfigUpdateWithExtraDimensions (\mocId' _ -> CQMC.findAllByMerchantOperatingCityId mocId' (Just [])) (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYTU.RIDER_CONFIG LYTU.MerchantConfig) >> invalidateConfigInMem LYTU.MerchantConfig) CQMC.updateByPrimaryKey (cast merchantOpCityId)
     LYTU.RIDER_CONFIG LYTU.MerchantPushNotificationRider -> do

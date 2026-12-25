@@ -1216,7 +1216,7 @@ getCongestionMultiplier geohash distanceBin cityId = do
         Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithGeohashPast geohash,
         Hedis.withCrossAppRedis $ Hedis.get $ mkCongestionKeyWithCityPast cityId
       ]
-  return (congestionMultiplier, congestionMultiplierPast)
+  return (finiteOnly congestionMultiplier, finiteOnly congestionMultiplierPast)
 
 -- | All Redis-derived inputs (plus the random toss) that the dynamic-pricing
 -- logic consumes. congestion / rain / toss are independent of vehicleCategory;

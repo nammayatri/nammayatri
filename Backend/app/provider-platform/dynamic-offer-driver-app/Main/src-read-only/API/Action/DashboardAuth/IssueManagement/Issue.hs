@@ -61,7 +61,7 @@ type PostIssueComment = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER
 type GetIssueMedia = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_ISSUE_MANAGEMENT/ISSUE/GET_ISSUE_MEDIA" :> API.Types.ProviderPlatform.IssueManagement.Issue.GetIssueMedia
 
 type PostIssueTicketStatusCallBack =
-  DashboardUserAuth
+  DashboardUserAuthS2S
     'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_ISSUE_MANAGEMENT/ISSUE/POST_ISSUE_TICKET_STATUS_CALL_BACK"
     :> API.Types.ProviderPlatform.IssueManagement.Issue.PostIssueTicketStatusCallBack

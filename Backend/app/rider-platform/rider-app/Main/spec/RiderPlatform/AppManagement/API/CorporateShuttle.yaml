@@ -122,6 +122,13 @@ types:
   ShuttleSubscriptionListResp:
     subscriptions: "[ShuttleSubscriptionItem]"
     finalised: Bool # the session's cancellation window closed and its plan is fixed
+    arrivals: "Maybe [ShuttleStopArrival]" # the stops the session's drivers have reached; none without a date and session
+
+  # A trip's driver arrived at a stop of it, as they said in the driver app.
+  ShuttleStopArrival:
+    tripId: "!Text"
+    stopCode: "!Text"
+    arrivedAt: UTCTime
 
   ShuttlePublishedRoutesResp:
     feedKey: "Maybe !Text" # corp_<city>: the city's corporate feed in GIMS
@@ -279,12 +286,13 @@ types:
 
   # Plan these riders and nobody else, for ops to look at (nothing is saved: requests/decisions saves it). Each way they
   # have no stop: at a stop the routes have, else at a stop added to a route, else on a route of their own with the
-  # vehicles given. replan: instead, the routes these riders are on that way are planned again from nothing (everyone on
-  # them must be among the riders). No other route is changed either way.
+  # vehicles given.
+  # replan: instead, new routes are made for these riders both ways from nothing, in place of the routes only they are on;
+  # the other routes stay, without them. No other route is changed either way.
   ShuttleStopGimsCheckReq:
     personIds: "[Id Person]"
     vehicles: "Maybe [ShuttleVehicleCount]"
-    replan: Maybe ShuttleSession
+    replan: Maybe Bool
     derive: "'HideSecrets"
   # How many of a vehicle the new routes may use
   ShuttleVehicleCount:
@@ -357,7 +365,7 @@ types:
     allowAnyLocation: Maybe Bool
     derive: "'HideSecrets"
 
-  # Manual mode: one date and session's routes typed in by ops instead of planned. Each route's stops in any order (they
+  # Manual mode: runs typed in by ops, beside the session's planned trips. Each route's stops in any order (they
   # are driven in time order), each with the mobile numbers of the riders it picks up (morning) or drops (evening), and
   # the driver whose phone number is given drives it: their run is handed to them, never searched for.
   ShuttleManualRunsReq:
@@ -458,8 +466,8 @@ types:
   # trip leaving at another time (its first pickup, HH:MM); placements: a rider put on a trip at one of its stops (a guest
   # by name and mobile number: one with no app account gets one); crew: the driver who drives a trip, by mobile number;
   # cancellations: a trip not run (its riders' trips are cancelled); offDays: a company's day off ('' = everyone: no trip
-  # runs). A trip is named by its route and trip id (or slot, HH:MM, when it has no trip id). notify: tell the riders whose
-  # trip changed.
+  # runs); vehicles: a route's trips that session run with another vehicle (enough seats for the riders on each). A trip is
+  # named by its route and trip id (or slot, HH:MM, when it has no trip id). notify: tell the riders whose trip changed.
   ShuttleRideChangesReq:
     serviceDate: Day
     session: ShuttleSession
@@ -470,6 +478,7 @@ types:
     crew: "[ShuttleTripCrew]"
     cancellations: "[ShuttleTripCancellation]"
     offDays: "[ShuttleOffDay]"
+    vehicles: "Maybe [ShuttleRouteVehicle]"
     notify: Bool
     derive: "'HideSecrets"
 
@@ -502,6 +511,10 @@ types:
     tripId: Maybe Text
     slot: Maybe Text
     reason: Text
+
+  ShuttleRouteVehicle:
+    routeCode: Text
+    vehicle: ServiceTierType
 
   ShuttleOffDay:
     company: Text # the company's name or one of its email domains; '' = everyone

@@ -11,6 +11,7 @@ import qualified API.Types.Dashboard.AppManagement.Driver
 import qualified Control.Lens
 import qualified Data.Time.Calendar
 import qualified Domain.Action.Dashboard.AppManagement.Driver
+import qualified Domain.Action.DashboardAuth.AppManagement.Driver
 import qualified "this" Domain.Action.UI.Ride
 import qualified Domain.Types.Merchant
 import qualified "this" Domain.Types.Person
@@ -26,11 +27,11 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "driver" :> GetDriverFleetListRides
+type API = "driver" :> (GetDriverFleetListRides)
 
 type GetDriverFleetListRides =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_APP_MANAGEMENT/DRIVER/GET_DRIVER_FLEET_LIST_RIDES"
     :> API.Types.Dashboard.AppManagement.Driver.GetDriverFleetListRides
 
@@ -42,5 +43,5 @@ getDriverFleetListRides merchantShortId opCity dashboardUser driverId limit offs
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.AppManagement.Driver.getDriverFleetListRides merchantShortId opCity driverId limit offset onlyActive status day fleetOwnerId numOfDays financeData
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.AppManagement.Driver.getDriverFleetListRides merchantShortId opCity dashboardUser driverId limit offset onlyActive status day fleetOwnerId numOfDays financeData
     )

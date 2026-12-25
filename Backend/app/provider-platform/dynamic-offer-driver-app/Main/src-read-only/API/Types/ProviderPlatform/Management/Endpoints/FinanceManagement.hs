@@ -462,6 +462,8 @@ data SapJournalItem = SapJournalItem
     glName :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     sapMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     status :: Kernel.Prelude.Text,
+    bapId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    bapName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     merchantId :: Kernel.Prelude.Text,
     merchantOperatingCityId :: Kernel.Prelude.Text,
     createdAt :: Kernel.Prelude.UTCTime,
@@ -808,7 +810,7 @@ type GetFinanceManagementSubscriptionPurchaseList =
          "to"
          Kernel.Prelude.UTCTime
     :> Get
-         '[JSON]
+         ('[JSON])
          SubscriptionPurchaseListRes
 
 type GetFinanceManagementFinanceInvoicePdf =
@@ -848,10 +850,10 @@ type GetFinanceManagementFinanceInvoicePdf =
          "to"
          Kernel.Prelude.UTCTime
     :> Get
-         '[JSON]
+         ('[JSON])
          FinanceInvoicePdfResp
 
-type GetFinanceManagementFinanceInvoicePdfUrl = "finance" :> "invoice" :> "pdfUrl" :> MandatoryQueryParam "invoiceId" Kernel.Prelude.Text :> Get '[JSON] FinanceInvoicePdfUrlResp
+type GetFinanceManagementFinanceInvoicePdfUrl = "finance" :> "invoice" :> "pdfUrl" :> MandatoryQueryParam "invoiceId" Kernel.Prelude.Text :> Get ('[JSON]) FinanceInvoicePdfUrlResp
 
 type GetFinanceManagementFinanceInvoiceList =
   "finance" :> "invoice" :> "list" :> QueryParam "fleetOwnerOrDriverId" Kernel.Prelude.Text
@@ -887,7 +889,7 @@ type GetFinanceManagementFinanceInvoiceList =
          "to"
          Kernel.Prelude.UTCTime
     :> Get
-         '[JSON]
+         ('[JSON])
          InvoiceListRes
 
 type GetFinanceManagementFinanceAuditList =
@@ -912,7 +914,7 @@ type GetFinanceManagementFinanceAuditList =
          "entityId"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          AuditListRes
 
 type GetFinanceManagementFinanceReconciliation =
@@ -936,7 +938,7 @@ type GetFinanceManagementFinanceReconciliation =
          "target"
          Lib.Finance.Reconciliation.Types.DataSource
     :> Get
-         '[JSON]
+         ('[JSON])
          ReconciliationRes
 
 type GetFinanceManagementFinancePaymentSettlementList =
@@ -979,7 +981,7 @@ type GetFinanceManagementFinancePaymentSettlementList =
          "to"
          Kernel.Prelude.UTCTime
     :> Get
-         '[JSON]
+         ('[JSON])
          PaymentSettlementListRes
 
 type GetFinanceManagementFinancePaymentGatewayTransactionList =
@@ -1020,7 +1022,7 @@ type GetFinanceManagementFinancePaymentGatewayTransactionList =
          "txnAmountMin"
          Kernel.Types.Common.HighPrecMoney
     :> Get
-         '[JSON]
+         ('[JSON])
          PaymentTransactionReportListRes
 
 type GetFinanceManagementFinanceWalletLedger =
@@ -1048,12 +1050,12 @@ type GetFinanceManagementFinanceWalletLedger =
          "accountType"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          WalletLedgerRes
 
-type PostFinanceManagementReconciliationTrigger = "reconciliation" :> "trigger" :> ReqBody '[JSON] ReconciliationTriggerReq :> Post '[JSON] ReconciliationTriggerRes
+type PostFinanceManagementReconciliationTrigger = "reconciliation" :> "trigger" :> ReqBody ('[JSON]) ReconciliationTriggerReq :> Post ('[JSON]) ReconciliationTriggerRes
 
-type PostFinanceManagementFinanceAdjustmentSubmit = "finance" :> "adjustment" :> "submit" :> ReqBody '[JSON] SubmitLedgerAdjustmentReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostFinanceManagementFinanceAdjustmentSubmit = "finance" :> "adjustment" :> "submit" :> ReqBody ('[JSON]) SubmitLedgerAdjustmentReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetFinanceManagementFinanceAdjustmentList =
   "finance" :> "adjustment" :> "list" :> QueryParam "limit" Kernel.Prelude.Int
@@ -1095,7 +1097,7 @@ type GetFinanceManagementFinanceAdjustmentList =
          "to"
          Kernel.Prelude.UTCTime
     :> Get
-         '[JSON]
+         ('[JSON])
          LedgerAdjustmentListRes
 
 type PostFinanceManagementFinanceAdjustmentApprove =
@@ -1104,7 +1106,7 @@ type PostFinanceManagementFinanceAdjustmentApprove =
          "adjustmentRequestId"
          (Kernel.Types.Id.Id Dashboard.Common.LedgerAdjustmentRequest)
     :> "approve"
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostFinanceManagementFinanceAdjustmentReject =
   "finance" :> "adjustment"
@@ -1112,8 +1114,8 @@ type PostFinanceManagementFinanceAdjustmentReject =
          "adjustmentRequestId"
          (Kernel.Types.Id.Id Dashboard.Common.LedgerAdjustmentRequest)
     :> "reject"
-    :> ReqBody '[JSON] LedgerAdjustmentRejectReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> ReqBody ('[JSON]) LedgerAdjustmentRejectReq
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetFinanceManagementFinanceSapJournals =
   "finance" :> "sapJournals" :> QueryParam "batchId" Kernel.Prelude.Text :> QueryParam "belnr" Kernel.Prelude.Text
@@ -1140,7 +1142,7 @@ type GetFinanceManagementFinanceSapJournals =
          "transactionType"
          Lib.Finance.Domain.Types.SapJournalEntry.TransactionType
     :> Get
-         '[JSON]
+         ('[JSON])
          SapJournalListRes
 
 type GetFinanceManagementFinanceSapJournalsTransactions =
@@ -1159,19 +1161,19 @@ type GetFinanceManagementFinanceSapJournalsTransactions =
          "transactionType"
          Lib.Finance.Domain.Types.SapJournalEntry.TransactionType
     :> Get
-         '[JSON]
+         ('[JSON])
          SapJournalTransactionsRes
 
 type PostFinanceManagementTdsReimbursementRequestSubmit =
-  "tdsReimbursement" :> "request" :> "submit" :> ReqBody '[JSON] TdsReimbursementRequestSubmitReq
+  "tdsReimbursement" :> "request" :> "submit" :> ReqBody ('[JSON]) TdsReimbursementRequestSubmitReq
     :> Post
-         '[JSON]
+         ('[JSON])
          TdsReimbursementRequestSubmitRes
 
 type PostFinanceManagementTdsReimbursementRequestPreview =
-  "tdsReimbursement" :> "request" :> "preview" :> ReqBody '[JSON] TdsReimbursementRequestSubmitReq
+  "tdsReimbursement" :> "request" :> "preview" :> ReqBody ('[JSON]) TdsReimbursementRequestSubmitReq
     :> Post
-         '[JSON]
+         ('[JSON])
          TdsReimbursementRequestPreviewRes
 
 type GetFinanceManagementTdsReimbursementStatus =
@@ -1179,9 +1181,9 @@ type GetFinanceManagementTdsReimbursementStatus =
     :> MandatoryQueryParam
          "assessmentYear"
          Kernel.Prelude.Text
-    :> Get '[JSON] TdsReimbursementStatusRes
+    :> Get ('[JSON]) TdsReimbursementStatusRes
 
-type GetFinanceManagementTdsReimbursementHistory = "tdsReimbursement" :> "history" :> Get '[JSON] TdsReimbursementHistoryRes
+type GetFinanceManagementTdsReimbursementHistory = "tdsReimbursement" :> "history" :> Get ('[JSON]) TdsReimbursementHistoryRes
 
 type GetFinanceManagementTdsReimbursementList =
   "tdsReimbursement" :> "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
@@ -1208,17 +1210,17 @@ type GetFinanceManagementTdsReimbursementList =
          "to"
          Kernel.Prelude.UTCTime
     :> Get
-         '[JSON]
+         ('[JSON])
          TdsReimbursementListRes
 
-type GetFinanceManagementTdsReimbursement = "tdsReimbursement" :> Capture "requestId" (Kernel.Types.Id.Id Dashboard.Common.FinanceTdsReimbursementRequest) :> Get '[JSON] TdsReimbursementDetailRes
+type GetFinanceManagementTdsReimbursement = "tdsReimbursement" :> Capture "requestId" (Kernel.Types.Id.Id Dashboard.Common.FinanceTdsReimbursementRequest) :> Get ('[JSON]) TdsReimbursementDetailRes
 
 type PostFinanceManagementTdsReimbursementReject =
   "tdsReimbursement" :> Capture "requestId" (Kernel.Types.Id.Id Dashboard.Common.FinanceTdsReimbursementRequest) :> "reject"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          TdsReimbursementRejectReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 data FinanceManagementUserActionType
   = GET_FINANCE_MANAGEMENT_SUBSCRIPTION_PURCHASE_LIST
@@ -1247,24 +1249,24 @@ data FinanceManagementUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum ''AdjustmentCategory)
+$(mkHttpInstancesForEnum (''AdjustmentCategory))
 
-$(mkHttpInstancesForEnum ''AdjustmentDirection)
+$(mkHttpInstancesForEnum (''AdjustmentDirection))
 
-$(mkHttpInstancesForEnum ''AdjustmentRequestStatus)
+$(mkHttpInstancesForEnum (''AdjustmentRequestStatus))
 
-$(mkHttpInstancesForEnum ''PaymentModeFilter)
+$(mkHttpInstancesForEnum (''PaymentModeFilter))
 
-$(mkHttpInstancesForEnum ''PaymentStatusFilter)
+$(mkHttpInstancesForEnum (''PaymentStatusFilter))
 
-$(mkHttpInstancesForEnum ''PgGateway)
+$(mkHttpInstancesForEnum (''PgGateway))
 
-$(mkHttpInstancesForEnum ''SubscriptionPurchaseStatus)
+$(mkHttpInstancesForEnum (''SubscriptionPurchaseStatus))
 
-$(mkHttpInstancesForEnum ''TdsReimbursementQuarter)
+$(mkHttpInstancesForEnum (''TdsReimbursementQuarter))
 
-$(mkHttpInstancesForEnum ''TdsReimbursementStatus)
+$(mkHttpInstancesForEnum (''TdsReimbursementStatus))
 
-$(mkHttpInstancesForEnum ''TransactionTypeFilter)
+$(mkHttpInstancesForEnum (''TransactionTypeFilter))
 
-$(Data.Singletons.TH.genSingletons [''FinanceManagementUserActionType])
+$(Data.Singletons.TH.genSingletons [(''FinanceManagementUserActionType)])

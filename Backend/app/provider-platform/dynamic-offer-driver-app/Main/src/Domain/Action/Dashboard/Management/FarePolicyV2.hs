@@ -867,6 +867,7 @@ validatePolicy transporterConfig p =
       nonNegativeMaybe "tollCharges" p.tollCharges,
       nonNegativeMaybe "petCharges" p.petCharges,
       nonNegativeMaybe "platformFee" p.platformFee,
+      nonNegativeMaybe "minimumFare" p.minimumFare,
       slabSetWithSlabBasedIssue,
       percentageIssue "schedulingCharge" (schedulingChargePercent =<< p.schedulingCharge),
       nonNegativeMaybe "schedulingCharge" (schedulingChargeAmount =<< p.schedulingCharge)
@@ -1074,6 +1075,7 @@ toApiPolicy policy mbCancellation =
       negotiationFareMinTolerancePct = policy.negotiationFareMinTolerancePct,
       negotiationFareMaxTolerancePct = policy.negotiationFareMaxTolerancePct,
       luggageFitEnabled = policy.luggageFitEnabled,
+      minimumFare = policy.minimumFare,
       cancellationFarePolicy = toApiCancellation <$> mbCancellation,
       description = policy.description
     }
@@ -1262,6 +1264,7 @@ fromApiPolicy ctx mbCancellationId now p = do
         negotiationFareMinTolerancePct = p.negotiationFareMinTolerancePct,
         negotiationFareMaxTolerancePct = p.negotiationFareMaxTolerancePct,
         luggageFitEnabled = p.luggageFitEnabled,
+        minimumFare = p.minimumFare,
         description = p.description,
         platformFee = p.platformFee,
         sgst = p.platformFeeSgst,
@@ -1632,6 +1635,8 @@ toApiChargeComponent = \case
   FarePolicyD.BusinessDiscountComponent -> Common.BusinessDiscountComponent
   FarePolicyD.AirportEntryFeeComponent -> Common.AirportEntryFeeComponent
   FarePolicyD.AirportEntryFeeTaxComponent -> Common.AirportEntryFeeTaxComponent
+  FarePolicyD.FareRoundOffComponent -> Common.FareRoundOffComponent
+  FarePolicyD.MinimumFareAdditionComponent -> Common.MinimumFareAdditionComponent
 
 fromApiChargeComponent :: Common.FPV2FareChargeComponent -> FarePolicyD.FareChargeComponent
 fromApiChargeComponent = \case
@@ -1689,3 +1694,5 @@ fromApiChargeComponent = \case
   Common.BusinessDiscountComponent -> FarePolicyD.BusinessDiscountComponent
   Common.AirportEntryFeeComponent -> FarePolicyD.AirportEntryFeeComponent
   Common.AirportEntryFeeTaxComponent -> FarePolicyD.AirportEntryFeeTaxComponent
+  Common.FareRoundOffComponent -> FarePolicyD.FareRoundOffComponent
+  Common.MinimumFareAdditionComponent -> FarePolicyD.MinimumFareAdditionComponent

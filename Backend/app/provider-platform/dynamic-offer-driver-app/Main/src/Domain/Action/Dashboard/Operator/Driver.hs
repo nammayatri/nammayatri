@@ -35,6 +35,7 @@ import qualified Domain.Action.UI.DriverOnboarding.CourtRecordCheck as CourtReco
 import qualified Domain.Action.UI.DriverOnboarding.Referral as DOR
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import qualified Domain.Action.UI.OperationHub as Domain
+import qualified Domain.Action.UI.Person as DUIPersonFields
 import qualified Domain.Action.UI.Registration as DReg
 import qualified Domain.Types.AadhaarCard as DAadhaarCard
 import qualified Domain.Types.Common as DC
@@ -722,8 +723,10 @@ postDriverOperatorVerifyJoiningOtp merchantShortId opCity mbAuthId requestorId r
       smsCfg <- asks (.smsCfg)
       deviceToken <- fromMaybeM (DeviceTokenNotFound) $ req.deviceToken
       let regId = Id authId :: Id SR.RegistrationToken
+      -- The code is checked before anything changes: only a caller who has the code this driver was sent may end
+      -- the driver's current links.
       SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver operator.id person.id) SGuard.LinkToOperator (SGuard.TargetDriver person.id) $ do
-        _ <-
+        verified <-
           DReg.verify
             regId
             DReg.AuthVerifyReq
@@ -733,6 +736,7 @@ postDriverOperatorVerifyJoiningOtp merchantShortId opCity mbAuthId requestorId r
                 socialLinkToken = Nothing
               }
             Nothing
+        unless (verified.person.id == person.id) $ throwError (InvalidRequest "This code was not sent to this mobile number")
         SA.endAssociationsForOperatorLink merchantOpCityId transporterConfig person operator.id
 
       verifyAndAssociateDriverWithOperator merchant merchantOpCityId operator person transporterConfig
@@ -1041,7 +1045,7 @@ getDriverReviewQueueRequest merchantShortId opCity entityType reviewRequestType 
           }
 
     mkApiCourtRecord cr =
-      API.Types.ProviderPlatform.Operator.Driver.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage}
+      API.Types.ProviderPlatform.Operator.Driver.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage, hasStoredReport = isJust cr.reportFilePath}
 
     mkApiPendingChallan pc =
       API.Types.ProviderPlatform.Operator.Driver.PendingChallanResult {pendingChallanCount = pc.pendingChallanCount, errorMessage = textAsReceived <$> pc.errorMessage}

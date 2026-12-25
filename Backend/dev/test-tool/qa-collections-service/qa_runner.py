@@ -25,6 +25,8 @@ import subprocess
 import threading
 import time
 import uuid
+import re
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Queue
@@ -65,6 +67,52 @@ def _qa_dir() -> Path:
     if env_override:
         return Path(env_override)
     return _qa_repo_root() / "src" / "api_tests"
+
+
+# The repo's own integration-test collections (Backend/dev/integration-tests/collections/<Suite>/), for the
+# ones the dashboard runs through Newman too (context-api NEWMAN_ONLY_COLLECTIONS). Each keeps its
+# environments in per-type folders (Local/, Master/) and its env files carry ${VAR:default} templates.
+INTEGRATION_COLLECTIONS_DIR = PROJECT_ROOT / "Backend" / "dev" / "integration-tests" / "collections"
+_ENV_TEMPLATE_RE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)(?::([^}]*))?\}")
+
+
+def _collection_dir(directory: str) -> Path:
+    """A directory of ny-qa-automation, or else of the repo's integration-test collections."""
+    qa = _qa_dir() / directory
+    if qa.is_dir():
+        return qa
+    integration = INTEGRATION_COLLECTIONS_DIR / directory
+    return integration if integration.is_dir() else qa
+
+
+def _resolve_env_path(directory: str, rel: str) -> Path:
+    """An env file of ny-qa-automation (shared at the top or in the directory), or else of an integration-test
+    collection, which keeps it in an env-type folder (Local/Local_X.postman_environment.json)."""
+    qa = _resolve_path(rel)
+    if qa.is_file():
+        return qa
+    integration = INTEGRATION_COLLECTIONS_DIR / directory
+    if integration.is_dir():
+        for candidate in sorted(integration.glob(f"*/{Path(rel).name}")):
+            if candidate.is_file():
+                return candidate
+    return qa
+
+
+def _materialize_env(env_path: Path):
+    """Fill the ${VAR:default} templates of an env file (from the environment, else the default) into a temp
+    file for Newman, as run-tests.sh does; None when the file has none, so the original is used."""
+    try:
+        text = env_path.read_text()
+    except OSError:
+        return None
+    if not _ENV_TEMPLATE_RE.search(text):
+        return None
+    filled = _ENV_TEMPLATE_RE.sub(lambda m: os.environ.get(m.group(1), m.group(2) or ""), text)
+    fd, tmp = tempfile.mkstemp(prefix="qa-env-", suffix=".postman_environment.json")
+    with os.fdopen(fd, "w") as f:
+        f.write(filled)
+    return Path(tmp)
 
 
 MAX_TRACKED_RUNS = 20
@@ -188,7 +236,7 @@ def _expand_collections(collections: list) -> list:
             expanded.append(c)
             continue
         directory = c.get("directory", "")
-        dir_path = _qa_dir() / directory
+        dir_path = _collection_dir(directory)
         if not dir_path.is_dir():
             continue
         for f in sorted(dir_path.iterdir()):
@@ -198,8 +246,17 @@ def _expand_collections(collections: list) -> list:
 
 
 def _run_one_collection(run_id: str, directory: str, filename: str, env_path: Path, eq: Queue, run: dict):
-    collection_path = _qa_dir() / directory / filename
+    collection_path = _collection_dir(directory) / filename
     label = Path(filename).stem
+    filled_env = _materialize_env(env_path) if env_path is not None else None
+    try:
+        return _run_collection_file(run_id, directory, collection_path, label, filled_env or env_path, eq, run)
+    finally:
+        if filled_env is not None:
+            filled_env.unlink(missing_ok=True)
+
+
+def _run_collection_file(run_id: str, directory: str, collection_path: Path, label: str, env_path, eq: Queue, run: dict):
 
     if not collection_path.is_file():
         _emit(run, eq, {"type": "collection_result", "collection": label, "directory": directory, "passed": 0, "failed": 1,
@@ -261,8 +318,8 @@ def _run_directory_group(run_id: str, directory: str, entries: list, default_env
         if run["abort"].is_set():
             break
         env_path = (
-            _resolve_path(c["envFile"]) if c.get("envFile")
-            else (_resolve_path(default_env_file) if default_env_file else None)
+            _resolve_env_path(directory, c["envFile"]) if c.get("envFile")
+            else (_resolve_env_path(directory, default_env_file) if default_env_file else None)
         )
         p, f = _run_one_collection(run_id, directory, c.get("filename", ""), env_path, eq, run)
         passed += p

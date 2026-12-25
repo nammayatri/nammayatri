@@ -62,7 +62,7 @@ import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
-import Kernel.Types.Common (HighPrecMeters (..), Meters (..))
+import Kernel.Types.Common (HighPrecMeters (..), Meters (..), Seconds (..))
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
@@ -77,7 +77,7 @@ import qualified Network.HTTP.Client.TLS as Http
 import qualified Network.HTTP.Types as HttpTypes
 import SharedLogic.ClientFeatures (ClientFeature (IN_APP_NAVIGATION), supportsClientFeature)
 import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp)
-import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, routeTraffic)
+import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersBetween, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, quoteSecondsFor, routeLine, routeTraffic)
 import SharedLogic.Ride (searchRequestKey)
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
@@ -171,7 +171,13 @@ data NavigationRouteRes = NavigationRouteRes
     -- 'trafficConfig'; empty when the route has no such stretch.
     traffic :: Maybe [TrafficStretch],
     -- | When OSRM gave the speeds the traffic is from: a route made at pickup is as old as that.
-    trafficAsOf :: Maybe UTCTime
+    trafficAsOf :: Maybe UTCTime,
+    -- | On a guided route (made from the quote's own points), the quote's travel time for this route
+    -- ('quoteSecondsFor'), which the app counts down as the time left instead of OSRM's on a long enough quote.
+    -- Absent on every plain route, OSRM's own even when it covers the quote as well: it may still be another road.
+    googleSeconds :: Maybe Double,
+    -- | The quote's whole length, sent with 'googleSeconds', for the app to tell a long ride from a short one.
+    quoteMeters :: Maybe Double
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -198,8 +204,18 @@ withLeadIn mbTraffic mbLeadIn resp =
         (trafficCfg, _) <- mbTraffic
         route <- listToMaybe resp.routes
         pure [TrafficStretch {fromMeters = stretchStart, toMeters = stretchEnd, level = trafficLevel} | (stretchStart, stretchEnd, trafficLevel) <- routeTraffic trafficCfg route],
-      trafficAsOf = snd <$> mbTraffic
+      trafficAsOf = snd <$> mbTraffic,
+      googleSeconds = Nothing,
+      quoteMeters = Nothing
     }
+
+-- | The response with the quote's travel time for its route and the quote's length ('quoteSecondsFor'), or without.
+withQuoteSeconds :: Maybe (Double, Double) -> NavigationRouteRes -> NavigationRouteRes
+withQuoteSeconds quoteTime res = res {googleSeconds = fst <$> quoteTime, quoteMeters = snd <$> quoteTime}
+
+-- | The quote's travel time for a route, as logged: nothing when the route has none.
+quoteSecondsDetails :: Maybe (Double, Double) -> [(Text, Text)]
+quoteSecondsDetails = maybe [] (\(seconds, _) -> [("googleSeconds", show (round seconds :: Int))])
 
 -- | Returns this city's OSRM route for the request. On the drop leg it keeps to the route quoted at search: the
 -- quote is matched to OSRM's roads (see 'matchCover'), and OSRM's own route is used only when that finds nothing
@@ -254,14 +270,15 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
         Right (guided, guidedDetails) -> case legToRequestedStop mbLegEnds req guided of
           Left reason -> usePlain reason (quoteDetails <> guidedDetails)
           Right (legRoute, legDetails) ->
-            joinGuided entityId cityId osrmCfg req legRoute >>= \case
-              Left reason -> usePlain reason (quoteDetails <> guidedDetails <> legDetails)
+            joinGuided entityId cityId osrmCfg req plain legRoute >>= \case
+              Left (reason, joinLogged) -> usePlain reason (quoteDetails <> guidedDetails <> legDetails <> joinLogged)
               Right joined -> case endAtRequestedStop (isJust mbLegEnds) req joined.routeResp of
                 Left reason -> usePlain reason (quoteDetails <> guidedDetails <> legDetails)
                 Right (routeResp, stopDetails) -> do
+                  let quoteSeconds = quoteSecondsFor searchRoute =<< listToMaybe routeResp.routes
                   logDecision "GUIDED" "matches_quote" $
-                    quoteDetails <> guidedDetails <> legDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))] <> stopDetails
-                  pure $ withLeadIn (trafficAt (fromMaybe startedAt mbMadeAt)) joined.dots routeResp
+                    quoteDetails <> guidedDetails <> legDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))] <> joined.joinLog <> stopDetails <> quoteSecondsDetails quoteSeconds
+                  pure $ withQuoteSeconds quoteSeconds (withLeadIn (trafficAt (fromMaybe startedAt mbMadeAt)) joined.dots routeResp)
 
 -- | For a ride with stops, its guided route from the stop before the one asked for ('previousStopOn'), as Google Maps
 -- would start the leg there: the driver is joined only on that leg, never on a leg already done that the route comes
@@ -337,7 +354,7 @@ cachedQuote ride = do
   pure $ case mbRouteInfo of
     Nothing -> Left "quote_not_cached"
     Just routeInfo -> case routeInfo.points of
-      Just searchRoutePoints@(_ : _) -> Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = quoteLength routeInfo.distance searchRoutePoints}
+      Just searchRoutePoints@(_ : _) -> Right SearchRoute {quotedPoints = searchRoutePoints, quotedMeters = quoteLength routeInfo.distance searchRoutePoints, quotedSeconds = (\(Seconds seconds) -> fromIntegral seconds) <$> routeInfo.duration}
       _ -> Left "quote_has_no_points"
 
 -- | The quote's route along OSRM's roads, or why there is none: the one made at pickup when it was made from this
@@ -369,7 +386,9 @@ data JoinedRoute = JoinedRoute
   { routeResp :: OSRM.NavigationRouteResp,
     joinedAtMeters :: Double,
     leadInMeters :: Double,
-    dots :: Maybe [Maps.LatLong]
+    dots :: Maybe [Maps.LatLong],
+    -- | For the log: how far OSRM's own route starts from where the driver is joined ('sameRoadMeters').
+    joinLog :: [(Text, Text)]
   }
 
 -- | The guided route from where the driver joins it, the part behind them cut off. On it anywhere
@@ -377,30 +396,52 @@ data JoinedRoute = JoinedRoute
 -- route's start (a join within 'dotsWithinMeters' of it: the ride's start, or the stop a leg starts at, see
 -- 'legToRequestedStop'): the shortest road onto it, if within
 -- 'leadInMaxMeters', drawn as dots. Left, for OSRM's own route instead, otherwise: a reroute is OSRM's.
-joinGuided :: ServiceFlow m r => Maybe Text -> Text -> OSRMCfg -> NavigationRouteReq -> OSRM.NavigationRouteResp -> m (Either Text JoinedRoute)
-joinGuided entityId cityId osrmCfg req guided = case guided.routes of
-  [] -> pure $ Left "guided_route_has_no_line"
+--
+-- Within 'leadInSkipMeters' of the guided route is not always on it: a service road or the other carriageway of a
+-- split road runs 10-15 m beside it, going the same way. OSRM's own route ('plain', asked for with the driver's heading)
+-- starts on the road the driver is on, so when it starts further than 'sameRoadMeters' from the guided route there,
+-- and nearer the driver than the guided route is, the driver is on another road: they get OSRM's route from it
+-- (@on_other_road@), not the guided road beside them, or at the route's start the road onto it as above. Without a
+-- heading OSRM may start on any road near, so it is not judged then.
+joinGuided :: ServiceFlow m r => Maybe Text -> Text -> OSRMCfg -> NavigationRouteReq -> OSRM.NavigationRouteResp -> OSRM.NavigationRouteResp -> m (Either (Text, [(Text, Text)]) JoinedRoute)
+joinGuided entityId cityId osrmCfg req plain guided = case guided.routes of
+  [] -> pure $ Left ("guided_route_has_no_line", [])
   route : _ -> do
     let joins = joinPoints leadInMaxMeters req.bearing req.origin route
-        joinedAt joinPoint roadMetersOnto mbDots =
+        plainStart = listToMaybe plain.routes >>= listToMaybe . routeLine
+        -- How far OSRM's own route starts from a join, and from the driver, when the driver's heading is known.
+        snapApart joinPoint = case (req.bearing, plainStart) of
+          (Just _, Just plainBegins) -> Just (metersBetween plainBegins joinPoint.point, metersBetween req.origin plainBegins)
+          _ -> Nothing
+        -- On another road: OSRM starts away from the guided road, and nearer the driver than it is. Nearer the guided
+        -- road it is not the driver's road but one OSRM's own profile does not take, the driver being on the guided one.
+        onSameRoad joinPoint = case snapApart joinPoint of
+          Just (metersApart, plainOff) -> metersApart <= sameRoadMeters || plainOff >= joinPoint.metersOff
+          Nothing -> True
+        snapDetails joinPoint =
+          maybe [] (\(metersApart, plainOff) -> [("snapApart", show (roundMeters metersApart)), ("plainOff", show (roundMeters plainOff))]) (snapApart joinPoint)
+        joinedAt joinPoint roadMetersOnto mbDots joinNotes =
           JoinedRoute
             { routeResp = OSRM.NavigationRouteResp {code = guided.code, routes = [cutRouteAt joinPoint route], tollsAvoided = guided.tollsAvoided, followsSearchRoute = guided.followsSearchRoute},
               joinedAtMeters = joinPoint.alongMeters,
               leadInMeters = roadMetersOnto,
-              dots = mbDots
+              dots = mbDots,
+              joinLog = joinNotes
             }
         nearStart = filter (\joinPoint -> joinPoint.alongMeters <= dotsWithinMeters) joins
-    case filter (\joinPoint -> joinPoint.metersOff <= leadInSkipMeters && not joinPoint.againstHeading) joins of
-      onRoute : _ -> pure $ Right (joinedAt onRoute 0 Nothing)
+        onGuided = filter (\joinPoint -> joinPoint.metersOff <= leadInSkipMeters && not joinPoint.againstHeading) joins
+        otherRoadDetails = maybe [] snapDetails (listToMaybe onGuided)
+    case filter onSameRoad onGuided of
+      onRoute : _ -> pure $ Right (joinedAt onRoute 0 Nothing (snapDetails onRoute))
       []
-        | null nearStart -> pure $ Left "off_guided_route"
+        | null nearStart -> pure $ Left (if null onGuided then "off_guided_route" else "on_other_road", otherRoadDetails)
         | otherwise -> do
           roads <- forM (take maxJoinsTried (sortOn (.metersOff) nearStart)) \joinPoint -> fmap (joinPoint,) <$> roadTo joinPoint.point
           pure $ case sortOn (\(joinPoint, (_, meters)) -> (meters, joinPoint.alongMeters)) (catMaybes roads) of
             (joinPoint, (line, meters)) : _
-              | meters <= leadInMaxMeters -> Right (joinedAt joinPoint meters (Just line))
-              | otherwise -> Left "lead_in_too_long"
-            [] -> Left "lead_in_failed"
+              | meters <= leadInMaxMeters -> Right (joinedAt joinPoint meters (Just line) otherRoadDetails)
+              | otherwise -> Left ("lead_in_too_long", otherRoadDetails)
+            [] -> Left ("lead_in_failed", otherRoadDetails)
   where
     roadTo target = do
       result <- withTryCatch "navigation:leadIn" $ OSRMRoutes.getRoutes entityId (Just cityId) osrmCfg Maps.GetRoutesReq {waypoints = req.origin NE.:| [target], mode = Just Maps.CAR, calcPoints = True}
@@ -417,6 +458,12 @@ leadInMaxMeters = 150
 -- | Closer than this to the route the driver is on it, and gets no 'leadIn'.
 leadInSkipMeters :: Double
 leadInSkipMeters = 15
+
+-- | OSRM's own route starting within this of the guided route is on the same road; further, on a road beside it (a
+-- service road, the other carriageway). On one road the two are usually the same point, but up to about 10 m apart
+-- beside an underpass or a service road, with the GPS between the two (Bengaluru rides, December 2026).
+sameRoadMeters :: Double
+sameRoadMeters = 10
 
 -- | Join points checked by road, nearest first: one OSRM call each.
 maxJoinsTried :: Int

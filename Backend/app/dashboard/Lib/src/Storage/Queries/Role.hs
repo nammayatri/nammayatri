@@ -26,7 +26,10 @@ import Sequelize as Se
 import Storage.Beam.BeamFlow
 import Storage.Beam.Common as SBC
 import qualified Storage.Beam.Role as BeamR
+import Storage.CachedQueries.AuthKeys (bumpRoles)
 
+-- | Every update here retires the cached roles after writing ('Storage.CachedQueries.AuthKeys'). A create retires
+-- nothing: a role that is not there yet is never cached.
 create :: BeamFlow m r => Role -> m ()
 create = createWithKV
 
@@ -44,6 +47,7 @@ markRoleAsDisabled roleId = do
       Se.Set BeamR.updatedAt now
     ]
     [Se.Is BeamR.id $ Se.Eq $ getId roleId]
+  bumpRoles
 
 updateRoleTwoFaMode :: BeamFlow m r => Id Role -> Role.TwoFaMode -> m ()
 updateRoleTwoFaMode roleId twoFaMode = do
@@ -53,6 +57,7 @@ updateRoleTwoFaMode roleId twoFaMode = do
       Se.Set BeamR.updatedAt now
     ]
     [Se.Is BeamR.id $ Se.Eq $ getId roleId]
+  bumpRoles
 
 findAllByName :: BeamFlow m r => [Text] -> m [Role]
 findAllByName names = findAllWithKV [Se.Is BeamR.name $ Se.In names]

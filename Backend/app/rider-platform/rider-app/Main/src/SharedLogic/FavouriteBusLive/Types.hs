@@ -7,6 +7,8 @@ module SharedLogic.FavouriteBusLive.Types
     routeTickerKey,
     routeLockKey,
     riderLockKey,
+    startLockKey,
+    shardCountKey,
     riderField,
     runField,
     parseField,
@@ -15,6 +17,8 @@ module SharedLogic.FavouriteBusLive.Types
     routeLockSecs,
     riderLockSecs,
     bucketGraceSecs,
+    maxShards,
+    defaultRouteBatchSize,
   )
 where
 
@@ -48,6 +52,7 @@ data RunState = RunState
   { lastSentKey :: Maybe Text,
     lastSentWindowEnd :: Maybe UTCTime,
     arrivingVehicles :: [Text],
+    lastArrivingAlertAt :: Maybe UTCTime,
     secondPushSent :: Bool,
     startedAt :: UTCTime
   }
@@ -55,7 +60,7 @@ data RunState = RunState
 
 emptyRunState :: UTCTime -> RunState
 emptyRunState startedAt =
-  RunState {lastSentKey = Nothing, lastSentWindowEnd = Nothing, arrivingVehicles = [], secondPushSent = False, startedAt}
+  RunState {lastSentKey = Nothing, lastSentWindowEnd = Nothing, arrivingVehicles = [], lastArrivingAlertAt = Nothing, secondPushSent = False, startedAt}
 
 data BucketField
   = RiderField (Id DSRL.SavedReqLocation)
@@ -65,17 +70,26 @@ data BucketField
 routeTag :: Id DIBC.IntegratedBPPConfig -> Text -> Text
 routeTag integratedBppConfigId routeCode = "{" <> integratedBppConfigId.getId <> ":" <> routeCode <> "}"
 
-bucketKey :: Id DIBC.IntegratedBPPConfig -> Text -> Text
-bucketKey integratedBppConfigId routeCode = "favBus:bucket:" <> routeTag integratedBppConfigId routeCode
+shardTag :: Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text
+shardTag integratedBppConfigId routeCode shard = routeTag integratedBppConfigId routeCode <> ":" <> show shard
 
-routeTickerKey :: Id DIBC.IntegratedBPPConfig -> Text -> Text
-routeTickerKey integratedBppConfigId routeCode = "favBus:routeTicker:" <> routeTag integratedBppConfigId routeCode
+bucketKey :: Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text
+bucketKey integratedBppConfigId routeCode shard = "favBus:bucket:" <> shardTag integratedBppConfigId routeCode shard
 
-routeLockKey :: Id DIBC.IntegratedBPPConfig -> Text -> Text
-routeLockKey integratedBppConfigId routeCode = "favBus:routeLock:" <> routeTag integratedBppConfigId routeCode
+routeTickerKey :: Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text
+routeTickerKey integratedBppConfigId routeCode shard = "favBus:routeTicker:" <> shardTag integratedBppConfigId routeCode shard
+
+routeLockKey :: Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text
+routeLockKey integratedBppConfigId routeCode shard = "favBus:routeLock:" <> shardTag integratedBppConfigId routeCode shard
+
+shardCountKey :: Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text
+shardCountKey integratedBppConfigId routeCode shard = "favBus:shardCount:" <> shardTag integratedBppConfigId routeCode shard
 
 riderLockKey :: Id DIBC.IntegratedBPPConfig -> Text -> Text -> Text
 riderLockKey integratedBppConfigId routeCode reminderId = "favBus:riderLock:" <> routeTag integratedBppConfigId routeCode <> ":" <> reminderId
+
+startLockKey :: Text -> Text
+startLockKey reminderId = "favBus:startLock:" <> reminderId
 
 runSuffix :: Text
 runSuffix = ":run"
@@ -95,7 +109,7 @@ parseField field = case T.stripSuffix runSuffix field of
     valid t = not (T.null t) && not (T.any (== ':') t)
 
 pushBatch :: Int
-pushBatch = 50
+pushBatch = 15
 
 tickerLockSecs :: Int
 tickerLockSecs = 90
@@ -108,3 +122,9 @@ riderLockSecs = 5
 
 bucketGraceSecs :: Int
 bucketGraceSecs = 600
+
+maxShards :: Int
+maxShards = 50
+
+defaultRouteBatchSize :: Int
+defaultRouteBatchSize = 250

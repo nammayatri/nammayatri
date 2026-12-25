@@ -5,6 +5,13 @@ module SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
     mkIdempotencyKey,
     isAlreadyDispatched,
     markAsDispatched,
+    categoryClaimTTLSeconds,
+    categoryClaimKey,
+    tryClaimCategoryDispatch,
+    releaseCategoryDispatch,
+    refreshCategoryClaim,
+    withCategoryClaim,
+    localDispatchDay,
 
     -- * Dispatch job shell (unused by callers yet — optional refactor target)
     SAPDispatchShellCfg (..),
@@ -36,10 +43,29 @@ module SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
     formatSAPTime,
 
     -- * Declarative JV posting
+    JVHeaderAttrs (..),
+    noHeaderAttrs,
     JVLeg (..),
     JVSpec (..),
     postJV,
     skipJvIfAlreadyPostedSuccess,
+
+    -- * Account mapping keys (must match MerchantServiceConfig SAP_Journal seed)
+    pgClearingAcct,
+    buyerAppReceivableAcct,
+    buyerAppPoolAcct,
+    rideFareRevenueAcct,
+    driverBalanceAcct,
+    payoutClearingAcct,
+    tdsPayableAcct,
+    tdsReceivableAcct,
+    bankAcctIncoming,
+    bankAcctOutgoing,
+    cgstPayableAcct,
+    sgstPayableAcct,
+    igstPayableAcct,
+    deferredRevenueAcct,
+    subscriptionRevenueAcct,
 
     -- * Journal entry transaction writer
     JournalTxnRowFields (..),
@@ -48,6 +74,8 @@ module SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
 where
 
 import Control.Applicative ((<|>))
+import qualified Data.Aeson as Aeson
+import qualified Data.ByteString.Lazy as BL
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import Data.Time (timeOfDayToTime)
@@ -104,6 +132,62 @@ isAlreadyDispatched key = do
 
 markAsDispatched :: (CacheFlow m r) => Text -> m ()
 markAsDispatched key = Hedis.setExp key ("1" :: Text) idempotencyTTLSeconds
+
+categoryClaimTTLSeconds :: Int
+categoryClaimTTLSeconds = 900
+
+categoryClaimKey :: Text -> Text -> Text -> Text
+categoryClaimKey mocId dayStr cat =
+  "SAP:CategoryClaim:" <> mocId <> ":" <> dayStr <> ":" <> cat
+
+tryClaimCategoryDispatch :: (CacheFlow m r, MonadFlow m) => Text -> Text -> Text -> m (Maybe Text)
+tryClaimCategoryDispatch mocId dayStr cat = do
+  token <- generateGUID
+  acquired <- Hedis.setNxExpire (categoryClaimKey mocId dayStr cat) categoryClaimTTLSeconds token
+  pure $ if acquired then Just token else Nothing
+
+releaseCategoryDispatch :: (CacheFlow m r) => Text -> Text -> Text -> Text -> m ()
+releaseCategoryDispatch mocId dayStr cat token = do
+  prefKey <- Hedis.buildKey (categoryClaimKey mocId dayStr cat)
+  void $
+    Hedis.runHedis
+      ( RawRedis.eval Lua.cmpAndDelScript [prefKey] [BL.toStrict (Aeson.encode token)] ::
+          RawRedis.Redis (Either RawRedis.Reply Integer)
+      )
+
+refreshCategoryClaim :: (CacheFlow m r) => Text -> Text -> Text -> Text -> m Bool
+refreshCategoryClaim mocId dayStr cat token = do
+  prefKey <- Hedis.buildKey (categoryClaimKey mocId dayStr cat)
+  res <-
+    Hedis.runHedis
+      ( RawRedis.eval
+          Lua.cmpAndExpireScript
+          [prefKey]
+          [BL.toStrict (Aeson.encode token), BL.toStrict (Aeson.encode categoryClaimTTLSeconds)] ::
+          RawRedis.Redis (Either RawRedis.Reply Integer)
+      )
+  pure (res == 1)
+
+withCategoryClaim ::
+  (CacheFlow m r, MonadFlow m, MonadMask m) =>
+  Text ->
+  Text ->
+  Text ->
+  a ->
+  (Text -> m a) ->
+  m a
+withCategoryClaim mocId dayStr cat skipValue action = do
+  mbToken <- tryClaimCategoryDispatch mocId dayStr cat
+  case mbToken of
+    Nothing -> do
+      logInfo $ "SAP dispatch: category " <> cat <> " already claimed for mocId=" <> mocId <> " day=" <> dayStr <> ", skipping"
+      pure skipValue
+    Just token ->
+      action token `finally` releaseCategoryDispatch mocId dayStr cat token
+
+localDispatchDay :: SAPDispatchJobParams -> Text
+localDispatchDay params =
+  show $ utctDay (addUTCTime (secondsToNominalDiffTime params.timeDiffFromUtc) params.startTime)
 
 -- ---------------------------------------------------------------------------
 -- Common job constraints (allocator SAP dispatch jobs)
@@ -458,6 +542,55 @@ padTwo n
   | otherwise = show n
 
 -- ---------------------------------------------------------------------------
+-- AccountMapping keys (must match MerchantServiceConfig SAP_Journal seed)
+-- ---------------------------------------------------------------------------
+
+pgClearingAcct :: Text
+pgClearingAcct = "PG_CLEARING A/C"
+
+buyerAppReceivableAcct :: Text
+buyerAppReceivableAcct = "BUYER_APP_RECEIVABLE A/C"
+
+buyerAppPoolAcct :: Text
+buyerAppPoolAcct = "BUYER_APP_POOL A/C"
+
+rideFareRevenueAcct :: Text
+rideFareRevenueAcct = "RIDE_FARE_REVENUE A/C"
+
+driverBalanceAcct :: Text
+driverBalanceAcct = "DRIVER/FO_BALANCE A/C"
+
+payoutClearingAcct :: Text
+payoutClearingAcct = "PAYOUT_CLEARING A/C"
+
+tdsPayableAcct :: Text
+tdsPayableAcct = "TDS_PAYABLE A/C"
+
+tdsReceivableAcct :: Text
+tdsReceivableAcct = "TDS_RECEIVABLE A/C"
+
+bankAcctIncoming :: Text
+bankAcctIncoming = "BANK_INCOMING A/C"
+
+bankAcctOutgoing :: Text
+bankAcctOutgoing = "BANK_OUTGOING A/C"
+
+cgstPayableAcct :: Text
+cgstPayableAcct = "CGST_PAYABLE A/C"
+
+sgstPayableAcct :: Text
+sgstPayableAcct = "SGST_PAYABLE A/C"
+
+igstPayableAcct :: Text
+igstPayableAcct = "IGST_PAYABLE A/C"
+
+deferredRevenueAcct :: Text
+deferredRevenueAcct = "DEFERRED_REVENUE A/C"
+
+subscriptionRevenueAcct :: Text
+subscriptionRevenueAcct = "SUBSCRIPTION_REVENUE A/C"
+
+-- ---------------------------------------------------------------------------
 -- Redis batch-id counter
 -- ---------------------------------------------------------------------------
 
@@ -468,16 +601,17 @@ getNextBatchId :: (BeamFlow m r, CacheFlow m r) => m Text
 getNextBatchId = do
   prefKey <- Hedis.buildKey sapBatchIdCounterKey
   mbVal <-
-    Hedis.runHedis
-      ( RawRedis.eval Lua.incrIfExistsScript [prefKey] [] ::
-          RawRedis.Redis (Either RawRedis.Reply (Maybe Integer))
-      )
+    Hedis.dualWriteCounter "getNextBatchId" sapBatchIdCounterKey $
+      Hedis.runHedis
+        ( RawRedis.eval Lua.incrIfExistsScript [prefKey] [] ::
+            RawRedis.Redis (Either RawRedis.Reply (Maybe Integer))
+        )
   case mbVal of
     Just n -> pure $ show n
     Nothing -> do
       seedVal <- getSeedFromDb
       void $ Hedis.setNx sapBatchIdCounterKey seedVal
-      show <$> Hedis.incr sapBatchIdCounterKey
+      show <$> Hedis.incr Hedis.StrictCounter sapBatchIdCounterKey
 
 getSeedFromDb :: (BeamFlow m r) => m Integer
 getSeedFromDb = do
@@ -501,8 +635,10 @@ saveSapJournalEntries ::
   UTCTime ->
   Maybe Text ->
   Currency ->
+  Maybe Text ->
+  Maybe Text ->
   m (Id SJE.SapJournalEntry, Text)
-saveSapJournalEntries req mbResp entryStatus txnType txnCount mId mocid periodStart periodEnd mbErrMsg currency = do
+saveSapJournalEntries req mbResp entryStatus txnType txnCount mId mocid periodStart periodEnd mbErrMsg currency mbBapId mbBapName = do
   let reqHeaders = req.headers
       respHeaders = maybe [] (.responseHeaders) mbResp
   results <- forM reqHeaders $ \reqHeader -> do
@@ -530,6 +666,8 @@ saveSapJournalEntries req mbResp entryStatus txnType txnCount mId mocid periodSt
             periodStartTime = periodStart,
             periodEndTime = periodEnd,
             rawResponse = (.rawXml) <$> mbResp,
+            bapId = mbBapId,
+            bapName = mbBapName,
             merchantId = mId.getId,
             merchantOperatingCityId = mocid.getId
           }
@@ -621,29 +759,48 @@ handleSAPResponse ::
   UTCTime ->
   UTCTime ->
   Currency ->
+  Maybe Text ->
+  Maybe Text ->
   (Id SJE.SapJournalEntry -> Text -> m ()) ->
   m Bool
-handleSAPResponse label req result txnType txnCount mId mocid periodStart periodEnd currency saveTransactionAction =
+handleSAPResponse label req result txnType txnCount mId mocid periodStart periodEnd currency mbBapId mbBapName saveTransactionAction =
   case result of
     Left err -> do
       logError $ "SAP " <> label <> " dispatch failed: " <> err
-      _ <- saveSapJournalEntries req Nothing SJE.FAILED txnType txnCount mId mocid periodStart periodEnd (Just err) currency
+      _ <- saveSapJournalEntries req Nothing SJE.FAILED txnType txnCount mId mocid periodStart periodEnd (Just err) currency mbBapId mbBapName
       pure False
     Right resp
       | hasErrorResponse resp -> do
         logError $ "SAP " <> label <> " dispatch returned error response"
-        _ <- saveSapJournalEntries req (Just resp) SJE.FAILED txnType txnCount mId mocid periodStart periodEnd (Just "SAP returned error msgtyp=E") currency
+        _ <- saveSapJournalEntries req (Just resp) SJE.FAILED txnType txnCount mId mocid periodStart periodEnd (Just "SAP returned error msgtyp=E") currency mbBapId mbBapName
         pure False
       | otherwise -> do
         forM_ resp.responseHeaders $ \hdr ->
           logInfo $ "SAP " <> label <> " response: batchId=" <> fromMaybe "" hdr.batchId <> " msgtyp=" <> fromMaybe "" hdr.msgtyp
-        (sapEntryId, sapBatchId) <- saveSapJournalEntries req (Just resp) SJE.SUCCESS txnType txnCount mId mocid periodStart periodEnd Nothing currency
+        (sapEntryId, sapBatchId) <- saveSapJournalEntries req (Just resp) SJE.SUCCESS txnType txnCount mId mocid periodStart periodEnd Nothing currency mbBapId mbBapName
         saveTransactionAction sapEntryId sapBatchId
         pure True
 
 -- ---------------------------------------------------------------------------
 -- Declarative JV posting
 -- ---------------------------------------------------------------------------
+
+-- | Optional header-level attributes for a JV (mirrors SAPJournalHeader attr slots).
+data JVHeaderAttrs = JVHeaderAttrs
+  { attrName1 :: Maybe Text,
+    attrValue1 :: Maybe Text,
+    attrName2 :: Maybe Text,
+    attrValue2 :: Maybe Text,
+    attrName3 :: Maybe Text,
+    attrValue3 :: Maybe Text,
+    attrName4 :: Maybe Text,
+    attrValue4 :: Maybe Text,
+    attrName5 :: Maybe Text,
+    attrValue5 :: Maybe Text
+  }
+
+noHeaderAttrs :: JVHeaderAttrs
+noHeaderAttrs = JVHeaderAttrs Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
 
 -- | One GL leg of a journal voucher.
 data JVLeg = JVLeg
@@ -658,6 +815,9 @@ data JVSpec m = JVSpec
     legs :: [JVLeg],
     transactionType :: SJE.TransactionType,
     txnCount :: Int,
+    headerAttrs :: JVHeaderAttrs,
+    bapId :: Maybe Text,
+    bapName :: Maybe Text,
     saveRows :: Id SJE.SapJournalEntry -> Text -> m () -- called on SUCCESS with (sapEntryId, batchId)
   }
 
@@ -669,8 +829,9 @@ skipJvIfAlreadyPostedSuccess ::
   UTCTime ->
   Text ->
   SJE.TransactionType ->
+  Maybe Text ->
   m Bool
-skipJvIfAlreadyPostedSuccess mocid fromTime toTime label txnType = do
+skipJvIfAlreadyPostedSuccess mocid fromTime toTime label txnType mbBapId = do
   mbExisting <-
     QSJE.findSuccessForPeriod
       mocid.getId
@@ -678,6 +839,7 @@ skipJvIfAlreadyPostedSuccess mocid fromTime toTime label txnType = do
       toTime
       label
       txnType
+      mbBapId
   case mbExisting of
     Nothing -> pure False
     Just existing -> do
@@ -728,7 +890,7 @@ postJV sapCfg token params currency spec = do
       logInfo $ "No non-zero items for " <> spec.label <> ", skipping"
       pure True
     else do
-      alreadyPosted <- skipJvIfAlreadyPostedSuccess mocid fromTime toTime spec.label txnType
+      alreadyPosted <- skipJvIfAlreadyPostedSuccess mocid fromTime toTime spec.label txnType spec.bapId
       if alreadyPosted
         then pure True
         else do
@@ -738,10 +900,30 @@ postJV sapCfg token params currency spec = do
               mkItem bId (show itemNum) leg.accountKey sapCfg.accountMapping leg.direction leg.amount currency
           let filtered = filterZeroItems items
           logInfo $ "Dispatching " <> spec.label <> " to SAP, txnCount=" <> show spec.txnCount
-          req <- buildJournalRequestFromItems sapCfg spec.label fromTime params.timeDiffFromUtc filtered
+          reqBase <- buildJournalRequestFromItems sapCfg spec.label fromTime params.timeDiffFromUtc filtered
+          let req = applyJVHeaderAttrs spec.headerAttrs reqBase
           logInfo $ "SAP journal entry request body = " <> show req
           result <- callSAPWithRetry sapCfg token req spec.label maxRetries
-          handleSAPResponse spec.label req result txnType spec.txnCount mId mocid fromTime toTime currency spec.saveRows
+          handleSAPResponse spec.label req result txnType spec.txnCount mId mocid fromTime toTime currency spec.bapId spec.bapName spec.saveRows
+
+applyJVHeaderAttrs :: JVHeaderAttrs -> SAPJournalRequest -> SAPJournalRequest
+applyJVHeaderAttrs attrs req = req {headers = map setAttrs req.headers}
+  where
+    setAttrs :: SAPJournalHeader -> SAPJournalHeader
+    setAttrs SAPJournalHeader {..} =
+      SAPJournalHeader
+        { attrName1 = attrs.attrName1,
+          attrValue1 = attrs.attrValue1,
+          attrName2 = attrs.attrName2,
+          attrValue2 = attrs.attrValue2,
+          attrName3 = attrs.attrName3,
+          attrValue3 = attrs.attrValue3,
+          attrName4 = attrs.attrName4,
+          attrValue4 = attrs.attrValue4,
+          attrName5 = attrs.attrName5,
+          attrValue5 = attrs.attrValue5,
+          ..
+        }
 
 -- ---------------------------------------------------------------------------
 -- Journal Entry Transaction persistence (individual source transactions)

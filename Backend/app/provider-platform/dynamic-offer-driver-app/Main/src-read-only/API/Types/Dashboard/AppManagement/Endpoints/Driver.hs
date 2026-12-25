@@ -38,7 +38,7 @@ type GetDriverFleetListRides =
          "financeData"
          Kernel.Prelude.Bool
     :> Get
-         '[JSON]
+         ('[JSON])
          Domain.Action.UI.Ride.DriverRideListRes
 
 data DriverUserActionType
@@ -47,10 +47,10 @@ data DriverUserActionType
   deriving anyclass (ToSchema)
 
 instance ToJSON DriverUserActionType where
-  toJSON GET_DRIVER_FLEET_LIST_RIDES = Data.Aeson.String "GET_DRIVER_FLEET_LIST_RIDES"
+  toJSON (GET_DRIVER_FLEET_LIST_RIDES) = Data.Aeson.String "GET_DRIVER_FLEET_LIST_RIDES"
 
 instance FromJSON DriverUserActionType where
   parseJSON (Data.Aeson.String "GET_DRIVER_FLEET_LIST_RIDES") = pure GET_DRIVER_FLEET_LIST_RIDES
   parseJSON _ = fail "GET_DRIVER_FLEET_LIST_RIDES expected"
 
-$(Data.Singletons.TH.genSingletons [''DriverUserActionType])
+$(Data.Singletons.TH.genSingletons [(''DriverUserActionType)])

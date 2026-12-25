@@ -23,6 +23,7 @@ import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as DPlan
 import qualified Kernel.External.Payment.Interface as Payment
+import qualified Kernel.External.Payment.Interface.Stripe as PaymentStripe
 import qualified Kernel.External.Payment.Juspay.Config as Fields
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
@@ -166,6 +167,17 @@ fetchLegalEntityName ::
   Maybe DMPM.PaymentMode ->
   m (Maybe Text)
 fetchLegalEntityName merchantOpCityId paymentMode = runWithServiceConfig (\cfg _ -> pure $ Payment.legalEntityName cfg) (.getBankAccount) merchantOpCityId paymentMode ()
+
+fetchEffectiveChargeRouting ::
+  ServiceFlow m r =>
+  Id DMOC.MerchantOperatingCity ->
+  Maybe DMPM.PaymentMode ->
+  m (Maybe Payment.ChargeRouting)
+fetchEffectiveChargeRouting merchantOpCityId paymentMode = runWithServiceConfig (\cfg _ -> pure $ effectiveChargeRouting cfg) (.getBankAccount) merchantOpCityId paymentMode ()
+  where
+    effectiveChargeRouting = \case
+      Payment.StripeConfig stripeCfg -> Just $ PaymentStripe.effectiveChargeRouting stripeCfg Nothing
+      _ -> Nothing
 
 modifyPaymentServiceByMode :: Payment.PaymentService -> DMPM.PaymentMode -> Payment.PaymentService
 modifyPaymentServiceByMode Payment.Stripe DMPM.LIVE = Payment.Stripe

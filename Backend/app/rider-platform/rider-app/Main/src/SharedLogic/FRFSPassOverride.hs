@@ -850,8 +850,8 @@ consumeTrip payment benefit quantity
     -- DECRBY is atomic but will happily go negative, so an overspend is put straight back. Two
     -- riders racing the last trip both see a negative and both restore it; neither is charged.
     decrBySpend key toSpend = do
-      remaining <- Redis.decrby key (fromIntegral toSpend)
-      when (remaining < 0) . void $ Redis.incrby key (fromIntegral toSpend)
+      remaining <- Redis.decrby Redis.StrictCounter key (fromIntegral toSpend)
+      when (remaining < 0) . void $ Redis.incrby Redis.StrictCounter key (fromIntegral toSpend)
       pure remaining
 
 refundTrip :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> OverrideBenefit -> Int -> m ()
@@ -870,7 +870,7 @@ refundTrip payment benefit quantity = unless (isUnlimitedBenefit benefit) . with
       -- search on the same pass leaves the rider holding more trips than the pass ever granted.
       mbCapacity <- tripCapacity payment benefit 0
       void $ seededRemainingTrips live (allowanceFor live benefit)
-      credited <- Redis.incrby key (fromIntegral (max 1 quantity))
+      credited <- Redis.incrby Redis.StrictCounter key (fromIntegral (max 1 quantity))
       remaining <- case mbCapacity of
         Just capacity
           | credited > fromIntegral capacity -> do
@@ -888,16 +888,16 @@ adjustTrips payment entry delta
   | otherwise = do
     let key = makeTripCountKey payment.id
     void $ seededRemainingTrips payment (allowanceFor payment benefit)
-    adjusted <- Redis.incrby key (fromIntegral delta)
+    adjusted <- Redis.incrby Redis.StrictCounter key (fromIntegral delta)
     if adjusted < 0
       then do
-        void $ Redis.incrby key (fromIntegral (negate delta))
+        void $ Redis.incrby Redis.StrictCounter key (fromIntegral (negate delta))
         pure . Left $ "Only " <> show (adjusted - fromIntegral delta) <> " trips left, cannot remove " <> show (negate delta)
       else do
         let remaining = fromIntegral adjusted
         withTryCatch "FRFSPassOverride:adjustTrips:persist" (refreshTripCountTtl payment key >> QPurchasedPassPayment.updateAvailableTripCountById (Just remaining) payment.id) >>= \case
           Left err -> do
-            void $ Redis.incrby key (fromIntegral (negate delta))
+            void $ Redis.incrby Redis.StrictCounter key (fromIntegral (negate delta))
             logError $ "FRFSPassOverride:adjustTrips persisting failed, reverted the Redis count paymentId=" <> payment.id.getId <> " delta=" <> show delta <> " err=" <> show err
             throwM err
           Right () -> do
@@ -909,7 +909,7 @@ adjustTrips payment entry delta
 revertTripAdjustment :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> Int -> m ()
 revertTripAdjustment payment delta = do
   let key = makeTripCountKey payment.id
-  remaining <- Redis.incrby key (fromIntegral (negate delta))
+  remaining <- Redis.incrby Redis.StrictCounter key (fromIntegral (negate delta))
   QPurchasedPassPayment.updateAvailableTripCountById (Just (fromIntegral remaining)) payment.id
   logWarning $ "FRFSPassOverride:revertTripAdjustment paymentId=" <> payment.id.getId <> " delta=" <> show delta <> " -> " <> show remaining
 

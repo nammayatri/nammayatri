@@ -69,14 +69,24 @@ getPaymentRefundRequestList merchantShortId opCity mbDashboardLanguage mbLimit m
   refundRequests <- runInReplica $ QRefundRequest.findAllRefundRequestItem merchantOpCity.id limit offset status code customerId orderId from to
   let count = length refundRequests
   let summary = Common.Summary {totalCount = count, count}
-  items <- forM refundRequests $ \rr -> mkRefundRequestItem rr <$> DRidePayment.refundDescriptionText merchantOpCity.id mbDashboardLanguage rr.description
+  items <- forM refundRequests $ \rr -> do
+    rrOrderId <- QRefundRequest.orderIdOf rr
+    mkRefundRequestItem rrOrderId rr <$> DRidePayment.refundDescriptionText merchantOpCity.id mbDashboardLanguage rr.description
   pure $ Common.RefundRequestResp {refundRequests = items, summary = summary}
   where
     maxLimit = 20
     defaultLimit = 10
 
-mkRefundRequestItem :: DRefundRequest.RefundRequest -> TranslatedText -> Common.RefundRequestItem
-mkRefundRequestItem DRefundRequest.RefundRequest {..} translatedDescription =
+-- | A support refund is approved and recorded as paid on its own screens only: acting on it here would skip
+--   its approval steps and send money.
+findStandardRefund :: Id DRefundRequest.RefundRequest -> Flow DRefundRequest.RefundRequest
+findStandardRefund refundRequestId = do
+  refundRequest <- QRefundRequest.findById refundRequestId >>= fromMaybeM (RefundRequestDoesNotExist refundRequestId.getId)
+  when (refundRequest.requestType == Just DRefundRequest.SUPPORT) $ throwError (RefundRequestDoesNotExist refundRequestId.getId)
+  pure refundRequest
+
+mkRefundRequestItem :: Id DPaymentOrder.PaymentOrder -> DRefundRequest.RefundRequest -> TranslatedText -> Common.RefundRequestItem
+mkRefundRequestItem orderId DRefundRequest.RefundRequest {orderId = _, ..} translatedDescription =
   Common.RefundRequestItem
     { description = translatedDescription,
       refundsAmount = flip PriceAPIEntity currency <$> refundsAmount,
@@ -94,21 +104,23 @@ getPaymentRefundRequestInfo ::
   Maybe Text ->
   Flow Common.RefundRequestInfoResp
 getPaymentRefundRequestInfo merchantShortId opCity mbDashboardLanguage refundRequestId refreshRefunds _mbRequestorId = do
-  refundRequest <- QRefundRequest.findById refundRequestId >>= fromMaybeM (RefundRequestDoesNotExist refundRequestId.getId)
+  refundRequest <- findStandardRefund refundRequestId
   translatedDescription <- DRidePayment.refundDescriptionText refundRequest.merchantOperatingCityId mbDashboardLanguage refundRequest.description
-  mbRideId <- SPayment.getRideIdForOrder refundRequest.orderId
+  orderId <- QRefundRequest.orderIdOf refundRequest
+  mbRideId <- SPayment.getRideIdForOrder orderId
   let refundRequestInfoHandler =
         DRidePayment.RefundRequestInfoHandler
           { validateRefundRequestOwner = \rr -> do
               merchant <- CQM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
               merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
               unless (rr.merchantOperatingCityId == merchantOpCity.id) $ throwError (RefundRequestDoesNotExist refundRequestId.getId),
-            mkRefundRequestInfoResp = mkRefundRequestInfoResp mbRideId translatedDescription,
+            mkRefundRequestInfoResp = mkRefundRequestInfoResp orderId mbRideId translatedDescription,
             fetchRefunds = \refundsId -> (Just <$>) $ HQRefunds.findById refundsId >>= fromMaybeM (InvalidRequest $ "No refunds matches passed data \"" <> refundsId.getId <> "\" not exist.") -- required only for admin
           }
   DRidePayment.fetchPaymentRefundRequestInfo @Common.RefundRequestInfoResp refundRequestInfoHandler refreshRefunds refundRequest
 
 mkRefundRequestInfoResp ::
+  Id DPaymentOrder.PaymentOrder ->
   Maybe (Id DRide.Ride) ->
   TranslatedText ->
   DRefundRequest.RefundRequest ->
@@ -117,7 +129,7 @@ mkRefundRequestInfoResp ::
   Maybe Text ->
   Maybe SupportReferences ->
   Common.RefundRequestInfoResp
-mkRefundRequestInfoResp rideId translatedDescription DRefundRequest.RefundRequest {..} evidence refundStatus errorCode supportReferences =
+mkRefundRequestInfoResp orderId rideId translatedDescription DRefundRequest.RefundRequest {orderId = _, ..} evidence refundStatus errorCode supportReferences =
   Common.RefundRequestInfoResp
     { description = translatedDescription,
       refundsAmount = flip PriceAPIEntity currency <$> refundsAmount,
@@ -140,17 +152,17 @@ postPaymentRefundRequestRespond ::
   Flow Common.RefundRequestRespondResp
 postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbRequestorId req = do
   -- Resolve the row before acquiring the lock so the per-orderId key can be derived from it.
-  refundRequest <- QRefundRequest.findById refundRequestId >>= fromMaybeM (RefundRequestDoesNotExist refundRequestId.getId)
-  let orderId = refundRequest.orderId
+  refundRequest <- findStandardRefund refundRequestId
+  orderId <- QRefundRequest.orderIdOf refundRequest
   eResult <- Redis.whenWithLockRedisAndReturnValue (DRidePayment.refundRequestProccessingKey orderId) 60 $ do
     merchant <- CQM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
     merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
     unless (refundRequest.merchantOperatingCityId == merchantOpCity.id) $ throwError (RefundRequestDoesNotExist refundRequestId.getId)
     case (refundRequest.status, req.approve) of
-      (DRefundRequest.OPEN, True) -> initiateRefunds refundRequest
-      (DRefundRequest.OPEN, False) -> rejectRefunds refundRequest
-      (DRefundRequest.FAILED, True) -> initiateRetryRefunds refundRequest -- initiate new attempt
-      (DRefundRequest.FAILED, False) -> rejectRefunds refundRequest
+      (DRefundRequest.OPEN, True) -> initiateRefunds orderId refundRequest
+      (DRefundRequest.OPEN, False) -> rejectRefunds orderId refundRequest
+      (DRefundRequest.FAILED, True) -> initiateRetryRefunds orderId refundRequest -- initiate new attempt
+      (DRefundRequest.FAILED, False) -> rejectRefunds orderId refundRequest
       (DRefundRequest.APPROVED, True) -> throwError (InvalidRequest "Refund request already approved")
       (DRefundRequest.APPROVED, False) -> throwError (InvalidRequest "Couldn't reject refund request as it's already approved and refunds initiated")
       (DRefundRequest.REJECTED, True) -> throwError (InvalidRequest "Refund request already rejected") -- should we allow approve if previously rejected?
@@ -162,38 +174,38 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
       throwError (InvalidRequest "Order refund already in progress")
     Right result -> return result
   where
-    initiateRetryRefunds refundRequest = do
+    initiateRetryRefunds orderId refundRequest = do
       -- A retry can't tell a gateway timeout from a decline, and the retry's status is read off the order's first refund.
       when (refundRequest.refundPurpose == DRefundRequest.BOOKING_DEPOSIT) $
         throwError (InvalidRequest "Retrying a booking deposit refund is disabled; settle it manually")
       unless (req.retryRefunds == Just True) $
         throwError (InvalidRequest "Refund was failed. Set retryRefund flag for new attempt")
-      initiateRefunds refundRequest
+      initiateRefunds orderId refundRequest
 
-    initiateRefunds refundRequest
+    initiateRefunds orderId refundRequest
       | refundRequest.refundPurpose == DRefundRequest.BOOKING_DEPOSIT =
         throwError (InvalidRequest "Booking deposit refunds are issued automatically; they cannot be approved here")
       | otherwise = do
-        logInfo $ "Refund request approved by admin: orderId: " <> refundRequest.orderId.getId <> ". Initiate refunds: refundsTries: " <> show (refundRequest.refundsTries + 1)
+        logInfo $ "Refund request approved by admin: orderId: " <> orderId.getId <> ". Initiate refunds: refundsTries: " <> show (refundRequest.refundsTries + 1)
         -- Approved breakdown: admin's override if supplied, else the prior approval (retry) or the customer's requested set.
         let approvedComps = req.refundComponents <&> map (\c -> DRefundRequest.RefundComponentAmount {amount = c.amount.amount, component = c.component})
             -- like the components, fall back to the prior approval on retry so an omitted flag can't flip absorb->clawback
             deductFromDriver = req.deductFromDriver <|> refundRequest.deductFromDriver
         comps <- (approvedComps <|> refundRequest.approvedRefundedComponents <|> refundRequest.requestedRefundComponents) & fromMaybeM (InvalidRequest "No refund components to approve")
         when (null comps) $ throwError (InvalidRequest "No refund components to approve")
-        rideId <- SPayment.getRideIdForOrder refundRequest.orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> refundRequest.orderId.getId)
+        rideId <- SPayment.getRideIdForOrder orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> orderId.getId)
         ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
         booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
         -- Per-city kill-switch: approving/retrying is rejected too, so rows predating a
         -- city being switched off can't be pushed through.
-        refundsEnabled <- ChargePolicy.refundsEnabledFor booking.merchantOperatingCityId (DRidePayment.chargePurposeOfRefund refundRequest.refundPurpose)
+        refundsEnabled <- maybe (pure False) (ChargePolicy.refundsEnabledFor booking.merchantOperatingCityId) (DRidePayment.chargePurposeOfRefund refundRequest.refundPurpose)
         unless refundsEnabled $
           throwError (InvalidRequest "Payment refunds are not enabled for this city")
         -- Component-wise ledger cap — same basis as customer create / admin initiate.
         DRidePayment.validateRefundComponents rideId booking (map (\c -> API.Types.UI.RidePayment.RefundComponentReq {component = c.component, amount = PriceAPIEntity c.amount refundRequest.currency}) comps)
-        existingRequests <- QRefundRequest.findAllByOrderId refundRequest.orderId
+        existingRequests <- QRefundRequest.findAllByOrderId (Just orderId)
         when (any (\r -> r.status == DRefundRequest.APPROVED && r.id /= refundRequest.id) existingRequests) $
-          throwError (InvalidRequest $ "Another refund request is in flight for order: " <> refundRequest.orderId.getId)
+          throwError (InvalidRequest $ "Another refund request is in flight for order: " <> orderId.getId)
         let updRefundsAmount = Just (sum (map (.amount) comps))
         QRefundRequest.updateRefundDetails DRefundRequest.APPROVED req.responseDescription updRefundsAmount (refundRequest.refundsTries + 1) deductFromDriver (Just comps) refundRequest.id
         let updRefundRequest =
@@ -208,11 +220,11 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
         Notify.notifyRefunds updRefundRequest
         sendRefund booking ride updRefundRequest (fromMaybe False req.retryRefunds)
 
-    rejectRefunds refundRequest = do
-      logInfo $ "Refund request rejected by admin: orderId: " <> refundRequest.orderId.getId
+    rejectRefunds orderId refundRequest = do
+      logInfo $ "Refund request rejected by admin: orderId: " <> orderId.getId
       QRefundRequest.updateRefundDetails DRefundRequest.REJECTED req.responseDescription refundRequest.refundsAmount refundRequest.refundsTries Nothing Nothing refundRequest.id
       let updRefundRequest = refundRequest{DRefundRequest.status = DRefundRequest.REJECTED, DRefundRequest.responseDescription = req.responseDescription}
-      mbRideId <- SPayment.getRideIdForOrder updRefundRequest.orderId
+      mbRideId <- SPayment.getRideIdForOrder orderId
       whenJust mbRideId $ \rid -> QRide.updateRefundRequestStatus (Just updRefundRequest.status) rid
       Notify.notifyRefunds updRefundRequest
       pure Common.RefundRequestRespondResp {status = updRefundRequest.status, refundStatus = Nothing, errorCode = Nothing}
@@ -336,7 +348,7 @@ postPaymentRefundRequestBookingInitiate merchantShortId opCity phantomBookingId 
     throwError (InvalidRequest $ "Booking deposit for " <> bookingId.getId <> " was forfeited (captured to revenue); nothing to refund")
   Charge.unwind booking
   orders <- Charge.ordersOf booking charge
-  reqs <- concat <$> mapM (QRefundRequest.findAllByOrderId . (.id)) orders
+  reqs <- concat <$> mapM (QRefundRequest.findAllByOrderId . Just . (.id)) orders
   let deposits = filter (\r -> r.refundPurpose == DRefundRequest.BOOKING_DEPOSIT) reqs
   -- Prefer a live/actionable row over historical ones; any representative is fine beyond that.
   case find (\r -> r.status `elem` [DRefundRequest.APPROVED, DRefundRequest.FAILED, DRefundRequest.OPEN]) deposits <|> listToMaybe deposits of

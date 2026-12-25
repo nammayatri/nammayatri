@@ -1663,9 +1663,10 @@ notifyOnNewMessage ::
   SRB.Booking ->
   T.Text ->
   m ()
-notifyOnNewMessage booking message = notifyChatMessage booking.riderId message ()
+notifyOnNewMessage booking message = notifyChatMessage booking.riderId Nothing message ()
 
--- | The driver's chat message as a CHAT_MESSAGE push; `entityData` rides in the notification's entity data.
+-- | A ride chat message as a CHAT_MESSAGE push, titled with the sender's name: another rider's on a shared-route run, or
+-- the driver when none is given. `entityData` rides in the notification's entity data.
 notifyChatMessage ::
   ( ServiceFlow m r,
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
@@ -1673,14 +1674,17 @@ notifyChatMessage ::
     ToJSON a
   ) =>
   Id Person ->
+  Maybe T.Text ->
   T.Text ->
   a ->
   m ()
-notifyChatMessage riderId message entityData = do
+notifyChatMessage riderId mbSenderName message entityData = do
   person <- runInReplica $ Person.findById riderId >>= fromMaybeM (PersonNotFound riderId.getId)
   let merchantOperatingCityId = person.merchantOperatingCityId
-  -- The row names the sender; the message itself is the body.
-  (title, _) <- buildMerchantPNContentWithFallback merchantOperatingCityId person.language RiderPush_RideChat_Title [] ("Driver", message)
+  -- The title names the sender (the driver's from the row); the message itself is the body.
+  title <- case mbSenderName of
+    Just senderName -> pure senderName
+    Nothing -> fst <$> buildMerchantPNContentWithFallback merchantOperatingCityId person.language RiderPush_RideChat_Title [] ("Driver", message)
   notificationSoundFromConfig <- SQNSC.findByNotificationType Notification.CHAT_MESSAGE merchantOperatingCityId
   let notificationSound = maybe Nothing NSC.defaultSound notificationSoundFromConfig
   let notificationData =
@@ -2327,7 +2331,7 @@ notifyRefunds' pushKey DRefundRequest.RefundRequest {..} = do
     EmptyDynamicParam
     entity
     Nothing
-    [ ("rideId", orderId.getId), -- should we use rideShortId?
+    [ ("rideId", maybe "" (.getId) orderId), -- should we use rideShortId?
       ("refundPurpose", show refundPurpose),
       ("status", show status),
       ("code", code.getRefundRequestCode),

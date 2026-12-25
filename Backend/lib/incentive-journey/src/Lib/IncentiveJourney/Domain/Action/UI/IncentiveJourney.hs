@@ -209,6 +209,7 @@ getIncentiveJourneyList handle (mbPersonId, merchantId, merchantOpCityId) mbLimi
       if null pagedPairs
         then pure API.IncentiveJourneyListRes {journeys = []}
         else do
+          cjmAmounts <- maybe (pure []) ($ merchantOpCityId) handle.findCampaignCancellationAmounts
           journeys <-
             forM pagedPairs $ \(journey, cjm) -> do
               milestones <- handle.loadJourneyMilestones journey.id
@@ -252,6 +253,7 @@ getIncentiveJourneyList handle (mbPersonId, merchantId, merchantOpCityId) mbLimi
                     streakEndRewardValue = cjm.streakEndRewardValue,
                     streakEndRewardMetadata = mkUiRewardMetadata cjm.streakEndRewardMetadata,
                     streakEndSubscriptionWaiveOff = mkUiStreakEndSubscriptionWaiveOff cjm,
+                    cancellationConsequenceAmount = snd <$> find ((== cjm.id) . fst) cjmAmounts,
                     milestones = items
                   }
           pure API.IncentiveJourneyListRes {journeys = journeys}

@@ -173,11 +173,11 @@ createPassDetail req person passEnum = do
 getNextReferenceNumber :: Environment.Flow Integer
 getNextReferenceNumber =
   Hedis.safeGet refNumberKey >>= \case
-    Just (_ :: Integer) -> Hedis.incr refNumberKey
+    Just (_ :: Integer) -> Hedis.incr Hedis.StrictCounter refNumberKey
     Nothing -> do
       lastRef <- QPassDetails.getLastReferenceNumber
       Hedis.set refNumberKey (fromIntegral lastRef :: Integer)
-      Hedis.incr refNumberKey
+      Hedis.incr Hedis.StrictCounter refNumberKey
   where
     refNumberKey :: Kernel.Prelude.Text
     refNumberKey = "CachedQueries:PassDetails:NextReferenceNumber"

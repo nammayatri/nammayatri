@@ -324,6 +324,8 @@ data FareBreakUp = FareBreakUp
     returnFeeChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     boothChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     rideEditChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    fareRoundOffWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
+    minimumFareAdditionWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     cardChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     paymentProcessingFeeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     paymentProcessingFeeTaxWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
@@ -540,8 +542,8 @@ data RideEvidenceListRes = RideEvidenceListRes {evidence :: [RideEvidenceItem]}
 data RideFinanceInfoChargeGroup = RideFinanceInfoChargeGroup
   { key :: Kernel.Prelude.Text,
     title :: Domain.Types.TranslationKey.TranslatedText,
-    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
-    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
+    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
     rows :: [RideFinanceInfoChargeRow]
   }
   deriving stock (Generic)
@@ -550,8 +552,8 @@ data RideFinanceInfoChargeGroup = RideFinanceInfoChargeGroup
 data RideFinanceInfoChargeRow = RideFinanceInfoChargeRow
   { key :: Kernel.Prelude.Text,
     title :: Domain.Types.TranslationKey.TranslatedText,
-    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
-    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity
+    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
+    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -755,6 +757,8 @@ data RideInfoRes = RideInfoRes
 data RideListItem = RideListItem
   { rideId :: Kernel.Types.Id.Id Dashboard.Common.Ride,
     rideShortId :: Kernel.Types.Id.ShortId Dashboard.Common.Ride,
+    cityId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cityName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     displayBookingId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     customerName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     customerPhoneNo :: Kernel.Prelude.Text,
@@ -941,16 +945,19 @@ type GetRideAgentList =
          "vehicleNo"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          RideListRes
 
 type GetRideList =
-  "list" :> QueryParam "bookingStatus" BookingStatus :> QueryParam "currency" Kernel.Types.Common.Currency
+  "list" :> QueryParam "bookingStatus" BookingStatus :> QueryParam "cities" Kernel.Prelude.Text
     :> QueryParam
-         "customerCountryCode"
-         Kernel.Prelude.Text
+         "currency"
+         Kernel.Types.Common.Currency
+    :> QueryParam "customerCountryCode" Kernel.Prelude.Text
     :> QueryParam "customerPhoneNo" Kernel.Prelude.Text
-    :> QueryParam "detailGroups" [RideDetailGroup]
+    :> QueryParam
+         "detailGroups"
+         [RideDetailGroup]
     :> QueryParam
          "driverCountryCode"
          Kernel.Prelude.Text
@@ -1000,15 +1007,18 @@ type GetRideList =
          "vehicleNo"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          RideListRes
 
 type GetRideListV2 =
-  "listV2" :> QueryParam "currency" Kernel.Types.Common.Currency :> QueryParam "customerPhoneNo" Kernel.Prelude.Text
+  "listV2" :> QueryParam "cities" Kernel.Prelude.Text :> QueryParam "currency" Kernel.Types.Common.Currency
     :> QueryParam
-         "driverId"
-         (Kernel.Types.Id.Id Dashboard.Common.Driver)
-    :> QueryParam "driverPhoneNo" Kernel.Prelude.Text
+         "customerPhoneNo"
+         Kernel.Prelude.Text
+    :> QueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
+    :> QueryParam
+         "driverPhoneNo"
+         Kernel.Prelude.Text
     :> QueryParam
          "fleetOwnerId"
          Kernel.Prelude.Text
@@ -1043,42 +1053,42 @@ type GetRideListV2 =
          "toAmount"
          Kernel.Types.Common.HighPrecMoney
     :> Get
-         '[JSON]
+         ('[JSON])
          RideListResV2
 
-type PostRideEndMultiple = "end" :> ReqBody '[JSON] MultipleRideEndReq :> Post '[JSON] MultipleRideEndResp
+type PostRideEndMultiple = "end" :> ReqBody ('[JSON]) MultipleRideEndReq :> Post ('[JSON]) MultipleRideEndResp
 
-type PostRideCancelMultiple = "cancel" :> ReqBody '[JSON] MultipleRideCancelReq :> Post '[JSON] MultipleRideCancelResp
+type PostRideCancelMultiple = "cancel" :> ReqBody ('[JSON]) MultipleRideCancelReq :> Post ('[JSON]) MultipleRideCancelResp
 
 type GetRideInfo =
   Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "info" :> QueryParam "detailGroups" [RideDetailGroup]
     :> QueryParam
          "financeData"
          Kernel.Prelude.Bool
-    :> Get '[JSON] RideInfoRes
+    :> Get ('[JSON]) RideInfoRes
 
-type GetRideFinanceInfo = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "financeInfo" :> Get '[JSON] RideFinanceInfoRes
+type GetRideFinanceInfo = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "financeInfo" :> Get ('[JSON]) RideFinanceInfoRes
 
-type GetRideEvidence = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Get '[JSON] RideEvidenceListRes
+type GetRideEvidence = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Get ('[JSON]) RideEvidenceListRes
 
-type GetRideEvidenceFile = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Capture "evidenceId" Kernel.Prelude.Text :> "file" :> Get '[JSON] RideEvidenceFileRes
+type GetRideEvidenceFile = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Capture "evidenceId" Kernel.Prelude.Text :> "file" :> Get ('[JSON]) RideEvidenceFileRes
 
 type PostRideEvidenceVisibility =
   Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Capture "evidenceId" Kernel.Prelude.Text :> "visibility"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          SetRideEvidenceVisibilityReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostRideSync = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "sync" :> Post '[JSON] RideSyncRes
+type PostRideSync = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "sync" :> Post ('[JSON]) RideSyncRes
 
-type PostRideSyncMultiple = "sync" :> ReqBody '[JSON] MultipleRideSyncReq :> Post '[JSON] MultipleRideSyncRes
+type PostRideSyncMultiple = "sync" :> ReqBody ('[JSON]) MultipleRideSyncReq :> Post ('[JSON]) MultipleRideSyncRes
 
-type PostRideRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "route" :> Post '[JSON] RideRouteRes
+type PostRideRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "route" :> Post ('[JSON]) RideRouteRes
 
-type GetRideEstimatedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "estimatedRoute" :> Get '[JSON] RideEstimatedRouteRes
+type GetRideEstimatedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "estimatedRoute" :> Get ('[JSON]) RideEstimatedRouteRes
 
-type GetRideSnappedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "snappedRoute" :> Get '[JSON] RideSnappedRouteRes
+type GetRideSnappedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "snappedRoute" :> Get ('[JSON]) RideSnappedRouteRes
 
 type GetRideKaptureList =
   "kapture" :> "list" :> QueryParam "rideShortId" (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
@@ -1088,21 +1098,21 @@ type GetRideKaptureList =
     :> QueryParam "phoneNumber" Kernel.Prelude.Text
     :> QueryParam "supportPhoneNumber" Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          TicketRideListRes
 
-type GetRideFareBreakUp = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "fareBreakUp" :> Get '[JSON] FareBreakUpRes
+type GetRideFareBreakUp = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "fareBreakUp" :> Get ('[JSON]) FareBreakUpRes
 
 type PostRideWaiverRideCancellationPenalty =
   Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "waiverRideCancellationPenalty"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          WaiverRideCancellationPenaltyReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type GetRideNearby = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "nearby" :> Get '[JSON] NearbyResp
+type GetRideNearby = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "nearby" :> Get ('[JSON]) NearbyResp
 
-type GetRideCallCount = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "callCount" :> Get '[JSON] RideCallCountRes
+type GetRideCallCount = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "callCount" :> Get ('[JSON]) RideCallCountRes
 
 type GetRideFlowDebug =
   "flowDebug" :> QueryParam "bapBookingId" Kernel.Prelude.Text :> QueryParam "bapRideId" Kernel.Prelude.Text
@@ -1121,7 +1131,7 @@ type GetRideFlowDebug =
          "searchRequestId"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          RideFlowDebugRes
 
 data RideUserActionType
@@ -1149,4 +1159,4 @@ data RideUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [''RideUserActionType])
+$(Data.Singletons.TH.genSingletons [(''RideUserActionType)])
