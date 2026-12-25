@@ -25,3 +25,19 @@ findAllByEntityIdTypeAndOpCity entityId entityType merchantId merchantOpCityId =
           Se.Is Beam.merchantOperatingCityId $ Se.Eq (Just $ getId merchantOpCityId)
         ]
     ]
+
+-- Delete a single answer row. Used to drop stale questions only after the
+-- replacement answers have been written, so a failed update cannot lose the
+-- previously stored rows (or their mediaFileId references).
+deleteByEntityIdTypeAndQuestionId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  (Text -> DRH.EntityType -> Id DM.Merchant -> Text -> m ())
+deleteByEntityIdTypeAndQuestionId entityId entityType merchantId questionId = do
+  deleteWithKV
+    [ Se.And
+        [ Se.Is Beam.entityId $ Se.Eq entityId,
+          Se.Is Beam.entityType $ Se.Eq entityType,
+          Se.Is Beam.merchantId $ Se.Eq (getId merchantId),
+          Se.Is Beam.questionId $ Se.Eq questionId
+        ]
+    ]

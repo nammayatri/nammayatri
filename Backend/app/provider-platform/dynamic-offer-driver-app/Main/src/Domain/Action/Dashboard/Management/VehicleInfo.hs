@@ -19,8 +19,9 @@ import qualified Kernel.Types.Id as ID
 import Kernel.Utils.Common
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import Storage.Queries.EntityInfo (create, deleteAllByEntityIdAndType)
+import Storage.Queries.EntityInfo (create, updateByPrimaryKey)
 import qualified Storage.Queries.EntityInfo as QEI
+import qualified Storage.Queries.EntityInfoExtra as QEIExtra
 import Storage.Queries.VehicleRegistrationCertificateExtra (findLastVehicleRCWrapper)
 import Tools.Error
 
@@ -62,8 +63,44 @@ postVehicleInfoUpdate merchantShortId opCity req = do
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   rc <- findLastVehicleRCWrapper req.rcNo >>= fromMaybeM (VehicleDoesNotExist req.rcNo)
   now <- getCurrentTime
-  -- Serialize concurrent updates for the same RC so the delete-then-recreate
-  -- cannot interleave (same lock discipline as EntityInfo update). If another
+  -- Defined with let, after the do-block bindings it closes over (merchant,
+  -- merchantOpCityId, rc, now); a function-level where cannot see them.
+  let updateEntityInfo = do
+        existing <- QEI.findAllByEntityIdAndType rc.id.getId DRH.RC merchant.id
+        -- The update request carries no mediaFileId; keep the media reference
+        -- already stored for each question instead of dropping it.
+        let existingMediaFileId questionId =
+              join $ (.mediaFileId) <$> DL.find (\ei -> ei.questionId == questionId) existing
+            isExisting questionId = any (\ei -> ei.questionId == questionId) existing
+        -- Write the replacement answers before deleting anything: update rows
+        -- that already exist, create the new ones, and only then drop stale
+        -- questions. The entity_info writes go through the KV layer
+        -- (createWithKV/updateWithKV/deleteWithKV), which has no transaction
+        -- helper covering them, so this ordering is what keeps a failed write
+        -- from losing the previously stored rows and their media references:
+        -- on failure the old set is still there and a retry converges.
+        forM_ req.newInfo $ \info -> do
+          let entityInfo =
+                DEI.EntityInfo
+                  { entityId = rc.id.getId,
+                    entityType = DRH.RC,
+                    questionId = info.questionId,
+                    question = info.question,
+                    answer = info.answer,
+                    mediaFileId = existingMediaFileId info.questionId,
+                    merchantId = merchant.id,
+                    merchantOperatingCityId = Just merchantOpCityId,
+                    createdAt = now,
+                    updatedAt = now
+                  }
+          if isExisting info.questionId
+            then updateByPrimaryKey entityInfo
+            else create entityInfo
+        forM_ existing $ \ei ->
+          unless (ei.questionId `elem` questionIds) $
+            QEIExtra.deleteByEntityIdTypeAndQuestionId rc.id.getId DRH.RC merchant.id ei.questionId
+  -- Serialize concurrent updates for the same RC so the replace cannot
+  -- interleave (same lock discipline as EntityInfo update). If another
   -- update already holds the lock, fail instead of returning Success without
   -- saving: whenWithLockRedis would silently skip the block. An empty update
   -- stays a no-op Success and does not need the lock.
@@ -73,25 +110,3 @@ postVehicleInfoUpdate merchantShortId opCity req = do
         (\() -> throwError (InvalidRequest "Another vehicle info update for this RC is already in progress, please retry"))
         pure
   pure Kernel.Types.APISuccess.Success
-  where
-    updateEntityInfo = do
-      existing <- QEI.findAllByEntityIdAndType rc.id.getId DRH.RC merchant.id
-      -- The update request carries no mediaFileId; keep the media reference
-      -- already stored for each question instead of dropping it.
-      let existingMediaFileId questionId =
-            join $ (.mediaFileId) <$> DL.find (\ei -> ei.questionId == questionId) existing
-      deleteAllByEntityIdAndType rc.id.getId DRH.RC merchant.id
-      forM_ req.newInfo $ \info ->
-        create $
-          DEI.EntityInfo
-            { entityId = rc.id.getId,
-              entityType = DRH.RC,
-              questionId = info.questionId,
-              question = info.question,
-              answer = info.answer,
-              mediaFileId = existingMediaFileId info.questionId,
-              merchantId = merchant.id,
-              merchantOperatingCityId = Just merchantOpCityId,
-              createdAt = now,
-              updatedAt = now
-            }
