@@ -52,3 +52,14 @@ jobs:
           # no rules for now: the branch is simply put on the commit, even if that rewrites it
           git push --force origin "$COMMIT:refs/heads/$BRANCH"
           echo "### $BRANCH is now $COMMIT" >> "$GITHUB_STEP_SUMMARY"
+
+  # once the branch has moved, put the commit's image in the sandbox registry
+  publish:
+    needs: promote
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/publish-sandbox-image.yaml
+    with:
+      commit: ${{ inputs.commit }}
+    secrets: inherit

@@ -1,0 +1,72 @@
+name: Publish sandbox image
+# Does what the cloud-jenkins "main" pipeline does for GCP_SANDBOX: take the image the main-push build already
+# pushed to ghcr (ghcr.io/nammayatri/nammayatri:master-<first 6 of the commit>), put the log-processor on top of
+# it, and push it to the sandbox Artifact Registry under the same tag. SCC then sees the image and carries on.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit whose ghcr image to publish
+        required: true
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  GHCR_IMAGE: ghcr.io/nammayatri/nammayatri
+  AR_IMAGE: asia-south1-docker.pkg.dev/ny-sandbox/beckn-uat/beckn-uat
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Work out the tag
+        id: tag
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT" =~ ^[0-9a-fA-F]{6,40}$ ]] || { echo "commit must be a hex sha"; exit 1; }
+          echo "tag=master-${COMMIT:0:6}" >> "$GITHUB_OUTPUT"
+
+      # the Dockerfile and the log-processor binary live in the cloud-jenkins repo
+      - uses: actions/checkout@v4
+        with:
+          repository: nammayatri/cloud-jenkins
+          ref: main
+          token: ${{ secrets.CLOUD_JENKINS_READ_TOKEN }}
+
+      - name: Check the ghcr image exists
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker manifest inspect "$GHCR_IMAGE:$TAG" >/dev/null || {
+            echo "$GHCR_IMAGE:$TAG does not exist: the main-push build for this commit has not pushed it (yet, or it failed)"; exit 1; }
+
+      - name: Build on top of it
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          chmod +x log-processor
+          docker build -t "beckn-uat:$TAG" -f Dockerfile \
+            --build-arg "GIT_LABEL=$TAG" --build-arg "GIT_IMAGE_PATH=$GHCR_IMAGE" .
+
+      - name: Push to the sandbox registry
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GCP_SANDBOX_AR_KEY: ${{ secrets.GCP_SANDBOX_AR_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GCP_SANDBOX_AR_KEY" | docker login -u _json_key --password-stdin https://asia-south1-docker.pkg.dev
+          docker tag "beckn-uat:$TAG" "$AR_IMAGE:$TAG"
+          docker push "$AR_IMAGE:$TAG"
+          docker logout https://asia-south1-docker.pkg.dev
