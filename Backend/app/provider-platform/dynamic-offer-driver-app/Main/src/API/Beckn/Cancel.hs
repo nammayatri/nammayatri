@@ -42,6 +42,7 @@ import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Types (TxnIdKey (..))
+import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Beckn.Ack
 import qualified Kernel.Types.Beckn.Context as Context
@@ -55,8 +56,10 @@ import qualified SharedLogic.CancellationOrchestrator as SCO
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
 import qualified SharedLogic.FindAnotherDriver as FindAnotherDriver
+import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.OndcCancellationReason as SOCR
 import qualified SharedLogic.SearchTryLocker as STL
+import qualified SharedLogic.SharedRoute.Run as Run
 import SharedLogic.SyncRide (rideSync)
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
@@ -128,6 +131,17 @@ cancel transporterId subscriber reqV2 = withFlowHandlerBecknAPI subscriber.subsc
               | DTC.isSharedRouteTrip booking.tripCategory && cancelRideReq.cancellationReason == Just DSharedRoute.seatLeftCancellationReason && fromMaybe 0 booking.numberOfPassengers > 1 -> do
                 let remaining = fromMaybe 0 booking.numberOfPassengers - 1
                 QRB.updateNumberOfPassengers (Just remaining) booking.id
+                -- the stops nobody uses without that rider leave the run
+                let emptyStops = fromMaybe [] (cancelRideReq.cancellationReasonLongDesc >>= decodeFromText) :: [Text]
+                unless (null emptyStops) $ do
+                  mbRide <- QRide.findActiveByRBId booking.id
+                  Run.removeEmptyStops booking mbRide emptyStops
+                  whenJust mbRide $ \ride -> fork "FleetEngine:runStopsChanged" $ do
+                    changed <- QRB.findById booking.id >>= fromMaybeM (BookingDoesNotExist booking.id.getId)
+                    let point location = LatLong location.lat location.lon
+                    unless (changed.fromLocation.id == booking.fromLocation.id) $ FleetEngine.notifyPickupChanged ride.merchantOperatingCityId ride.id (point changed.fromLocation)
+                    FleetEngine.notifyStopsChanged ride.merchantOperatingCityId ride.id (map point changed.stops)
+                    whenJust changed.toLocation $ FleetEngine.notifyDropoffChanged ride.merchantOperatingCityId ride.id . point
                 logInfo $ "shared run " <> booking.id.getId <> ": a seat left on the rider platform; " <> show remaining <> " riders remain"
             Just Enums.CONFIRM_CANCEL -> do
               Redis.whenWithLockRedis (cancelLockKey cancelRideReq.bookingId.getId) 60 $ do

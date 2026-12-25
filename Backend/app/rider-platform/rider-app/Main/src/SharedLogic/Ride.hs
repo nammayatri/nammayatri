@@ -378,8 +378,8 @@ pendingStopsBefore ::
   m [MapSearch.LatLong]
 pendingStopsBefore ride booking leg = do
   reachedStopIds <- map DSI.stopId <$> B.runInReplica stopProgress
-  stops <- map snd <$> Passengers.runStopsInUse booking (bookingStops booking.bookingDetails)
-  let pickupIndex = findIndex (Passengers.sameStop booking.fromLocation) stops
+  let stops = bookingStops booking.bookingDetails
+      pickupIndex = findIndex (Passengers.sameStop booking.fromLocation) stops
       afterPickup = maybe stops (\i -> drop (i + 1) stops) pickupIndex
       beforeDrop = maybe afterPickup (\d -> takeWhile (not . Passengers.sameStop d) afterPickup) (TBooking.getToLocation booking.bookingDetails)
       legStops = case leg of

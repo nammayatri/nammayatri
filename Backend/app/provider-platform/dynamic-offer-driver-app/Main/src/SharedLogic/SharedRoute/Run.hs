@@ -31,11 +31,12 @@ module SharedLogic.SharedRoute.Run
     ensureRunFromInit,
     boundVehicleDrivers,
     runFareProduct,
+    removeEmptyStops,
   )
 where
 
 import qualified Data.HashMap.Strict as HM
-import Data.List (sortOn)
+import Data.List (partition, sortOn)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as M
 import qualified Domain.Action.Beckn.Init as DInit
@@ -44,14 +45,17 @@ import qualified Domain.Types as DTrip
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.FareProduct as DFareProduct
 import qualified Domain.Types.Location as DLoc
+import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as DQuote
+import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.ServiceTierType as DVST
 import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), sharedRunKey)
+import qualified Domain.Types.StopInformation as DSI
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleRouteMapping as DVRM
 import Kernel.External.Encryption (decrypt, getDbHash)
@@ -67,14 +71,17 @@ import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Ride as SRide
 import qualified SharedLogic.Type as SLT
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.FareProduct as QFareProduct
+import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.SearchRequest as QSR
+import qualified Storage.Queries.StopInformation as QSI
 import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Storage.Queries.VehicleRouteMapping as QVRM
 import Tools.Error
@@ -303,6 +310,28 @@ stopLocation merchant moc now stop = do
         createdAt = now,
         updatedAt = now
       }
+
+-- | Takes the stops nobody uses any more (their codes) off the run's booking and its ride: a middle stop goes, the first
+-- one hands the pickup to the next, the last one the drop to the one before. The stops left keep their order numbers, by
+-- which the rider platform knows them. A stop the driver has already reached stays.
+removeEmptyStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DRB.Booking -> Maybe DRide.Ride -> [Text] -> m ()
+removeEmptyStops booking mbRide stopCodes = unless (null stopCodes) $ do
+  reached <- maybe (pure []) (\ride -> map DSI.stopLocId <$> QSI.findAllByRideId ride.id) mbRide
+  let isEmpty :: DLoc.Location -> Bool
+      isEmpty stop = maybe False (`elem` stopCodes) stop.address.extras && stop.id `notElem` reached
+      emptyIds = map (.id) (filter isEmpty (booking.stops <> maybeToList booking.toLocation))
+      atPickup = maybe False (\ride -> isJust ride.driverArrivalTime || ride.status `notElem` [DRide.UPCOMING, DRide.NEW]) mbRide
+      pickupEmpty = isEmpty booking.fromLocation && not atPickup
+  forM_ ((booking.id.getId, DLM.BOOKING) : [(ride.id.getId, DLM.RIDE) | ride <- maybeToList mbRide]) $ \(entityId, tag) -> do
+    (empties, kept) <- partition ((`elem` emptyIds) . (.locationId)) <$> QLM.getLatestStopsByEntityId' entityId
+    let retire mapping = QLM.updatePastMappingVersions entityId mapping.order
+    -- the run always keeps a drop
+    unless (null kept) $ mapM_ retire empties
+    case kept of
+      next : _ : _ | pickupEmpty -> do
+        SLM.buildPickUpLocationMapping next.locationId entityId tag (Just booking.providerId) (Just booking.merchantOperatingCityId) >>= QLM.create
+        retire next
+      _ -> pure ()
 
 -- | The drivers of the vehicles bound to the route in the run's city (vehicle_route_mapping), in binding order: the run
 -- is handed to the first who can take it (Domain.Action.Beckn.Confirm).

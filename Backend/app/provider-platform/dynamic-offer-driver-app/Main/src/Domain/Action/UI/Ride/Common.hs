@@ -18,7 +18,6 @@ module Domain.Action.UI.Ride.Common
     translatedTierName,
     runPassengersFor,
     fetchSharedRunPassengers,
-    runStopsInUse,
     CallingNumberType (..),
     CallingNumberAPIEntity (..),
     ResolvedCalling (..),
@@ -882,7 +881,6 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         isCancelled = ride.status == DRide.CANCELLED
         cancelledRideAmount = max 0 (fromMaybe 0 cancellationCompensationShown)
     let initial = "" :: Text
-        (pickup, usedStops, dropOff) = runStopsInUse ride booking stopsInfo (fromMaybe [] mbSharedRunPassengers)
     (nextStopLocation, lastStopLocation) <- case booking.tripCategory of
       DTC.Rental _ -> rentalNextAndLastStop ride booking
       DTC.IntercityRental _ _ -> rentalNextAndLastStop ride booking
@@ -894,7 +892,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
     rideStops <- case booking.tripCategory of
       DTC.Rental _ -> rideStopLocations
       DTC.IntercityRental _ _ -> rideStopLocations
-      _ -> pure usedStops
+      _ -> pure booking.stops
     cancellationReason <- if ride.status == DRide.CANCELLED then runInReplica (QBCR.findByRideId (Just ride.id)) else pure Nothing
     mbRiderDetails <- maybe (pure Nothing) (runInReplica . QRiderDetails.findById) booking.riderId
     mbInvoiceId <- case rideFinanceInvoiceId ride booking of
@@ -926,8 +924,8 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         { id = ride.id,
           shortRideId = ride.shortId,
           status = ride.status,
-          fromLocation = DLocUI.makeLocationAPIEntity pickup,
-          toLocation = DLocUI.makeLocationAPIEntity <$> dropOff,
+          fromLocation = DLocUI.makeLocationAPIEntity booking.fromLocation,
+          toLocation = DLocUI.makeLocationAPIEntity <$> booking.toLocation,
           stops = map (makeStop stopsInfo) rideStops,
           driverName = rideDetails.driverName,
           driverNumber,
@@ -1121,34 +1119,6 @@ fetchSharedRunPassengers runRideId = do
     Left err -> do
       logError $ "Shared-run passengers failed for ride " <> runRideId.getId <> ": " <> T.pack (show err)
       pure []
-
--- | The pickup, middle stops and drop shown to the driver. On a shared-route run a stop none of its passengers boards or
--- leaves at any more (they cancelled, or ops took them off) is left out: the run is picked up at its first stop in use and
--- ends at its last. The run's own rows keep every stop. With no passengers known (any other ride, or the rider platform
--- did not answer) every stop stands.
-runStopsInUse :: DRide.Ride -> DRB.Booking -> [DSI.StopInformation] -> [CallBAPInternal.SharedRunPassenger] -> (DLoc.Location, [DLoc.Location], Maybe DLoc.Location)
-runStopsInUse ride booking stopsInfo passengers
-  | null passengers = (booking.fromLocation, booking.stops, booking.toLocation)
-  | otherwise = (pickup, middle, dropOff)
-  where
-    codes = concat [[board, alight] | CallBAPInternal.SharedRunPassenger {boardStopCode = board, dropStopCode = alight} <- passengers]
-    waitingAt = [board | CallBAPInternal.SharedRunPassenger {boardStopCode = board, boarded = False, dropped = False} <- passengers]
-    inUse :: DLoc.Location -> Bool
-    inUse stop = maybe True (`elem` codes) stop.address.extras
-    -- a stop the driver stands at stays until they leave it
-    standingAt stop = any (\info -> info.stopLocId == stop.id && isNothing info.waitingTimeEnd) stopsInfo
-    kept = filter (\stop -> inUse stop || standingAt stop) booking.stops
-    started = ride.status `notElem` [DRide.UPCOMING, DRide.NEW]
-    -- a later stop made the pickup stays a stop of a started run while anyone there has not boarded: they board as the
-    -- driver leaves it
-    toVisit stop = started && (standingAt stop || maybe False (`elem` waitingAt) stop.address.extras)
-    (pickup, afterPickup)
-      | inUse booking.fromLocation = (booking.fromLocation, kept)
-      | first : rest <- kept = (first, if toVisit first then kept else rest)
-      | otherwise = (booking.fromLocation, kept)
-    (middle, dropOff) = case (booking.toLocation, reverse afterPickup) of
-      (Just end, lastUsed : before) | not (inUse end) -> (reverse before, Just lastUsed)
-      (end, _) -> (afterPickup, end)
 
 -- calculateLocations moved from UI.Ride
 makeStop :: [DSI.StopInformation] -> DLoc.Location -> Stop

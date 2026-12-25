@@ -119,7 +119,10 @@ createRide ride = do
       whenNothingM_ (QL.findById location.id) $ do QL.create location
 
     processMultipleLocations locations = do
-      locationMappings <- SLM.buildStopsLocationMapping locations ride.id.getId DLM.RIDE ride.merchantId (Just ride.merchantOperatingCityId)
+      -- a shared-route run's stops keep the booking's order numbers, which have gaps once a stop has left the run
+      orders <- if DTC.isSharedRouteTrip ride.tripCategory then map (\mapping -> (mapping.locationId, mapping.order)) <$> QLM.getLatestStopsByEntityId ride.bookingId.getId else pure []
+      locationMappings <- forM (zip locations [1 ..]) $ \(location, position) ->
+        SLM.buildStopLocationMapping location ride.id.getId DLM.RIDE ride.merchantId (Just ride.merchantOperatingCityId) (fromMaybe position (lookup location.id orders))
       QLM.createMany locationMappings
       locations `forM_` \location ->
         whenNothingM_ (QL.findById location.id) $ do QL.create location

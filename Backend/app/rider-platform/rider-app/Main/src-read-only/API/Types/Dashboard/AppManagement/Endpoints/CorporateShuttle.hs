@@ -324,7 +324,8 @@ data ShuttleRideChangesReq = ShuttleRideChangesReq
     placements :: [ShuttleTripPlacement],
     reschedules :: [ShuttleTripReschedule],
     serviceDate :: Data.Time.Day,
-    session :: Domain.Types.ShuttleTrip.ShuttleSession
+    session :: Domain.Types.ShuttleTrip.ShuttleSession,
+    vehicles :: Kernel.Prelude.Maybe [ShuttleRouteVehicle]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -377,6 +378,10 @@ data ShuttleRoutePlanStop = ShuttleRoutePlanStop
     riders :: [Kernel.Types.Id.Id Domain.Types.Person.Person],
     stopCode :: Kernel.Prelude.Text
   }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleRouteVehicle = ShuttleRouteVehicle {routeCode :: Kernel.Prelude.Text, vehicle :: Domain.Types.ServiceTierType.ServiceTierType}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
