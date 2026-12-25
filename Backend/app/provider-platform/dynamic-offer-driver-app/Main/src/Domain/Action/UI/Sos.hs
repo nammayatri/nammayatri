@@ -171,12 +171,29 @@ buildRideInfo ride booking rideDetails person driverPhoneNumber customerPhoneNum
           area = loc.address.area
         }
 
-mkTicket :: Person.Person -> Maybe Text -> [Text] -> Ticket.RideInfo -> SafetyDSos.SosType -> Text -> Text -> Ticket.CreateTicketReq
-mkTicket person phoneNumber mediaLinks info flow disposition queue =
+-- | The issue id sent with every ticket call for a ride's SOS. Xyne rejects a ticket without one, and
+-- uses it to keep the SOS, its updates and its recordings in one ticket. It comes from the ride because
+-- the ticket is created before the SOS is saved, and a ride reuses its SOS.
+sosTicketIssueId :: Id ride -> Text
+sosTicketIssueId rideId = "sos-" <> rideId.getId
+
+sosUpdateIssueDetails :: Maybe [Text] -> Id ride -> Ticket.UpdateIssueDetails
+sosUpdateIssueDetails mediaLinks rideId =
+  Ticket.UpdateIssueDetails
+    { issueId = Just $ sosTicketIssueId rideId,
+      mediaFiles = mediaLinks,
+      category = Just "Code Red",
+      issueDescription = Nothing,
+      subCategory = Nothing,
+      vehicleCategory = Nothing
+    }
+
+mkTicket :: Person.Person -> Id DRide.Ride -> Maybe Text -> [Text] -> Ticket.RideInfo -> SafetyDSos.SosType -> Text -> Text -> Ticket.CreateTicketReq
+mkTicket person rideId phoneNumber mediaLinks info flow disposition queue =
   Ticket.CreateTicketReq
     { category = "Code Red",
       subCategory = Just "SOS Alert (follow-back)",
-      issueId = Nothing,
+      issueId = Just $ sosTicketIssueId rideId,
       issueDescription = sosIssueDescription flow,
       mediaFiles = Just mediaLinks,
       name = Just $ driverGetName person,
@@ -235,7 +252,7 @@ createTicketForNewSos person ride booking _merchantOperatingCityId _merchantId e
             ticketResponse <-
               withTryCatch "createTicket:sosTrigger" $
                 TicketTools.createTicket person.merchantId person.merchantOperatingCityId $
-                  mkTicket person driverPhoneNumber [trackLink] rideInfo req.flow kaptureDisposition kaptureQueue
+                  mkTicket person ride.id driverPhoneNumber [trackLink] rideInfo req.flow kaptureDisposition kaptureQueue
             case ticketResponse of
               Right ticketResponse' -> return (Just ticketResponse'.ticketId)
               Left err -> do
@@ -256,7 +273,7 @@ callUpdateTicket person sosDetails mbComment = do
           TicketTools.updateTicket
             person.merchantId
             person.merchantOperatingCityId
-            Ticket.UpdateTicketReq {comment = fromMaybe "" mbComment, ticketId = ticketId, status = Ticket.Pending, rideDescription = Nothing, issueDetails = Nothing, requesterId = Nothing, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
+            Ticket.UpdateTicketReq {comment = fromMaybe "" mbComment, ticketId = ticketId, status = Ticket.Pending, rideDescription = Nothing, issueDetails = sosUpdateIssueDetails Nothing <$> sosDetails.rideId, requesterId = Nothing, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
       pure Kernel.Types.APISuccess.Success
     Nothing -> pure Kernel.Types.APISuccess.Success
 
@@ -401,14 +418,14 @@ uploadMedia sosId personId SOSVideoUploadReq {..} = do
               void $
                 withTryCatch "updateTicket:sendSosTracking" $
                   withShortRetry $
-                    TicketTools.updateTicket person.merchantId person.merchantOperatingCityId Ticket.UpdateTicketReq {comment = "Audio recording/shared media uploaded.", ticketId = ticketId, status = Ticket.Pending, rideDescription = Nothing, issueDetails = Just Ticket.UpdateIssueDetails {mediaFiles = Just mediaLinks, issueDescription = Nothing, issueId = Nothing, subCategory = Nothing, vehicleCategory = Nothing, category = Nothing}, requesterId = Nothing, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
+                    TicketTools.updateTicket person.merchantId person.merchantOperatingCityId Ticket.UpdateTicketReq {comment = "Audio recording/shared media uploaded.", ticketId = ticketId, status = Ticket.Pending, rideDescription = Nothing, issueDetails = Just $ sosUpdateIssueDetails (Just mediaLinks) ride.id, requesterId = Nothing, ticketContext = Just Ticket.SOSAlert, name = Nothing, phoneNo = Nothing, xyneChannelId = Nothing, xyneExternalId = Nothing}
             Nothing -> do
               -- Fallback: create a separate ticket only when SOS has no ticketId (e.g. ticket creation failed earlier)
               void $
                 withTryCatch "createTicket:sendSosTracking" $
                   withShortRetry $
                     TicketTools.createTicket person.merchantId person.merchantOperatingCityId $
-                      mkTicket person driverPhoneNumber mediaLinks rideInfo SafetyDSos.AudioRecording transporterConfig.kaptureDisposition transporterConfig.kaptureQueue
+                      mkTicket person ride.id driverPhoneNumber mediaLinks rideInfo SafetyDSos.AudioRecording transporterConfig.kaptureDisposition transporterConfig.kaptureQueue
       return $ AddSosVideoRes {fileUrl = fileUrl}
 
 getSosRideDetails :: (Kernel.Types.Id.ShortId DRide.Ride -> Environment.Flow API.Types.UI.Sos.RideDetailsForDriverRes)
