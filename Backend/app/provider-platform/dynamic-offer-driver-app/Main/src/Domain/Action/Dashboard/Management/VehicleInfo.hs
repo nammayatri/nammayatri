@@ -7,19 +7,20 @@ where
 import qualified API.Types.ProviderPlatform.Management.VehicleInfo as Common
 import qualified Data.List as DL
 import qualified Domain.Types.DocumentReminderHistory as DRH
-import qualified Domain.Types.EntityInfo as Fields
+import qualified Domain.Types.EntityInfo as DEI
 import qualified Domain.Types.Merchant
-import qualified Domain.Types.VehicleInfo as DVI
 import qualified Domain.Types.VehicleRegistrationCertificate as Fields
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id as ID
 import Kernel.Utils.Common
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import Storage.Queries.EntityInfo (create, deleteAllByEntityIdAndType)
 import qualified Storage.Queries.EntityInfo as QEI
-import Storage.Queries.VehicleInfo (create, deleteAllByRcId)
 import Storage.Queries.VehicleRegistrationCertificateExtra (findLastVehicleRCWrapper)
 import Tools.Error
 
@@ -44,24 +45,45 @@ getVehicleInfoList merchantShortId _opCity vrcNo = do
           mediaFileId = ei.mediaFileId
         }
 
+-- Inspection answers are read from entity_info (entityType RC) by both list
+-- endpoints, so updates must be written there too. Writing to the legacy
+-- vehicle_info table made this endpoint return Success while the saved
+-- answers never showed up in the list (#18577).
 postVehicleInfoUpdate ::
   ID.ShortId Domain.Types.Merchant.Merchant ->
   Kernel.Types.Beckn.Context.City ->
   Common.UpdateVehicleInfoReq ->
   Environment.Flow Kernel.Types.APISuccess.APISuccess
-postVehicleInfoUpdate _merchantShortId _opCity req = do
+postVehicleInfoUpdate merchantShortId opCity req = do
   let questionIds = req.newInfo <&> (.questionId)
   unless (length (DL.nub questionIds) == length questionIds) $
     throwError (InvalidRequest "questionId should be unique")
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   rc <- findLastVehicleRCWrapper req.rcNo >>= fromMaybeM (VehicleDoesNotExist req.rcNo)
-  unless (null req.newInfo) $ do
-    deleteAllByRcId rc.id
-    forM_ req.newInfo $ updatedVehicleInfo rc.id
+  now <- getCurrentTime
+  -- Serialize concurrent updates for the same RC so the delete-then-recreate
+  -- cannot interleave (same lock discipline as EntityInfo update).
+  Redis.whenWithLockRedis ("EntityInfoUpdate:" <> rc.id.getId) 60 $ do
+    unless (null req.newInfo) $ do
+      existing <- QEI.findAllByEntityIdAndType rc.id.getId DRH.RC merchant.id
+      -- The update request carries no mediaFileId; keep the media reference
+      -- already stored for each question instead of dropping it.
+      let existingMediaFileId questionId =
+            join $ (.mediaFileId) <$> DL.find (\ei -> ei.questionId == questionId) existing
+      deleteAllByEntityIdAndType rc.id.getId DRH.RC merchant.id
+      forM_ req.newInfo $ \info ->
+        create $
+          DEI.EntityInfo
+            { entityId = rc.id.getId,
+              entityType = DRH.RC,
+              questionId = info.questionId,
+              question = info.question,
+              answer = info.answer,
+              mediaFileId = existingMediaFileId info.questionId,
+              merchantId = merchant.id,
+              merchantOperatingCityId = Just merchantOpCityId,
+              createdAt = now,
+              updatedAt = now
+            }
   pure Kernel.Types.APISuccess.Success
-  where
-    updatedVehicleInfo rcId Common.VehicleInfoPostData {..} =
-      create $
-        DVI.VehicleInfo
-          { rcId = rcId,
-            ..
-          }
