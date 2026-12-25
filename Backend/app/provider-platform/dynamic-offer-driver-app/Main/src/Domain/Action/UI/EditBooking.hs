@@ -91,6 +91,8 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
           clearIOSPayload
           QBUR.updateStatusById DRIVER_ACCEPTED bookingUpdateReqId
           QB.updateIsPickupOrDestinationEdited (Just True) booking.id
+          -- Drop changed: arrival at the old drop is no longer valid (affects destination waiting time and rider end-ride popup)
+          when (isJust ride.destinationReachedAt) $ QR.resetDestinationArrival ride.id
           fork "updateIsReallocationEnabled" $ do
             searchReq <- QSRLite.findByTransactionIdAndMerchantIdLite booking.transactionId bookingUpdateReq.merchantId >>= fromMaybeM (SearchRequestNotFound $ "transactionId-" <> booking.transactionId <> ",merchantId-" <> bookingUpdateReq.merchantId.getId)
             QSR.updateIsReallocationEnabled (Just False) searchReq.id

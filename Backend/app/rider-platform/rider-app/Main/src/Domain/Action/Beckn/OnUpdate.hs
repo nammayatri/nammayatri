@@ -805,7 +805,9 @@ onUpdate' = \case
     whenJust finalDiscountAmount $ \finalDiscount -> QBUR.updateDiscountAmountById (mfilter (> 0) (Just finalDiscount)) bookingUpdateRequest.id
     -- Only once the booking has the new stops (or drop), fare and discount, so the app never sees "accepted" without them.
     QBUR.updateBppStatusById (Just DBUR.DRIVER_ACCEPTED) bookingUpdateRequest.id
-    whenJust ride $ \_ride -> do
+    whenJust ride $ \activeRide -> do
+      -- Drop or stops changed: arrival at the old drop is no longer valid (BPP resets its copy on driver accept)
+      when (isJust activeRide.destinationReachedAt) $ QRide.updateDestinationReachedAt Nothing activeRide.id
       mbJourneyLeg <- QJourneyLeg.findByLegSearchId (Just booking.transactionId)
       whenJust mbJourneyLeg $ \journeyLeg -> do
         let journeyId = journeyLeg.journeyId

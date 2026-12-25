@@ -628,6 +628,16 @@ updateHasStops rideId hasStops = do
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
+-- | Clears destinationReachedAt when the drop is no longer valid (destination edited, stop added/edited)
+resetDestinationArrival :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> m ()
+resetDestinationArrival rideId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.destinationReachedAt Nothing,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
 data RideItem = RideItem
   { rideShortId :: ShortId Ride,
     rideCreatedAt :: UTCTime,
