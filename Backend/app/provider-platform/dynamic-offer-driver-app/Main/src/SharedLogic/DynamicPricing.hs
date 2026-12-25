@@ -53,6 +53,10 @@ mkCongestionKeyWithGeohashAndDistanceBin geohash distanceBin = "Congestion_geoha
 mkCongestionKeyWithCity :: Text -> Text
 mkCongestionKeyWithCity city = "Congestion_city" <> city
 
+finiteOnly :: Maybe Double -> Maybe Double
+finiteOnly (Just x) | x == x && abs x < 1 / 0 = Just x
+finiteOnly _ = Nothing
+
 mkCongestionKeyWithGeohashPast :: Text -> Text
 mkCongestionKeyWithGeohashPast geohash = "Congestion_geohash_past" <> geohash
 
