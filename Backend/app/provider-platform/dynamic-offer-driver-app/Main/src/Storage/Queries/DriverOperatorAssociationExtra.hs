@@ -146,6 +146,21 @@ createDriverOperatorAssociationIfNotExists moc driverId operatorId onboardingVeh
             ..
           }
 
+existsByDriverId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Id DP.Person ->
+  Bool ->
+  m Bool
+existsByDriverId driverId isActive = do
+  now <- getCurrentTime
+  oneExists
+    [ Se.And
+        [ Se.Is BeamDOA.driverId $ Se.Eq (driverId.getId),
+          Se.Is BeamDOA.isActive $ Se.Eq isActive,
+          Se.Is BeamDOA.associatedTill (Se.GreaterThan $ Just now)
+        ]
+    ]
+
 findByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Id DP.Person ->
@@ -238,6 +253,23 @@ endOperatorDriverAssociation operatorId (Id driverId) = do
         ]
     ]
 
+existsByDriverIdAndOperatorId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Id DP.Person ->
+  Id DP.Person ->
+  Bool ->
+  m Bool
+existsByDriverIdAndOperatorId driverId operatorId isActive = do
+  now <- getCurrentTime
+  oneExists
+    [ Se.And
+        [ Se.Is BeamDOA.driverId $ Se.Eq (driverId.getId),
+          Se.Is BeamDOA.operatorId $ Se.Eq operatorId.getId,
+          Se.Is BeamDOA.isActive $ Se.Eq isActive,
+          Se.Is BeamDOA.associatedTill (Se.GreaterThan $ Just now)
+        ]
+    ]
+
 findByDriverIdAndOperatorId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Id DP.Person ->
@@ -266,22 +298,19 @@ deleteByDriverId ::
 deleteByDriverId driverId = do
   deleteWithKV [Se.And [Se.Is BeamDOA.driverId $ Se.Eq (driverId.getId)]]
 
-findActiveAssociationByOperatorId ::
+existsActiveByOperatorId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Id DP.Person ->
-  m (Maybe DriverOperatorAssociation)
-findActiveAssociationByOperatorId operatorId = do
+  m Bool
+existsActiveByOperatorId operatorId = do
   now <- getCurrentTime
-  listToMaybe
-    <$> findAllWithOptionsKV'
-      [ Se.And
-          [ Se.Is BeamDOA.operatorId $ Se.Eq operatorId.getId,
-            Se.Is BeamDOA.isActive $ Se.Eq True,
-            Se.Is BeamDOA.associatedTill (Se.GreaterThan $ Just now)
-          ]
-      ]
-      (Just 1)
-      Nothing
+  oneExists
+    [ Se.And
+        [ Se.Is BeamDOA.operatorId $ Se.Eq operatorId.getId,
+          Se.Is BeamDOA.isActive $ Se.Eq True,
+          Se.Is BeamDOA.associatedTill (Se.GreaterThan $ Just now)
+        ]
+    ]
 
 deleteByOperatorId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id DP.Person -> m ()
 deleteByOperatorId operatorId = do

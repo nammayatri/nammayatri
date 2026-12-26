@@ -1335,7 +1335,7 @@ activateGoHomeFeature (driverId, merchantId, merchantOpCityId) driverHomeLocatio
               dghInfo <- CQDGR.getDriverGoHomeRequestInfo driverId merchantOpCityId (Just goHomeConfig)
               unless (dghInfo.cnt > 0) $ throwError DriverGoHomeRequestDailyUsageLimitReached
               unlessM (checkIfGoToInDifferentGeometry merchant driverLocation homePos) $ throwError CannotEnableGoHomeForDifferentCity
-              whenM (fmap ((dghInfo.status == Just DDGR.ACTIVE) ||) (isJust <$> QDGR.findActive driverId)) $ throwError DriverGoHomeRequestAlreadyActive
+              whenM (fmap ((dghInfo.status == Just DDGR.ACTIVE) ||) (QDGR.existsActive driverId)) $ throwError DriverGoHomeRequestAlreadyActive
               activateDriverGoHomeRequest merchantId merchantOpCityId driverId driverHomeLocation goHomeConfig dghInfo
             pure ()
         )

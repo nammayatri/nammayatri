@@ -285,7 +285,7 @@ checkFleetDriverAssociationIgnoringActive fleetId driverId = do
 ensureDriverNotActiveElsewhere :: Id DP.Person -> Flow ()
 ensureDriverNotActiveElsewhere driverId = do
   hasActiveFleetLink <- not . null <$> QFDA.findAllByDriverId driverId True
-  isActiveElsewhere <- if hasActiveFleetLink then pure True else isJust <$> QDOA.findByDriverId driverId True
+  isActiveElsewhere <- if hasActiveFleetLink then pure True else QDOA.existsByDriverId driverId True
   when isActiveElsewhere $ throwError (InvalidRequest "Driver is associated with another fleet or operator")
 
 checkFleetOperatorAssociation :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id DP.Person -> Id DP.Person -> m Bool
@@ -294,9 +294,7 @@ checkFleetOperatorAssociation fleetId operatorId = do
   return $ isJust mbAssoc
 
 checkDriverOperatorAssociation :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id DP.Person -> Id DP.Person -> m Bool
-checkDriverOperatorAssociation driverId operatorId = do
-  mbAssoc <- QDOA.findByDriverIdAndOperatorId driverId operatorId True
-  return $ isJust mbAssoc
+checkDriverOperatorAssociation driverId operatorId = QDOA.existsByDriverIdAndOperatorId driverId operatorId True
 
 checkFleetDriverAndDriverOperatorAssociation :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id DP.Person -> Id DP.Person -> m Bool
 checkFleetDriverAndDriverOperatorAssociation driverId operatorId = do

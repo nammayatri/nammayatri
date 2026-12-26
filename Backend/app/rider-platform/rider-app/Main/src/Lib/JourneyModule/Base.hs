@@ -1812,9 +1812,7 @@ checkIfAnyTaxiLegOngoing legs = do
 isTaxiLegOngoing :: (CacheFlow m r, EncFlow m r, EsqDBFlow m r, MonadFlow m) => DJourneyLeg.JourneyLeg -> m Bool
 isTaxiLegOngoing journeyLeg = do
   case (journeyLeg.legSearchId, journeyLeg.mode) of
-    (Just legSearchId, DTrip.Taxi) -> do
-      mbBooking <- QBooking.findByTransactionIdAndStatus legSearchId DBooking.activeBookingStatus
-      return $ isJust mbBooking
+    (Just legSearchId, DTrip.Taxi) -> QBooking.existsByTransactionIdAndStatus legSearchId DBooking.activeBookingStatus
     _ -> return False
 
 markJourneyComplete :: DJourney.Journey -> [DJourneyLeg.JourneyLeg] -> Flow [JL.JourneyLegState]

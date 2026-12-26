@@ -10,6 +10,12 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.WalletTransaction as Beam
 import Storage.Queries.OrphanInstances.WalletTransaction ()
 
+existsByPaymentOrderId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder ->
+  m Bool
+existsByPaymentOrderId orderId = oneExists [Se.Is Beam.paymentOrderId $ Se.Eq (Kernel.Types.Id.getId orderId)]
+
 findAllByPaymentOrderIds ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder] ->

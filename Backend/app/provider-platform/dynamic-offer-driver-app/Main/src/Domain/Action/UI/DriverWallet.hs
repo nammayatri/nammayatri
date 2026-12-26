@@ -1695,8 +1695,8 @@ postWalletTopup (mbPersonId, merchantId, mocId) = doWalletTopup mbPersonId merch
     --   have moved past INITIATED: a second row for one order makes the webhook's update fail and
     --   the credit never post, so an order that has a row (in any status) gets no new one.
     mirrorWalletTransaction driverId mId mocId0 amount orderId = do
-      rowsForOrder <- QWalletTransaction.findAllByPaymentOrderIds [orderId]
-      when (null rowsForOrder) $ do
+      orderHasRow <- QWalletTransaction.existsByPaymentOrderId orderId
+      unless orderHasRow $ do
         mbExisting <- QWalletTransaction.findByDriverIdAndStatus driverId DWT.INITIATED
         whenJust mbExisting $ \existing -> QWalletTransaction.updateStatusByPaymentOrderId DWT.EXPIRED existing.paymentOrderId
         walletTxnId <- generateGUID

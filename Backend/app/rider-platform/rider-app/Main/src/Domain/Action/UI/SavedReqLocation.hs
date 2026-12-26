@@ -68,10 +68,10 @@ newtype SavedReqLocationsListRes = SavedReqLocationsListRes
 
 createSavedReqLocation :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person.Person -> CreateSavedReqLocationReq -> m APISuccess.APISuccess
 createSavedReqLocation riderId sreq = do
-  savedLocations <- QSavedReqLocation.findAllByRiderIdAndTag riderId sreq.tag
+  tagAlreadyUsed <- QSavedReqLocation.existsByRiderIdAndTag riderId sreq.tag
   when (sreq.tag == pack "") $ throwError $ InvalidRequest "Location tag cannot be empty"
   when (pack "BUS_" `isPrefixOf` sreq.tag) $ throwError $ InvalidRequest "Location tag cannot start with BUS_"
-  unless (null savedLocations) $ throwError $ InvalidRequest "Location with this tag already exists"
+  when tagAlreadyUsed $ throwError $ InvalidRequest "Location with this tag already exists"
   now <- getCurrentTime
   location <- buildSavedReqLocation sreq now riderId
   _ <- QSavedReqLocation.create location

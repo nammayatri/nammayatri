@@ -1420,12 +1420,12 @@ postDriverFleetRemoveDriver merchantShortId opCity requestorId driverId mbFleetO
           Redis.withWaitAndLockRedis (driverAssociationC personId) 10 50000 $ do
             SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id entityId) personId) SGuard.UnlinkFromOperator (SGuard.TargetDriver personId) $ do
               -- Check if there's an active association before ending it (under the onboarding lock)
-              mbActiveAssociation <- DOV.findByDriverIdAndOperatorId personId (Id entityId) True
-              when (isNothing mbActiveAssociation) $
-                ensureRequestorHoldsDriver mbNewOperator personId . isJust =<< DOV.findByDriverIdAndOperatorId personId (Id entityId) False
+              hasActiveAssociation <- DOV.existsByDriverIdAndOperatorId personId (Id entityId) True
+              unless hasActiveAssociation $
+                ensureRequestorHoldsDriver mbNewOperator personId =<< DOV.existsByDriverIdAndOperatorId personId (Id entityId) False
               DOV.endOperatorDriverAssociation entityId personId
               whenJust mbNewOperator $ linkDriverToNewOperator merchant merchantOpCity transporterConfig personId
-              when (isJust mbActiveAssociation) $ adjustOperatorAnalytics transporterConfig personId entityId (-1)
+              when hasActiveAssociation $ adjustOperatorAnalytics transporterConfig personId entityId (-1)
               whenJust mbNewOperator $ \newOperator -> adjustOperatorAnalytics transporterConfig personId newOperator.id.getId 1
             whenJust mbNewOperator $ \newOperator -> DOR.reassignDriverReferredByOperator merchantOpCityId personId newOperator.id
     _ -> throwError (InvalidRequest "Invalid Data")
@@ -2561,15 +2561,13 @@ validateDriverAssociationWithOperator ::
   Id DP.Person ->
   Flow ()
 validateDriverAssociationWithOperator driverId operatorId = do
-  mbDirectAssoc <- B.runInReplica $ QDOAExtra.findByDriverIdAndOperatorId driverId operatorId True
-  case mbDirectAssoc of
-    Just _ -> pure ()
-    Nothing -> do
-      fleetAssocs <- B.runInReplica $ QFDAExtra.findAllByDriverId driverId True
-      let fleetOwnerIds = map (.fleetOwnerId) fleetAssocs
-      results <- mapM (checkFleetOperatorLink operatorId) fleetOwnerIds
-      unless (or results) $
-        throwError (InvalidRequest "Driver is not associated with this operator directly or through any fleet")
+  isLinkedDirectly <- B.runInReplica $ QDOAExtra.existsByDriverIdAndOperatorId driverId operatorId True
+  unless isLinkedDirectly $ do
+    fleetAssocs <- B.runInReplica $ QFDAExtra.findAllByDriverId driverId True
+    let fleetOwnerIds = map (.fleetOwnerId) fleetAssocs
+    results <- mapM (checkFleetOperatorLink operatorId) fleetOwnerIds
+    unless (or results) $
+      throwError (InvalidRequest "Driver is not associated with this operator directly or through any fleet")
   where
     checkFleetOperatorLink opId foId = do
       mbFOA <- B.runInReplica $ QFleetOperatorAssociation.findByFleetOwnerIdAndOperatorId (Id foId) opId True
