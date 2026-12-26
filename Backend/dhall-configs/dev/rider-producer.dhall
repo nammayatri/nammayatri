@@ -110,4 +110,6 @@ in  { hedisCfg
     , producersPerPod = +5
     , inMemConfig
     , blackListedJobs = [] : List Text
+    , defaultMaxRevivals = +5
+    , maxRevivalsByJobType = [] : List { mapKey : Text, mapValue : Integer }
     }
