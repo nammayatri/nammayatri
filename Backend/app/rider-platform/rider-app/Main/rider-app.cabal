@@ -2442,6 +2442,7 @@ test-suite rider-app-test
     , servant-openapi3
     , servant-server
     , servant-xml
+    , shared-services
     , shuttle-route-planner
     , singletons
     , singletons-th

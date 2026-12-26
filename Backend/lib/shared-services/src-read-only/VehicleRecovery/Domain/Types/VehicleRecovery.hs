@@ -33,6 +33,7 @@ data VehicleRecovery = VehicleRecovery
     id :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
     merchantId :: Kernel.Types.Id.Id DashboardAlert.Domain.Types.Common.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id DashboardAlert.Domain.Types.Common.MerchantOperatingCity,
+    paidAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     parkingFine :: Kernel.Types.Common.HighPrecMoney,
     paymentOrderId :: Kernel.Prelude.Maybe Data.Text.Text,
     paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,

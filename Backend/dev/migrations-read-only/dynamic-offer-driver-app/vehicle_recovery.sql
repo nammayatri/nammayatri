@@ -57,3 +57,9 @@ ALTER TABLE atlas_driver_offer_bpp.vehicle_recovery ADD COLUMN accepted_at times
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.vehicle_recovery ADD COLUMN paid_at timestamp with time zone ;
