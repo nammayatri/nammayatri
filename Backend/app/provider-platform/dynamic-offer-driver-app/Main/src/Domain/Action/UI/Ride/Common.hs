@@ -15,6 +15,7 @@ module Domain.Action.UI.Ride.Common
     RideAmounts (..),
     computeRideAmounts,
     mkDriverRideRes,
+    earliestScheduledActivationTime,
     translatedTierName,
     runPassengersFor,
     fetchSharedRunPassengers,
@@ -65,7 +66,7 @@ import qualified Data.Scientific as Sci
 import Data.Text (Text, pack)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import Data.Time (UTCTime, diffUTCTime)
+import Data.Time (UTCTime, addUTCTime, diffUTCTime)
 import qualified Domain.Action.UI.Location as DLocUI
 import qualified Domain.Action.UI.RideDetails as RD
 import qualified Domain.Action.UI.RideEvidence as RideEvidence
@@ -120,7 +121,7 @@ import qualified Kernel.Types.Distance as Fields
 import Kernel.Types.Id
 import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
-import Kernel.Utils.Common (Log, fromMaybeM, logError, logWarning, throwError, withTryCatch)
+import Kernel.Utils.Common (Log, fromMaybeM, logError, logWarning, secondsToNominalDiffTime, throwError, withTryCatch)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
@@ -282,6 +283,8 @@ data DriverRideRes = DriverRideRes
     isValueAddNP :: Bool,
     bookingType :: BookingType,
     isScheduled :: Bool,
+    -- | An upcoming scheduled ride can be activated (and marked arrived) from this time; Nothing means no limit.
+    earliestActivationTime :: Maybe UTCTime,
     enableFrequentLocationUpdates :: Maybe Bool,
     fleetOwnerId :: Maybe Text,
     enableOtpLessRide :: Bool,
@@ -1003,6 +1006,10 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           tripScheduledAt = booking.startTime,
           bookingType = if ride.status == DRide.NEW && ride.isAdvanceBooking && maybe False (.hasAdvanceBooking) driverInfo then ADVANCED else CURRENT,
           isScheduled = booking.isScheduled,
+          earliestActivationTime = case (booking.isScheduled, ride.status) of
+            (True, DRide.UPCOMING) -> mbTransporterConfig >>= (`earliestScheduledActivationTime` booking)
+            (True, DRide.NEW) -> (\transporterConfig -> addUTCTime (negate transporterConfig.scheduleRideBufferTime) booking.startTime) <$> mbTransporterConfig
+            _ -> Nothing,
           isValueAddNP,
           enableFrequentLocationUpdates = ride.enableFrequentLocationUpdates,
           fleetOwnerId = rideDetails.fleetOwnerId,
@@ -1077,6 +1084,14 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           sharedRunPassengers = mbSharedRunPassengers,
           invoiceId = mbInvoiceId
         }
+
+-- | When the driver may activate a scheduled ride from pickup: inside the activation window, or once the automatic
+--   activation lead has begun anyway. Nothing when no window is configured.
+earliestScheduledActivationTime :: DTConf.TransporterConfig -> DRB.Booking -> Maybe UTCTime
+earliestScheduledActivationTime transporterConfig booking =
+  fmap
+    (\activationWindow -> addUTCTime (negate $ max (secondsToNominalDiffTime activationWindow) transporterConfig.scheduleRideBufferTime) booking.startTime)
+    transporterConfig.scheduledRideConfig.driverActivationWindow
 
 getWaitingChargeInfo :: Maybe Meters -> Maybe Months -> FarePolicyD.FullFarePolicy -> Maybe DFPC.WaitingChargeInfo
 getWaitingChargeInfo mbEstimatedDistance mbVehicleAge fp = case fp.farePolicyDetails of

@@ -302,37 +302,42 @@ activateScheduledRide driverId bookingId booking ride driver vehicle transporter
       merchantOperatingCityId = booking.merchantOperatingCityId
   -- activation releases this hold: re-point the gate at the earliest remaining one (single-slot -> clear)
   -- recompute the gate under the per-driver hold lock to avoid racing an accept/release
-  CS.withDriverScheduledHoldLock driverId $ do
-    mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig driverId bookingId
-    void $ QDI.updateOnRideAndLatestScheduledBookingAndPickup True (fst <$> mbNextHold) (snd <$> mbNextHold) driverId
-  whenJust (booking.toLocation) $ \toLoc -> do
-    QDI.updateTripCategoryAndTripEndLocationByDriverId driverId (Just ride.tripCategory) (Just (Maps.LatLong toLoc.lat toLoc.lon))
-  void $ QRide.updateStatus ride.id DRide.NEW
-  void $ LF.rideDetails ride.id DRide.NEW booking.providerId ride.driverId booking.fromLocation.lat booking.fromLocation.lon (Just ride.isAdvanceBooking) (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = transporterConfig.enableManualArrival}))
-  -- Forked: a BAP NACK throws, and the tail below still has the pickup monitor to schedule.
-  fork "scheduled ride activation push to BAP" $ do
-    notifyDriverOnScheduledRideAssigned booking ride driver
-    -- The job still reports Complete so the pickup monitor gets scheduled, so a dropped push is only visible here: name the ids, since nothing retries.
-    let logPushFailure pushResult = case pushResult of
-          Left err -> logError $ "scheduled ride activation push to BAP failed; bookingId=" <> booking.id.getId <> " rideId=" <> ride.id.getId <> " bapId=" <> booking.bapId <> "; error: " <> show err
-          Right _ -> pure ()
-    -- 3P BAPs NACK a repeated RIDE_ASSIGNED; ours take it fine, so their activation message is unchanged.
-    isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
-    -- ride is the pre-activation copy (UPCOMING); the push must say NEW, or ours keeps the ride upcoming.
-    let activatedRide = ride {DRide.status = DRide.NEW}
-    -- For 3P BAPs, only the driver's /arrived/pickup call announces arrival, even if the driver is already at the pickup.
-    if isValueAddNP
-      then withTryCatch "scheduledRideActivationPush" (sendRideAssignedUpdateToBAP booking activatedRide driver vehicle) >>= logPushFailure
-      else withTryCatch "scheduledRideActivationPush" (sendRideEnroutePickupStatusToBAP booking ride driver vehicle) >>= logPushFailure
-  -- On activation, start the per-tick pickup monitor (distance or ETA per scheduledMonitoringMode); no-op when scheduled monitoring is unconfigured.
-  whenJust transporterConfig.pickupStallMonitoringConfig $ \monitoringConfig ->
-    when (isJust monitoringConfig.scheduledMonitoringMode) $
-      createJobIn @_ @'CheckDriverPickupProgress (Just merchantId) (Just merchantOperatingCityId) (fromIntegral monitoringConfig.tickIntervalSec) $
-        CheckDriverPickupProgressJobData
-          { bookingId = booking.id,
-            rideId = ride.id,
-            driverId = driverId
-          }
+  -- the allocator job and a manual activation at pickup can race: only the caller that still finds the ride upcoming activates it
+  isActivated <- CS.withDriverScheduledHoldLock driverId $ do
+    isUpcoming <- maybe False ((== DRide.UPCOMING) . (.status)) <$> QRide.findById ride.id
+    when isUpcoming $ do
+      mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig driverId bookingId
+      void $ QDI.updateOnRideAndLatestScheduledBookingAndPickup True (fst <$> mbNextHold) (snd <$> mbNextHold) driverId
+      void $ QRide.updateStatus ride.id DRide.NEW
+    pure isUpcoming
+  when isActivated $ do
+    whenJust (booking.toLocation) $ \toLoc -> do
+      QDI.updateTripCategoryAndTripEndLocationByDriverId driverId (Just ride.tripCategory) (Just (Maps.LatLong toLoc.lat toLoc.lon))
+    void $ LF.rideDetails ride.id DRide.NEW booking.providerId ride.driverId booking.fromLocation.lat booking.fromLocation.lon (Just ride.isAdvanceBooking) (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = transporterConfig.enableManualArrival}))
+    -- Forked: a BAP NACK throws, and the tail below still has the pickup monitor to schedule.
+    fork "scheduled ride activation push to BAP" $ do
+      notifyDriverOnScheduledRideAssigned booking ride driver
+      -- The job still reports Complete so the pickup monitor gets scheduled, so a dropped push is only visible here: name the ids, since nothing retries.
+      let logPushFailure pushResult = case pushResult of
+            Left err -> logError $ "scheduled ride activation push to BAP failed; bookingId=" <> booking.id.getId <> " rideId=" <> ride.id.getId <> " bapId=" <> booking.bapId <> "; error: " <> show err
+            Right _ -> pure ()
+      -- 3P BAPs NACK a repeated RIDE_ASSIGNED; ours take it fine, so their activation message is unchanged.
+      isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
+      -- ride is the pre-activation copy (UPCOMING); the push must say NEW, or ours keeps the ride upcoming.
+      let activatedRide = ride {DRide.status = DRide.NEW}
+      -- For 3P BAPs, only the driver's /arrived/pickup call announces arrival, even if the driver is already at the pickup.
+      if isValueAddNP
+        then withTryCatch "scheduledRideActivationPush" (sendRideAssignedUpdateToBAP booking activatedRide driver vehicle) >>= logPushFailure
+        else withTryCatch "scheduledRideActivationPush" (sendRideEnroutePickupStatusToBAP booking ride driver vehicle) >>= logPushFailure
+    -- On activation, start the per-tick pickup monitor (distance or ETA per scheduledMonitoringMode); no-op when scheduled monitoring is unconfigured.
+    whenJust transporterConfig.pickupStallMonitoringConfig $ \monitoringConfig ->
+      when (isJust monitoringConfig.scheduledMonitoringMode) $
+        createJobIn @_ @'CheckDriverPickupProgress (Just merchantId) (Just merchantOperatingCityId) (fromIntegral monitoringConfig.tickIntervalSec) $
+          CheckDriverPickupProgressJobData
+            { bookingId = booking.id,
+              rideId = ride.id,
+              driverId = driverId
+            }
 
 cancelOrReallocate ::
   ( EsqDBFlow m r,

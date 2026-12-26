@@ -2664,7 +2664,7 @@ instance IsHTTPError LedgerAdjustmentError where
 instance IsAPIError LedgerAdjustmentError
 
 data ScheduledRideActivationError
-  = ScheduledRideActivationTooEarly UTCTime
+  = ScheduledRideActivationTooEarly Text
   | ScheduledRideDriverOnAnotherRide Text
   deriving (Eq, Show, IsBecknAPIError)
 
@@ -2672,7 +2672,7 @@ instanceExceptionWithParent 'HTTPException ''ScheduledRideActivationError
 
 instance IsBaseError ScheduledRideActivationError where
   toMessage (ScheduledRideActivationTooEarly earliestActivationTime) =
-    Just $ "Scheduled ride can be activated only after " <> show earliestActivationTime <> "."
+    Just $ "Scheduled ride can be activated only after " <> earliestActivationTime <> "."
   toMessage (ScheduledRideDriverOnAnotherRide driverId) =
     Just $ "Driver \"" <> driverId <> "\" is on another ride. Finish it before activating the scheduled ride."
 
