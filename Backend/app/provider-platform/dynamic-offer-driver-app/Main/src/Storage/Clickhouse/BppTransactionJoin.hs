@@ -412,7 +412,8 @@ findAllRideItems _isDashboardRequest merchant opCities limitVal offsetVal mbBook
           rideDriverId = Just $ Id bppTxn.rideDriverId,
           rideSosId = Id <$> bppTxn.rideSosId,
           rideDriverDeviatedFromRoute = bppTxn.rideDriverDeviatedFromRoute,
-          rideSafetyAlertTriggered = bppTxn.rideSafetyAlertTriggered
+          rideSafetyAlertTriggered = bppTxn.rideSafetyAlertTriggered,
+          isDashboardRequest = Nothing
         }
 
 findAllRideItemsV2 ::
