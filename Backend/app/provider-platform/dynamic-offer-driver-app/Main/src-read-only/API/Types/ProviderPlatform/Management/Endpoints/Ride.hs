@@ -404,6 +404,7 @@ data LocationAPIEntity = LocationAPIEntity
     state :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     country :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     building :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    door :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     areaCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     area :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Prelude.Text
@@ -945,7 +946,7 @@ type GetRideAgentList =
          "vehicleNo"
          Kernel.Prelude.Text
     :> Get
-         ('[JSON])
+         '[JSON]
          RideListRes
 
 type GetRideList =
@@ -1007,7 +1008,7 @@ type GetRideList =
          "vehicleNo"
          Kernel.Prelude.Text
     :> Get
-         ('[JSON])
+         '[JSON]
          RideListRes
 
 type GetRideListV2 =
@@ -1053,42 +1054,42 @@ type GetRideListV2 =
          "toAmount"
          Kernel.Types.Common.HighPrecMoney
     :> Get
-         ('[JSON])
+         '[JSON]
          RideListResV2
 
-type PostRideEndMultiple = "end" :> ReqBody ('[JSON]) MultipleRideEndReq :> Post ('[JSON]) MultipleRideEndResp
+type PostRideEndMultiple = "end" :> ReqBody '[JSON] MultipleRideEndReq :> Post '[JSON] MultipleRideEndResp
 
-type PostRideCancelMultiple = "cancel" :> ReqBody ('[JSON]) MultipleRideCancelReq :> Post ('[JSON]) MultipleRideCancelResp
+type PostRideCancelMultiple = "cancel" :> ReqBody '[JSON] MultipleRideCancelReq :> Post '[JSON] MultipleRideCancelResp
 
 type GetRideInfo =
   Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "info" :> QueryParam "detailGroups" [RideDetailGroup]
     :> QueryParam
          "financeData"
          Kernel.Prelude.Bool
-    :> Get ('[JSON]) RideInfoRes
+    :> Get '[JSON] RideInfoRes
 
-type GetRideFinanceInfo = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "financeInfo" :> Get ('[JSON]) RideFinanceInfoRes
+type GetRideFinanceInfo = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "financeInfo" :> Get '[JSON] RideFinanceInfoRes
 
-type GetRideEvidence = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Get ('[JSON]) RideEvidenceListRes
+type GetRideEvidence = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Get '[JSON] RideEvidenceListRes
 
-type GetRideEvidenceFile = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Capture "evidenceId" Kernel.Prelude.Text :> "file" :> Get ('[JSON]) RideEvidenceFileRes
+type GetRideEvidenceFile = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Capture "evidenceId" Kernel.Prelude.Text :> "file" :> Get '[JSON] RideEvidenceFileRes
 
 type PostRideEvidenceVisibility =
   Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "evidence" :> Capture "evidenceId" Kernel.Prelude.Text :> "visibility"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          SetRideEvidenceVisibilityReq
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostRideSync = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "sync" :> Post ('[JSON]) RideSyncRes
+type PostRideSync = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "sync" :> Post '[JSON] RideSyncRes
 
-type PostRideSyncMultiple = "sync" :> ReqBody ('[JSON]) MultipleRideSyncReq :> Post ('[JSON]) MultipleRideSyncRes
+type PostRideSyncMultiple = "sync" :> ReqBody '[JSON] MultipleRideSyncReq :> Post '[JSON] MultipleRideSyncRes
 
-type PostRideRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "route" :> Post ('[JSON]) RideRouteRes
+type PostRideRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "route" :> Post '[JSON] RideRouteRes
 
-type GetRideEstimatedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "estimatedRoute" :> Get ('[JSON]) RideEstimatedRouteRes
+type GetRideEstimatedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "estimatedRoute" :> Get '[JSON] RideEstimatedRouteRes
 
-type GetRideSnappedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "snappedRoute" :> Get ('[JSON]) RideSnappedRouteRes
+type GetRideSnappedRoute = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "snappedRoute" :> Get '[JSON] RideSnappedRouteRes
 
 type GetRideKaptureList =
   "kapture" :> "list" :> QueryParam "rideShortId" (Kernel.Types.Id.ShortId Dashboard.Common.Ride)
@@ -1098,21 +1099,21 @@ type GetRideKaptureList =
     :> QueryParam "phoneNumber" Kernel.Prelude.Text
     :> QueryParam "supportPhoneNumber" Kernel.Prelude.Text
     :> Get
-         ('[JSON])
+         '[JSON]
          TicketRideListRes
 
-type GetRideFareBreakUp = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "fareBreakUp" :> Get ('[JSON]) FareBreakUpRes
+type GetRideFareBreakUp = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "fareBreakUp" :> Get '[JSON] FareBreakUpRes
 
 type PostRideWaiverRideCancellationPenalty =
   Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "waiverRideCancellationPenalty"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          WaiverRideCancellationPenaltyReq
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type GetRideNearby = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "nearby" :> Get ('[JSON]) NearbyResp
+type GetRideNearby = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "nearby" :> Get '[JSON] NearbyResp
 
-type GetRideCallCount = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "callCount" :> Get ('[JSON]) RideCallCountRes
+type GetRideCallCount = Capture "rideId" (Kernel.Types.Id.Id Dashboard.Common.Ride) :> "callCount" :> Get '[JSON] RideCallCountRes
 
 type GetRideFlowDebug =
   "flowDebug" :> QueryParam "bapBookingId" Kernel.Prelude.Text :> QueryParam "bapRideId" Kernel.Prelude.Text
@@ -1131,7 +1132,7 @@ type GetRideFlowDebug =
          "searchRequestId"
          Kernel.Prelude.Text
     :> Get
-         ('[JSON])
+         '[JSON]
          RideFlowDebugRes
 
 data RideUserActionType
@@ -1159,4 +1160,4 @@ data RideUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [(''RideUserActionType)])
+$(Data.Singletons.TH.genSingletons [''RideUserActionType])
