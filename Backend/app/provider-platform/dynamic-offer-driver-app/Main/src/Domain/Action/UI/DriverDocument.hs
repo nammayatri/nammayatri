@@ -1,4 +1,4 @@
-module Domain.Action.UI.DriverDocument (postDriverDocumentRegister, getDriverDocumentGet) where
+module Domain.Action.UI.DriverDocument (postDriverDocumentRegister, getDriverDocumentGet, getDriverDocumentList) where
 
 import qualified API.Types.ProviderPlatform.Management.DriverRegistration as Common
 import qualified Domain.Action.Dashboard.Management.DriverRegistration as DR
@@ -7,8 +7,10 @@ import qualified Domain.Types.DriverPanCard as DPan
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
+import qualified Domain.Types.VehicleRegistrationCertificate as Fields
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import qualified Kernel.External.Types as Lang
 import Kernel.Types.APISuccess
 import Kernel.Types.Id (cast)
 import qualified Kernel.Types.Id
@@ -17,6 +19,7 @@ import qualified SharedLogic.DriverOnboarding as SDO
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.VehicleRegistrationCertificate as QRC
 import Tools.Error
 
 postDriverDocumentRegister ::
@@ -48,3 +51,18 @@ getDriverDocumentGet (mbPersonId, merchantId, merchantOpCityId) entityId mbDocTy
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   moc <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
   DR.getDocumentFor (Just personId) merchant.shortId moc.city mbLanguage entityId (SDO.castDocumentType <$> mbDocType) mbEntityType
+
+getDriverDocumentList ::
+  ( Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Maybe Text ->
+  Environment.Flow Common.DocumentsListResponse
+getDriverDocumentList (mbPersonId, merchantId, merchantOpCityId) mbRcNumber = do
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+  moc <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
+  mbRc <- forM mbRcNumber $ \rcNumber -> QRC.findLastVehicleRCWrapper rcNumber >>= fromMaybeM (RCNotFound rcNumber)
+  DR.getOwnDocumentsList merchant.shortId moc.city personId (fromMaybe Lang.ENGLISH person.language) (mbRc <&> (.id.getId))

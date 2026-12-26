@@ -5,6 +5,7 @@ module Storage.Queries.CommonDriverOnboardingDocumentsExtra
     findAllForCommonDocuments,
     countForCommonDocuments,
     findCurrentVersionByOwnerAndDocumentType,
+    findAllByOwner,
     createOrReplaceUnreviewed,
   )
 where
@@ -12,6 +13,7 @@ where
 import Data.List (sortOn)
 import Data.Ord (Down (..))
 import qualified Database.Beam as B
+import Database.Beam.Postgres (Postgres)
 import qualified Domain.Types.CommonDriverOnboardingDocuments as DCommonDoc
 import qualified Domain.Types.DocumentVerificationConfig as DVC
 import qualified Domain.Types.Merchant as DM
@@ -131,12 +133,18 @@ findAllVersionsByOwnerAndDocumentType ::
   DVC.DocumentType ->
   m [DCommonDoc.CommonDriverOnboardingDocuments]
 findAllVersionsByOwnerAndDocumentType owner documentType =
-  findAllWithKV [Se.And $ Se.Is Beam.documentType (Se.Eq documentType) : ownerClauses]
+  findAllWithKV [Se.And $ Se.Is Beam.documentType (Se.Eq documentType) : ownerClauses owner]
+
+-- | Every document of the owner, of all types.
+findAllByOwner :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => CommonDocumentOwner -> m [DCommonDoc.CommonDriverOnboardingDocuments]
+findAllByOwner owner = findAllWithKV [Se.And $ ownerClauses owner]
+
+ownerClauses :: CommonDocumentOwner -> [Se.Clause Postgres Beam.CommonDriverOnboardingDocumentsT]
+ownerClauses = \case
+  OwnedByDriver driverId -> [driverClause driverId]
+  OwnedByRc rcId -> [rcClause rcId]
+  OwnedByDriverAndRc driverId rcId -> [driverClause driverId, rcClause rcId]
   where
-    ownerClauses = case owner of
-      OwnedByDriver driverId -> [driverClause driverId]
-      OwnedByRc rcId -> [rcClause rcId]
-      OwnedByDriverAndRc driverId rcId -> [driverClause driverId, rcClause rcId]
     driverClause driverId = Se.Is Beam.driverId $ Se.Eq (Just $ Id.getId driverId)
     rcClause rcId = Se.Is Beam.rcId $ Se.Eq (Just $ Id.getId rcId)
 
