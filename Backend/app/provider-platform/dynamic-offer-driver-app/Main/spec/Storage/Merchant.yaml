@@ -2659,6 +2659,7 @@ PayoutConfig:
     coinRedemptionMinimumLimit: Maybe HighPrecMoney
     d2dPayoutType: D2DPayoutTypeEnum
     referralRewardAmountPerRideForD2DPayout: Maybe HighPrecMoney
+    referredDriverRewardAmountForD2DPayout: Maybe HighPrecMoney
     vpaVerificationMode: VpaVerificationMode
     isAutoRefundEnabled: Bool
     payoutStatusCheckInterval: Int
