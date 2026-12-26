@@ -320,6 +320,7 @@ types:
     reason: "Maybe !Text"
     detail: "Maybe !Text"
     options: "[ShuttleStopGimsOption]" # not served: the routes there are they could go on, with what that takes
+    waysLeft: "Maybe [ShuttleSession]" # not served: the ways they have no place yet
   # A route the city's limits keep a rider off, and what it takes (up to the city's caps): each value given is one to
   # change for them: the walk to the stop (walkMeters), the extra ride share (extraRidePercent), the route's vehicle (one that seats riders), or
   # their time at the office (time, HH:MM: the route's trip). None given: it fits as it is.

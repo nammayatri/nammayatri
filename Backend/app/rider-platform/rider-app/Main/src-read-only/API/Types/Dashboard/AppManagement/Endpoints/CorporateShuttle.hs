@@ -421,7 +421,8 @@ data ShuttleStopGimsCheckItem = ShuttleStopGimsCheckItem
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     routes :: [ShuttleStopGimsRoute],
-    served :: Kernel.Prelude.Bool
+    served :: Kernel.Prelude.Bool,
+    waysLeft :: Kernel.Prelude.Maybe [Domain.Types.ShuttleTrip.ShuttleSession]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
