@@ -273,7 +273,8 @@ getSpecialZoneQueueQueueStats merchantShortId opCity gateId = do
           demandThreshold = DGI.demandThresholdFor gate vt,
           minDriverThreshold = DGI.minDriverThresholdFor gate vt,
           maxDriverThreshold = DGI.maxDriverThresholdFor gate vt,
-          drivers = driverDetails
+          drivers = driverDetails,
+          queueVariants = calloutVars
         }
   let nonEmptyStats = filter (isNonEmpty gate) vehicleStats
       totalDrivers = sum $ map (.totalInQueue) nonEmptyStats
