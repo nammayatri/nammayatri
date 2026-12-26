@@ -241,6 +241,7 @@ tests:
       - mobility-core
       - beckn-spec
       - shuttle-route-planner
+      - shared-services
       - tasty
       - tasty-hunit
       - tasty-quickcheck

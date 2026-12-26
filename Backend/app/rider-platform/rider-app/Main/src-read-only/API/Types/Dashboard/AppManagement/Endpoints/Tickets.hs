@@ -23,6 +23,7 @@ import qualified "this" Domain.Types.TicketMerchantDetails
 import qualified "this" Domain.Types.TicketPlace
 import qualified "this" Domain.Types.TicketService
 import qualified Domain.Types.TicketSubPlace
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified "shared-services" IssueManagement.Common.UI.Issue
 import qualified "shared-services" IssueManagement.Domain.Types.MediaFile
@@ -355,7 +356,7 @@ data RecoverySummary = RecoverySummary
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data RecoveryTimelineEntry = RecoveryTimelineEntry {label :: Kernel.Prelude.Text, time :: Kernel.Prelude.UTCTime}
+data RecoveryTimelineEntry = RecoveryTimelineEntry {label :: Domain.Types.TranslationKey.TranslatedText, time :: Kernel.Prelude.UTCTime}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

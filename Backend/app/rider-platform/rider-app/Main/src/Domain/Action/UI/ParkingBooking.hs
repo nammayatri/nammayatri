@@ -13,15 +13,13 @@ module Domain.Action.UI.ParkingBooking
 where
 
 import qualified API.Types.UI.ParkingBooking
+import qualified API.Types.UI.ParkingBooking as RiderAPI
 import qualified API.Types.UI.TicketService as TicketAPI
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
-import qualified DashboardAlert.Storage.Queries.DashboardAlert as QDA
 import qualified Data.List
 import qualified Data.Text
 import qualified Domain.Action.UI.TicketService as TicketService
 import qualified Domain.Types.Alert.AlertRequestData as DARD
-import qualified Domain.Types.Alert.AlertRequestStatus as DARS
-import qualified Domain.Types.Alert.AlertRequestType as DART
 import qualified Domain.Types.Alert.VehicleViolation as DVV
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
@@ -32,11 +30,12 @@ import qualified Domain.Types.ServiceCategory as Fields
 import qualified Domain.Types.TicketBooking as Fields
 import qualified Domain.Types.TicketBookingService as DTB
 import qualified Domain.Types.TicketPlace as DTP
-import qualified Domain.Types.TicketService as Fields
+import qualified Domain.Types.TicketService as DTS
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Common.UI.Issue as IssueCommon
 import Kernel.External.Encryption
+import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.Payment.Interface as Payment
 import qualified Kernel.External.Payment.Interface.Types
 import qualified Kernel.Prelude
@@ -54,14 +53,11 @@ import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.ParkingTransaction as QPT
-import qualified Storage.Queries.ParkingViolation as QPV
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TicketBooking as QTB
-import qualified Storage.Queries.TicketBookingExtra as QTBE
 import qualified Storage.Queries.TicketBookingService as QTBS
 import qualified Storage.Queries.TicketPlace as QTP
 import qualified Storage.Queries.TicketService as QTicketService
-import qualified Storage.Queries.VehicleRecoveryExtra as QVRE
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
 import qualified Tools.Payment as TPayment
@@ -415,7 +411,7 @@ postTicketPlacesViolationsReport (mbPersonId, merchantId) placeId req = do
   PV.create violation
   pure API.Types.UI.ParkingBooking.ParkingViolationReportResp {violationId = violation.id.getId}
 
--- | Approved violations of the rider's own plates, newest first, with the clamping or towing each became.
+-- | Violations of the vehicles the rider parked (see "SharedLogic.ParkingViolation.riderPlates"), newest first, paged in SQL.
 getParkingViolations ::
   (Kernel.Prelude.Maybe (Id Domain.Types.Person.Person), Id Domain.Types.Merchant.Merchant) ->
   Kernel.Prelude.Maybe Int ->
@@ -423,19 +419,17 @@ getParkingViolations ::
   Environment.Flow [API.Types.UI.ParkingBooking.ParkingRiderViolation]
 getParkingViolations (mbPersonId, _) mbLimit mbOffset = do
   person <- riderOf mbPersonId
-  plates <- riderPlates person
-  let limit = max 1 . min 50 $ fromMaybe 20 mbLimit
-      offset = max 0 $ fromMaybe 0 mbOffset
-  QPV.findApprovedByPlates plates limit offset >>= riderViolationViews
+  PV.violationsOfRider person (max 1 . min 50 $ fromMaybe 50 mbLimit) (max 0 $ fromMaybe 0 mbOffset) >>= violationViews False
 
+-- | One violation with its detail: the stages reached, where it was picked up and, once delivered, the yard.
 getParkingViolation ::
   (Kernel.Prelude.Maybe (Id Domain.Types.Person.Person), Id Domain.Types.Merchant.Merchant) ->
   Data.Text.Text ->
   Environment.Flow API.Types.UI.ParkingBooking.ParkingRiderViolation
 getParkingViolation (mbPersonId, _) violationId = do
   person <- riderOf mbPersonId
-  alert <- riderViolation person violationId
-  riderViolationViews [alert] >>= fromMaybeM (InvalidRequest "Violation not found") . Kernel.Prelude.listToMaybe
+  entry <- PV.violationOfRider person violationId
+  violationViews True [entry] >>= fromMaybeM (InvalidRequest "Violation not found") . Kernel.Prelude.listToMaybe
 
 -- | Online payment of the rider's fine; the payment webhook marks it paid and the marshal or the agency then releases the vehicle.
 postParkingViolationsPay ::
@@ -444,58 +438,62 @@ postParkingViolationsPay ::
   Environment.Flow Kernel.External.Payment.Interface.Types.CreateOrderResp
 postParkingViolationsPay (mbPersonId, _) violationId = do
   person <- riderOf mbPersonId
-  alert <- riderViolation person violationId
-  recovery <- QVRE.findBySource DVR.ViolationRequest alert.id.getId >>= fromMaybeM (InvalidRequest "This violation has no fine to pay")
+  entry <- PV.violationOfRider person violationId
+  recovery <- entry.recovery & fromMaybeM (InvalidRequest "This violation has no fine to pay")
   Towing.payByRider person recovery
+
+-- | The rider's views of these violations, with the detail when one violation is asked for; each place and zone is read once.
+violationViews :: Bool -> [PV.RiderViolation] -> Environment.Flow [RiderAPI.ParkingRiderViolation]
+violationViews withDetail entries = do
+  now <- getCurrentTime
+  places <- catMaybes <$> mapM (QTP.findById . Id) (Data.List.nub [entry.alert.requesteeId.getId | entry <- entries])
+  zones <- catMaybes <$> mapM (QTicketService.findById . Id) (Data.List.nub (mapMaybe (.violation.ticketServiceId) entries))
+  pure $ map (\entry -> violationView withDetail now (find ((== entry.alert.requesteeId.getId) . (.id.getId)) places) (entry.violation.ticketServiceId >>= \zoneId -> find ((== zoneId) . (.id.getId)) zones) entry) entries
+
+violationView :: Bool -> UTCTime -> Maybe DTP.TicketPlace -> Maybe DTS.TicketService -> PV.RiderViolation -> RiderAPI.ParkingRiderViolation
+violationView withDetail now mbPlace mbZone entry =
+  let mbRecovery = entry.recovery
+      delivered = maybe False (isJust . (.deliveredAt)) mbRecovery
+      fineAmount = entry.violation.fineAmount
+   in RiderAPI.ParkingRiderViolation
+        { violationId = entry.alert.id.getId,
+          violationType = entry.violation.violationType,
+          status = entry.alert.status,
+          vehicleNumber = fromMaybe "" entry.alert.entityId,
+          vehicleType = entry.violation.vehicleType,
+          placeId = entry.alert.requesteeId.getId,
+          placeName = (.name) <$> mbPlace,
+          zoneName = (.service) <$> mbZone,
+          fineAmount = fineAmount,
+          feeLines = maybe [RiderAPI.ParkingViolationFeeLine {kind = RiderAPI.Fine, amount = fineAmount, quantity = Nothing} | fineAmount > 0] (`Towing.recoveryFeeLines` now) mbRecovery,
+          reportedAt = entry.alert.createdAt,
+          recovery = recoveryView <$> mbRecovery,
+          detail =
+            guard withDetail
+              $> RiderAPI.ParkingViolationDetail
+                { pickupLat = (mbRecovery >>= (.pickupLat)) <|> ((.lat) <$> entry.violation.location),
+                  pickupLon = (mbRecovery >>= (.pickupLon)) <|> ((.lon) <$> entry.violation.location),
+                  yardName = guard delivered *> (mbRecovery >>= (.destinationName)),
+                  yardLat = guard delivered *> (mbRecovery >>= (.destinationLat)),
+                  yardLon = guard delivered *> (mbRecovery >>= (.destinationLon))
+                }
+        }
+  where
+    recoveryView :: DVR.VehicleRecovery -> RiderAPI.ParkingViolationRecovery
+    recoveryView recovery =
+      RiderAPI.ParkingViolationRecovery
+        { recoveryId = recovery.id,
+          recoveryType = recovery.recoveryType,
+          status = recovery.status,
+          paymentStatus = recovery.paymentStatus,
+          amount = Towing.amountDue recovery now,
+          createdAt = recovery.createdAt,
+          updatedAt = recovery.updatedAt,
+          paidAt = recovery.paidAt <|> recovery.cashReceivedAt,
+          closedAt = recovery.closedAt
+        }
 
 riderOf :: Maybe (Id SP.Person) -> Environment.Flow SP.Person
 riderOf mbPersonId = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-
--- | Plates on the rider's paid parking bookings (the latest 50), normalized as violations store them.
-riderPlates :: SP.Person -> Environment.Flow [Text]
-riderPlates person = do
-  bookings <- QTBE.findBookedByPersonId 50 person.id
-  rows <- concat <$> mapM (QTBS.findAllByBookingId . (.id)) bookings
-  pure $ Data.List.nub [plate | Just raw <- map (.vehicleNumber) rows, let plate = TicketService.normalizePlate raw, not (Data.Text.null plate)]
-
--- | An approved violation of one of the rider's plates; any other is "not found", so the route reveals nothing about other vehicles.
-riderViolation :: SP.Person -> Data.Text.Text -> Environment.Flow DDA.DashboardAlert
-riderViolation person violationId = do
-  let notFound = InvalidRequest "Violation not found"
-  alert <- QDA.findByPrimaryKey (Id violationId) >>= fromMaybeM notFound
-  plates <- riderPlates person
-  unless (alert.requestType == DART.VehicleViolationAlert && alert.status == DARS.ACCEPTED && maybe False (`elem` plates) alert.entityId) $ throwError notFound
-  pure alert
-
-riderViolationViews :: [DDA.DashboardAlert] -> Environment.Flow [API.Types.UI.ParkingBooking.ParkingRiderViolation]
-riderViolationViews alerts = do
-  now <- getCurrentTime
-  recoveries <- QVRE.findBySources DVR.ViolationRequest ((.id.getId) <$> alerts)
-  places <- catMaybes <$> mapM (QTP.findById . Id) (Data.List.nub ((.requesteeId.getId) <$> alerts))
-  let recoveryView (r :: DVR.VehicleRecovery) =
-        API.Types.UI.ParkingBooking.ParkingViolationRecovery
-          { recoveryId = r.id,
-            recoveryType = r.recoveryType,
-            status = r.status,
-            paymentStatus = r.paymentStatus,
-            amount = Towing.amountDue r now,
-            closedAt = r.closedAt
-          }
-  pure
-    [ API.Types.UI.ParkingBooking.ParkingRiderViolation
-        { violationId = alert.id.getId,
-          violationType = d.violationType,
-          status = alert.status,
-          vehicleNumber = fromMaybe "" alert.entityId,
-          vehicleType = d.vehicleType,
-          placeId = alert.requesteeId.getId,
-          placeName = (.name) <$> find ((== alert.requesteeId.getId) . (.id.getId)) places,
-          fineAmount = d.fineAmount,
-          reportedAt = alert.createdAt,
-          recovery = recoveryView <$> find ((== alert.id.getId) . (.sourceId)) recoveries
-        }
-      | alert <- alerts,
-        DARD.VehicleViolation d <- [alert.requestData]
-    ]

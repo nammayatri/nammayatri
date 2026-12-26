@@ -98,6 +98,22 @@ types:
     finalAmount: HighPrecMoney # tariff for the time actually parked; no refund is issued
     durationMinutes: Int
 
+  ParkingViolationFeeKind:
+    enum: "Fine,TowingFee,Storage"
+
+  ParkingViolationFeeLine:
+    kind: ParkingViolationFeeKind
+    amount: HighPrecMoney
+    quantity: Maybe Int # the days of a Storage line
+
+  # What only the detail of one violation carries
+  ParkingViolationDetail:
+    pickupLat: Maybe Double
+    pickupLon: Maybe Double
+    yardName: "Maybe !Text"
+    yardLat: Maybe Double
+    yardLon: Maybe Double
+
   # The clamping or towing an approved fine became
   ParkingViolationRecovery:
     recoveryId: Id VehicleRecovery
@@ -105,20 +121,26 @@ types:
     status: RecoveryStatus
     paymentStatus: RecoveryPaymentStatus
     amount: HighPrecMoney # due now while unpaid (for a towing its fee and storage too); what was settled once paid
+    createdAt: UTCTime # the fine was approved
+    updatedAt: UTCTime
+    paidAt: Maybe UTCTime
     closedAt: Maybe UTCTime # clamp removed or vehicle released
 
-  # A violation of a plate the rider has parked with (a plate on one of their paid parking bookings); approved ones only
+  # A violation of a plate the rider has parked with: a plate on one of their paid parking bookings
   ParkingRiderViolation:
-    violationId: "!Text"
+    violationId: "!Text" # the same from Requested to Closed
     violationType: VehicleViolationType
     status: AlertRequestStatus
     vehicleNumber: "!Text"
     vehicleType: "Maybe !Text"
     placeId: "!Text"
     placeName: "Maybe !Text"
+    zoneName: "Maybe !Text"
     fineAmount: HighPrecMoney
+    feeLines: "[ParkingViolationFeeLine]"
     reportedAt: UTCTime
-    recovery: Maybe ParkingViolationRecovery
+    recovery: Maybe ParkingViolationRecovery # exists once a fine is approved
+    detail: Maybe ParkingViolationDetail # only when one violation is asked for by its id
 
 apis:
   # deprecated: partner booking, replaced by the rider APIs below
@@ -183,7 +205,7 @@ apis:
       response:
         type: API.Types.UI.ParkingBooking.ParkingViolationReportResp
 
-  # Violations of the rider's own plates; an unpaid fine is paid online without staff, and the payment webhook marks it paid
+  # Violations of the vehicles the rider parked (limit up to 50, default 50), newest first; an unpaid fine is paid online without staff, and the payment webhook marks it paid
   - GET:
       endpoint: /parking/violations
       auth: TokenAuth

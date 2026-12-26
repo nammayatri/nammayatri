@@ -2,6 +2,7 @@ module Storage.Queries.TicketBookingServiceExtra where
 
 import qualified Data.Time.Calendar
 import qualified Domain.Types.BusinessHour as DTBH
+import qualified Domain.Types.TicketBooking as DTB
 import qualified Domain.Types.TicketBookingService as DTBS
 import qualified Domain.Types.TicketService as DTS
 import Kernel.Beam.Functions
@@ -94,3 +95,11 @@ findPaidTimeWindowByVehicleNumber vehicleNumber =
           Se.Is BeamR.status $ Se.In [DTBS.Confirmed, DTBS.Verified]
         ]
     ]
+
+-- | The services of all of these bookings, in one query.
+findAllByBookingIds ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  [Id.Id DTB.TicketBooking] ->
+  m [DTBS.TicketBookingService]
+findAllByBookingIds bookingIds =
+  findAllWithKV [Se.Is BeamR.ticketBookingId $ Se.In (Id.getId <$> bookingIds)]

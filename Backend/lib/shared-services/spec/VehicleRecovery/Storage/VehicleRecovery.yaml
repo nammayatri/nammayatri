@@ -72,6 +72,7 @@ VehicleRecovery:
     paymentOrderId: Maybe Text
     cashReceivedBy: Maybe Text
     cashReceivedAt: Maybe UTCTime
+    paidAt: Maybe UTCTime # when the fee was settled, online or in cash; Nothing before it, and for fees settled before this column existed
     receiptNumber: Maybe Text
     waivedBy: Maybe Text
     waiveReason: Maybe Text

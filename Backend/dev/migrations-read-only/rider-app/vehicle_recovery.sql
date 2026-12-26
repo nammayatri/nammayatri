@@ -57,3 +57,9 @@ ALTER TABLE atlas_app.vehicle_recovery ADD COLUMN accepted_at timestamp with tim
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.vehicle_recovery ADD COLUMN paid_at timestamp with time zone ;
