@@ -80,7 +80,7 @@ postOfferCreate merchantShortId opCity req = do
             showMilestoneCard = req.showMilestoneCard,
             fixedPriceIncludedCharges = req.fixedPriceIncludedCharges,
             driverRedemptionMethod = req.driverRedemptionMethod,
-            driverMessages = req.driverMessages,
+            driverMessages = nonEmptyObject =<< req.driverMessages,
             minAppVersions = join mbMinAppVersions,
             budgetAmount = req.budgetAmount,
             merchantId = merchant.id.getId,
@@ -126,7 +126,8 @@ postOfferUpdate merchantShortId opCity offerId req = do
             DOffer.showMilestoneCard = req.showMilestoneCard <|> offer.showMilestoneCard,
             DOffer.fixedPriceIncludedCharges = req.fixedPriceIncludedCharges <|> offer.fixedPriceIncludedCharges,
             DOffer.driverRedemptionMethod = req.driverRedemptionMethod <|> offer.driverRedemptionMethod,
-            DOffer.driverMessages = req.driverMessages <|> offer.driverMessages,
+            -- {} removes it.
+            DOffer.driverMessages = maybe offer.driverMessages nonEmptyObject req.driverMessages,
             DOffer.minAppVersions = fromMaybe offer.minAppVersions mbMinAppVersions,
             -- 0 removes the budget; null or a missing field keeps it
             DOffer.budgetAmount = case req.budgetAmount of
@@ -186,6 +187,11 @@ validateDriverMessages driverMessages = do
   unless (null unknownLanguages) $ throwError (InvalidRequest $ "Unknown languages in driverMessages: " <> T.intercalate ", " unknownLanguages)
   when (any (T.null . T.strip) (Map.elems messages)) $ throwError (InvalidRequest "driverMessages cannot have an empty text")
   unless (Map.member (show ENGLISH) messages) $ throwError (InvalidRequest "driverMessages needs an ENGLISH text")
+
+nonEmptyObject :: A.Value -> Maybe A.Value
+nonEmptyObject = \case
+  A.Object o | null o -> Nothing
+  value -> Just value
 
 -- | Nothing when no version is set, which removes the limit.
 validateMinAppVersions :: DOffer.MinAppVersions -> Flow (Maybe DOffer.MinAppVersions)
