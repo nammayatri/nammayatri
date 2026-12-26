@@ -31,6 +31,8 @@ data Plan = Plan
     freeRideCount :: Kernel.Prelude.Int,
     frequency :: Domain.Types.Plan.Frequency,
     id :: Kernel.Types.Id.Id Domain.Types.Plan.Plan,
+    interCityRideSubscription :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    interCityRideSubscriptionByTier :: Kernel.Prelude.Maybe [Domain.Types.Plan.ServiceTierRideSubscription],
     isDeprecated :: Kernel.Prelude.Bool,
     isFleetOwnerPlan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isOfferApplicable :: Kernel.Prelude.Bool,
@@ -58,15 +60,34 @@ data Plan = Plan
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data BasedOnEntity = RIDE | NONE | VEHICLE | VEHICLE_AND_RIDE deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data BasedOnEntity
+  = RIDE
+  | NONE
+  | VEHICLE
+  | VEHICLE_AND_RIDE
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data BillingType = PREPAID | POSTPAID deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data BillingType
+  = PREPAID
+  | POSTPAID
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data Frequency = DAILY | WEEKLY | MONTHLY | FLEXIBLE deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data Frequency
+  = DAILY
+  | WEEKLY
+  | MONTHLY
+  | FLEXIBLE
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data PaymentMode = MANUAL | AUTOPAY deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data PaymentMode
+  = MANUAL
+  | AUTOPAY
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data PlanType = DEFAULT | SUBSCRIPTION deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data PlanType
+  = DEFAULT
+  | SUBSCRIPTION
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data ServiceTierRideSubscription = ServiceTierRideSubscription {amount :: Kernel.Types.Common.HighPrecMoney, serviceTier :: Domain.Types.Common.ServiceTierType, serviceTierName :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving (Generic, Eq, Show, ToJSON, FromJSON, ToSchema)
