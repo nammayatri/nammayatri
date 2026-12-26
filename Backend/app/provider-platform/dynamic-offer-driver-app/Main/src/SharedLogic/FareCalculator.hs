@@ -49,6 +49,7 @@ module SharedLogic.FareCalculator
     componentAmount,
     clampDiscountToDiscountable,
     isManualOfferRedemption,
+    hasFixedPriceOfferDiscount,
     includedChargesDiscount,
     ComponentMap,
     entryFeeForGateId,
@@ -1744,7 +1745,11 @@ isManualOfferRedemption ::
   HighPrecMoney ->
   Bool
 isManualOfferRedemption fixedPriceIncludedCharges redemptionMethod discount =
-  isJust fixedPriceIncludedCharges && discount > 0 && redemptionMethod /= Just DOffer.CREDIT_TO_WALLET
+  hasFixedPriceOfferDiscount fixedPriceIncludedCharges discount && redemptionMethod /= Just DOffer.CREDIT_TO_WALLET
+
+-- | A fixed-price offer with a discount, whichever way the driver gets the discount.
+hasFixedPriceOfferDiscount :: Maybe [Text] -> HighPrecMoney -> Bool
+hasFixedPriceOfferDiscount fixedPriceIncludedCharges discount = isJust fixedPriceIncludedCharges && discount > 0
 
 -- | The parts of a fixed-price discount taken off each charge it includes and that charge's tax, worked out on
 --   the same fare lines the discount is capped on.

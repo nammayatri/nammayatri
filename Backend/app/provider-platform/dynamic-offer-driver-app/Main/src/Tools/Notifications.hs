@@ -630,8 +630,8 @@ data RideAssignedNotificationData = RideAssignedNotificationData
   }
   deriving (Generic, ToJSON, Show)
 
--- | What the driver collects from the customer and from the booth on a cash ride whose fixed-price offer
--- discount is paid by hand, shown to the driver as an overlay when the ride is assigned.
+-- | What the driver collects from the customer, and gets for the discount from the booth or in the wallet, on a
+-- cash ride with a fixed-price offer discount, shown to the driver as an overlay when the ride is assigned.
 data OfferFareSplit = OfferFareSplit
   { title :: TranslatedText,
     subtitle :: TranslatedText,

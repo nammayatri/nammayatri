@@ -980,9 +980,9 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
       autopayFees <- QDF.findAllByIds autopayFeeIds
       autopayNotifications <- QNotification.findAllByDriverFeeIds autopayFeeIds
       payoutRequests <- QPayoutRequestExtra.findByIds payoutRequestIds
-      -- Offer amounts are posted under the booking id.
-      let isOfferAmount e = e.referenceType == walletReferenceOfferAmount
-          bookingIds = nub [Id e.referenceId | e <- entries, isOfferAmount e]
+      -- Offer amounts and discounts are posted under the booking id.
+      let isRideOffer e = e.referenceType `elem` [walletReferenceOfferAmount, walletReferenceDiscounts]
+          bookingIds = nub [Id e.referenceId | e <- entries, isRideOffer e]
       rides <- if null bookingIds then pure [] else QRide.findRidesByBookingId bookingIds
       -- A booking can have several rides: the driver's own, else the latest.
       let preferRide new old
@@ -1005,7 +1005,7 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
       let mkItem e =
             let isTopup = e.referenceType == walletReferenceTopup
                 mbReason = e.metadataV2 >>= (.reason)
-                mbRide = if isOfferAmount e then Map.lookup e.referenceId rideByBookingId else Nothing
+                mbRide = if isRideOffer e then Map.lookup e.referenceId rideByBookingId else Nothing
                 paymentOrder =
                   if isTopup
                     then
