@@ -24,7 +24,7 @@ findAllByCountryAndMerchantOperatingCityIdWithFallback ::
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
   m [VehicleDetails]
 findAllByCountryAndMerchantOperatingCityIdWithFallback country merchantOperatingCityId =
-  findAllWithKV [availableInCity country merchantOperatingCityId]
+  ownRowsOrGlobal <$> findAllWithKV [availableInCity country merchantOperatingCityId]
 
 findByMakeAndModelAndYearForCity ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
@@ -52,15 +52,23 @@ findAllByMakeAndModelForCity ::
   Text ->
   m [VehicleDetails]
 findAllByMakeAndModelForCity country merchantOperatingCityId make model =
-  findAllWithKV
-    [ Se.And
-        [ Se.Is BeamVD.make $ Se.Eq make,
-          Se.Is BeamVD.model $ Se.Eq model,
-          availableInCity country merchantOperatingCityId
-        ]
-    ]
+  ownRowsOrGlobal
+    <$> findAllWithKV
+      [ Se.And
+          [ Se.Is BeamVD.make $ Se.Eq make,
+            Se.Is BeamVD.model $ Se.Eq model,
+            availableInCity country merchantOperatingCityId
+          ]
+      ]
 
--- | Rows a city may use: its own, its country's, and the ones tied to no city or country.
+-- | The rows tied to the city or its country when there are any, otherwise the ones tied to neither.
+ownRowsOrGlobal :: [VehicleDetails] -> [VehicleDetails]
+ownRowsOrGlobal rows =
+  case filter (\row -> isJust row.specificMerchantOperatingCityId || isJust row.specificCountry) rows of
+    [] -> rows
+    ownRows -> ownRows
+
+-- | Rows a city may read: its own, its country's, and the ones tied to no city or country.
 availableInCity ::
   Kernel.Types.Beckn.Context.Country ->
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
