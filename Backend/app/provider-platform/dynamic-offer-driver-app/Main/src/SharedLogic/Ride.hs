@@ -71,6 +71,7 @@ import qualified Lib.Finance.Domain.Types.Account as Fields
 import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified "location-updates" Lib.LocationUpdates as LocUpd
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPR
 import Lib.Scheduler.Environment (JobCreator)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
@@ -652,27 +653,34 @@ safeApplyVehicleBalanceForPayout pr = do
               newBalance = currentBalance + fee
           QDRPB.updateByPrimaryKey (rcAccount {DDPBA.vehicleBalance = Just newBalance})
 
--- | On a cash ride, not settled at a booth, whose fixed-price offer discount the driver is paid by hand: what the
--- driver collects from the customer (the fare less the discount) and from the booth (the discount), as the
+-- | On a cash ride, not settled at a booth, with a fixed-price offer discount: what the driver collects from the
+-- customer (the fare less the discount) and gets for the discount, from the booth or in the wallet, as the
 -- ride-completed screen splits it.
 mkOfferFareSplit :: (CacheFlow m r, EsqDBFlow m r) => DPerson.Person -> DBooking.Booking -> m (Maybe Notify.OfferFareSplit)
 mkOfferFareSplit driver booking = case booking.discountAmount of
   Just discount
-    | FC.isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod discount,
+    | FC.hasFixedPriceOfferDiscount booking.fixedPriceIncludedCharges discount,
       isNothing booking.fareSettlementType,
       DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument -> do
       let fareSplitKey = TK.OfferRedemption_FareSplit
       texts <- CQTranslations.findTextsByKeys (Just booking.merchantOperatingCityId) (fromMaybe KET.ENGLISH driver.language) (map fareSplitKey [minBound .. maxBound])
       let translated key english = translatedTextWithFallback english (texts key)
+          creditedToWallet = booking.fixedPriceRedemptionMethod == Just DOffer.CREDIT_TO_WALLET
       pure $
         Just
           Notify.OfferFareSplit
-            { title = translated (fareSplitKey TK.SplitTitle) "Collect your fare in 2 steps",
+            { title =
+                if creditedToWallet
+                  then translated (fareSplitKey TK.WalletSplitTitle) "Your fare in 2 parts"
+                  else translated (fareSplitKey TK.SplitTitle) "Collect your fare in 2 steps",
               subtitle = translated (fareSplitKey TK.SplitSubtitle) "This ride includes a customer discount",
               customerAmount = roundAmountByCurrency booking.currency (max 0 (booking.estimatedFare - discount)),
               customerLabel = translated (fareSplitKey TK.FromCustomer) "from customer",
               boothAmount = roundAmountByCurrency booking.currency discount,
-              boothLabel = translated (fareSplitKey TK.FromBooth) "from the airport booth",
+              boothLabel =
+                if creditedToWallet
+                  then translated (fareSplitKey TK.ToWallet) "credited to wallet"
+                  else translated (fareSplitKey TK.FromBooth) "from the airport booth",
               currency = booking.currency
             }
   _ -> pure Nothing

@@ -133,8 +133,9 @@ import qualified Lib.Yudhishthira.Types as LYT
 import qualified Numeric
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.CancellationDues as SCD
+import SharedLogic.ClientFeatures (ClientFeature (OFFER_WALLET_SPLIT), hasClientFeature)
 import qualified SharedLogic.FareBreakup as SFB
-import SharedLogic.FareCalculator (fareSum, isManualOfferRedemption)
+import SharedLogic.FareCalculator (fareSum, hasFixedPriceOfferDiscount, isManualOfferRedemption)
 import qualified SharedLogic.FarePolicy as SFP
 import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoiceId)
 import SharedLogic.ManualTollCharge (isManualTollChargeEnabled)
@@ -322,6 +323,7 @@ data DriverRideRes = DriverRideRes
     amountToBeSettledOnlineWithCurrency :: Maybe PriceAPIEntity,
     offerRedemptionMessage :: Maybe TranslatedText,
     offerCustomerAmount :: Maybe HighPrecMoney,
+    offerRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
     rideEarnings :: Maybe RideEarnings,
     customerLanguage :: Maybe Maps.Language,
     driverCancellationNotAllowed :: Maybe Bool,
@@ -847,8 +849,10 @@ mkDriverRideRes ::
   Maybe Bool ->
   Maybe Bool ->
   Maybe [CallBAPInternal.SharedRunPassenger] ->
+  -- | The driver's saved client features.
+  Maybe [Text] ->
   m DriverRideRes
-mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers =
+mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers clientFeatures =
   roundPriceByCurrency ride.currency <$> do
     let estimatedFareParams = booking.fareParams
         (customerBearsCharge, driverBearsCharge) = paymentChargeBearers ride.paymentChargeBearer
@@ -1053,10 +1057,16 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           offerCustomerAmount = case ride.discountAmount of
             Just discount
               | ride.status `elem` [DRide.NEW, DRide.INPROGRESS],
-                isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod discount,
+                isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod discount
+                  || (hasFixedPriceOfferDiscount booking.fixedPriceIncludedCharges discount && hasClientFeature OFFER_WALLET_SPLIT clientFeatures),
                 isNothing booking.fareSettlementType,
                 DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument ->
                 Just (roundAmountByCurrency booking.currency (max 0 (booking.estimatedFare - discount)))
+            _ -> Nothing,
+          offerRedemptionMethod = case ride.discountAmount of
+            Just discount
+              | hasFixedPriceOfferDiscount booking.fixedPriceIncludedCharges discount ->
+                Just (fromMaybe DOffer.MANUAL_REDEMPTION booking.fixedPriceRedemptionMethod)
             _ -> Nothing,
           rideEarnings = mbRideEarningsVal,
           customerLanguage = booking.customerLanguage,
@@ -1312,6 +1322,8 @@ resolveCallingNumber booking ride option exoPhone = do
 
 buildDriverRideResItem ::
   Bool ->
+  -- | The driver's saved client features.
+  Maybe [Text] ->
   Id DP.Person ->
   DI.DriverInformation ->
   KET.Language ->
@@ -1319,7 +1331,7 @@ buildDriverRideResItem ::
   Maybe DTConf.TransporterConfig ->
   (DRide.Ride, DRB.Booking) ->
   Flow DriverRideRes
-buildDriverRideResItem fetchPassengers driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking) = do
+buildDriverRideResItem fetchPassengers clientFeatures driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking) = do
   rideDetail <- runInReplica $ QRD.findById ride.id >>= fromMaybeM (VehicleNotFound driverId.getId)
   rideRating <- runInReplica $ QR.findRatingForRide ride.id
   driverNumber <- RD.getDriverNumber rideDetail
@@ -1335,4 +1347,4 @@ buildDriverRideResItem fetchPassengers driverId driverInfo driverLanguage mbEarn
       then pure transporterConfig
       else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   passengers <- runPassengersFor fetchPassengers callingOption ride booking
-  mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTConf.showRoutePerRequest) (bookingCityConfig >>= DTConf.enableManualArrival) passengers
+  mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTConf.showRoutePerRequest) (bookingCityConfig >>= DTConf.enableManualArrival) passengers clientFeatures

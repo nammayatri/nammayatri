@@ -388,7 +388,7 @@ data PushWord = OfferAdjective
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The text of the overlay that tells the driver of a fixed-price offer ride paid by hand to collect the fare from the customer and the booth.
-data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
+data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth | WalletSplitTitle | ToWallet
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The reason shown when a vehicle registration fails a rule.
