@@ -1,0 +1,54 @@
+name: Promote to master
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit to put the branch on (empty = latest main)
+        required: false
+      branch:
+        description: Branch SCC watches
+        required: true
+        default: master
+  # TEST TRIGGER (remove before merging to main): GitHub only lets you run a workflow by hand once it is on the
+  # default branch, so while this lives on its own branch a push to that branch runs it instead.
+  #   - plain push            -> moves `master-test` to the latest main (harmless)
+  #   - commit message with "[promote master]" or "[promote master <sha>]" -> moves `master` itself
+  push:
+    branches: [ci/promote-to-scc-branch]
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move the branch to the commit
+        env:
+          INPUT_COMMIT: ${{ inputs.commit }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+          PUSHED_MESSAGE: ${{ github.event.head_commit.message }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          COMMIT="${INPUT_COMMIT:-}"
+          [ -n "$COMMIT" ] || COMMIT="$(git rev-parse origin/main)"
+          if [ "$EVENT" = "push" ]; then
+            BRANCH=master-test
+            # "[promote master]" = latest main; "[promote master <sha>]" = that commit
+            if [[ "$PUSHED_MESSAGE" =~ \[promote\ master(\ ([0-9a-fA-F]{6,40}))?\] ]]; then
+              BRANCH=master
+              [ -z "${BASH_REMATCH[2]}" ] || COMMIT="${BASH_REMATCH[2]}"
+            fi
+          else
+            BRANCH="${INPUT_BRANCH:-master}"
+          fi
+          git rev-parse --verify "$COMMIT^{commit}" >/dev/null
+          echo "Moving $BRANCH to $COMMIT (was: $(git ls-remote origin "refs/heads/$BRANCH" | cut -f1))"
+          # no rules for now: the branch is simply put on the commit, even if that rewrites it
+          git push --force origin "$COMMIT:refs/heads/$BRANCH"
+          echo "### $BRANCH is now $COMMIT" >> "$GITHUB_STEP_SUMMARY"
