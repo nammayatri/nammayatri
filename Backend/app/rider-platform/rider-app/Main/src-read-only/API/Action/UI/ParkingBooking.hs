@@ -29,9 +29,9 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  ( "multimodal" :> "parking" :> "book" :> Header "api-key" Data.Text.Text :> ReqBody ('[JSON]) API.Types.UI.ParkingBooking.ParkingBookingReq
+  ( "multimodal" :> "parking" :> "book" :> Header "api-key" Data.Text.Text :> ReqBody '[JSON] API.Types.UI.ParkingBooking.ParkingBookingReq
       :> Post
-           ('[JSON])
+           '[JSON]
            API.Types.UI.ParkingBooking.ParkingBookingResponse
   )
     :<|> "multimodal"
@@ -42,10 +42,10 @@ type API =
          "api-key"
          Data.Text.Text
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          API.Types.UI.ParkingBooking.MarshalPersonReq
     :> Post
-         ('[JSON])
+         '[JSON]
          API.Types.UI.ParkingBooking.MarshalPersonResp
     :<|> TokenAuth
     :> "ticket"
@@ -55,10 +55,10 @@ type API =
          (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService)
     :> "extend"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          API.Types.UI.ParkingBooking.ParkingExtendReq
     :> Post
-         ('[JSON])
+         '[JSON]
          Kernel.External.Payment.Interface.Types.CreateOrderResp
     :<|> TokenAuth
     :> "ticket"
@@ -68,7 +68,7 @@ type API =
          (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService)
     :> "stop"
     :> Post
-         ('[JSON])
+         '[JSON]
          API.Types.UI.ParkingBooking.ParkingStopResp
     :<|> TokenAuth
     :> "ticket"
@@ -82,7 +82,7 @@ type API =
          Kernel.ServantMultipart.Tmp
          IssueManagement.Common.UI.Issue.IssueMediaUploadReq
     :> Post
-         ('[JSON])
+         '[JSON]
          IssueManagement.Common.UI.Issue.IssueMediaUploadRes
     :<|> TokenAuth
     :> "ticket"
@@ -93,10 +93,10 @@ type API =
     :> "violations"
     :> "report"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          API.Types.UI.ParkingBooking.ParkingViolationReportReq
     :> Post
-         ('[JSON])
+         '[JSON]
          API.Types.UI.ParkingBooking.ParkingViolationReportResp
     :<|> TokenAuth
     :> "parking"
@@ -107,14 +107,8 @@ type API =
     :> QueryParam
          "offset"
          Kernel.Prelude.Int
-    :> QueryParam
-         "days"
-         Kernel.Prelude.Int
-    :> QueryParam
-         "unpaidOnly"
-         Kernel.Prelude.Bool
     :> Get
-         ('[JSON])
+         '[JSON]
          [API.Types.UI.ParkingBooking.ParkingRiderViolation]
     :<|> TokenAuth
     :> "parking"
@@ -123,7 +117,7 @@ type API =
          "violationId"
          Data.Text.Text
     :> Get
-         ('[JSON])
+         '[JSON]
          API.Types.UI.ParkingBooking.ParkingRiderViolation
     :<|> TokenAuth
     :> "parking"
@@ -133,7 +127,7 @@ type API =
          Data.Text.Text
     :> "pay"
     :> Post
-         ('[JSON])
+         '[JSON]
          Kernel.External.Payment.Interface.Types.CreateOrderResp
 
 handler :: Environment.FlowServer API
@@ -186,10 +180,8 @@ getParkingViolations ::
   ) ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
   Environment.FlowHandler [API.Types.UI.ParkingBooking.ParkingRiderViolation]
-getParkingViolations auth limit offset days unpaidOnly = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ParkingBooking.getParkingViolations (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset days unpaidOnly
+getParkingViolations auth limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.ParkingBooking.getParkingViolations (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) limit offset
 
 getParkingViolation ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

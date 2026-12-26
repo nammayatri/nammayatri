@@ -2322,7 +2322,6 @@ test-suite rider-app-test
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       ParkingDutyTests
-      ParkingFineTests
       PartnerOfferEnrollmentConfigTests
       RiderPaymentTests
       SpecialRideTests

@@ -27,7 +27,6 @@ import qualified AWS.S3 as S3
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified DashboardAlert.Storage.Queries.DashboardAlert as QDA
 import qualified Data.List as L
-import Data.Ord (Down (..))
 import qualified Data.Text as T
 import qualified Domain.Action.UI.TicketService as TicketService
 import qualified Domain.Types.Alert.AlertEntityType as DAET
@@ -35,7 +34,6 @@ import qualified Domain.Types.Alert.AlertRequestData as DARD
 import qualified Domain.Types.Alert.AlertRequestStatus as DARS
 import qualified Domain.Types.Alert.AlertRequestType as DART
 import Domain.Types.Alert.VehicleViolation (VehicleViolationType (..), ViolationSource (..))
-import qualified Domain.Types.Extra.TicketBooking as DTBX
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -65,7 +63,7 @@ import Storage.Beam.VehicleRecovery ()
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.ParkingViolation as QPV
 import qualified Storage.Queries.Person as QPerson
-import qualified Storage.Queries.TicketBooking as QTB
+import qualified Storage.Queries.TicketBookingExtra as QTBE
 import qualified Storage.Queries.TicketBookingService as QTBS
 import qualified Storage.Queries.TicketBookingServiceExtra as QTBSE
 import qualified Storage.Queries.TicketPlace as QTicketPlace
@@ -300,10 +298,10 @@ data RiderViolation = RiderViolation
     recovery :: Maybe DVR.VehicleRecovery
   }
 
--- | The plates of the rider's paid parking bookings (extensions included): one query for the bookings and one for their services.
+-- | The plates of the rider's latest 50 paid parking bookings in any city (extensions included): one query for the bookings, one for their services.
 riderPlates :: DP.Person -> Flow [Text]
 riderPlates person = do
-  bookings :: [DTB.TicketBooking] <- QTB.getAllBookingsByPersonIdAndStatus Nothing Nothing person.id person.merchantOperatingCityId DTBX.Booked
+  bookings :: [DTB.TicketBooking] <- QTBE.findBookedByPersonId 50 person.id
   rows <- if null bookings then pure [] else QTBSE.findAllByBookingIds (map (.id) bookings)
   pure . L.nub $
     [ plate
@@ -336,13 +334,12 @@ withRecoveries entries = do
   recoveries <- if null approved then pure [] else QVRE.findBySources DVR.ViolationRequest approved
   pure [RiderViolation {alert = alert, violation = d, recovery = find (\recovery -> recovery.sourceId == alert.id.getId) recoveries} | (alert, d) <- entries]
 
--- | Every violation of the rider, newest first: those of a plate on their paid parking bookings, in the rider's own city.
-violationsOfRider :: DP.Person -> Flow [RiderViolation]
-violationsOfRider person = do
+-- | A page of the rider's violations, newest first: those of a plate on their paid parking bookings.
+violationsOfRider :: DP.Person -> Int -> Int -> Flow [RiderViolation]
+violationsOfRider person limit offset = do
   plates <- riderPlates person
-  alerts <- fmap concat . forM plates $ \plate ->
-    QPV.findViolations person.merchantOperatingCityId.getId Nothing Nothing Nothing Nothing (Just plate) Nothing Nothing
-  withRecoveries (L.sortOn (\(alert, _) -> Down alert.createdAt) [(alert, d) | alert <- alerts, Just d <- [visibleTo plates alert]])
+  alerts <- QPV.findApprovedByPlates plates limit offset
+  withRecoveries [(alert, d) | alert <- alerts, Just d <- [visibleTo plates alert]]
 
 -- | One violation by its id; "not found" for a violation that is not the rider's, so the route reveals nothing about other vehicles.
 violationOfRider :: DP.Person -> Text -> Flow RiderViolation

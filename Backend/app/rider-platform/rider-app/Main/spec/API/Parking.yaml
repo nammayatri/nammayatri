@@ -98,12 +98,6 @@ types:
     finalAmount: HighPrecMoney # tariff for the time actually parked; no refund is issued
     durationMinutes: Int
 
-  # Where a violation stands. Requested = a fine reported by staff, awaiting the dashboard's approval; Rejected = the approval was refused;
-  # Warned = a warning, which has no fine; Approved = a fine approved, its clamping or towing not yet under way; Paid = fee settled,
-  # vehicle not yet released; Closed = the clamp was removed or the vehicle released.
-  ParkingViolationStage:
-    enum: "Requested,Rejected,Warned,Approved,Assigned,EnRoute,OnSite,InTransit,Delivered,Clamped,Waived,Paid,Closed"
-
   ParkingViolationFeeKind:
     enum: "Fine,TowingFee,Storage"
 
@@ -112,13 +106,8 @@ types:
     amount: HighPrecMoney
     quantity: Maybe Int # the days of a Storage line
 
-  ParkingViolationStep:
-    stage: ParkingViolationStage
-    time: UTCTime
-
   # What only the detail of one violation carries
   ParkingViolationDetail:
-    steps: "[ParkingViolationStep]" # the stages reached, oldest first; a stage the staff did not time is left out
     pickupLat: Maybe Double
     pickupLon: Maybe Double
     yardName: "Maybe !Text"
@@ -132,7 +121,8 @@ types:
     status: RecoveryStatus
     paymentStatus: RecoveryPaymentStatus
     amount: HighPrecMoney # due now while unpaid (for a towing its fee and storage too); what was settled once paid
-    payable: Bool # true once the vehicle is clamped, or the towed vehicle is at the yard, and it is unpaid
+    createdAt: UTCTime # the fine was approved
+    updatedAt: UTCTime
     paidAt: Maybe UTCTime
     closedAt: Maybe UTCTime # clamp removed or vehicle released
 
@@ -141,7 +131,6 @@ types:
     violationId: "!Text" # the same from Requested to Closed
     violationType: VehicleViolationType
     status: AlertRequestStatus
-    stage: ParkingViolationStage
     vehicleNumber: "!Text"
     vehicleType: "Maybe !Text"
     placeId: "!Text"
@@ -216,15 +205,13 @@ apis:
       response:
         type: API.Types.UI.ParkingBooking.ParkingViolationReportResp
 
-  # The last 50 violations of the vehicles the rider parked (limit up to 50, default 50), newest first; an unpaid fine is paid online without staff, and the payment webhook marks it paid
+  # Violations of the vehicles the rider parked (limit up to 50, default 50), newest first; an unpaid fine is paid online without staff, and the payment webhook marks it paid
   - GET:
       endpoint: /parking/violations
       auth: TokenAuth
       query:
         - limit: Int
         - offset: Int
-        - days: Int # when given, a settled, rejected or warned violation is listed only within that many days; one still to be dealt with is always listed
-        - unpaidOnly: Bool # only the violations still to be dealt with
       response:
         type: "[API.Types.UI.ParkingBooking.ParkingRiderViolation]"
 

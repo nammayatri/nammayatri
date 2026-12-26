@@ -18,10 +18,8 @@ import qualified API.Types.UI.TicketService as TicketAPI
 import qualified DashboardAlert.Domain.Types.DashboardAlert as DDA
 import qualified Data.List
 import qualified Data.Text
-import Data.Time (nominalDay)
 import qualified Domain.Action.UI.TicketService as TicketService
 import qualified Domain.Types.Alert.AlertRequestData as DARD
-import qualified Domain.Types.Alert.AlertRequestStatus as DARS
 import qualified Domain.Types.Alert.VehicleViolation as DVV
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
@@ -32,7 +30,7 @@ import qualified Domain.Types.ServiceCategory as Fields
 import qualified Domain.Types.TicketBooking as Fields
 import qualified Domain.Types.TicketBookingService as DTB
 import qualified Domain.Types.TicketPlace as DTP
-import qualified Domain.Types.TicketService as Fields
+import qualified Domain.Types.TicketService as DTS
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified IssueManagement.Common.UI.Issue as IssueCommon
@@ -413,29 +411,15 @@ postTicketPlacesViolationsReport (mbPersonId, merchantId) placeId req = do
   PV.create violation
   pure API.Types.UI.ParkingBooking.ParkingViolationReportResp {violationId = violation.id.getId}
 
--- | The last 50 violations of the vehicles the rider parked (see "SharedLogic.ParkingViolation.covers" for how a violation is matched to a rider), newest first.
--- With 'days', a settled, rejected or warned one is listed only within that many days; one still to be dealt with is always listed.
--- unpaidOnly lists only the violations still to be dealt with.
+-- | Violations of the vehicles the rider parked (see "SharedLogic.ParkingViolation.riderPlates"), newest first, paged in SQL.
 getParkingViolations ::
   (Kernel.Prelude.Maybe (Id Domain.Types.Person.Person), Id Domain.Types.Merchant.Merchant) ->
   Kernel.Prelude.Maybe Int ->
   Kernel.Prelude.Maybe Int ->
-  Kernel.Prelude.Maybe Int ->
-  Kernel.Prelude.Maybe Bool ->
   Environment.Flow [API.Types.UI.ParkingBooking.ParkingRiderViolation]
-getParkingViolations (mbPersonId, _) mbLimit mbOffset mbDays mbUnpaidOnly = do
+getParkingViolations (mbPersonId, _) mbLimit mbOffset = do
   person <- riderOf mbPersonId
-  now <- getCurrentTime
-  entries <- PV.violationsOfRider person
-  items <- catMaybes <$> mapM (violationView False now) entries
-  let limit = max 1 . min 50 $ fromMaybe 50 mbLimit
-      offset = max 0 $ fromMaybe 0 mbOffset
-      withinDays days = (\item -> Towing.isOpenStage item.stage || item.reportedAt >= addUTCTime (negate $ fromIntegral (max 1 (min 365 days)) * nominalDay) now)
-      listed :: API.Types.UI.ParkingBooking.ParkingRiderViolation -> Bool
-      listed item
-        | fromMaybe False mbUnpaidOnly = Towing.isOpenStage item.stage
-        | otherwise = maybe True (\days -> withinDays days item) mbDays
-  pure . Data.List.take limit . Data.List.drop offset $ filter listed items
+  PV.violationsOfRider person (max 1 . min 50 $ fromMaybe 50 mbLimit) (max 0 $ fromMaybe 0 mbOffset) >>= violationViews False
 
 -- | One violation with its detail: the stages reached, where it was picked up and, once delivered, the yard.
 getParkingViolation ::
@@ -444,9 +428,8 @@ getParkingViolation ::
   Environment.Flow API.Types.UI.ParkingBooking.ParkingRiderViolation
 getParkingViolation (mbPersonId, _) violationId = do
   person <- riderOf mbPersonId
-  now <- getCurrentTime
   entry <- PV.violationOfRider person violationId
-  violationView True now entry >>= fromMaybeM (InvalidRequest "Violation not found")
+  violationViews True [entry] >>= fromMaybeM (InvalidRequest "Violation not found") . Kernel.Prelude.listToMaybe
 
 -- | Online payment of the rider's fine; the payment webhook marks it paid and the marshal or the agency then releases the vehicle.
 postParkingViolationsPay ::
@@ -459,60 +442,42 @@ postParkingViolationsPay (mbPersonId, _) violationId = do
   recovery <- entry.recovery & fromMaybeM (InvalidRequest "This violation has no fine to pay")
   Towing.payByRider person recovery
 
--- | Where a violation stands for the rider; Nothing when its recovery was cancelled.
-violationStage :: PV.RiderViolation -> Maybe RiderAPI.ParkingViolationStage
-violationStage entry = case entry.recovery of
-  Just recovery -> Towing.stageOfRecovery recovery
-  Nothing
-    | entry.violation.violationType == DVV.Warning -> Just RiderAPI.Warned
-    | otherwise -> Just $ case entry.alert.status of
-      DARS.REJECTED -> RiderAPI.Rejected
-      DARS.ACCEPTED -> RiderAPI.Approved -- approved, its recovery not made yet
-      _ -> RiderAPI.Requested
+-- | The rider's views of these violations, with the detail when one violation is asked for; each place and zone is read once.
+violationViews :: Bool -> [PV.RiderViolation] -> Environment.Flow [RiderAPI.ParkingRiderViolation]
+violationViews withDetail entries = do
+  now <- getCurrentTime
+  places <- catMaybes <$> mapM (QTP.findById . Id) (Data.List.nub [entry.alert.requesteeId.getId | entry <- entries])
+  zones <- catMaybes <$> mapM (QTicketService.findById . Id) (Data.List.nub (mapMaybe (.violation.ticketServiceId) entries))
+  pure $ map (\entry -> violationView withDetail now (find ((== entry.alert.requesteeId.getId) . (.id.getId)) places) (entry.violation.ticketServiceId >>= \zoneId -> find ((== zoneId) . (.id.getId)) zones) entry) entries
 
--- | The stages a violation reached, with the time of each that the staff timed, oldest first.
-violationSteps :: PV.RiderViolation -> [RiderAPI.ParkingViolationStep]
-violationSteps entry =
-  Data.List.sortOn (.time) $
-    [RiderAPI.ParkingViolationStep {stage = RiderAPI.Requested, time = entry.alert.createdAt} | entry.violation.violationType /= DVV.Warning]
-      <> [RiderAPI.ParkingViolationStep {stage = RiderAPI.Warned, time = entry.alert.createdAt} | entry.violation.violationType == DVV.Warning]
-      <> [RiderAPI.ParkingViolationStep {stage = RiderAPI.Rejected, time = entry.alert.updatedAt} | entry.alert.status == DARS.REJECTED]
-      <> maybe [] Towing.recoveryStepsOf entry.recovery
-
--- | The rider's view of a violation; Nothing for one whose recovery was cancelled. With the detail only when one violation is asked for.
-violationView :: Bool -> UTCTime -> PV.RiderViolation -> Environment.Flow (Maybe RiderAPI.ParkingRiderViolation)
-violationView withDetail now entry = forM (violationStage entry) $ \stage -> do
-  mbPlace <- QTP.findById (Id entry.alert.requesteeId.getId)
-  mbZone <- maybe (pure Nothing) (QTicketService.findById . Id) entry.violation.ticketServiceId
+violationView :: Bool -> UTCTime -> Maybe DTP.TicketPlace -> Maybe DTS.TicketService -> PV.RiderViolation -> RiderAPI.ParkingRiderViolation
+violationView withDetail now mbPlace mbZone entry =
   let mbRecovery = entry.recovery
       delivered = maybe False (isJust . (.deliveredAt)) mbRecovery
       fineAmount = entry.violation.fineAmount
-  pure
-    RiderAPI.ParkingRiderViolation
-      { violationId = entry.alert.id.getId,
-        violationType = entry.violation.violationType,
-        status = entry.alert.status,
-        stage = stage,
-        vehicleNumber = fromMaybe "" entry.alert.entityId,
-        vehicleType = entry.violation.vehicleType,
-        placeId = entry.alert.requesteeId.getId,
-        placeName = (.name) <$> mbPlace,
-        zoneName = (.service) <$> mbZone,
-        fineAmount = fineAmount,
-        feeLines = maybe [RiderAPI.ParkingViolationFeeLine {kind = RiderAPI.Fine, amount = fineAmount, quantity = Nothing} | fineAmount > 0] (`Towing.recoveryFeeLines` now) mbRecovery,
-        reportedAt = entry.alert.createdAt,
-        recovery = recoveryView <$> mbRecovery,
-        detail =
-          guard withDetail
-            $> RiderAPI.ParkingViolationDetail
-              { steps = violationSteps entry,
-                pickupLat = (mbRecovery >>= (.pickupLat)) <|> ((.lat) <$> entry.violation.location),
-                pickupLon = (mbRecovery >>= (.pickupLon)) <|> ((.lon) <$> entry.violation.location),
-                yardName = guard delivered *> (mbRecovery >>= (.destinationName)),
-                yardLat = guard delivered *> (mbRecovery >>= (.destinationLat)),
-                yardLon = guard delivered *> (mbRecovery >>= (.destinationLon))
-              }
-      }
+   in RiderAPI.ParkingRiderViolation
+        { violationId = entry.alert.id.getId,
+          violationType = entry.violation.violationType,
+          status = entry.alert.status,
+          vehicleNumber = fromMaybe "" entry.alert.entityId,
+          vehicleType = entry.violation.vehicleType,
+          placeId = entry.alert.requesteeId.getId,
+          placeName = (.name) <$> mbPlace,
+          zoneName = (.service) <$> mbZone,
+          fineAmount = fineAmount,
+          feeLines = maybe [RiderAPI.ParkingViolationFeeLine {kind = RiderAPI.Fine, amount = fineAmount, quantity = Nothing} | fineAmount > 0] (`Towing.recoveryFeeLines` now) mbRecovery,
+          reportedAt = entry.alert.createdAt,
+          recovery = recoveryView <$> mbRecovery,
+          detail =
+            guard withDetail
+              $> RiderAPI.ParkingViolationDetail
+                { pickupLat = (mbRecovery >>= (.pickupLat)) <|> ((.lat) <$> entry.violation.location),
+                  pickupLon = (mbRecovery >>= (.pickupLon)) <|> ((.lon) <$> entry.violation.location),
+                  yardName = guard delivered *> (mbRecovery >>= (.destinationName)),
+                  yardLat = guard delivered *> (mbRecovery >>= (.destinationLat)),
+                  yardLon = guard delivered *> (mbRecovery >>= (.destinationLon))
+                }
+        }
   where
     recoveryView :: DVR.VehicleRecovery -> RiderAPI.ParkingViolationRecovery
     recoveryView recovery =
@@ -522,7 +487,8 @@ violationView withDetail now entry = forM (violationStage entry) $ \stage -> do
           status = recovery.status,
           paymentStatus = recovery.paymentStatus,
           amount = Towing.amountDue recovery now,
-          payable = Towing.isPayable recovery,
+          createdAt = recovery.createdAt,
+          updatedAt = recovery.updatedAt,
           paidAt = recovery.paidAt <|> recovery.cashReceivedAt,
           closedAt = recovery.closedAt
         }
