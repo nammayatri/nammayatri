@@ -2103,9 +2103,11 @@ createDirectBookingForCash (personId, merchantId) mbRequestorId placeId req = do
 -- Cash collection handler that mimics the success flow of getTicketBookingsStatus
 postTicketBookingsCashCollect :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> Environment.Flow Kernel.Types.APISuccess.APISuccess
 postTicketBookingsCashCollect (mbPersonId, merchantId) _shortId@(Kernel.Types.Id.ShortId shortId) = do
-  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-  person <- QP.findById personId >>= fromMaybeM (InvalidRequest "Person not found")
+  ticketDashboardOnly mbPersonId
   ticketBooking' <- QTB.findByShortId (Kernel.Types.Id.ShortId shortId) >>= fromMaybeM (TicketBookingNotFound shortId)
+  -- Dashboard passes no person, so act on behalf of the booking's owner
+  let personId = ticketBooking'.personId
+  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
 
   -- Check if booking is in pending state
   unless (ticketBooking'.status == DTTB.Pending) $
