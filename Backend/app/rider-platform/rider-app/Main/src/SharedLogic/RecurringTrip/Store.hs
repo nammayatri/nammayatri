@@ -319,7 +319,7 @@ newLocation person now place = do
   pure location
 
 -- | Ops approve a request: it is the version in force from now on; the one it replaces is superseded and hands over the
--- rider's commitment and pause.
+-- rider's commitment and pause, and where each leg at the same place rides now (ops or the base may have moved it since).
 approve :: Trip -> Maybe Text -> Flow Trip
 approve t note = do
   now <- getCurrentTime
@@ -338,6 +338,9 @@ approve t note = do
             DRT.pausedUntil = old >>= (.trip.pausedUntil),
             DRT.updatedAt = now
           }
+  forM_ t.legs $ \l -> whenJust (old >>= find (\o -> o.leg.direction == l.leg.direction && ownPlace o == ownPlace l) . (.legs)) $ \o -> do
+    setBasePlacement l ((,,) <$> o.leg.baseRouteCode <*> o.leg.baseTripId <*> o.leg.baseStopCode)
+    setOpsPlacement l ((,) <$> o.leg.opsRouteCode <*> o.leg.opsStopCode)
   QRT.updateByPrimaryKey row
   pure t {trip = row}
 
