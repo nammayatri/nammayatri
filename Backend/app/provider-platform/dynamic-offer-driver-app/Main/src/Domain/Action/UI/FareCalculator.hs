@@ -96,25 +96,14 @@ runFareCalculation merchant merchantOperatingCity pickupLatLong mbDropLatLong mb
   DBS.NearestOperatingAndSourceCity {sourceCity} <- DBS.getNearestOperatingAndSourceCity merchant pickupLatLong
   (isInterCity, isCrossCity, destinationTravelCityName, mbInterStateDestination) <- DBS.checkForIntercityOrCrossCity transporterConfig mbDropLatLong [] Nothing sourceCity merchant
   -- Mirrors the OneWay-preference, non-scheduled branch of Search.getTripCategories:
-  -- cross-city / inter-city drops expand to all three sub-variants; local drops to
-  -- RideOtp + OnDemandDynamicOffer. A caller-supplied tripCategory short-circuits.
+  -- cross-city drops expand to all three sub-variants; inter-city drops to StaticOffer +
+  -- RideOtp; local drops to RideOtp + OnDemandDynamicOffer. A caller-supplied tripCategory short-circuits.
   let candidateCategories = case mbTripCategory of
         Just tc -> [tc]
         Nothing ->
           nub $
             if isInterCity
-              then
-                if isCrossCity
-                  then
-                    [ DTC.CrossCity DTC.OneWayOnDemandStaticOffer destinationTravelCityName,
-                      DTC.CrossCity DTC.OneWayRideOtp destinationTravelCityName,
-                      DTC.CrossCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName
-                    ]
-                  else
-                    [ DTC.InterCity DTC.OneWayOnDemandStaticOffer destinationTravelCityName,
-                      DTC.InterCity DTC.OneWayRideOtp destinationTravelCityName,
-                      DTC.InterCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName
-                    ]
+              then DBS.interCityTripCategories isCrossCity False destinationTravelCityName
               else [DTC.OneWay DTC.OneWayRideOtp, DTC.OneWay DTC.OneWayOnDemandDynamicOffer]
   responses <- mapM (\tc -> calculateFareUtil merchant.id merchantOperatingCity.id mbDropLatLong pickupLatLong mbDistance' mbDuration' mbRoute tc Nothing [] mbInterStateDestination) candidateCategories
   pure $ API.Types.UI.FareCalculator.FareResponse {estimatedFares = [est | r <- responses, est <- r.estimatedFares]}
