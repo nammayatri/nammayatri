@@ -57,6 +57,7 @@ import qualified SharedLogic.Analytics as Analytics
 import SharedLogic.Booking
 import qualified SharedLogic.CallBAP as BP
 import SharedLogic.CallBAPInternal
+import qualified SharedLogic.CancellationFault as CancellationFault
 import SharedLogic.DriverPool
 import qualified SharedLogic.DriverPool as DP
 import qualified SharedLogic.DriverPool.Types as SDT
@@ -145,27 +146,36 @@ reAllocateBookingIfPossible ::
   DP.Person ->
   DVeh.Vehicle ->
   SBCR.BookingCancellationReason ->
+  -- | the cancellation's fault verdict (Nothing when no fault rule ran)
+  Maybe CancellationFault.FaultVerdict ->
   Bool ->
   m Bool
-reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant booking ride driver vehicle bookingCReason isForceReallocation = do
-  -- INSTANT_AUTO reallocates through this same shared path as every other OneWayOnDemandDynamicOffer tier, no carve-out.
-  case booking.tripCategory of
-    DTC.OneWay DTC.OneWayOnDemandDynamicOffer -> reallocateDynamicOffer
-    DTC.Ambulance DTC.OneWayOnDemandDynamicOffer -> reallocateDynamicOffer
-    DTC.Rental DTC.OnDemandStaticOffer -> reallocateStaticOffer
-    DTC.IntercityRental DTC.OnDemandStaticOffer _ -> reallocateStaticOffer
-    DTC.InterCity DTC.OneWayOnDemandStaticOffer _ -> reallocateStaticOffer
-    DTC.Delivery DTC.OneWayOnDemandDynamicOffer -> reallocateDynamicOffer
-    DTC.OneWay DTC.OneWayOnDemandStaticOffer -> reallocateStaticOffer
-    -- a dropped run is not re-offered through the on-demand path; the shared-run fallback job
-    -- re-assigns it from the owned fleet or the curated board (module A)
-    -- a shared-route run its driver dropped before it left (or whose activation failed) is searched again on its one
-    -- booking (the single-booking static reallocation: the rider platform keeps every seat's booking and marks them
-    -- awaiting a driver); a cancel by ops or by the rider platform, or one after the run has left, ends the run
-    DTC.SharedRoute _
-      | bookingCReason.source `elem` [SBCR.ByDriver, SBCR.ByApplication, SBCR.ByAllocator] -> reallocateSharedRun
-      | otherwise -> cancelRideTransactionForNonReallocation Nothing Nothing
-    _ -> cancelRideTransactionForNonReallocation Nothing Nothing
+reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant booking ride driver vehicle bookingCReason mbFaultVerdict isForceReallocation
+  -- A cancel the verdict puts on the customer (a no-show the driver reports, say) ends the booking: the customer is
+  -- charged for it on on_cancel and is not sent another driver. Only the rider's own cancel can still ask for one
+  -- (a rider asking for a different driver is judged at fault too).
+  | bookingCReason.source /= SBCR.ByUser && CancellationFault.isCustomerAtFault mbFaultVerdict = do
+    logInfo $ "Not reallocating booking " <> booking.id.getId <> ": the customer is at fault for its " <> show bookingCReason.source <> " cancellation"
+    cancelRideTransactionForNonReallocation Nothing Nothing
+  | otherwise =
+    -- INSTANT_AUTO reallocates through this same shared path as every other OneWayOnDemandDynamicOffer tier, no carve-out.
+    case booking.tripCategory of
+      DTC.OneWay DTC.OneWayOnDemandDynamicOffer -> reallocateDynamicOffer
+      DTC.Ambulance DTC.OneWayOnDemandDynamicOffer -> reallocateDynamicOffer
+      DTC.Rental DTC.OnDemandStaticOffer -> reallocateStaticOffer
+      DTC.IntercityRental DTC.OnDemandStaticOffer _ -> reallocateStaticOffer
+      DTC.InterCity DTC.OneWayOnDemandStaticOffer _ -> reallocateStaticOffer
+      DTC.Delivery DTC.OneWayOnDemandDynamicOffer -> reallocateDynamicOffer
+      DTC.OneWay DTC.OneWayOnDemandStaticOffer -> reallocateStaticOffer
+      -- a dropped run is not re-offered through the on-demand path; the shared-run fallback job
+      -- re-assigns it from the owned fleet or the curated board (module A)
+      -- a shared-route run its driver dropped before it left (or whose activation failed) is searched again on its one
+      -- booking (the single-booking static reallocation: the rider platform keeps every seat's booking and marks them
+      -- awaiting a driver); a cancel by ops or by the rider platform, or one after the run has left, ends the run
+      DTC.SharedRoute _
+        | bookingCReason.source `elem` [SBCR.ByDriver, SBCR.ByApplication, SBCR.ByAllocator] -> reallocateSharedRun
+        | otherwise -> cancelRideTransactionForNonReallocation Nothing Nothing
+      _ -> cancelRideTransactionForNonReallocation Nothing Nothing
   where
     reallocateDynamicOffer = do
       now <- getCurrentTime
