@@ -27,7 +27,8 @@ module SharedLogic.ManualTollCharge
     maxApprovalAttempts,
     effectiveApprovalStatus,
     clientVisibleApprovalStatus,
-    resolveManualTollChargeForEndRide,
+    resolveDeclaredManualTollChargeBeforeEndRide,
+    manualTollChargeBilledAtEndRide,
     resolveManualTollChargeForPreview,
     previewManualTollChargeResolution,
     manualTollChargeTag,
@@ -164,10 +165,24 @@ clientVisibleApprovalStatus :: ManualTollChargeApprovalStatus -> ManualTollCharg
 clientVisibleApprovalStatus TOLL_CHARGE_DELIVERED_TO_CUSTOMER = TOLL_CHARGE_PENDING_CUSTOMER_APPROVAL
 clientVisibleApprovalStatus status = status
 
--- Nothing means the declaration is no longer eligible, so end ride bills the automatic toll
--- decision instead of failing: the client declared against an earlier requirements check, and both
--- the config and the final toll evidence can change before the ride actually ends.
-resolveManualTollChargeForEndRide ::
+-- End ride settles a driver-declared toll in two steps, because the step that can refuse the end
+-- ride has to run before anything irreversible, and the last eligibility rule is only known after:
+--
+--   1. 'resolveDeclaredManualTollChargeBeforeEndRide', before the location service is told the ride
+--      is over. It reads the rider's approval and throws while it is pending or rejected. Thrown any
+--      later, the ride's GPS points are already used up and the retry bills 0 m.
+--   2. 'manualTollChargeBilledAtEndRide', after the final toll detection. It only decides whether the
+--      resolution from step 1 is billed or the automatic toll decision is, and can't fail.
+--
+-- Step 1 knows the config and the vehicle tier but not the final toll evidence. So a declaration
+-- that is still unconfirmed refuses the end ride even when the final detection would have billed the
+-- toll automatically. The driver is never stuck: a declared 0 needs nobody's approval, and a pending
+-- request resolves by itself once its timeout passes.
+--
+-- Nothing means the feature is off for this ride, so end ride bills the automatic toll decision
+-- instead of failing: the client declared against an earlier requirements check, and the config can
+-- change before the ride actually ends.
+resolveDeclaredManualTollChargeBeforeEndRide ::
   ( MonadFlow m,
     CacheFlow m r
   ) =>
@@ -175,18 +190,23 @@ resolveManualTollChargeForEndRide ::
   DRide.Ride ->
   DTC.TripCategory ->
   DTC.ServiceTierType ->
-  ManualTollChargeSignal ->
   HighPrecMoney ->
   m (Maybe ManualTollChargeResolution)
-resolveManualTollChargeForEndRide transporterConfig ride tripCategory vehicleServiceTier autoDecision declaredAmount =
-  -- Re-checks the exact rule the requirements endpoint used instead of trusting a client-side skip.
-  if isManualTollChargeEnabled transporterConfig tripCategory
-    && not (DTC.isTollExemptVehicleTier vehicleServiceTier)
-    && shouldRequestManualTollCharge (DTC.isTollApplicableForTrip vehicleServiceTier tripCategory) autoDecision
+resolveDeclaredManualTollChargeBeforeEndRide transporterConfig ride tripCategory vehicleServiceTier declaredAmount =
+  if isManualTollChargeEnabled transporterConfig tripCategory && not (DTC.isTollExemptVehicleTier vehicleServiceTier)
     then Just <$> resolveEligibleManualTollChargeForEndRide transporterConfig ride declaredAmount
     else do
-      logWarning $ "Manual toll charge no longer eligible at end ride, billing automatically. RideId: " <> ride.id.getId
+      logWarning $ "Manual toll charge not enabled for this ride at end ride, billing automatically. RideId: " <> ride.id.getId
       pure Nothing
+
+-- | Whether the declared toll resolved before end ride is the one billed: only when the final toll
+-- evidence still calls for asking the driver, the rule the requirements endpoint used. Otherwise
+-- Nothing, and end ride bills the automatic toll decision.
+manualTollChargeBilledAtEndRide :: DTC.TripCategory -> DTC.ServiceTierType -> ManualTollChargeSignal -> Maybe ManualTollChargeResolution -> Maybe ManualTollChargeResolution
+manualTollChargeBilledAtEndRide tripCategory vehicleServiceTier autoDecision mbResolution =
+  if shouldRequestManualTollCharge (DTC.isTollApplicableForTrip vehicleServiceTier tripCategory) autoDecision
+    then mbResolution
+    else Nothing
 
 -- Only reached once the declaration is known to be eligible. Approval-state errors still throw,
 -- since the driver has to act on them: a rejection needs a new amount, a pending one needs a wait.
@@ -232,7 +252,7 @@ resolveEligibleManualTollChargeForEndRide transporterConfig ride declaredAmount 
             _ -> throwError TollChargeApprovalRequired
           _ -> throwError TollChargeApprovalRequired
 
--- | Collect-payment preview counterpart of 'resolveManualTollChargeForEndRide'. A preview has no
+-- | Collect-payment preview counterpart of end ride's two manual-toll steps. A preview has no
 -- driver-declared amount and must never throw, so it reads the toll request the driver may already
 -- have sent (via end-ride/charge-approval) and bills exactly what end ride would bill if the driver
 -- ended the ride now declaring that same amount:

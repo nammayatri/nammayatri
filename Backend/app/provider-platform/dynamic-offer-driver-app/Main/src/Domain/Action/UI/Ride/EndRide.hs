@@ -419,6 +419,18 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
 
   unless (rideOld.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus ("This ride cannot be ended" <> Text.pack (show rideOld.status))
 
+  -- The driver-declared manual toll is settled here, before anything that can't be undone: the
+  -- no-show seats and go-home request below, and the location service being told the ride is over.
+  -- A declaration the rider has not approved yet (or has rejected) refuses the end ride, and that
+  -- has to leave the ride's GPS points untouched so the retry bills the real distance. Only the
+  -- tracked-distance branch below bills a manual toll, so an odometer ride is not checked.
+  mbDeclaredManualToll <- case req of
+    DriverReq DriverEndRideReq {manualTollCharge = Just declaredAmount}
+      | not (DTC.isOdometerReadingsRequired booking0.tripCategory) -> do
+        transporterConfig <- findConfig >>= fromMaybeM (InternalError "TransportConfigNotFound")
+        ManualTollCharge.resolveDeclaredManualTollChargeBeforeEndRide transporterConfig rideOld booking0.tripCategory booking0.vehicleServiceTier declaredAmount
+    _ -> pure Nothing
+
   -- a shared-route run's no-shows leave its occupancy before the fare is settled on it; the rider platform is told in
   -- the background, as of any other stop: the seats the driver unticked are cancelled, everyone else on board alights
   booking <- case req of
@@ -536,11 +548,15 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
 
                 updRide <- runInMasterDbAndRedis $ findRideById (cast rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
                 -- Toll reconciliation + distance-branch selection, shared with the collect-payment preview.
-                -- End ride resolves the driver-declared manual toll (which throws while the rider's
-                -- approval is pending/rejected), so it never reports a pending confirmation.
-                let resolveManualToll signal = case req of
-                      DriverReq driverReq -> (,False) . join <$> forM driverReq.manualTollCharge (ManualTollCharge.resolveManualTollChargeForEndRide thresholdConfig rideOld booking.tripCategory booking.vehicleServiceTier signal)
-                      _ -> pure (Nothing, False)
+                -- The driver-declared manual toll was already resolved above, before the ride's GPS
+                -- points were used (it throws while the rider's approval is pending/rejected), so end
+                -- ride never reports a pending confirmation. Here it is only decided whether that
+                -- resolution or the automatic toll decision is billed.
+                let resolveManualToll signal = do
+                      let mbBilledManualToll = ManualTollCharge.manualTollChargeBilledAtEndRide booking.tripCategory booking.vehicleServiceTier signal mbDeclaredManualToll
+                      when (isJust mbDeclaredManualToll && isNothing mbBilledManualToll) $
+                        logWarning $ "Manual toll charge no longer eligible at end ride, billing automatically. RideId: " <> rideOld.id.getId
+                      pure (mbBilledManualToll, False)
                 fst <$> withTimeAPI "endRide" "computeFare" (computeTrackedDistanceFare EndRideMode handle booking updRide tripEndPoint thresholdConfig pickupDropOutsideOfThreshold resolveManualToll)
     -- Discount, commission and payment charge on top of the computed fare (shared with the collect-payment preview).
     FinalisedRideFare {baseFareParams, discountAmount, offerDiscountResp, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
