@@ -25,6 +25,7 @@ module SharedLogic.DriverPreferencePolicy
     saveDriverPrefLock,
     saveCityPreferencePolicy,
     cityLockPriority,
+    cityMarkSinceFor,
     validatePreferencePolicy,
     validateCampaignPolicy,
     defaultCampaignLockPriority,
@@ -309,9 +310,9 @@ saveDriverPrefLock ::
   m ()
 saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
   mbExisting <- QDPL.findByLockerTypeAndLockerId lockerType lockerId
+  now <- getCurrentTime
   -- Without a policy an existing row is emptied, not left as it was: the row is the only record of what the locker locks.
   whenJust (maybe (PreferencePolicy [] [] <$ mbExisting) Just mbNew) $ \new -> do
-    now <- getCurrentTime
     rowId <- maybe generateGUID (pure . (.id)) mbExisting
     let row =
           DPL.DriverPreferenceLock
@@ -326,15 +327,12 @@ saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
               updatedAt = now
             }
     maybe (QDPL.create row) (const (QDPL.updateByPrimaryKey row)) mbExisting
-  -- A city's rules cover the drivers who joined after the row was first created ('cityRowCovering'). A new row covers none
-  -- yet. And only a lock or a hidden preference is applied when a driver is read: starting values are written once at
-  -- sign-up. So a city's drivers are marked only for an existing row, when it had or now has such a rule.
+  -- A city's rules cover the drivers who joined at or after the row was first created ('cityRowCovering'). And only a
+  -- lock or a hidden preference is applied when a driver is read: starting values are written once at sign-up. So a
+  -- city's drivers are marked when the row had or now has such a rule. A brand-new row covers nobody yet, but a pod that
+  -- remembered "no row" can build the entry of a driver who joined just after it, so those are marked too.
   let savedPolicy = maybe (PreferencePolicy [] [] <$ mbExisting) Just mbNew
-      cityMarkSince = do
-        guard (lockerType == DPL.City)
-        existing <- mbExisting
-        guard (any appliesWhenRead (existing.policy : maybeToList savedPolicy))
-        pure existing.createdAt
+      cityMarkSince = cityMarkSinceFor lockerType now mbExisting savedPolicy
   -- The locker's drivers have their pool data marked stale, so their next read works their locks out again. A
   -- campaign's or a city's are marked once more 90 s later: other pods cache a campaign's controls, and the city's row,
   -- for 60 s, so a read in between may still have used the old ones.
@@ -366,6 +364,15 @@ saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
           entries <- DPD.getDriverPoolDataBatch (map cast ids)
           forM_ entries $ \entry -> markOutdated entry.driverId
           when (length ids >= cityMarkBatchSize) $ whenJust (listToMaybe (reverse ids)) (markFrom . Just)
+
+-- | From when a saved city policy must mark the drivers it covers, if it must: only when the row had or now has something
+-- applied on read, and from the row's creation (this save's time, for a brand-new row: a pod that remembered "no row" can
+-- build the entry of a driver who joined just after it).
+cityMarkSinceFor :: DPL.LockerType -> UTCTime -> Maybe DPL.DriverPreferenceLock -> Maybe PreferencePolicy -> Maybe UTCTime
+cityMarkSinceFor lockerType now mbExisting savedPolicy = do
+  guard (lockerType == DPL.City)
+  guard (any appliesWhenRead (map (.policy) (maybeToList mbExisting) <> maybeToList savedPolicy))
+  pure (maybe now (.createdAt) mbExisting)
 
 -- | How many of a city's drivers are looked up and marked at a time.
 cityMarkBatchSize :: Int

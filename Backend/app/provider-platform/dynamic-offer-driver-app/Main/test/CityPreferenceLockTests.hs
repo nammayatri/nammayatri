@@ -14,6 +14,7 @@ import "dynamic-offer-driver-app" Domain.Types.DriverPreferencePolicy (DriverPre
 import "dynamic-offer-driver-app" Domain.Types.TranslationKeys (PreferenceLockMessage (..), preferenceLockMessageText)
 import "mobility-core" Kernel.Types.Id (Id (..))
 import "dynamic-offer-driver-app" SharedLogic.DriverPreferenceLocks
+import "dynamic-offer-driver-app" SharedLogic.DriverPreferencePolicy (cityMarkSinceFor)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Prelude
@@ -77,11 +78,12 @@ tests =
       cashRideTests,
       signUpTests,
       markingTests,
-      messageTests
+      messageTests,
+      afterTheServedTiersMergeTests
     ]
 
--- | The preferences a city can lock: all of them except trip distance (the save checks refuse that) and service tier
--- (on hold, and its lock takes only auto-assign).
+-- | The preferences a city can lock as an on/off value: all of them except trip distance (the save checks refuse that).
+-- Service tier is locked with its own values, see 'afterTheServedTiersMergeTests'.
 lockablePreferences :: [DriverPreference]
 lockablePreferences = [AirConditioned, Rental, InterCity, IntraCity, AreaPreference, CashRide]
 
@@ -202,17 +204,19 @@ signUpTests =
   testGroup
     "what a new driver starts with"
     [ testCase "no city row: on, as before" $
-        cashRideStartFrom Nothing @?= True,
+        cashRideStartFrom (day 2) Nothing @?= True,
       testCase "a starting value of off" $
-        cashRideStartFrom (Just (cityPolicyRow 1 [startOff])) @?= False,
+        cashRideStartFrom (day 2) (Just (cityPolicyRow 1 [startOff])) @?= False,
       testCase "a starting value of on" $
-        cashRideStartFrom (Just (cityPolicyRow 1 [startOn])) @?= True,
+        cashRideStartFrom (day 2) (Just (cityPolicyRow 1 [startOn])) @?= True,
       testCase "a lock is not written at sign-up: on" $
-        cashRideStartFrom (Just (cityPolicyRow 1 [cashRideOff])) @?= True,
+        cashRideStartFrom (day 2) (Just (cityPolicyRow 1 [cashRideOff])) @?= True,
       testCase "a starting-value rule with no value: on" $
-        cashRideStartFrom (Just (cityPolicyRow 1 [rule CashRide DefaultOnJoin Nothing])) @?= True,
+        cashRideStartFrom (day 2) (Just (cityPolicyRow 1 [rule CashRide DefaultOnJoin Nothing])) @?= True,
+      testCase "a row created after the driver joined does not give them its starting value" $
+        cashRideStartFrom (day 2) (Just (cityPolicyRow 5 [startOff])) @?= True,
       testCase "a starting value for another preference: on" $
-        cashRideStartFrom (Just (cityPolicyRow 1 [rule AirConditioned DefaultOnJoin (Just False)])) @?= True
+        cashRideStartFrom (day 2) (Just (cityPolicyRow 1 [rule AirConditioned DefaultOnJoin (Just False)])) @?= True
     ]
 
 markingTests :: TestTree
@@ -241,4 +245,56 @@ messageTests =
         (preferenceLockMessageText ManagedByFleet, preferenceLockMessageText ManagedByCampaign) @?= ("Your fleet manages this setting", "Your campaign manages this setting"),
       testCase "the three messages are different" $
         length (nub (map preferenceLockMessageText [ManagedByFleet, ManagedByCampaign, ManagedByCity])) @?= 3
+    ]
+
+servedTiersRule :: PreferenceRule
+servedTiersRule =
+  PreferenceRule
+    { preference = ServiceTier,
+      mode = Locked,
+      value = Just ServedTiers {allOn = Just True, allAutoAssign = False, perTier = []},
+      message = Nothing,
+      showToDriver = False
+    }
+
+-- | The cases the campaign tier lock (ServedTiers) and CodeRabbit's review of the city lock raised.
+afterTheServedTiersMergeTests :: TestTree
+afterTheServedTiersMergeTests =
+  testGroup
+    "a city next to the campaign tier lock, and its edge cases"
+    [ testCase "a city's service tier rule is kept, and is the city's" $ do
+        let locks = locksOf (Just (cityPolicyRow 1 [servedTiersRule]))
+        map (.preference) locks.policy.rules @?= [ServiceTier]
+        locks.cityLocked @?= [ServiceTier],
+      testCase "a newer city row does not beat an older campaign whose priority is also 0" $
+        lockedToggleIn (mergeLocksByPriority False [cityPolicyRow 2 [rule Rental Locked (Just True)], lockRow DPL.Campaign 0 1 [rule Rental Locked (Just False)]]) Rental
+          @?= Just False,
+      testCase "nor does an older city row beat a newer campaign with priority 0" $
+        lockedToggleIn (mergeLocksByPriority False [cityPolicyRow 1 [rule Rental Locked (Just True)], lockRow DPL.Campaign 0 2 [rule Rental Locked (Just False)]]) Rental
+          @?= Just False,
+      testCase "a fleet's priority is still above a city's" $
+        lockedToggleIn (mergeLocksByPriority False [cityPolicyRow 2 [rule Rental Locked (Just True)], fleetRow [rule Rental Locked (Just False)]]) Rental
+          @?= Just False,
+      testCase "a preference only the city hides is the city's, for the blocked message" $
+        (locksOf (Just (cityHidingRow 1 [AreaPreference]))).cityLocked @?= [AreaPreference],
+      testCase "a direct tier check looks up a driver's locks when a city row covers them" $
+        cityMayLock (day 2) (Just (cityPolicyRow 1 [servedTiersRule])) @?= True,
+      testCase "...not when the row was created after they joined" $
+        cityMayLock (day 2) (Just (cityPolicyRow 5 [servedTiersRule])) @?= False,
+      testCase "...not when the city has no row" $
+        cityMayLock (day 2) Nothing @?= False,
+      testCase "...not for starting values only, which are not applied when read" $
+        cityMayLock (day 2) (Just (cityPolicyRow 1 [startOff])) @?= False,
+      testCase "...but a hidden preference is applied when read" $
+        cityMayLock (day 2) (Just (cityHidingRow 1 [AreaPreference])) @?= True,
+      testCase "a brand-new city row with a lock marks the drivers who joined from its creation" $
+        cityMarkSinceFor DPL.City (day 9) Nothing (Just (PreferencePolicy {hidden = [], rules = [cashRideOff]})) @?= Just (day 9),
+      testCase "a brand-new city row with starting values only marks nobody" $
+        cityMarkSinceFor DPL.City (day 9) Nothing (Just (PreferencePolicy {hidden = [], rules = [startOff]})) @?= Nothing,
+      testCase "an existing city row marks from its first creation, not from this save" $
+        cityMarkSinceFor DPL.City (day 9) (Just (cityPolicyRow 3 [cashRideOff])) (Just (PreferencePolicy {hidden = [], rules = [cashRideOn]})) @?= Just (day 3),
+      testCase "emptying a city's lock marks the drivers it covered" $
+        cityMarkSinceFor DPL.City (day 9) (Just (cityPolicyRow 3 [cashRideOff])) (Just (PreferencePolicy {hidden = [], rules = []})) @?= Just (day 3),
+      testCase "a fleet's save is not a city mark" $
+        cityMarkSinceFor DPL.Fleet (day 9) Nothing (Just (PreferencePolicy {hidden = [], rules = [cashRideOff]})) @?= Nothing
     ]

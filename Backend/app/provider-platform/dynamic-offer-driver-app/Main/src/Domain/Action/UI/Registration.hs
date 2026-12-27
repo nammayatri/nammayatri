@@ -606,7 +606,7 @@ createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
   mbPrepaidSubsConfig <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing DEP.PREPAID_SUBSCRIPTION
   let autoEnrollPrepaid = maybe False (fromMaybe False . (.autoEnrollNewDrivers)) mbPrepaidSubsConfig
   -- Cash ride starts as the city's starting-value rule says, else on. The driver can change it afterwards.
-  startsWithCashRide <- DPLocks.cityCashRideStart merchantOpCityId
+  startsWithCashRide <- DPLocks.cityCashRideStart now merchantOpCityId
   let driverInfo =
         DriverInfo.DriverInformation
           { driverId = personId,

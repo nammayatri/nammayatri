@@ -28,6 +28,7 @@ module SharedLogic.DriverPreferenceLocks
     lockCashRideFlag,
     cityCashRideStart,
     cashRideStartFrom,
+    cityMayLock,
     cityCashRideLockFor,
     cityRowCovering,
     appliesWhenRead,
@@ -235,7 +236,9 @@ resolveLocks inputs =
           fleetAssociation = inputs.association,
           policy = mergeLocksByPriority (isJust inputs.association) rows,
           campaignLocked = [rule.preference | (lockerType, rule) <- winningRules rows, lockerType `notElem` [DPL.Fleet, DPL.City]],
-          cityLocked = [rule.preference | (DPL.City, rule) <- winningRules rows, not (isJust inputs.association && rule.preference == CashRide)],
+          cityLocked =
+            [rule.preference | (DPL.City, rule) <- winningRules rows, not (isJust inputs.association && rule.preference == CashRide)]
+              <> [p | Just cityRow <- [inputs.cityRow], p <- cityRow.policy.hidden, p `notElem` concatMap (.policy.hidden) (maybeToList fleetRow <> openRows)],
           recheckAt = if null changes then Nothing else Just (minimum changes)
         }
 
@@ -278,9 +281,11 @@ winningRules rows =
   DL.nubBy (\(_, a) (_, b) -> a.preference == b.preference) $
     concatMap (\row -> map (row.lockerType,) row.policy.rules) (byPriority rows)
 
--- | Highest priority first; between rows of the same priority, the newer one first.
+-- | Highest priority first; between rows of the same priority, the newer one first. A city's row always comes after every
+-- fleet's and campaign's, even a campaign whose priority is 0 (which its save allows): city rules rank below them by kind,
+-- not only by the number.
 byPriority :: [DPL.DriverPreferenceLock] -> [DPL.DriverPreferenceLock]
-byPriority = DL.sortOn (\row -> (Down row.priority, Down row.createdAt))
+byPriority = DL.sortOn (\row -> (row.lockerType == DPL.City, Down row.priority, Down row.createdAt))
 
 data CampaignLocks = CampaignLocks
   { -- | The campaigns whose lock window is open now, each with when it closes (UTC).
@@ -445,10 +450,17 @@ hasTierSelected knownPerson knownInfo vehicle tier = do
   mbPerson <- maybe (QPerson.findById vehicle.driverId) (pure . Just) knownPerson
   mbInfo <- maybe (QDI.findById vehicle.driverId) (pure . Just) knownInfo
   case DriverRecords <$> mbPerson <*> mbInfo <*> pure vehicle of
-    Just records
-      | hasCampaignTag records.person.driverTag || records.driverInfo.onboardingAs == Just DI.FLEET_DRIVER ->
-        (\(_, locked) -> tierSelectedWith vehicle (Just locked) tier) <$> withPreferenceLocks records.person.merchantOperatingCityId records
-    _ -> pure (tierSelectedWith vehicle Nothing tier)
+    Just records -> do
+      mbCityRow <- findCityLockRow records.person.merchantOperatingCityId
+      if hasCampaignTag records.person.driverTag || records.driverInfo.onboardingAs == Just DI.FLEET_DRIVER || cityMayLock records.driverInfo.createdAt mbCityRow
+        then (\(_, locked) -> tierSelectedWith vehicle (Just locked) tier) <$> withPreferenceLocks records.person.merchantOperatingCityId records
+        else pure (tierSelectedWith vehicle Nothing tier)
+    Nothing -> pure (tierSelectedWith vehicle Nothing tier)
+
+-- | Whether a city's row can lock a driver who joined at this time: it covers them and has something applied on read.
+-- (A city's row is remembered for a minute, so asking is cheap.)
+cityMayLock :: UTCTime -> Maybe DPL.DriverPreferenceLock -> Bool
+cityMayLock joined mbRow = maybe False (appliesWhenRead . (.policy)) (cityRowCovering (Just joined) mbRow)
 
 -- | A fleet driver's association with the fleet's cash-ride lock in place of its own value.
 lockCashRide ::
@@ -519,14 +531,16 @@ lockCashRideFlag info cityId own = maybe own Just . cityCashRideLockFor (Just in
 cityCashRideLockFor :: Maybe UTCTime -> Maybe DPL.DriverPreferenceLock -> Maybe Bool
 cityCashRideLockFor mbJoined mbRow = cityRowCovering mbJoined mbRow >>= \row -> lockedToggleIn row.policy CashRide
 
--- | What a new driver starts with for cash ride: the value of the city's starting-value rule for it, else on.
-cityCashRideStart :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> m Bool
-cityCashRideStart cityId = cashRideStartFrom <$> findCityLockRow cityId
+-- | What a new driver, joining at this time, starts with for cash ride: the value of the city's starting-value rule for
+-- them, else on.
+cityCashRideStart :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => UTCTime -> Id MerchantOperatingCity -> m Bool
+cityCashRideStart joined cityId = cashRideStartFrom joined <$> findCityLockRow cityId
 
--- | 'cityCashRideStart' for a row already read: only a starting-value rule (not a lock) with an on/off value counts.
-cashRideStartFrom :: Maybe DPL.DriverPreferenceLock -> Bool
-cashRideStartFrom mbRow = fromMaybe True $ do
-  row <- mbRow
+-- | 'cityCashRideStart' for a row already read: only a starting-value rule (not a lock) with an on/off value counts, and
+-- only if the row covers a driver who joins at this time (a row created after it does not).
+cashRideStartFrom :: UTCTime -> Maybe DPL.DriverPreferenceLock -> Bool
+cashRideStartFrom joined mbRow = fromMaybe True $ do
+  row <- cityRowCovering (Just joined) mbRow
   rule <- find (\rule -> rule.preference == CashRide && rule.mode == DefaultOnJoin) row.policy.rules
   case rule.value of
     Just (ToggleValue startsOn) -> Just startsOn
