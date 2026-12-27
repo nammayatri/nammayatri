@@ -196,7 +196,9 @@ a wilaya the size of Tamanrasset would not be a neighbourhood.
   No row → an older app: the French title over the Arabic one, on `course`, as before. iPhones take the language
   from the token either way, and their payload carries `notification_type` too, so the app reads both alike.
 - **What 1.0.4 does with them:** a tap opens the duty screen with « Passer en ligne »; with the app open, a
-  banner in the duty screen instead of the system pop-up. The canvas the owner approved:
+  banner in the duty screen instead of the system pop-up. **The Android data repeats the words** (`title`,
+  `body`, exactly what the notification block shows): a tap in the tray hands the app only the data, never
+  the title the phone drew, and without them the card lost the zone's place name (phone test, 2026-12-27). The canvas the owner approved:
   « Mova 1.0.4 — driver demand alerts » (his private artifacts).
 - **Its `notification_type` (`DEMAND_NEARBY`, `DEMAND_ZONE`) is unknown to the app on purpose:** if the app is
   running and sees it, `present()` draws nothing, so it never appears twice.
@@ -211,4 +213,11 @@ switch, language and channel, the limits, the local day, the zone; four mutation
 and the Android shape in `tests/driver-push.test.js`.
 
 **Switching it on** (after the release that ships it): add `DEMAND_ALERTS=on` to `/opt/ny/local-stack/.env`,
-then `docker compose up -d --no-deps maps-shim`. Off: the same with `off`, or delete the line.
+then `docker compose up -d --no-deps maps-shim`. Off: the same with `off`, or delete the line. **On since
+2026-12-27**, at the owner's request, after the release; the `.env` before it is kept beside it.
+
+**Phone test, 2026-12-27** (the owner's phone on 1.0.4): the real module run as a separate process inside
+maps-shim with every driver row but the test driver's dropped before sending, so no other driver was told
+(two were in range of the zone case); its own limits, so the live counters were untouched. Nearby and zone,
+offline and online, a cold start, Arabic, the switch off: as designed. « told » counts what Google
+accepted: a phone where the app was force-stopped from the settings receives nothing (Android's rule).

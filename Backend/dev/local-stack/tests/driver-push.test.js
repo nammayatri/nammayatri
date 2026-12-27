@@ -103,6 +103,9 @@ const google = http.createServer((req, res) => {
   const en = fcmCalls[3] && fcmCalls[3].body.message;
   ok(en && en.notification.title === 'Title' && en.notification.body === 'Body'
      && en.android.notification.channel_id === 'demandes', '1.0.4: title and body in its language, channel « demandes »');
+  ok(en && en.data.title === 'Title' && en.data.body === 'Body' && en.data.notification_type === 'DEMAND_ZONE',
+     'the same words in the data, for the card a tap in the tray opens (Android hands the app only the data)');
+  ok(am && am.data.title === 'Titre FR' && am.data.body === 'عنوان', 'an older app: the data carries what it drew');
 
   google.close();
   console.log(failed ? 'FAILED' : 'ALL PASSED');

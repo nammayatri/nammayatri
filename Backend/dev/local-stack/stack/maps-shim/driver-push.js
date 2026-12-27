@@ -149,6 +149,11 @@ async function alert(pool, token, kind, words, collapse, how = {}) {
       return { ok: r.status === 200, via: 'apns', detail: `${r.status} ${r.reason || ''}`.trim() };
     }
 
+    // App 1.0.4 tells us its language (driver-alert-prefs.js); without it,
+    // the French title over the Arabic one, as 1.0.3 gets.
+    const shown = how.lang && words[how.lang]
+      ? { title: words[how.lang][0], body: words[how.lang][1] }
+      : { title: words.fr[0], body: words.ar[0] };
     const auth = await accessToken(pool);
     const r = await fetch(`${FCM_ORIGIN}/v1/projects/${auth.project}/messages:send`, {
       method: 'POST',
@@ -156,12 +161,12 @@ async function alert(pool, token, kind, words, collapse, how = {}) {
       body: JSON.stringify({
         message: {
           token,
-          // App 1.0.4 tells us its language (driver-alert-prefs.js); without
-          // it, the French title over the Arabic one, as 1.0.3 gets.
-          notification: how.lang && words[how.lang]
-            ? { title: words[how.lang][0], body: words[how.lang][1] }
-            : { title: words.fr[0], body: words.ar[0] },
-          data: { notification_type: kind },
+          notification: shown,
+          // The same words in the data too: when the driver taps the alert in
+          // the tray, Android hands the app only the data, never the title it
+          // drew, and the duty screen's card shows these (phone test, 2026-12-27:
+          // the zone alert's card had lost its place name).
+          data: { notification_type: kind, title: shown.title, body: shown.body },
           android: {
             priority: 'high',
             ttl: '600s',
