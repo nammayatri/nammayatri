@@ -128,4 +128,4 @@ async function farePreview({ url, res, pool, isSignedIn }) {
   }
 }
 
-module.exports = { farePreview, priceOf, roundHalfEven };
+module.exports = { farePreview, priceOf, roundHalfEven, REGION_SQL, MERCHANT_OF_REGION };

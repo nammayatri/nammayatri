@@ -161,3 +161,46 @@ is silent, one slot).
   without it). Re-test on the next store build before relying on it.
 - **One device token per driver on the server.** The backend keeps the last token it was given; a driver signed in
   on two phones is alerted on the one that synced last.
+
+### Telling drivers where the passengers are — `maps-shim/demand-alerts.js`, 2026-12-27
+
+The boss (2026-12-24): drivers forget to go « En service », so tell them when passengers search near them,
+and, the owner's addition, which area is busy so a driver further away can go there. « From time to time. »
+**Off unless the server's `.env` says `DEMAND_ALERTS=on`** (compose passes it to maps-shim).
+
+| | « Des passagers cherchent près de vous » | « Beaucoup de demandes à X en ce moment » |
+|---|---|---|
+| When | every search | the 3rd different passenger within 2 km in 20 min |
+| Who | drivers within 5 km, **online and offline**, however many cars are near | drivers 3 to 20 km away, online and offline |
+| Never | not approved, blocked, in a ride, other country, not seen for 14 days, no credit (`restricted.js`, the list dispatch uses), no phone token | same |
+| Limits | one alert per driver per 2 h and 3 per local day, both kinds together; day and night | also one per zone per hour |
+
+The owner's rules, 2026-12-27. X is `geo.locality_of` (the nearest city, town, borough or suburb), with its
+`name_ar` in the Arabic line. "Same city" is a distance, not the wilaya: Bab Ezzouar → El Harrach is in,
+a wilaya the size of Tamanrasset would not be a neighbourhood.
+
+- **When is « a search »:** `/fleet/fare-preview`, which the app asks with the pickup point right after it sends
+  the search (price-first, 2026-12-09). `server.js` calls `note()` after the answer, never in its way. An app
+  older than price-first triggers nothing. The virtual passenger never asks it, so a test ride tells nobody.
+- **Online drivers get two notifications for one search:** this one, then the server's own
+  `NEW_RIDE_AVAILABLE` (above). Agreed: this is the heads-up, that is the request, and the 2-hour limit keeps it rare.
+- **Drawn by the phone, not the app** (`driver-push.js` `alert`). Everything else is data-only and needs the
+  app woken first, which a Samsung with the app swiped away delays or drops; an offline driver's app is
+  usually not running. So: an FCM `notification` block, `priority: high`, `ttl: 600s`, one slot per kind
+  (`collapse_key` and `tag` `demand-nearby` / `demand-zone`), the app's `course` channel. No app update:
+  1.0.3 shows it as it is. iPhones: the relay's `appleAlert`, in the token's language.
+- **Android has no language:** the server never learns the app's, so the title is French and the body is the
+  Arabic title (the owner, 2026-12-27). An app update can send its language, add its own channel
+  « Demandes à proximité » (to mute these without muting rides) and a switch.
+- **Its `notification_type` (`DEMAND_NEARBY`, `DEMAND_ZONE`) is unknown to the app on purpose:** if the app is
+  running and sees it, `present()` draws nothing, so it never appears twice.
+- **In memory only:** the last 20 minutes of searches (point and passenger id, to count different passengers)
+  and when each driver was last told. A restart forgets them: at worst one extra alert per driver. Nothing is
+  written to the database. The log says only counts per country:
+  `[demand] DEMAND_NEARBY DZ: 3 told, 1 held by the limit, 0 without credit, 0 failed`.
+
+Test: `tests/demand-alerts.test.js` (the driver query for real in PGlite; who is told and who never is, the
+limits, the local day, the zone; three mutations caught), and the Android shape in `tests/driver-push.test.js`.
+
+**Switching it on** (after the release that ships it): add `DEMAND_ALERTS=on` to `/opt/ny/local-stack/.env`,
+then `docker compose up -d --no-deps maps-shim`. Off: the same with `off`, or delete the line.

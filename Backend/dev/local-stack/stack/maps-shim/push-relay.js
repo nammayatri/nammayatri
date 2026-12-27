@@ -300,6 +300,16 @@ async function appleNotify(side, ios, type) {
     return { status: 200, reason: '', silent: true };
   }
 
+  return appleAlert(side, ios, text, type, type === 'NEW_RIDE_AVAILABLE' ? 'new-ride-request' : undefined);
+}
+
+/**
+ * One alert with words chosen by the caller, not by type: the demand alerts
+ * name a place (demand-alerts.js, 2026-12-27), so their text cannot live in a
+ * fixed table here. `text` is [title, body] already in `ios.lang`.
+ */
+async function appleAlert(side, ios, text, type, collapseId) {
+  const tail = `…${ios.device.slice(-6)}`;
   const cfg = apnsConfig();
   if (!cfg) {
     console.error(`[push] ios ${side} ${type} ${tail}: APNs not configured (${lastConfigError})`);
@@ -310,7 +320,7 @@ async function appleNotify(side, ios, type) {
     aps: { alert: { title: text[0], body: text[1] }, sound: 'default' },
     // What the app's handler reads when the notification is opened.
     type,
-  }, type === 'NEW_RIDE_AVAILABLE' ? 'new-ride-request' : undefined);
+  }, collapseId);
   console.log(
     `[push] ios ${side} ${type} ${ios.lang} ${tail} -> apns ${result.status} ${result.reason}`.trim(),
   );
@@ -377,4 +387,4 @@ function status() {
   return cfg ? { apns: true, topic: cfg.topic } : { apns: false, why: lastConfigError };
 }
 
-module.exports = { handle, status, iosTarget, readType, appleNotify };
+module.exports = { handle, status, iosTarget, readType, appleNotify, appleAlert };

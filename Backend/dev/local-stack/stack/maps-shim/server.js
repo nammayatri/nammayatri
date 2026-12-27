@@ -34,6 +34,7 @@ const { directions, OSRM_URL } = require('./directions');
 const { send } = require('./reply');
 const places = require('./places');
 const suggestedPlaces = require('./suggested-places');
+const demandAlerts = require('./demand-alerts');
 
 const PORT           = Number(process.env.PORT || 8020);
 const MOCK_GOOGLE_URL= (process.env.MOCK_GOOGLE_URL || 'http://localhost:8019').replace(/\/$/, '');
@@ -264,15 +265,33 @@ http.createServer((req, res) => {
   // same tariff rows (the boss, 2026-10-22). Under /fleet/ because nginx
   // already sends that prefix here, with the same rate limit and no guard.
   // A preview only: there is nothing to order from it. See fare-preview.js.
+  //
+  // The same request marks a search: the app asks it right after sending one,
+  // from the pickup point. So the drivers near it are told, after the answer
+  // and never in its way (demand-alerts.js, 2026-12-27; off unless
+  // DEMAND_ALERTS=on).
   if (url.pathname === '/fleet/fare-preview') {
     if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' });
-    return farePreview.farePreview({
-      url,
-      res,
-      pool,
-      isSignedIn: () =>
-        identity.riderFromToken(RIDER_URL, req.headers.token || '').then((me) => Boolean(me)),
-    });
+    let rider = null;
+    return farePreview
+      .farePreview({
+        url,
+        res,
+        pool,
+        isSignedIn: () =>
+          identity.riderFromToken(RIDER_URL, req.headers.token || '').then((me) => {
+            rider = me;
+            return Boolean(me);
+          }),
+      })
+      .finally(() => {
+        if (!rider) return;
+        void demandAlerts.note(pool, {
+          rider: rider.id,
+          lat: Number(url.searchParams.get('lat')),
+          lon: Number(url.searchParams.get('lon')),
+        });
+      });
   }
 
   // A passenger's own star rating, for her own profile screen. Here rather

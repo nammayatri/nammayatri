@@ -110,6 +110,11 @@ const SQL = `
           ) >= $1)
      )`;
 
+/** The list as last published, or null before the first refresh. Read by
+    demand-alerts.js (2026-12-27): a driver who may not work is not told that
+    passengers are near. */
+let last = null;
+
 async function compute(pool) {
   const q = await pool.query(SQL, [RIDE_CAP, settings.get('MR').price, DZ_MERCHANT, settings.get('DZ').price]);
   return q.rows.map((r) => r.id);
@@ -173,6 +178,7 @@ async function refresh(pool, why = 'timer') {
     console.error('[restricted] query failed, keeping the last published list:', e.message);
     return null;
   }
+  last = ids;
   const old = await publish(KEY, ids);
   const hard = await publish(KEY_UNPAID, ids);
   const ok = old && hard;
@@ -192,4 +198,4 @@ function start(pool) {
   if (typeof timer.unref === 'function') timer.unref();
 }
 
-module.exports = { start, refresh, RIDE_CAP, KEY, KEY_UNPAID };
+module.exports = { start, refresh, compute, current: () => last, RIDE_CAP, KEY, KEY_UNPAID };

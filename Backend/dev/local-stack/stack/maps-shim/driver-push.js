@@ -115,4 +115,67 @@ async function notify(pool, driverId, type) {
   }
 }
 
-module.exports = { notify, TYPES };
+/**
+ * A notification the PHONE draws, not the app: the demand alerts
+ * (demand-alerts.js, 2026-12-27). Resolves to {ok, via, detail}; never throws.
+ *
+ * ── Why not data-only, like everything above ────────────────────────────────
+ * A data-only message is drawn by our JavaScript, so Android must first wake
+ * the app -- and on a Samsung with the app swiped away that wake is delayed or
+ * dropped (push.md, the NEW_RIDE_AVAILABLE test of 2026-11-30). These alerts
+ * go to drivers who are OFFLINE, whose app is usually not running at all, so
+ * they carry a `notification` block that Android shows by itself, at once.
+ * That also means no app update: 1.0.3 shows them as they are.
+ *
+ * `words` is {fr, ar, en}, each [title, body]. An iPhone token carries its
+ * language; an Android token does not (the server never learns the app's
+ * language), so Android gets the French title over the Arabic one (the owner,
+ * 2026-12-27) until an app update tells us.
+ *
+ * Ten minutes to live, and one slot per kind (`collapse`): « passengers near
+ * you » an hour late, or twice, is noise.
+ *
+ * The `notification_type` is one the app does not know, on purpose: if the app
+ * is running and its handler sees the message, it draws nothing of its own
+ * (`present()` refuses an unknown type), so the alert is never shown twice.
+ */
+async function alert(pool, token, kind, words, collapse) {
+  const tail = String(token || '').slice(-6);
+  if (!token) return { ok: false, via: null, detail: 'no device token' };
+  try {
+    const ios = relay.iosTarget(token);
+    if (ios) {
+      const r = await relay.appleAlert('driver', ios, words[ios.lang] || words.fr, kind, collapse);
+      return { ok: r.status === 200, via: 'apns', detail: `${r.status} ${r.reason || ''}`.trim() };
+    }
+
+    const auth = await accessToken(pool);
+    const r = await fetch(`${FCM_ORIGIN}/v1/projects/${auth.project}/messages:send`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${auth.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        message: {
+          token,
+          notification: { title: words.fr[0], body: words.ar[0] },
+          data: { notification_type: kind },
+          android: {
+            priority: 'high',
+            ttl: '600s',
+            collapse_key: collapse,
+            // `course` is the channel the app creates at every start
+            // (notifications.ts, CHANNEL): high importance, so it pops up.
+            notification: { channel_id: 'course', tag: collapse, sound: 'default' },
+          },
+        },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const detail = r.ok ? '200' : `${r.status} ${(await r.text()).slice(0, 160)}`;
+    return { ok: r.ok, via: 'fcm', detail };
+  } catch (err) {
+    console.error(`[driver-push] ${kind} …${tail}: ${err.message}`);
+    return { ok: false, via: null, detail: err.message };
+  }
+}
+
+module.exports = { notify, alert, TYPES };

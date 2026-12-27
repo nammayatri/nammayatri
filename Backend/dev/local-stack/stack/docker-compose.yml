@@ -418,6 +418,10 @@ services:
       # .env says VIRTUAL_RIDER=on; launch-gate.sh refuses the launch while it
       # is on. Nothing else reads it.
       VIRTUAL_RIDER: "${VIRTUAL_RIDER:-off}"
+      # « Des passagers cherchent près de vous » and « Beaucoup de demandes à
+      # X » (maps-shim/demand-alerts.js, 2026-12-27): OFF unless the server's
+      # .env says DEMAND_ALERTS=on. Nothing else reads it.
+      DEMAND_ALERTS: "${DEMAND_ALERTS:-off}"
     # The payment key, and only that. `required: false` so a checkout without
     # the secret still starts -- it reports itself unconfigured, which is the
     # honest failure; a missing file would otherwise stop the whole stack.

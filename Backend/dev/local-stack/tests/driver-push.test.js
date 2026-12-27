@@ -84,6 +84,20 @@ const google = http.createServer((req, res) => {
   const bad = await push.notify(pool, DRIVER, 'NEW_RIDE_AVAILABLE');
   ok(!bad.ok && fcmCalls.length === 2, 'a type that is not ours is refused before anything is sent');
 
+  // The demand alerts (2026-12-27): drawn by the phone, not the app.
+  const words = { fr: ['Titre FR', 'Corps FR'], ar: ['عنوان', 'نص'], en: ['Title', 'Body'] };
+  const a = await push.alert(pool, 'fcm-token:APA91b-fake', 'DEMAND_NEARBY', words, 'demand-nearby');
+  const am = fcmCalls[2] && fcmCalls[2].body.message;
+  ok(a.ok && a.via === 'fcm', 'a demand alert -> sent through FCM', JSON.stringify(a));
+  ok(am && am.notification && am.notification.title === 'Titre FR' && am.notification.body === 'عنوان',
+     'a notification block Android draws by itself: the French title over the Arabic one');
+  ok(am && am.android.priority === 'high' && am.android.ttl === '600s' && am.android.collapse_key === 'demand-nearby'
+     && am.android.notification.channel_id === 'course' && am.android.notification.tag === 'demand-nearby',
+     'high priority, ten minutes to live, one slot, the app\'s own channel');
+  ok(am && am.data.notification_type === 'DEMAND_NEARBY', 'typed with a name the app does not draw (never twice)');
+  const none = await push.alert(pool, '', 'DEMAND_NEARBY', words, 'demand-nearby');
+  ok(!none.ok && fcmCalls.length === 3, 'no token: nothing sent');
+
   google.close();
   console.log(failed ? 'FAILED' : 'ALL PASSED');
   process.exit(failed);
