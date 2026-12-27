@@ -178,6 +178,15 @@ findCityLockRow cityId =
   IM.withInMemCache [cityLockCacheKey cityId] cityLockInMemTtlSeconds $
     QDPL.findByLockerTypeAndLockerId DPL.City cityId.getId
 
+-- | 'findCityLockRow' for a request that must not fail because of it (sign-up, a driver's profile, the ride-start tier
+-- check): a failed lookup is logged and reads as 'no city row', so the driver gets their own values as before cities had
+-- rules. Dispatch's batch read keeps the plain version: its failure is caught there and the drivers are retried.
+findCityLockRowOrNothing :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> m (Maybe DPL.DriverPreferenceLock)
+findCityLockRowOrNothing cityId =
+  withTryCatch "findCityLockRowOrNothing" (findCityLockRow cityId) >>= \result -> case result of
+    Right mbRow -> pure mbRow
+    Left err -> Nothing <$ logError ("City lock row not read for " <> cityId.getId <> ": " <> show err)
+
 cityLockCacheKey :: Id MerchantOperatingCity -> Text
 cityLockCacheKey cityId = "DriverPreferenceLock:City:" <> cityId.getId
 
@@ -467,7 +476,7 @@ hasTierSelected knownPerson knownInfo vehicle tier = do
   mbInfo <- maybe (QDI.findById vehicle.driverId) (pure . Just) knownInfo
   case DriverRecords <$> mbPerson <*> mbInfo <*> pure vehicle of
     Just records -> do
-      mbCityRow <- findCityLockRow records.person.merchantOperatingCityId
+      mbCityRow <- findCityLockRowOrNothing records.person.merchantOperatingCityId
       if hasCampaignTag records.person.driverTag || records.driverInfo.onboardingAs == Just DI.FLEET_DRIVER || cityMayLock records.driverInfo.createdAt mbCityRow
         then (\(_, locked) -> tierSelectedWith vehicle (Just locked) tier) <$> withPreferenceLocks records.person.merchantOperatingCityId records
         else pure (tierSelectedWith vehicle Nothing tier)
@@ -540,7 +549,7 @@ lockCashRideFlag ::
   Id MerchantOperatingCity ->
   Maybe Bool ->
   m (Maybe Bool)
-lockCashRideFlag info cityId own = maybe own Just . cityCashRideLockFor (Just info.createdAt) <$> findCityLockRow cityId
+lockCashRideFlag info cityId own = maybe own Just . cityCashRideLockFor (Just info.createdAt) <$> findCityLockRowOrNothing cityId
 
 -- | The cash ride lock a city's row puts on a driver who joined at this time: its locked on/off value for cash ride, when
 -- the row covers the driver.
@@ -550,7 +559,7 @@ cityCashRideLockFor mbJoined mbRow = cityRowCovering mbJoined mbRow >>= \row -> 
 -- | What a new driver, joining at this time, starts with for cash ride: the value of the city's starting-value rule for
 -- them, else on.
 cityCashRideStart :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => UTCTime -> Id MerchantOperatingCity -> m Bool
-cityCashRideStart joined cityId = cashRideStartFrom joined <$> findCityLockRow cityId
+cityCashRideStart joined cityId = cashRideStartFrom joined <$> findCityLockRowOrNothing cityId
 
 -- | 'cityCashRideStart' for a row already read: only a starting-value rule (not a lock) with an on/off value counts, and
 -- only if the row covers a driver who joins at this time (a row created after it does not).
