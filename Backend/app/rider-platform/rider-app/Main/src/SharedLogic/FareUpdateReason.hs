@@ -54,7 +54,7 @@ import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Kernel.External.Types as Lang
 import Kernel.Prelude
-import Kernel.Types.Common (Currency (..), HighPrecMeters, HighPrecMoney (..), PriceAPIEntity (..), Seconds (..), getAccuracy)
+import Kernel.Types.Common (Currency (..), HighPrecMeters, HighPrecMoney (..), PriceAPIEntity (..), PriceItemAPIEntity (..), Seconds (..), getAccuracy)
 import Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, logTagDebug)
 import qualified Storage.CachedQueries.Translations as CQTranslations
@@ -318,7 +318,7 @@ mkFareUpdateInfo bookingId merchantOpCityId mbLanguage input = do
     showPrice :: PriceAPIEntity -> Text
     showPrice p = show (fromRational p.amount.getHighPrecMoney :: Double) <> " " <> show p.currency
     showBreakup :: [FareBreakupAPIEntity] -> Text
-    showBreakup breakup = "[" <> T.intercalate ", " (map (\l -> l.description <> "=" <> show (fromRational l.amountWithCurrency.amount.getHighPrecMoney :: Double)) breakup) <> "]"
+    showBreakup breakup = "[" <> T.intercalate ", " (map (\l -> l.description <> "=" <> show (realToFrac l.amountWithCurrency.amount :: Double)) breakup) <> "]"
     showDecision :: FareUpdate -> Text
     showDecision fareUpdate = "difference=" <> show (fromRational fareUpdate.signedDifference :: Double) <> " " <> show fareUpdate.displayCurrency <> ", reasons=" <> show fareUpdate.reasons
 
@@ -333,14 +333,14 @@ tollTitle = "TOLL_CHARGES"
 grossFareLine :: Maybe (FB.RideTaxRates Settlement.GrossMultiplier) -> [FareBreakupAPIEntity] -> Text -> Maybe Rational
 grossFareLine mbMultipliers breakup title = do
   line <- find ((== title) . (.description)) breakup
-  let amount = line.amountWithCurrency.amount.getHighPrecMoney
+  let amount = toRational line.amountWithCurrency.amount
   pure $ case breakupComponentOf title of
     Nothing -> amount
     Just component -> amount * maybe 1 (\multipliers -> (component multipliers).taxExclusive.getHighPrecMoney) mbMultipliers
 
 breakupComponentOf :: Text -> Maybe (FB.RideTaxRates Settlement.GrossMultiplier -> Settlement.GrossMultiplier)
 breakupComponentOf title
-  | title `elem` taxTitles = Nothing
+  | title `elem` taxTitles || title == "FARE_ROUND_OFF" = Nothing
   | title == "TOLL_CHARGES" = Just (.toll)
   | title `elem` ["PARKING_CHARGE", "PARKING_CHARGES"] = Just (.parking)
   | title == "AIRPORT_ENTRY_FEE" = Just (.airportEntryFee)

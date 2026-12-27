@@ -18,6 +18,7 @@ module Tools.Auth.Capability
     computeEffectiveForRoleGroups,
     resolveAccess,
     assignedRoleCapabilities,
+    holdsCapability,
     adminTierOf,
     isSuperAdmin,
     invalidatePerson,
@@ -106,7 +107,7 @@ currentVersion = fromMaybe 0 <$> Redis.withCrossAppRedis (Redis.get capabilityVe
 
 -- | Drop one person's cached sets — for person_capability grants and denies. Their own role's set is deleted, and
 -- the sets of the roles they hold beside it ('assignedRoleCapabilities') are retired with the person's version.
-invalidatePerson :: Redis.HedisFlow m r => Id DP.Person -> m ()
+invalidatePerson :: (Redis.HedisFlow m r, TryException m) => Id DP.Person -> m ()
 invalidatePerson personId = do
   version <- currentVersion
   Redis.withCrossAppRedis $ Redis.del $ capabilityCacheKey version personId
@@ -189,6 +190,10 @@ assignedRoleCapabilities versions personId roleIds = do
           let stored = [(getId roleId, Set.toList caps) | (roleId, caps) <- pairs] :: [(Text, [Text])]
           Redis.withCrossAppRedis $ Redis.setExp key stored capabilityCacheTtl
           pure pairs
+
+-- | Whether an access set holds a capability; SUPER_ADMIN holds every capability, as in 'enforce'.
+holdsCapability :: CachedAccess -> Text -> Bool
+holdsCapability access capabilityId = access.adminTier == DC.superAdminTier || capabilityId `elem` access.capabilities
 
 -------------------------------------------------------------- enforcement
 

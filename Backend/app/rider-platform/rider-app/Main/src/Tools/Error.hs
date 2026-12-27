@@ -1722,3 +1722,48 @@ instance IsHTTPError BBPSError where
     BBPSMobileNumberRequired -> E400
 
 instance IsAPIError BBPSError
+
+data SupportRefundError
+  = SupportRefundNotFound Text
+  | SupportRefundSubjectNotFound Text
+  | SupportRefundSubjectNotPaid Text
+  | SupportRefundFormInvalid Text
+  | SupportRefundNotAllowed Text
+  | SupportRefundWrongStatus Text
+  | SupportRefundInProgress
+  | SupportRefundNotEnabled
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''SupportRefundError
+
+instance IsBaseError SupportRefundError where
+  toMessage (SupportRefundNotFound requestId) = Just $ "Support refund request not found: " <> requestId
+  toMessage (SupportRefundSubjectNotFound subjectId) = Just $ "No ride or ticket booking in this city with id " <> subjectId
+  toMessage (SupportRefundSubjectNotPaid subjectId) = Just $ "The ticket booking " <> subjectId <> " was never paid for, so there is nothing to refund"
+  toMessage (SupportRefundFormInvalid checks) = Just $ "The refund can't be submitted as it is: " <> checks
+  toMessage (SupportRefundNotAllowed what) = Just $ "Not allowed: " <> what
+  toMessage (SupportRefundWrongStatus status) = Just $ "Not possible while the refund is " <> status
+  toMessage SupportRefundInProgress = Just "This refund request is being changed by someone else, try again."
+  toMessage SupportRefundNotEnabled = Just "Support refunds are not switched on in this city."
+
+instance IsHTTPError SupportRefundError where
+  toErrorCode = \case
+    SupportRefundNotFound _ -> "SUPPORT_REFUND_NOT_FOUND"
+    SupportRefundSubjectNotFound _ -> "SUPPORT_REFUND_SUBJECT_NOT_FOUND"
+    SupportRefundSubjectNotPaid _ -> "SUPPORT_REFUND_SUBJECT_NOT_PAID"
+    SupportRefundFormInvalid _ -> "SUPPORT_REFUND_FORM_INVALID"
+    SupportRefundNotAllowed _ -> "SUPPORT_REFUND_NOT_ALLOWED"
+    SupportRefundWrongStatus _ -> "SUPPORT_REFUND_WRONG_STATUS"
+    SupportRefundInProgress -> "SUPPORT_REFUND_IN_PROGRESS"
+    SupportRefundNotEnabled -> "SUPPORT_REFUND_NOT_ENABLED"
+  toHttpCode = \case
+    SupportRefundNotFound _ -> E400
+    SupportRefundSubjectNotFound _ -> E400
+    SupportRefundSubjectNotPaid _ -> E400
+    SupportRefundFormInvalid _ -> E400
+    SupportRefundNotAllowed _ -> E403
+    SupportRefundWrongStatus _ -> E400
+    SupportRefundInProgress -> E409
+    SupportRefundNotEnabled -> E400
+
+instance IsAPIError SupportRefundError

@@ -26,6 +26,7 @@ module SharedLogic.SharedRoute.Passengers
     seatDrop,
     ridesOnRun,
     runPassengers,
+    runProgress,
   )
 where
 
@@ -39,6 +40,7 @@ import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.StopInformation as DSI
 import qualified Domain.Types.Trip as Trip
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
@@ -111,6 +113,13 @@ ridesOnRun bppRideId = do
   seats <- catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
   L.setOptionLocal OwnershipCheckEnabledKey (fromMaybe True checkWasOn)
   pure seats
+
+-- | A shared-route run's stop progress, numbered as the booking lists the run's stops: the rows carry the driver
+-- platform's numbers, which have gaps once a stop has left the run.
+runProgress :: DRB.Booking -> [DSI.StopInformation] -> [DSI.StopInformation]
+runProgress booking progress = case booking.bookingDetails of
+  DRB.OneWayDetails details -> [row {DSI.stopOrder = position} | (position, stop) <- zip [0 ..] details.stops, row <- progress, row.stopId == stop.id]
+  _ -> progress
 
 -- | The passengers on this ride of the run, cancelled seats left out: what the driver platform's passenger list and a
 -- seat's fellow riders (Domain.Types.Booking.API) both show. Each comes with the rider's choice to share their number

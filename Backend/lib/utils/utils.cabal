@@ -37,6 +37,7 @@ library
       Utils.Common.JWT.TransitClaim
       Utils.Common.RateLimit
       Utils.Common.RateLimit.Redis
+      Utils.Common.Text
       Utils.QRCode.Encoder
       Utils.QRCode.Scanner
   other-modules:

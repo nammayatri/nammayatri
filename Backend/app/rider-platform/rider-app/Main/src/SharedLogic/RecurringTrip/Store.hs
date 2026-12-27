@@ -16,6 +16,7 @@ module SharedLogic.RecurringTrip.Store
     riderTrips,
     riderApproved,
     riderRequest,
+    endedByOps,
     legIn,
     ownPlace,
     hubPlace,
@@ -145,6 +146,11 @@ riderRequest versions =
   listToMaybe [t | t <- versions, t.trip.status `elem` [DRT.REQUESTED, DRT.REJECTED], maybe True ((< t.trip.createdAt) . (.trip.createdAt)) approved]
   where
     approved = find ((== DRT.APPROVED) . (.trip.status)) versions
+
+-- | The rider's trip ops ended (endByOps), among their versions (newest first), when nothing came after it: to ops it is a
+-- rejection. One the rider ended has no note.
+endedByOps :: [Trip] -> Maybe Trip
+endedByOps versions = listToMaybe [t | t <- take 1 versions, t.trip.status == DRT.ENDED, isJust t.trip.reviewNote]
 
 legIn :: DRTL.LegDirection -> Trip -> Maybe Leg
 legIn direction t = find ((== Just direction) . (.leg.direction)) t.legs
@@ -313,7 +319,7 @@ newLocation person now place = do
   pure location
 
 -- | Ops approve a request: it is the version in force from now on; the one it replaces is superseded and hands over the
--- rider's commitment and pause.
+-- rider's commitment and pause, and where each leg at the same place rides now (ops or the base may have moved it since).
 approve :: Trip -> Maybe Text -> Flow Trip
 approve t note = do
   now <- getCurrentTime
@@ -332,6 +338,9 @@ approve t note = do
             DRT.pausedUntil = old >>= (.trip.pausedUntil),
             DRT.updatedAt = now
           }
+  forM_ t.legs $ \l -> whenJust (old >>= find (\o -> o.leg.direction == l.leg.direction && ownPlace o == ownPlace l) . (.legs)) $ \o -> do
+    setBasePlacement l ((,,) <$> o.leg.baseRouteCode <*> o.leg.baseTripId <*> o.leg.baseStopCode)
+    setOpsPlacement l ((,) <$> o.leg.opsRouteCode <*> o.leg.opsStopCode)
   QRT.updateByPrimaryKey row
   pure t {trip = row}
 
@@ -340,7 +349,7 @@ reject t note = do
   now <- getCurrentTime
   QRT.updateByPrimaryKey t.trip {DRT.status = DRT.REJECTED, DRT.reviewNote = Just note, DRT.reviewedAt = Just now, DRT.updatedAt = now}
 
--- | A rejection taken back: the request waits for ops again.
+-- | A rejection (or an end by ops) taken back: the trip waits for ops again.
 reconsider :: Trip -> Flow ()
 reconsider t = do
   now <- getCurrentTime

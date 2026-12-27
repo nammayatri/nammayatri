@@ -195,6 +195,7 @@ library
       Dashboard.RiderPlatform.Management.Merchant
       Dashboard.RiderPlatform.Management.Rewards
       Dashboard.RiderPlatform.Management.Ride
+      Dashboard.RiderPlatform.Management.SupportRefund
       Domain.Action.Beckn.Common
       Domain.Action.Beckn.FRFS.Common
       Domain.Action.Beckn.FRFS.GWLink
@@ -288,6 +289,7 @@ library
       Domain.Action.Dashboard.SearchTry
       Domain.Action.Dashboard.Sos
       Domain.Action.Dashboard.SosMedia
+      Domain.Action.Dashboard.SupportRefund
       Domain.Action.Dashboard.Translation
       Domain.Action.DashboardAuth.AppManagement.MerchantOnboarding
       Domain.Action.DashboardAuth.AppManagement.Payment
@@ -297,6 +299,7 @@ library
       Domain.Action.DashboardAuth.Management.NammaTag
       Domain.Action.DashboardAuth.Management.Notification
       Domain.Action.DashboardAuth.Management.Ride
+      Domain.Action.DashboardAuth.Management.SupportRefund
       Domain.Action.Internal.Auth
       Domain.Action.Internal.Cac
       Domain.Action.Internal.DriverArrivalNotf
@@ -442,6 +445,7 @@ library
       Domain.Action.UI.TransitOperator
       Domain.Action.UI.TransitOperator.Validation
       Domain.Action.UI.TriggerFCM
+      Domain.Action.UI.TripActualsInternal
       Domain.Action.UI.VehicleServiceTier
       Domain.Action.UI.Whatsapp
       Domain.Action.UI.XyneWebhook
@@ -498,6 +502,7 @@ library
       Domain.Types.RouteStopTimeTable
       Domain.Types.ShuttleTrip
       Domain.Types.Station
+      Domain.Types.SupportRefund
       Domain.Types.TicketDashboard
       Domain.Types.TicketKapture
       Domain.Types.TranslationKeys
@@ -769,6 +774,11 @@ library
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
       SharedLogic.SpecialRide
+      SharedLogic.SupportRefund.Core
+      SharedLogic.SupportRefund.Evaluate
+      SharedLogic.SupportRefund.Policy
+      SharedLogic.SupportRefund.Subject
+      SharedLogic.SupportRefund.View
       SharedLogic.SyncSearchDispatch
       SharedLogic.TicketRule.Apply
       SharedLogic.TicketRule.Core
@@ -887,6 +897,7 @@ library
       Storage.ConfigPilot.Config.RiderChargePolicy
       Storage.ConfigPilot.Config.RiderConfig
       Storage.ConfigPilot.Config.RideRelatedNotificationConfig
+      Storage.ConfigPilot.Config.SupportRefundConfig
       Storage.ConfigPilot.Config.Translation
       Storage.ConfigPilot.Config.VehicleConfig
       Storage.GraphqlQueries.Client
@@ -969,6 +980,7 @@ library
       Storage.Queries.ServiceCategoryExtra
       Storage.Queries.ServicePeopleCategoryExtra
       Storage.Queries.StationsExtraInformationExtra
+      Storage.Queries.SupportRefund
       Storage.Queries.TicketBookingExtra
       Storage.Queries.TicketBookingPeopleCategoryExtra
       Storage.Queries.TicketBookingServiceCategoryExtra
@@ -1104,6 +1116,7 @@ library
       API.Action.DashboardAuth.Management.SearchTry
       API.Action.DashboardAuth.Management.Sos
       API.Action.DashboardAuth.Management.SosMedia
+      API.Action.DashboardAuth.Management.SupportRefund
       API.Action.DashboardAuth.Management.Translation
       API.Action.DashboardAuth.RideBooking
       API.Action.DashboardAuth.RideBooking.AddBaggage
@@ -1181,6 +1194,7 @@ library
       API.Action.UI.TicketService
       API.Action.UI.TrackRoute
       API.Action.UI.TriggerFCM
+      API.Action.UI.TripActualsInternal
       API.Action.UI.VehicleServiceTier
       API.Action.UI.ZendeskSdkToken
       API.Action.UI.ZendeskWebhook
@@ -1276,6 +1290,7 @@ library
       API.Types.RiderPlatform.Management.Endpoints.SearchTry
       API.Types.RiderPlatform.Management.Endpoints.Sos
       API.Types.RiderPlatform.Management.Endpoints.SosMedia
+      API.Types.RiderPlatform.Management.Endpoints.SupportRefund
       API.Types.RiderPlatform.Management.Endpoints.Translation
       API.Types.RiderPlatform.Management.FeedbackForm
       API.Types.RiderPlatform.Management.FRFSAlerts
@@ -1296,6 +1311,7 @@ library
       API.Types.RiderPlatform.Management.SearchTry
       API.Types.RiderPlatform.Management.Sos
       API.Types.RiderPlatform.Management.SosMedia
+      API.Types.RiderPlatform.Management.SupportRefund
       API.Types.RiderPlatform.Management.Translation
       API.Types.UI.AlertWebhook
       API.Types.UI.AssetManifest
@@ -1523,6 +1539,8 @@ library
       Domain.Types.StationsExtraInformation
       Domain.Types.StopFare
       Domain.Types.StopInformation
+      Domain.Types.SupportRefundConfig
+      Domain.Types.SupportRefundEvent
       Domain.Types.SvpJourney
       Domain.Types.TicketBooking
       Domain.Types.TicketBookingPeopleCategory
@@ -1707,6 +1725,8 @@ library
       Storage.Beam.StationsExtraInformation
       Storage.Beam.StopFare
       Storage.Beam.StopInformation
+      Storage.Beam.SupportRefundConfig
+      Storage.Beam.SupportRefundEvent
       Storage.Beam.SvpJourney
       Storage.Beam.TicketBooking
       Storage.Beam.TicketBookingPeopleCategory
@@ -1976,6 +1996,8 @@ library
       Storage.Queries.StationsExtraInformation
       Storage.Queries.StopFare
       Storage.Queries.StopInformation
+      Storage.Queries.SupportRefundConfig
+      Storage.Queries.SupportRefundEvent
       Storage.Queries.SvpJourney
       Storage.Queries.TicketBooking
       Storage.Queries.TicketBookingPeopleCategory
@@ -2309,6 +2331,7 @@ test-suite rider-app-test
       RiderPaymentTests
       SpecialRideTests
       StopDistanceTests
+      SupportRefundPolicyTests
       TimeWindowBookingTests
       Paths_rider_app
   hs-source-dirs:

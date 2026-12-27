@@ -322,6 +322,7 @@ types:
   CourtRecordResult:
     - result: Maybe CRCVerificationResponse
     - errorMessage: Maybe TranslatedText
+    - hasStoredReport: Bool
 
   PendingChallanResult:
     - pendingChallanCount: Maybe Int

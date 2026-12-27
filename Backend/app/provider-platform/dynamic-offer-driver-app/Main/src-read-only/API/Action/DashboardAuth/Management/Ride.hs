@@ -67,7 +67,7 @@ type GetRideEstimatedRoute = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PRO
 
 type GetRideSnappedRoute = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_SNAPPED_ROUTE" :> API.Types.ProviderPlatform.Management.Ride.GetRideSnappedRoute
 
-type GetRideKaptureList = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_KAPTURE_LIST" :> API.Types.ProviderPlatform.Management.Ride.GetRideKaptureList
+type GetRideKaptureList = DashboardUserAuthS2S 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_KAPTURE_LIST" :> API.Types.ProviderPlatform.Management.Ride.GetRideKaptureList
 
 type GetRideFareBreakUp = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_FARE_BREAK_UP" :> API.Types.ProviderPlatform.Management.Ride.GetRideFareBreakUp
 

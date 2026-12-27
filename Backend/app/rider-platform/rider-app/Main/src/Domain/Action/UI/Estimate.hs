@@ -104,7 +104,7 @@ data NightShiftRateAPIEntity = NightShiftRateAPIEntity
 data EstimateBreakupAPIEntity = EstimateBreakupAPIEntity
   { title :: Text,
     price :: Money,
-    priceWithCurrency :: PriceAPIEntity
+    priceWithCurrency :: PriceItemAPIEntity
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -171,7 +171,7 @@ mkEstimateBreakupAPIEntity EstimateBreakup {..} = do
   EstimateBreakupAPIEntity
     { title = title,
       price = price.value.amountInt,
-      priceWithCurrency = mkRoundedPriceAPIEntity price.value
+      priceWithCurrency = mkPriceItemAPIEntity price.value
     }
 
 data TollChargesInfoAPIEntity = TollChargesInfoAPIEntity

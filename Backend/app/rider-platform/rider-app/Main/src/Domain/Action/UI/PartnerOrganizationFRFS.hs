@@ -985,7 +985,7 @@ partnerOrgAuthVerify req = do
   -- Every attempt is counted, and neither a new OTP nor a new token from partnerOrgAuth resets the count, so the short
   -- OTP cannot be guessed by retrying. The TTL is refreshed on each attempt, so the block lasts authExpiry after the last guess.
   let attemptsKey = partnerOrgAuthVerifyAttemptsKey entityId createdViaPartnerOrgId
-  attemptsUsed <- Redis.incr attemptsKey
+  attemptsUsed <- Redis.incr Redis.ApproxCounter attemptsKey
   Redis.expire attemptsKey (authExpiry * 60)
   when (attemptsUsed > maxPartnerOrgAuthVerifyAttempts) $ throwError (AuthBlocked "Too many incorrect OTP attempts. Please try again later.")
   unless (regToken.authValueHash == req.otp) $ throwError InvalidAuthData

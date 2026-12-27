@@ -370,7 +370,7 @@ incrementGateSearchDemand ::
   m ()
 incrementGateSearchDemand gateId variant ttlInSec = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkGateSearchDemandKey gateId variant
-  void $ Redis.incr key
+  void $ Redis.incr Redis.ApproxCounter key
   Redis.expire key ttlInSec
 
 -- | Decrement the gate demand counter (clamp at 0). Called when demand is fulfilled or retracted.
@@ -383,7 +383,7 @@ decrementGateSearchDemand ::
   m ()
 decrementGateSearchDemand gateId variant = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkGateSearchDemandKey gateId variant
-  newVal <- Redis.decr key
+  newVal <- Redis.decr Redis.ApproxCounter key
   when (newVal < 0) $ void $ Redis.set key (0 :: Int)
 
 -- | Idempotent demand decrement keyed by bookingId. Prevents double-decrement on retries.
@@ -414,7 +414,7 @@ incrementGateSearchSupply ::
   m ()
 incrementGateSearchSupply gateId variant = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkGateSearchSupplyKey gateId variant
-  void $ Redis.incr key
+  void $ Redis.incr Redis.ApproxCounter key
   Redis.expire key 86400
 
 -- | Decrement the gate supply counter (clamp at 0).
@@ -427,7 +427,7 @@ decrementGateSearchSupply ::
   m ()
 decrementGateSearchSupply gateId variant = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkGateSearchSupplyKey gateId variant
-  newVal <- Redis.decr key
+  newVal <- Redis.decr Redis.ApproxCounter key
   when (newVal < 0) $ void $ Redis.set key (0 :: Int)
 
 -- | Idempotent supply increment keyed by pickup-zone requestId. Called when a driver accepts.
@@ -470,7 +470,7 @@ incrementQueueSkipCount ::
   m Int
 incrementQueueSkipCount specialLocationId driverId ttlInSec = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkQueueSkipCountKey specialLocationId driverId.getId
-  newCount <- Redis.incr key
+  newCount <- Redis.incr Redis.ApproxCounter key
   when (newCount == 1) $ Redis.expire key ttlInSec
   pure $ fromIntegral newCount
 
@@ -545,7 +545,7 @@ recordTriggerRequests _ [] = pure ()
 recordTriggerRequests trid reqs = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let requestedKey = mkTriggerRequestedCountKey trid
       pendingKey = mkTriggerPendingZSetKey trid
-  void $ Redis.incrby requestedKey (fromIntegral (length reqs))
+  void $ Redis.incrby Redis.ApproxCounter requestedKey (fromIntegral (length reqs))
   Redis.expire requestedKey triggerCounterTtlSec
   Redis.zAdd pendingKey [(utcToScore validTill, reqId) | (reqId, validTill) <- reqs]
   Redis.expire pendingKey triggerCounterTtlSec
@@ -556,7 +556,7 @@ recordTriggerRequests trid reqs = Redis.runInMasterCloudRedisCellWithCrossAppRed
 incrementTriggerAcceptCount :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Text -> m ()
 incrementTriggerAcceptCount trid reqId = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkTriggerAcceptCountKey trid
-  void $ Redis.incr key
+  void $ Redis.incr Redis.ApproxCounter key
   Redis.expire key triggerCounterTtlSec
   Redis.zRem' (mkTriggerPendingZSetKey trid) [reqId]
 
@@ -565,14 +565,14 @@ incrementTriggerAcceptCount trid reqId = Redis.runInMasterCloudRedisCellWithCros
 decrementTriggerAcceptCount :: (Redis.HedisFlow m r, MonadFlow m) => Text -> m ()
 decrementTriggerAcceptCount trid = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkTriggerAcceptCountKey trid
-  newVal <- Redis.decr key
+  newVal <- Redis.decr Redis.ApproxCounter key
   when (newVal < 0) $ void $ Redis.set key (0 :: Int)
 
 -- | Driver explicitly rejected: bump the reject counter and drop from pending ZSET.
 incrementTriggerRejectCount :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Text -> m ()
 incrementTriggerRejectCount trid reqId = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ do
   let key = mkTriggerRejectCountKey trid
-  void $ Redis.incr key
+  void $ Redis.incr Redis.ApproxCounter key
   Redis.expire key triggerCounterTtlSec
   Redis.zRem' (mkTriggerPendingZSetKey trid) [reqId]
 

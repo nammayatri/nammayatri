@@ -32,6 +32,8 @@ module SharedLogic.SharedRoute.Seats
     fellowSeats,
     seatWaiting,
     seatsAtFirstStop,
+    removeStops,
+    stopsOnlyOf,
     seatsBoardingAt,
     seatRide,
     ridesOnRun,
@@ -85,6 +87,7 @@ import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import SharedLogic.SharedRoute.Passengers (matchesStop, ridesOnRun, sameStop, seatDrop, seatEnded, seatPickup, stopCodeOf)
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.Queries.Booking as QRB
+import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
@@ -127,6 +130,35 @@ seatsAtFirstStop seat = do
   mbFirstStop <- listToMaybe <$> runStops seat
   filter (\s -> maybe False (`seatBoardsAt` s) mbFirstStop) <$> fellowSeats seat
 
+-- | The seats whose stops stay on the run: all but the ones that left it. A no-show's stay, the driver being told of no
+-- change for them.
+seatsHoldingStops :: Id DRB.BPPBooking -> Flow [DRB.Booking]
+seatsHoldingStops bppBookingId = seatsOfRun bppBookingId >>= filterM holds
+  where
+    holds seat
+      | seat.status == DBS.CANCELLED = maybe False ((== Just noShowReason) . (.reasonCode)) <$> QBCR.findByRideBookingId seat.id
+      | otherwise = pure (seat.status == DBS.COMPLETED || not (seatEnded seat.status))
+
+-- | The codes of the stops only this seat uses: they leave the run with it, on the driver platform and here
+-- ('removeStops'). The seats joining the run, which the driver platform does not hold yet, keep their stops too, and a
+-- stop the driver has reached stays.
+stopsOnlyOf :: DRB.Booking -> [DRB.Booking] -> Flow [Text]
+stopsOnlyOf seat joining = do
+  others <- filter ((/= seat.id) . (.id)) . (<> joining) <$> seatsHoldingStops (runBookingId seat)
+  stops <- runStops seat
+  reached <- map DSI.stopId <$> QSI.findAllByRideId (cast (runBookingId seat))
+  let stopsOf s = seatPickup s : maybeToList (seatDrop s)
+      uses s stop = any (sameStop stop) (stopsOf s)
+  pure [code | stop <- stops, uses seat stop, not (any (`uses` stop) others), stop.id `notElem` reached, Just code <- [stopCodeOf stop]]
+
+-- | Takes the stops with these codes off the run. The ones left keep their order numbers ('runStopOfOrder').
+removeStops :: DRB.Booking -> [Text] -> Flow ()
+removeStops _ [] = pure ()
+removeStops seat codes = do
+  stops <- runStopMappings seat
+  forM_ stops $ \(mapping, stop) ->
+    when (maybe False (`elem` codes) (stopCodeOf stop)) $ QLM.updatePastMappingVersions (runStopsKey seat) (DLM.order mapping)
+
 -- | The seat is still waiting for the run at its stop: its ride on the run has not started. A scheduled run's ride is
 -- UPCOMING until the driver activates it at the first stop, NEW after; either way the rider has not boarded.
 seatWaiting :: DRide.Ride -> Bool
@@ -142,24 +174,33 @@ onBoard bppRideId = map snd . filter ((== DRide.INPROGRESS) . (.status) . fst) <
 
 -- | The run's stops in driving order, from the one copy kept under the run's key.
 runStops :: DRB.Booking -> Flow [DL.Location]
-runStops seat = do
-  mappings <- QLM.getLatestStopsByEntityId' ("run:" <> runKey seat)
-  catMaybes <$> forM mappings (QL.findById . DLM.locationId)
+runStops seat = map snd <$> runStopMappings seat
 
--- | The run's stop a driver-platform stop event names. The driver platform numbers the run's middle stops from 1 (its
--- ride's pickup and drop are the run's first and last stops and reach no stop event), and 'runStops' lists the run's
--- stops from the first, so the stop of order k is at index k, and the next stop after it at k + 1.
-runStopOfOrder :: Int -> [DL.Location] -> Maybe DL.Location
-runStopOfOrder order = listToMaybe . drop order
+runStopMappings :: DRB.Booking -> Flow [(DLM.LocationMapping, DL.Location)]
+runStopMappings seat = do
+  mappings <- QLM.getLatestStopsByEntityId' (runStopsKey seat)
+  catMaybes <$> forM mappings (\mapping -> fmap (mapping,) <$> QL.findById (DLM.locationId mapping))
+
+runStopsKey :: DRB.Booking -> Text
+runStopsKey seat = "run:" <> runKey seat
+
+-- | The run's stop a driver-platform stop event names. The driver platform numbers the run's stops from 0, the pickup (the
+-- drop reaches no stop event), and they are mapped here from 1, so the stop of order k is mapped at k + 1. Both keep the
+-- numbers when a stop leaves the run; order 0 is whichever stop is the first then.
+runStopOfOrder :: DRB.Booking -> Int -> Flow (Maybe DL.Location)
+runStopOfOrder seat stopOrder = do
+  stops <- runStopMappings seat
+  pure $ snd <$> if stopOrder == 0 then listToMaybe stops else find ((== stopOrder + 1) . DLM.order . fst) stops
 
 -- | The run's first stop gets no stop event from the driver platform: reaching it is the ride's "arrived at pickup",
 -- leaving it the ride's start. Its progress is written from those callbacks instead, under the run's ride with the
 -- other stops' (Domain.Action.Internal.StopEvents), as the stop of order 0, so a seat boarding later sees the vehicle
--- past it like any other stop. Written once: the run's callbacks reach every seat.
+-- past it like any other stop.
+-- Written once: the run's callbacks reach every seat.
 firstStopReached :: DRB.Booking -> Flow ()
 firstStopReached seat = do
-  mbFirstStop <- listToMaybe <$> runStops seat
-  whenJust mbFirstStop $ \firstStop -> do
+  mbReached <- listToMaybe <$> runStops seat
+  whenJust mbReached $ \reachedStop -> do
     let runRideId = cast (runBookingId seat)
     rows <- QSI.findAllByRideId runRideId
     unless (any ((== 0) . (.stopOrder)) rows) $ do
@@ -167,7 +208,7 @@ firstStopReached seat = do
       now <- getCurrentTime
       QSI.create
         DSI.StopInformation
-          { stopId = firstStop.id,
+          { stopId = reachedStop.id,
             stopOrder = 0,
             waitingTimeStart = now,
             waitingTimeEnd = Nothing,

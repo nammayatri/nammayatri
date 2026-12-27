@@ -159,7 +159,6 @@ data AppCfg = AppCfg
     loginRateLimitOptions :: APIRateLimitOptions,
     merchantUserAccountNumber :: Int,
     enforceStrongPasswordPolicy :: Bool,
-    is2faMandatory :: Bool,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
@@ -321,7 +320,6 @@ data AppEnv = AppEnv
     loginRateLimitOptions :: APIRateLimitOptions,
     merchantUserAccountNumber :: Int,
     enforceStrongPasswordPolicy :: Bool,
-    is2faMandatory :: Bool,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
@@ -482,7 +480,7 @@ buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpiratio
   esqDBReplicaEnv <- prepareEsqDBEnv esqDBReplicaCfg loggerEnv
   eventRequestCounter <- registerEventRequestCounterMetric
   let modifierFunc = ("dynamic-offer-driver-app:" <>)
-  hedisEnv <- connectHedis hedisCfg modifierFunc -- will be depreciated once data is migrated to cluster
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg modifierFunc
   (ltsHedisEnv, peerLTSHedisEnvs) <- connectHedisStandaloneClouds ltsRedisCfgs ("dynamic-offer-driver-app-lts:" <>)
   ltsReplicaHedisEnv <- case ltsReplicaRedisCfg of
     Nothing -> pure Nothing
@@ -492,7 +490,7 @@ buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpiratio
           putStrLn $ "ERROR: Failed to connect to LTS replica hedis: " ++ show e
           pure Nothing
         Right env -> pure (Just env)
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg modifierFunc
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg modifierFunc
   (localHedisClusterEnv, peerHedisClusterEnvs) <- connectHedisClusterClouds hedisClusterCfgs modifierFunc
   hedisClusterEnv <-
     if cutOffHedisCluster

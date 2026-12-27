@@ -61,7 +61,7 @@ tests =
         let there = walk start [(east, 1000), (north, 300), (south, 300), (east, 500), (north, 300), (south, 300), (east, 1000)]
             kinds uTurnQuote = loopKinds (findLoops uTurnQuote [] there)
         assertBool "two more U-turns than a straight quote" $ UTurns `elem` kinds quote
-        assertBool "as many as the same quote" $ UTurns `notElem` kinds SearchRoute {quotedPoints = there, quotedMeters = 3700},
+        assertBool "as many as the same quote" $ UTurns `notElem` kinds SearchRoute {quotedPoints = there, quotedMeters = 3700, quotedSeconds = Nothing},
       testCase "a detour that drives over itself between two quoted points is a loop" $ do
         let route = walk start [(east, 1000), (north, 150), (south, 150), (east, 2000)]
             sent = [start, move start east 900, move start east 1100, move start east 3000]
@@ -195,16 +195,22 @@ tests =
           found -> assertBool ("found " <> show found) False,
       testCase "a stop that is none of the ride's has no leg" $
         fmap (fmap (.alongMeters)) (previousStopOn [stopB, stopC] (move start east 3000) backAlongRoute) @?= Nothing,
+      testCase "a quote gives its time for what is left of it on the route, never more than all of it, with its length" $ do
+        fmap roundBoth (quoteSecondsFor (timedQuote 10000 2100) (routeOf [[start, move start east 4000]])) @?= Just (840, 10000)
+        fmap roundBoth (quoteSecondsFor (timedQuote 10000 2100) (routeOf [[start, move start east 10500]])) @?= Just (2100, 10000)
+        fmap roundBoth (quoteSecondsFor (timedQuote 3000 600) (routeOf [[start, move start east 3000]])) @?= Just (600, 3000),
+      testCase "a quote with no time gives none" $
+        quoteSecondsFor (quoteOf 10000) (routeOf [[start, move start east 4000]]) @?= Nothing,
       testCase "a quote is told from another by its points and length" $ do
         quoteFingerprint quote @?= quoteFingerprint (quoteOf 3000)
         assertBool "another length" $ quoteFingerprint quote /= quoteFingerprint (quoteOf 3100)
-        assertBool "other points" $ quoteFingerprint quote /= quoteFingerprint SearchRoute {quotedPoints = blockRound, quotedMeters = 3000},
+        assertBool "other points" $ quoteFingerprint quote /= quoteFingerprint SearchRoute {quotedPoints = blockRound, quotedMeters = 3000, quotedSeconds = Nothing},
       testCase "the navigation route reads as OSRM's route with the lead-in added" $ do
         let osrm = OSRM.NavigationRouteResp {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True}
-            withLead mbLeadIn = A.toJSON NavigationRouteRes {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True, leadIn = mbLeadIn, traffic = Nothing, trafficAsOf = Nothing}
+            withLead mbLeadIn = A.toJSON NavigationRouteRes {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True, leadIn = mbLeadIn, traffic = Nothing, trafficAsOf = Nothing, googleSeconds = Nothing, quoteMeters = Nothing}
         case (A.toJSON osrm, withLead Nothing, withLead (Just [start])) of
           (A.Object old, A.Object none, A.Object some) -> do
-            foldr KM.delete none ["leadIn", "traffic", "trafficAsOf"] @?= old
+            foldr KM.delete none ["leadIn", "traffic", "trafficAsOf", "googleSeconds", "quoteMeters"] @?= old
             KM.lookup "leadIn" some @?= Just (A.toJSON [start])
           _ -> assertBool "not JSON objects" False,
       testCase "a route's slow and jammed stretches go by its speeds and the tier of each step's road" $
@@ -331,8 +337,14 @@ isAboutAll actual expected = do
 quote :: SearchRoute
 quote = quoteOf 3000
 
+roundBoth :: (Double, Double) -> (Int, Int)
+roundBoth (seconds, meters) = (round seconds, round meters)
+
+timedQuote :: Double -> Double -> SearchRoute
+timedQuote meters seconds = (quoteOf meters) {quotedSeconds = Just seconds}
+
 quoteOf :: Double -> SearchRoute
-quoteOf meters = SearchRoute {quotedPoints = straight, quotedMeters = meters}
+quoteOf meters = SearchRoute {quotedPoints = straight, quotedMeters = meters, quotedSeconds = Nothing}
 
 -- | The quote, but round a block in the middle of it.
 blockRound :: [LatLong]

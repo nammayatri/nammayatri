@@ -104,6 +104,7 @@ takeoverDL (personId, merchantId, merchantOpCityId) req = do
       plan <- prepareTakeover personA merchantOpCityId dlConfig transporterConfig dlNumber req
       -- The previous holders' own DL uploads must not run at the same time: their locks too (refuse, never wait).
       foldr (\personB -> withDocumentOperationLock "DL" personB.id.getId) (applyTakeover personA dlConfig transporterConfig dlNumber req plan) plan.previousHolders
+  void $ withTryCatch "DL takeover: refresh onboarding flags" $ SStatus.runRefreshOnboardingFlagsDriver Nothing (Just transporterConfig) personA.id
   pure Success
 
 -- | With takeovers off in this city, answer as the DL upload does; a license no other driver holds is uploaded the

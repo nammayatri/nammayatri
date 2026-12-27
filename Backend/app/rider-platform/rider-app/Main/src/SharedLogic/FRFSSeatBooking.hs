@@ -41,6 +41,9 @@ timerKey :: Text -> Text -> Text
 timerKey tripId holdId =
   "trip:" <> tripTag tripId <> ":hold-timer:" <> holdId
 
+seatTripLockKey :: Text -> Text
+seatTripLockKey tripId = "trip:" <> tripTag tripId <> ":seat-write"
+
 holdLockKey :: Text -> Text -> Text
 holdLockKey tripId holdId =
   "hold-lock:" <> tripId <> ":" <> holdId
@@ -90,10 +93,11 @@ holdSeats tripId seatIds fromIdx toIdx holdId ttl seatBitMapTtl = do
     pTimerKey <- Redis.buildKey tKey
     let allKeys = pSeatKeys ++ [pMetaKey, pTimerKey]
     res :: Integer <-
-      Redis.runHedis
-        ( RawRedis.eval Lua.holdSeatScript allKeys args ::
-            RawRedis.Redis (Either RawRedis.Reply Integer)
-        )
+      Redis.dualWriteExclusiveOnKeys "holdSeats" (seatTripLockKey tripId) (seatKeys ++ [mKey, tKey]) $
+        Redis.runHedis
+          ( RawRedis.eval Lua.holdSeatScript allKeys args ::
+              RawRedis.Redis (Either RawRedis.Reply Integer)
+          )
     case res of
       1 -> do
         logInfo $ "SeatBooking:holdSeats SUCCESS holdId=" <> holdId <> " tripId=" <> tripId
@@ -133,10 +137,11 @@ releaseHold tripId holdId = do
                 ]
           pSeatKeys <- traverse Redis.buildKey seatKeys
           void $
-            Redis.runHedis
-              ( RawRedis.eval Lua.clearMultiScript pSeatKeys args ::
-                  RawRedis.Redis (Either RawRedis.Reply Integer)
-              )
+            Redis.dualWriteExclusiveOnKeys "releaseHold" (seatTripLockKey tripId) seatKeys $
+              Redis.runHedis
+                ( RawRedis.eval Lua.clearMultiScript pSeatKeys args ::
+                    RawRedis.Redis (Either RawRedis.Reply Integer)
+                )
           Redis.del mKey
           Redis.del tKey
           void $ Redis.srem "active-seat-holds" [ActiveSeatHold tripId holdId]
@@ -201,17 +206,18 @@ releaseConfirmedSeats tripId seatIds fromIdx toIdx = do
   Redis.runInMasterCloudRedisCell $ do
     pSeatKeys <- traverse Redis.buildKey seatKeys
     void $
-      Redis.runHedis
-        ( RawRedis.eval Lua.clearMultiScript pSeatKeys args ::
-            RawRedis.Redis (Either RawRedis.Reply Integer)
-        )
+      Redis.dualWriteExclusiveOnKeys "releaseConfirmedSeats" (seatTripLockKey tripId) seatKeys $
+        Redis.runHedis
+          ( RawRedis.eval Lua.clearMultiScript pSeatKeys args ::
+              RawRedis.Redis (Either RawRedis.Reply Integer)
+          )
   logInfo $ "SeatBooking:releaseConfirmedSeats completed tripId=" <> tripId
 
 -- | Standard functions (Availability check doesn't need hold hashtags)
 getTripAvailability :: (MonadFlow m, Redis.HedisFlow m r) => Text -> Int -> Int -> [Seat.Seat] -> m [SeatWithStatus]
 getTripAvailability tripId fromIdx toIdx seats = do
   let keys = map (\s -> seatKey tripId s.id) seats
-  bitmaps <- Redis.runInMasterCloudRedisCell $ mapM Redis.tryGetFromCluster keys
+  bitmaps <- Redis.runInMasterCloudRedisCell $ mapM (\k -> Redis.readWithFallback "getTripAvailability" isNothing (Redis.tryGetFromCluster k)) keys
   return $ zipWith (checkSeatStatus fromIdx toIdx) seats bitmaps
 
 checkSeatStatus :: Int -> Int -> Seat.Seat -> Maybe BS.ByteString -> SeatWithStatus

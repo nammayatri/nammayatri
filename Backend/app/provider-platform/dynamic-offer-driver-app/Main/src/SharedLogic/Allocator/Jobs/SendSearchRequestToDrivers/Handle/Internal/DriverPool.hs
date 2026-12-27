@@ -532,7 +532,7 @@ incrementBatchNumFor ::
   Id DST.SearchTry ->
   m ()
 incrementBatchNumFor dispatchMode searchTryId = do
-  res <- Redis.withCrossAppRedis $ Redis.incr (poolBatchNumKeyFor dispatchMode searchTryId)
+  res <- Redis.withCrossAppRedis $ Redis.incr Redis.ApproxCounter (poolBatchNumKeyFor dispatchMode searchTryId)
   logInfo $ "Increment batch num to " <> show res <> "."
   return ()
 
@@ -591,7 +591,7 @@ incrementDriverRequestCount finalPoolBatch searchTryId = do
   CM.mapM_
     ( \dpr ->
         Redis.withCrossAppRedis do
-          void $ Redis.incr (DPD.driverRequestCountKey searchTryId dpr.driverPoolResult.driverId dpr.driverPoolResult.serviceTier)
+          void $ Redis.incr Redis.ApproxCounter (DPD.driverRequestCountKey searchTryId dpr.driverPoolResult.driverId dpr.driverPoolResult.serviceTier)
           Redis.expire (DPD.driverRequestCountKey searchTryId dpr.driverPoolResult.driverId dpr.driverPoolResult.serviceTier) 7200
     )
     finalPoolBatch

@@ -2011,7 +2011,8 @@ data FarePolicyCSVRow = FarePolicyCSVRow
     rideTaxConfig :: Text,
     tollTaxConfig :: Text,
     parkingTaxConfig :: Text,
-    commissionTaxConfig :: Text
+    commissionTaxConfig :: Text,
+    minimumFare :: Text
   }
   deriving (Show)
 
@@ -2133,7 +2134,8 @@ instance ToNamedRecord FarePolicyCSVRow where
           "ride_tax_config" .= rideTaxConfig,
           "toll_tax_config" .= tollTaxConfig,
           "parking_tax_config" .= parkingTaxConfig,
-          "commission_tax_config" .= commissionTaxConfig
+          "commission_tax_config" .= commissionTaxConfig,
+          "minimum_fare" .= minimumFare
         ]
     where
       sanitizeNamedField (columnName, value) =
@@ -2251,7 +2253,8 @@ farePolicyCSVHeader =
       "ride_tax_config",
       "toll_tax_config",
       "parking_tax_config",
-      "commission_tax_config"
+      "commission_tax_config",
+      "minimum_fare"
     ]
 
 instance FromNamedRecord FarePolicyCSVRow where
@@ -2376,6 +2379,7 @@ instance FromNamedRecord FarePolicyCSVRow where
           <*> (r .: "toll_tax_config" <|> pure "")
           <*> (r .: "parking_tax_config" <|> pure "")
           <*> (r .: "commission_tax_config" <|> pure "")
+          <*> (r .: "minimum_fare" <|> pure "")
 
 -- | Total UTF-8 decode. TEnc.decodeUtf8 is partial and throws UnicodeException; the CSV paths
 -- must not fail on a byte sequence Postgres happened to accept.
@@ -3055,7 +3059,8 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
                     rideTaxConfig = taxConfigJson farePolicy.rideTaxConfig,
                     tollTaxConfig = taxConfigJson farePolicy.tollTaxConfig,
                     parkingTaxConfig = taxConfigJson farePolicy.parkingTaxConfig,
-                    commissionTaxConfig = taxConfigJson farePolicy.commissionTaxConfig
+                    commissionTaxConfig = taxConfigJson farePolicy.commissionTaxConfig,
+                    minimumFare = maybe "" showT farePolicy.minimumFare
                   }
        in map buildRow [0 .. numRows - 1]
 
@@ -3482,6 +3487,9 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
       let negotiationFareMinTolerancePct :: (Maybe Double) = readMaybeCSVField idx row.negotiationFareMinTolerancePct "Negotiation Fare Min Tolerance Pct"
       let negotiationFareMaxTolerancePct :: (Maybe Double) = readMaybeCSVField idx row.negotiationFareMaxTolerancePct "Negotiation Fare Max Tolerance Pct"
       let luggageFitEnabled :: (Maybe Bool) = readMaybeCSVField idx row.luggageFitEnabled "Luggage Fit Enabled"
+      let minimumFare :: (Maybe HighPrecMoney) = readMaybeCSVField idx row.minimumFare "Minimum Fare"
+      whenJust minimumFare $ \fare ->
+        when (fare < 0) $ throwError $ InvalidRequest "Minimum Fare must not be negative"
       let validateNegotiationTolerance label mbPct =
             whenJust mbPct $ \pct ->
               when (pct < 0 || pct > FarePolicy.maxNegotiationTolerancePct) $

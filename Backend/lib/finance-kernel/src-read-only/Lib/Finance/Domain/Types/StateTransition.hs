@@ -26,9 +26,26 @@ data StateTransition = StateTransition
   }
   deriving (Generic)
 
-data PaymentEntityType = PaymentTransaction | PayoutRequest | Refunds deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data PaymentEntityType
+  = PaymentTransaction
+  | PayoutRequest
+  | Refunds
+  | PayoutOrder
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-data PaymentEvent = INITIATE | AUTHORIZE | CAPTURE | SETTLE | FAIL | REFUND | CANCEL | CREDIT | RETRY deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data PaymentEvent
+  = INITIATE
+  | AUTHORIZE
+  | CAPTURE
+  | SETTLE
+  | FAIL
+  | REFUND
+  | CANCEL
+  | CREDIT
+  | RETRY
+  | SETTLE_AT_BANK
+  | REVERSE
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data PaymentState
   = PENDING
@@ -45,6 +62,8 @@ data PaymentState
   | RETRYING
   | CASH_PAID
   | CASH_PENDING
+  | SETTLED_AT_BANK
+  | REVERSED
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''PaymentEntityType)

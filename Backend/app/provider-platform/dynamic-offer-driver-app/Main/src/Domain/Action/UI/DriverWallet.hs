@@ -190,6 +190,7 @@ getWalletBalance (mbPersonId, _merchantId, mocId) = withCityCurrencyRounding moc
             blockerEnforced = Nothing,
             isSubscriptionWalletManaged = Nothing,
             withdrawableBalance = Nothing,
+            showWithdrawOption = Nothing,
             autopay = Nothing,
             pendingPayouts = Nothing
           }
@@ -214,6 +215,7 @@ getWalletBalance (mbPersonId, _merchantId, mocId) = withCityCurrencyRounding moc
           walletResponse =
             baseResponse
               { DriverWallet.withdrawableBalance = roundAmountByCurrency transporterConfig.currency <$> withdrawable,
+                DriverWallet.showWithdrawOption = dwc.showWithdrawOption,
                 DriverWallet.pendingPayouts = Just pendingPayouts
               }
       mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
@@ -470,6 +472,8 @@ walletTransactionsFor itemGroupsOf language canWithdraw classCfg counterparty ow
             processingPayoutBalance = rounded eligibility.processingPayoutBalance,
             holdBalance = Just (rounded holdBalance),
             netEarningsBalance,
+            redeemableEntryIds = Just (map (.getId) eligibility.redeemableEntryIds),
+            payoutCutoffAt = eligibility.cutoffAt,
             payoutConfig =
               payoutConfig
                 { WalletPayoutConfig.minimumPayoutAmount = rounded payoutConfig.minimumPayoutAmount,
@@ -489,6 +493,8 @@ emptyWalletSummary =
       processingPayoutBalance = 0,
       holdBalance = Just 0,
       netEarningsBalance = 0,
+      redeemableEntryIds = Nothing,
+      payoutCutoffAt = Nothing,
       payoutConfig =
         DriverWallet.WalletPayoutConfig
           { payoutEnabled = False,
@@ -1553,7 +1559,10 @@ getWalletPayoutHistory (mbPersonId, merchantId, mocId) mbFrom mbTo mbStatuses mb
           transferAmount = rounded <$> i.transferAmount,
           ledgerTransferAmount = rounded <$> i.ledgerTransferAmount,
           merchantTopUpAmount = rounded <$> i.merchantTopUpAmount,
-          supportReferences = i.supportReferences
+          supportReferences = i.supportReferences,
+          failureReason = i.failureReason,
+          payoutRequestId = Just i.payoutRequestId,
+          ledgerEntryIds = i.ledgerEntryIds
         }
 
 -- | When the city's automatic wallet payout will next run, for the payout history screen. Nothing

@@ -324,6 +324,8 @@ data FareBreakUp = FareBreakUp
     returnFeeChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     boothChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     rideEditChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    fareRoundOffWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
+    minimumFareAdditionWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     cardChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     paymentProcessingFeeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     paymentProcessingFeeTaxWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
@@ -540,8 +542,8 @@ data RideEvidenceListRes = RideEvidenceListRes {evidence :: [RideEvidenceItem]}
 data RideFinanceInfoChargeGroup = RideFinanceInfoChargeGroup
   { key :: Kernel.Prelude.Text,
     title :: Domain.Types.TranslationKey.TranslatedText,
-    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
-    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
+    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
     rows :: [RideFinanceInfoChargeRow]
   }
   deriving stock (Generic)
@@ -550,8 +552,8 @@ data RideFinanceInfoChargeGroup = RideFinanceInfoChargeGroup
 data RideFinanceInfoChargeRow = RideFinanceInfoChargeRow
   { key :: Kernel.Prelude.Text,
     title :: Domain.Types.TranslationKey.TranslatedText,
-    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
-    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity
+    estimated :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
+    actual :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

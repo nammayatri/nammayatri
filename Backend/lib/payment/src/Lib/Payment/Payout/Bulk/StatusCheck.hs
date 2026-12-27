@@ -98,7 +98,7 @@ countBatchError :: (BulkFlow m r) => Handle m -> DPayoutBatch.PayoutBatch -> Som
 countBatchError h batch err = do
   res <- try $ do
     let key = batchErrorsKey h batch
-    errors <- Redis.incr key
+    errors <- Redis.incr Redis.ApproxCounter key
     Redis.expire key 86400
     if errors >= maxConsecutiveErrors
       then do

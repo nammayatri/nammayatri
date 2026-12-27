@@ -1045,7 +1045,7 @@ getDriverReviewQueueRequest merchantShortId opCity entityType reviewRequestType 
           }
 
     mkApiCourtRecord cr =
-      API.Types.ProviderPlatform.Operator.Driver.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage}
+      API.Types.ProviderPlatform.Operator.Driver.CourtRecordResult {result = cr.result, errorMessage = textAsReceived <$> cr.errorMessage, hasStoredReport = isJust cr.reportFilePath}
 
     mkApiPendingChallan pc =
       API.Types.ProviderPlatform.Operator.Driver.PendingChallanResult {pendingChallanCount = pc.pendingChallanCount, errorMessage = textAsReceived <$> pc.errorMessage}

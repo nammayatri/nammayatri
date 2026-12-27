@@ -6,6 +6,7 @@
 module SharedLogic.CorporateShuttle.TripRules
   ( configProblems,
     finaliseAt,
+    sessionOver,
     freeSeats,
     takeVehicle,
     localDay,
@@ -45,6 +46,10 @@ before secs = addUTCTime (negate (fromIntegral secs))
 -- | When a session is finalised by itself: finaliseBeforeSec before its first departure.
 finaliseAt :: DRC.CorporateShuttleConfig -> UTCTime -> UTCTime
 finaliseAt cfg = before cfg.finaliseBeforeSec
+
+-- | A session is over once its first shuttle has left and its day has ended: until then ops can still finalise it, late.
+sessionOver :: Seconds -> UTCTime -> Day -> UTCTime -> Bool
+sessionOver timeDiff now date departure = departure <= now && localDay timeDiff now > date
 
 -- | Seats left on a trip of a vehicle with this many seats and this many riders.
 freeSeats :: Int -> Int -> Int

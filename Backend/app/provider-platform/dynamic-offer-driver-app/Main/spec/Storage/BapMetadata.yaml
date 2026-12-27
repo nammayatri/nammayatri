@@ -36,6 +36,14 @@ BapMetadata:
       where:
         and: [id, domain]
 
+    findAllBySubscriberIdsAndDomain:
+      kvFunction: findAllWithKV
+      where:
+        and:
+          - domain
+          - in:
+              - id: subscriberIds
+
   beamType:
     logoUrl: Maybe Text
     staticTermsUrl: Maybe Text

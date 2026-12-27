@@ -22,16 +22,20 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import qualified Lib.Payment.Domain.Types.PayoutOrder as DPayoutOrder
 import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
 import Lib.Payment.Storage.Beam.BeamFlow (BeamFlow)
 
--- | Constraints for the bulk lifecycle: payout tables, Redis and partner calls.
+-- | Constraints for the bulk lifecycle: payout tables, finance state transitions, Redis and partner calls.
 type BulkFlow m r =
   ( MonadFlow m,
     BeamFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r,
     EncFlow m r,
     CoreMetrics m,
     HasRequestId r,

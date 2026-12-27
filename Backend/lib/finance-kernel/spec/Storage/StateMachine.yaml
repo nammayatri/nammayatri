@@ -14,15 +14,15 @@ StateTransition:
 
   types:
     PaymentState:
-      enum: "PENDING,AUTHORIZED,CAPTURED,SETTLED,FAILED,REFUNDED,CANCELLED,INITIATED,PROCESSING,CREDITED,AUTO_PAY_FAILED,RETRYING,CASH_PAID,CASH_PENDING"
+      enum: "PENDING,AUTHORIZED,CAPTURED,SETTLED,FAILED,REFUNDED,CANCELLED,INITIATED,PROCESSING,CREDITED,AUTO_PAY_FAILED,RETRYING,CASH_PAID,CASH_PENDING,SETTLED_AT_BANK,REVERSED"
       derive: "ToParamSchema"
 
     PaymentEvent:
-      enum: "INITIATE,AUTHORIZE,CAPTURE,SETTLE,FAIL,REFUND,CANCEL,CREDIT,RETRY"
+      enum: "INITIATE,AUTHORIZE,CAPTURE,SETTLE,FAIL,REFUND,CANCEL,CREDIT,RETRY,SETTLE_AT_BANK,REVERSE"
       derive: "ToParamSchema"
 
     PaymentEntityType:
-      enum: "PaymentTransaction,PayoutRequest,Refunds"
+      enum: "PaymentTransaction,PayoutRequest,Refunds,PayoutOrder"
 
   fields:
     id: Id StateTransition
@@ -51,6 +51,23 @@ StateTransition:
       kvFunction: findAllWithKV
       where:
         and: [entityType, entityId]
+
+    findByEntityAndEvent:
+      kvFunction: findOneWithKV
+      where:
+        and: [entityType, entityId, event]
+
+    findByEntityTypeAndEventAndMocIdAndCreatedAtRange:
+      kvFunction: findAllWithKV
+      where:
+        and:
+          - entityType
+          - event
+          - merchantOperatingCityId
+          - gte:
+              - createdAt: fromTime
+          - lte:
+              - createdAt: toTime
 
   defaultQueryTypeConstraint: "(Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r)"
   beamInstance: MakeTableInstancesGenericSchema

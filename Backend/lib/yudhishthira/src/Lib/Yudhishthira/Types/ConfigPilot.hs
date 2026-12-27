@@ -82,6 +82,7 @@ data ConfigType
   | FleetConfig
   | RideEditChargeConfig
   | FinanceAccountConfig
+  | SupportRefundConfig
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Enum, Bounded, ToParamSchema)
 
 -- | Config types whose rows can hold secret values (external-service API keys,

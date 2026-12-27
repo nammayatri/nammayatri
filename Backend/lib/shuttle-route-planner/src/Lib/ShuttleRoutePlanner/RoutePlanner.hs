@@ -555,7 +555,7 @@ defaultPlannerRules =
       detourSecs = 60,
       endDetourSecs = 600,
       narrowStreetMeters = 200,
-      majorRoadKmh = 45,
+      majorRoadKmh = 35,
       mainRoadKmh = 28,
       ordinaryRoadKmh = 17
     }
