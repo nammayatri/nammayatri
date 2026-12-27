@@ -28,6 +28,7 @@ import qualified RewardsEvaluatorTests
 import Test.Tasty (defaultMain, testGroup)
 import qualified TollBatchOverlapTests
 import qualified TollDecisionTests
+import qualified TollScanTests
 import qualified WelcomeEmailTemplateTests
 import Prelude
 
@@ -66,6 +67,7 @@ main = do
             TollDecisionTests.tests,
             CollectPaymentTollTests.tests,
             TollBatchOverlapTests.tests,
+            TollScanTests.tests,
             CollectPaymentDrivenDistanceTests.tests,
             CollectPaymentFareChangeReasonTests.tests
           ],
