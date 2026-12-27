@@ -21,6 +21,7 @@ module SharedLogic.DriverPreferencePolicy
     isLockedOrHidden,
     managedByText,
     saveDriverPrefLock,
+    servedTiersError,
     validatePreferencePolicy,
     validateCampaignPolicy,
     defaultCampaignLockPriority,
@@ -369,17 +370,23 @@ validatePreferencePolicy policy =
                rule.showToDriver,
                maybe True T.null rule.message
            ]
-    servedTiersError rule = case rule.value of
-      Just ServedTiers {allOn, allAutoAssign, perTier}
-        -- Applied only while locked: nothing writes served tiers to a driver on join.
-        | rule.mode /= Locked -> Just "ServedTiers must be Locked"
-        | isNothing allOn && null perTier -> Just "ServedTiers sets no tier: give allOn or perTier"
-        | allOn == Just False && not (any (.isOn) perTier) -> Just "ServedTiers can't turn every tier off: a driver needs a tier"
-        | allAutoAssign && allOn /= Just True -> Just "ServedTiers: allAutoAssign needs allOn = true"
-        | Just setting <- find (\s -> s.autoAssign && not s.isOn) perTier -> Just (show setting.tier <> " can't be auto-assigned while off")
-        | Just tier <- duplicateTier perTier -> Just ("Duplicate perTier entry for " <> show tier)
-      _ -> Nothing
-    duplicateTier settings = listToMaybe [tier | (tier : _ : _) <- DL.group (DL.sort (map (.tier) settings))]
+
+-- | What is wrong with a served-tiers rule, if anything (any other rule is fine here).
+servedTiersError :: PreferenceRule -> Maybe Text
+servedTiersError rule = case rule.value of
+  Just ServedTiers {allOn, allAutoAssign, perTier}
+    -- Applied only while locked: nothing writes served tiers to a driver on join.
+    | rule.mode /= Locked -> Just "ServedTiers must be Locked"
+    | isNothing allOn && null perTier -> Just "ServedTiers sets no tier: give allOn or perTier"
+    | allOn == Just False && not (any (.isOn) perTier) -> Just "ServedTiers can't turn every tier off: a driver needs a tier"
+    | allAutoAssign && allOn /= Just True -> Just "ServedTiers: allAutoAssign needs allOn = true"
+    | Just setting <- find (\s -> s.autoAssign && not s.isOn) perTier -> Just (show setting.tier <> " can't be auto-assigned while off")
+    | Just setting <- find (\s -> s.hidden && not s.isOn) perTier -> Just (show setting.tier <> " can't be hidden while off: a hidden tier must be on")
+    | Just tier <- duplicateTier perTier -> Just ("Duplicate perTier entry for " <> show tier)
+  _ -> Nothing
+
+duplicateTier :: [TierSetting] -> Maybe ServiceTierType
+duplicateTier settings = listToMaybe [tier | (tier : _ : _) <- DL.group (DL.sort (map (.tier) settings))]
 
 -- | The policy a campaign's controls carry, with the rules only a campaign has.
 -- | The campaign's lock and its priority: an optional @priority@ next to the policy's rules, 100 when left out. Higher

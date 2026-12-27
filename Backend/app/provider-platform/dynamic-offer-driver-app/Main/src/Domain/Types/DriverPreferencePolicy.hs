@@ -24,8 +24,14 @@ data PreferenceValue
     ServedTiers {allOn :: Maybe Bool, allAutoAssign :: Bool, perTier :: [TierSetting]}
   deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
 
-data TierSetting = TierSetting {tier :: ServiceTierType, isOn :: Bool, autoAssign :: Bool}
-  deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
+-- | What a lock sets one tier to. A hidden tier is left out of the driver's tier screen; it still counts as the lock sets it.
+data TierSetting = TierSetting {tier :: ServiceTierType, isOn :: Bool, autoAssign :: Bool, hidden :: Bool}
+  deriving (Eq, Show, Generic, ToJSON, ToSchema)
+
+-- | A rule stored before tiers could be hidden has no "hidden": it is not hidden.
+instance FromJSON TierSetting where
+  parseJSON = A.withObject "TierSetting" $ \o ->
+    TierSetting <$> o A..: "tier" <*> o A..: "isOn" <*> o A..: "autoAssign" <*> o .:? "hidden" .!= False
 
 data RuleMode = Locked | DefaultOnJoin
   deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
