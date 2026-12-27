@@ -59,7 +59,7 @@ campaignRow = lockRow DPL.Campaign 100 1
 locksOf :: Maybe DPL.DriverPreferenceLock -> DriverPreferenceLocks
 locksOf mbCityRow =
   resolveLocks
-    LockInputs {driverInfo = Nothing, association = Nothing, campaigns = noCampaignLocks, rows = mempty, cityRow = mbCityRow}
+    LockInputs {driverInfo = Nothing, association = Nothing, activeFleetLink = False, campaigns = noCampaignLocks, rows = mempty, cityRow = mbCityRow}
 
 cashRideOff, cashRideOn, startOff, startOn :: PreferenceRule
 cashRideOff = rule CashRide Locked (Just False)
@@ -79,7 +79,8 @@ tests =
       signUpTests,
       markingTests,
       messageTests,
-      afterTheServedTiersMergeTests
+      afterTheServedTiersMergeTests,
+      unlabelledFleetLinkTests
     ]
 
 -- | The preferences a city can lock as an on/off value: all of them except trip distance (the save checks refuse that).
@@ -297,4 +298,27 @@ afterTheServedTiersMergeTests =
         cityMarkSinceFor DPL.City (day 9) (Just (cityPolicyRow 3 [cashRideOff])) (Just (PreferencePolicy {hidden = [], rules = []})) @?= Just (day 3),
       testCase "a fleet's save is not a city mark" $
         cityMarkSinceFor DPL.Fleet (day 9) Nothing (Just (PreferencePolicy {hidden = [], rules = [cashRideOff]})) @?= Nothing
+    ]
+
+-- | The locks of a driver who has an active fleet link but is not labelled a fleet driver yet (the label is set a moment
+-- after the link is made).
+locksWithUnlabelledLink :: Maybe DPL.DriverPreferenceLock -> DriverPreferenceLocks
+locksWithUnlabelledLink mbCityRow =
+  resolveLocks
+    LockInputs {driverInfo = Nothing, association = Nothing, activeFleetLink = True, campaigns = noCampaignLocks, rows = mempty, cityRow = mbCityRow}
+
+unlabelledFleetLinkTests :: TestTree
+unlabelledFleetLinkTests =
+  testGroup
+    "a driver with an active fleet link whose label is not set yet"
+    [ testCase "the city's cash ride lock is not applied: the fleet's cash ride is" $
+        lockedCashRideFlag (locksWithUnlabelledLink (Just (cityPolicyRow 1 [cashRideOff]))) (Just True) @?= Just True,
+      testCase "the city's cash ride rule is not in their locks" $
+        map (.preference) (locksWithUnlabelledLink (Just (cityPolicyRow 1 [cashRideOff]))).policy.rules @?= [],
+      testCase "nor is it the city's, for the blocked message" $
+        (locksWithUnlabelledLink (Just (cityPolicyRow 1 [cashRideOff]))).cityLocked @?= [],
+      testCase "the city's other rules still apply to them" $
+        (locksWithUnlabelledLink (Just (cityPolicyRow 1 [cashRideOff, rule Rental Locked (Just False)]))).cityLocked @?= [Rental],
+      testCase "without a link the same city lock applies" $
+        lockedCashRideFlag (locksOf (Just (cityPolicyRow 1 [cashRideOff]))) (Just True) @?= Just False
     ]

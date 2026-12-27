@@ -164,7 +164,12 @@ resolveDriverLocks driver mbDriverInfo cityId = do
   campaigns <- resolveCampaignLocks cityId driver.driverTag
   rows <- readLockRows (maybeToList ((.fleetOwnerId) <$> association) <> campaignLockerIds campaigns)
   cityRow <- cityRowCovering ((.createdAt) <$> mbDriverInfo) <$> findCityLockRow cityId
-  pure $ resolveLocks LockInputs {driverInfo = mbDriverInfo, association, campaigns, rows, cityRow}
+  -- A link whose label isn't set yet is only asked about when a city's cash ride rule could be applied wrongly.
+  activeFleetLink <-
+    if isNothing association && maybe False (any ((== CashRide) . (.preference)) . (.policy.rules)) cityRow
+      then isJust <$> QFDA.findByDriverId driver.id True
+      else pure (isJust association)
+  pure $ resolveLocks LockInputs {driverInfo = mbDriverInfo, association, activeFleetLink, campaigns, rows, cityRow}
 
 -- | The city's own lock row, when ops set one. Most cities have none, so a missing row is cached too: each pod keeps the
 -- answer for 'cityLockInMemTtlSeconds', as it does a campaign's controls. Saving a city row must refresh 'cityLockCacheKey'.
@@ -194,6 +199,9 @@ cityRowCovering mbJoined mbRow = do
 data LockInputs = LockInputs
   { driverInfo :: Maybe DI.DriverInformation,
     association :: Maybe DFDA.FleetDriverAssociation,
+    -- | Whether the driver has an active fleet link at all. 'association' is only the link of a driver labelled a fleet
+    -- driver, and the label is set a moment after the link is made: a city's cash ride rule must not apply in between.
+    activeFleetLink :: Bool,
     campaigns :: CampaignLocks,
     rows :: Map.Map (DPL.LockerType, Text) DPL.DriverPreferenceLock,
     -- | The lock row of the driver's city, only when it covers this driver ('cityRowCovering': they joined after the row
@@ -226,7 +234,11 @@ resolveLocks inputs =
       campaignRows (cjmId, _) = mapMaybe (`findLockRow` cjmId) [DPL.Campaign, DPL.CampaignAutoAssign]
       openRows = concatMap campaignRows campaigns.openCampaigns
       closedRows = concatMap campaignRows campaigns.nextOpenings
-      rows = maybeToList fleetRow <> openRows <> maybeToList inputs.cityRow
+      -- The city's cash ride rule is left out for a driver with an active fleet link, labelled or not.
+      cityRowHere
+        | isJust inputs.association || inputs.activeFleetLink = withoutCityCashRide <$> inputs.cityRow
+        | otherwise = inputs.cityRow
+      rows = maybeToList fleetRow <> openRows <> maybeToList cityRowHere
       locking found = [row.lockerId | row <- found, locksSomething row.policy]
       changes =
         [closesAt | (cjmId, closesAt) <- campaigns.openCampaigns, cjmId `elem` locking openRows]
@@ -237,7 +249,7 @@ resolveLocks inputs =
           policy = mergeLocksByPriority (isJust inputs.association) rows,
           campaignLocked = [rule.preference | (lockerType, rule) <- winningRules rows, lockerType `notElem` [DPL.Fleet, DPL.City]],
           cityLocked =
-            [rule.preference | (DPL.City, rule) <- winningRules rows, not (isJust inputs.association && rule.preference == CashRide)]
+            [rule.preference | (DPL.City, rule) <- winningRules rows]
               <> [p | Just cityRow <- [inputs.cityRow], p <- cityRow.policy.hidden, p `notElem` concatMap (.policy.hidden) (maybeToList fleetRow <> openRows)],
           recheckAt = if null changes then Nothing else Just (minimum changes)
         }
@@ -262,10 +274,6 @@ mergeLocksByPriority :: Bool -> [DPL.DriverPreferenceLock] -> PreferencePolicy
 mergeLocksByPriority inFleet allRows = PreferencePolicy {hidden = mergedHidden, rules = winning <> cashRideLock}
   where
     rows = if inFleet then map withoutCityCashRide allRows else allRows
-    withoutCityCashRide row
-      | row.lockerType == DPL.City =
-        row {DPL.policy = PreferencePolicy {hidden = row.policy.hidden, rules = filter ((/= CashRide) . (.preference)) row.policy.rules}}
-      | otherwise = row
     policies = map (.policy) (byPriority rows)
     mergedHidden = DL.nub (concatMap (.hidden) policies)
     cashRideLock =
@@ -274,6 +282,13 @@ mergeLocksByPriority inFleet allRows = PreferencePolicy {hidden = mergedHidden, 
           CashRide `notElem` map (.preference) winning
       ]
     winning = map snd (winningRules rows)
+
+-- | A city's row without its cash ride rule: a driver with a fleet link has the fleet's cash ride, never the city's.
+withoutCityCashRide :: DPL.DriverPreferenceLock -> DPL.DriverPreferenceLock
+withoutCityCashRide row
+  | row.lockerType == DPL.City =
+    row {DPL.policy = PreferencePolicy {hidden = row.policy.hidden, rules = filter ((/= CashRide) . (.preference)) row.policy.rules}}
+  | otherwise = row
 
 -- | For each preference, the rule of the highest-priority row that has one, with that row's locker type.
 winningRules :: [DPL.DriverPreferenceLock] -> [(DPL.LockerType, PreferenceRule)]
@@ -399,6 +414,7 @@ findAllPreferenceLocks mbAssociations drivers = do
   let -- newest link last, so it wins (the same rule as findByDriverId)
       associationMap = HashMap.fromList [(assoc.driverId, assoc) | assoc <- DL.sortOn (.createdAt) associations]
       linkOf (driver :: DriverRecords) = HashMap.lookup driver.person.id associationMap
+      activeLinked = HashMap.fromList [(assoc.driverId, ()) | assoc <- associations, assoc.isActive]
       lockersOf (driver :: DriverRecords) = driverLockers ((.fleetOwnerId) <$> linkOf driver) driver.person.driverTag
   -- Every locker's rows in one read; a driver none of whose lockers locks anything is left out.
   rows <- readLockRows (concatMap lockersOf drivers)
@@ -426,7 +442,7 @@ findAllPreferenceLocks mbAssociations drivers = do
       fleetLinkOf (driver :: DriverRecords) = if driver.driverInfo.onboardingAs == Just DI.FLEET_DRIVER then linkOf driver else Nothing
   pure $
     HashMap.fromList
-      [ (driver.person.id, resolveLocks LockInputs {driverInfo = Just driver.driverInfo, association = fleetLinkOf driver, campaigns, rows, cityRow = cityRowOf driver})
+      [ (driver.person.id, resolveLocks LockInputs {driverInfo = Just driver.driverInfo, association = fleetLinkOf driver, activeFleetLink = HashMap.member driver.person.id activeLinked, campaigns, rows, cityRow = cityRowOf driver})
         | (driver, campaigns) <- campaignsByDriver
       ]
 

@@ -266,9 +266,8 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
       let candidates = [(did, DPLocks.DriverRecords p di v) | did <- driverIds, Just p <- [HashMap.lookup did pMap], Just di <- [HashMap.lookup did diMap], Just v <- [HashMap.lookup did vMap]]
       checkedAt <- getCurrentTime
       -- Drivers whose locks can't be worked out keep their own values: dispatch must not fail on it.
-      -- A driver who may be locked but whose locks couldn't be read gets a retry time, so the next reads don't rebuild them.
-      let linkMap = HashMap.fromList [(cast assoc.driverId, assoc.fleetOwnerId) | assoc <- fleetLinks]
-          mayBeLocked (did, records :: DPLocks.DriverRecords) = not (null (DPLocks.driverLockers (HashMap.lookup did linkMap) records.person.driverTag))
+      -- A driver whose locks couldn't be read gets a retry time, so the next reads don't rebuild them. Any driver may be
+      -- locked, by their city, whatever their fleet link and campaign tags say, so all of them get it.
       mbLocksByDriver <-
         withTryCatch "buildDriverPoolDataFromDB:locks" (DPLocks.findAllPreferenceLocks (Just fleetLinks) (map snd candidates)) >>= \case
           Right found -> pure (Just found)
@@ -279,9 +278,9 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
       let statsMap = HashMap.fromList [(stat.driverId.getId, stat) | (stat :: DDriverStats.DriverStats) <- stats]
           prefetchFor (records :: DPLocks.DriverRecords) =
             DPLocks.LockPrefetch {driverStats = Just (HashMap.lookup records.person.id.getId statsMap)}
-      fmap (HashMap.fromList . catMaybes) . forM candidates $ \candidate@(did, records) ->
+      fmap (HashMap.fromList . catMaybes) . forM candidates $ \(did, records) ->
         case (mbLocksByDriver, HashMap.lookup records.person.id locksByDriver) of
-          (Nothing, _) -> pure $ if mayBeLocked candidate then Just (did, LocksFailed checkedAt) else Nothing
+          (Nothing, _) -> pure $ Just (did, LocksFailed checkedAt)
           (Just _, Nothing) -> pure Nothing
           (Just _, Just locks) ->
             withTryCatch "buildDriverPoolDataFromDB:applyLocks" (fst <$> DPLocks.applyPreferenceLocksWith (prefetchFor records) locks records) >>= \case
