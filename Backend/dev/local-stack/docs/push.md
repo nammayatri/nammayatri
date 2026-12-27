@@ -189,9 +189,15 @@ a wilaya the size of Tamanrasset would not be a neighbourhood.
   usually not running. So: an FCM `notification` block, `priority: high`, `ttl: 600s`, one slot per kind
   (`collapse_key` and `tag` `demand-nearby` / `demand-zone`), the app's `course` channel. No app update:
   1.0.3 shows it as it is. iPhones: the relay's `appleAlert`, in the token's language.
-- **Android has no language:** the server never learns the app's, so the title is French and the body is the
-  Arabic title (the owner, 2026-12-27). An app update can send its language, add its own channel
-  « Demandes à proximité » (to mute these without muting rides) and a switch.
+- **The driver's language and switch, from app 1.0.4** (approved by the owner, 2026-12-27): the app sends
+  `PUT /fleet/driver-alerts {language, alerts}` (`driver-alert-prefs.js`, the token's driver only) into
+  `movin.driver_alert_pref` (`db/driver-alert-prefs.sql`). Switched off in Profil → never told. A row means
+  1.0.4: its own words in its language, on its own channel `demandes` (« Demandes à proximité », mutable alone).
+  No row → an older app: the French title over the Arabic one, on `course`, as before. iPhones take the language
+  from the token either way, and their payload carries `notification_type` too, so the app reads both alike.
+- **What 1.0.4 does with them:** a tap opens the duty screen with « Passer en ligne »; with the app open, a
+  banner in the duty screen instead of the system pop-up. The canvas the owner approved:
+  « Mova 1.0.4 — driver demand alerts » (his private artifacts).
 - **Its `notification_type` (`DEMAND_NEARBY`, `DEMAND_ZONE`) is unknown to the app on purpose:** if the app is
   running and sees it, `present()` draws nothing, so it never appears twice.
 - **In memory only:** the last 20 minutes of searches (point and passenger id, to count different passengers)
@@ -200,7 +206,9 @@ a wilaya the size of Tamanrasset would not be a neighbourhood.
   `[demand] DEMAND_NEARBY DZ: 3 told, 1 held by the limit, 0 without credit, 0 failed`.
 
 Test: `tests/demand-alerts.test.js` (the driver query for real in PGlite; who is told and who never is, the
-limits, the local day, the zone; three mutations caught), and the Android shape in `tests/driver-push.test.js`.
+switch, language and channel, the limits, the local day, the zone; four mutations caught),
+`tests/driver-alert-prefs.test.js` (the route: token, defaults, partial changes, refusals; one mutation caught),
+and the Android shape in `tests/driver-push.test.js`.
 
 **Switching it on** (after the release that ships it): add `DEMAND_ALERTS=on` to `/opt/ny/local-stack/.env`,
 then `docker compose up -d --no-deps maps-shim`. Off: the same with `off`, or delete the line.

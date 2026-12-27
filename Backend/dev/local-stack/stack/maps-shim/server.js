@@ -35,6 +35,7 @@ const { send } = require('./reply');
 const places = require('./places');
 const suggestedPlaces = require('./suggested-places');
 const demandAlerts = require('./demand-alerts');
+const driverAlertPrefs = require('./driver-alert-prefs');
 
 const PORT           = Number(process.env.PORT || 8020);
 const MOCK_GOOGLE_URL= (process.env.MOCK_GOOGLE_URL || 'http://localhost:8019').replace(/\/$/, '');
@@ -270,6 +271,12 @@ http.createServer((req, res) => {
   // from the pickup point. So the drivers near it are told, after the answer
   // and never in its way (demand-alerts.js, 2026-12-27; off unless
   // DEMAND_ALERTS=on).
+  // A driver's switch for the demand alerts and his app's language (app
+  // 1.0.4, 2026-12-27). The token's driver only. See driver-alert-prefs.js.
+  if (url.pathname === '/fleet/driver-alerts') {
+    return driverAlertPrefs.handle({ req, res, pool, driverUrl: DRIVER_URL });
+  }
+
   if (url.pathname === '/fleet/fare-preview') {
     if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' });
     let rider = null;

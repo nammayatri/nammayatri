@@ -7,6 +7,7 @@
 // country, not seen for 14 days, no credit, no phone), and the limits (2 h,
 // 3 a local day, one zone alert an hour).
 //   node tests/demand-alerts.test.js
+const fs = require('fs');
 const path = require('path');
 const { open } = require('./lib/db');
 
@@ -28,6 +29,7 @@ const P = { lat: 36.72, lon: 3.18 }; // the passengers' corner (an invented poin
     ADD COLUMN enabled boolean NOT NULL DEFAULT true,
     ADD COLUMN blocked boolean NOT NULL DEFAULT false,
     ADD COLUMN active boolean NOT NULL DEFAULT false`);
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'stack', 'db', 'driver-alert-prefs.sql'), 'utf8'));
   await db.sql(`CREATE TABLE atlas_driver_offer_bpp.driver_location (
     driver_id text PRIMARY KEY, lat float8 NOT NULL, lon float8 NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now())`);
@@ -50,6 +52,10 @@ const P = { lat: 36.72, lon: 3.18 }; // the passengers' corner (an invented poin
   await driver('unpaid', 1);
   await driver('no-phone', 1, { token: '' });
   await driver('mauritanian', 1, { merchant: MR });
+  await driver('switched-off', 1);
+  await driver('arabic-104', 1.5);
+  await db.sql(`INSERT INTO movin.driver_alert_pref (driver_id, alerts, language) VALUES
+    ('switched-off', false, 'fr'), ('arabic-104', true, 'ar')`);
   await driver('zone-far', 10);
   await driver('too-far', 30);
 
@@ -62,8 +68,8 @@ const P = { lat: 36.72, lon: 3.18 }; // the passengers' corner (an invented poin
     merchantAt: async () => country,
     placeName: async () => ({ name: 'El Harrach', nameAr: 'الحراش' }),
     unpaid: async () => ['unpaid'],
-    send: async (pool, token, kind, words, collapse) => {
-      sent.push({ id: token.replace(/^tok-/, ''), kind, words, collapse });
+    send: async (pool, token, kind, words, collapse, how) => {
+      sent.push({ id: token.replace(/^tok-/, ''), kind, words, collapse, how });
       return { ok: true };
     },
   };
@@ -78,7 +84,12 @@ const P = { lat: 36.72, lon: 3.18 }; // the passengers' corner (an invented poin
 
   // ── who is told ──────────────────────────────────────────────────────────
   const r1 = await search('rider-a');
-  ok(ids() === 'off-near,on-near', 'a search tells the drivers within 5 km, offline AND online', ids());
+  ok(ids() === 'arabic-104,off-near,on-near', 'a search tells the drivers within 5 km, offline AND online', ids());
+  ok(!ids().includes('switched-off'), 'never a driver who switched « Demandes à proximité » off (1.0.4)');
+  const ar = sent.find((x) => x.id === 'arabic-104');
+  const old = sent.find((x) => x.id === 'off-near');
+  ok(ar && ar.how.lang === 'ar' && ar.how.channel === 'demandes', '1.0.4: in its language, on its own channel');
+  ok(old && old.how.lang === null && old.how.channel === 'course', 'an older app: French over Arabic, on « Courses »');
   ok(r1 && r1.nearby.unpaid === 1, 'the one without credit is left out (no top-up, no work)');
   const w = sent[0] && sent[0].words;
   ok(w && w.fr[0] === 'Des passagers cherchent près de vous' && w.ar[0] === 'ركاب يبحثون عن سيارة بالقرب منك'
@@ -90,7 +101,7 @@ const P = { lat: 36.72, lon: 3.18 }; // the passengers' corner (an invented poin
   sent.length = 0;
   now += 10 * MIN;
   const r2 = await search('rider-b', 0.5);
-  ok(sent.length === 0 && r2.nearby.held === 2, 'a second search 10 min later: both held by the 2-hour limit');
+  ok(sent.length === 0 && r2.nearby.held === 3, 'a second search 10 min later: all three held by the 2-hour limit');
 
   // ── the busy zone: the third different passenger within 2 km ─────────────
   now += 1 * MIN;
@@ -121,7 +132,8 @@ const P = { lat: 36.72, lon: 3.18 }; // the passengers' corner (an invented poin
   sent.length = 0;
   now = Date.parse('2026-12-27T12:03:00Z');
   await search('rider-g');
-  ok(!ids().includes('off-near') && !ids().includes('on-near'), 'the 4th of the same local day: held');
+  ok(!ids().includes('off-near') && !ids().includes('on-near') && !ids().includes('arabic-104'),
+     'the 4th of the same local day: held');
   now = Date.parse('2026-12-27T23:30:00Z'); // 00:30 on the 28th in Algiers
   await search('rider-h');
   ok(ids().includes('off-near'), 'after local midnight (UTC+1), a new day: told again, at night too');

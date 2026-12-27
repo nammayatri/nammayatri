@@ -98,6 +98,12 @@ const google = http.createServer((req, res) => {
   const none = await push.alert(pool, '', 'DEMAND_NEARBY', words, 'demand-nearby');
   ok(!none.ok && fcmCalls.length === 3, 'no token: nothing sent');
 
+  // App 1.0.4 told us its language: its own words, on its own channel.
+  await push.alert(pool, 'fcm-token:APA91b-fake', 'DEMAND_ZONE', words, 'demand-zone', { lang: 'en', channel: 'demandes' });
+  const en = fcmCalls[3] && fcmCalls[3].body.message;
+  ok(en && en.notification.title === 'Title' && en.notification.body === 'Body'
+     && en.android.notification.channel_id === 'demandes', '1.0.4: title and body in its language, channel « demandes »');
+
   google.close();
   console.log(failed ? 'FAILED' : 'ALL PASSED');
   process.exit(failed);

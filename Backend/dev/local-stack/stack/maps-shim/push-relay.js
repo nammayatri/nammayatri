@@ -320,6 +320,8 @@ async function appleAlert(side, ios, text, type, collapseId) {
     aps: { alert: { title: text[0], body: text[1] }, sound: 'default' },
     // What the app's handler reads when the notification is opened.
     type,
+    // The key Android's messages carry, so one reader serves both (app 1.0.4).
+    notification_type: type,
   }, collapseId);
   console.log(
     `[push] ios ${side} ${type} ${ios.lang} ${tail} -> apns ${result.status} ${result.reason}`.trim(),

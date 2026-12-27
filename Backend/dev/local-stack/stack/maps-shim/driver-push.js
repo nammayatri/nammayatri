@@ -139,7 +139,7 @@ async function notify(pool, driverId, type) {
  * is running and its handler sees the message, it draws nothing of its own
  * (`present()` refuses an unknown type), so the alert is never shown twice.
  */
-async function alert(pool, token, kind, words, collapse) {
+async function alert(pool, token, kind, words, collapse, how = {}) {
   const tail = String(token || '').slice(-6);
   if (!token) return { ok: false, via: null, detail: 'no device token' };
   try {
@@ -156,15 +156,21 @@ async function alert(pool, token, kind, words, collapse) {
       body: JSON.stringify({
         message: {
           token,
-          notification: { title: words.fr[0], body: words.ar[0] },
+          // App 1.0.4 tells us its language (driver-alert-prefs.js); without
+          // it, the French title over the Arabic one, as 1.0.3 gets.
+          notification: how.lang && words[how.lang]
+            ? { title: words[how.lang][0], body: words[how.lang][1] }
+            : { title: words.fr[0], body: words.ar[0] },
           data: { notification_type: kind },
           android: {
             priority: 'high',
             ttl: '600s',
             collapse_key: collapse,
-            // `course` is the channel the app creates at every start
+            // `course` is the channel every app creates at each start
             // (notifications.ts, CHANNEL): high importance, so it pops up.
-            notification: { channel_id: 'course', tag: collapse, sound: 'default' },
+            // 1.0.4 also creates `demandes`, « Demandes à proximité », so a
+            // driver can mute these alone; the caller says which one.
+            notification: { channel_id: how.channel || 'course', tag: collapse, sound: 'default' },
           },
         },
       }),

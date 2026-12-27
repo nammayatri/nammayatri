@@ -21,6 +21,9 @@
 //      same list dispatch uses -- the no-top-up-no-work rule).
 //   4. At most one alert per driver per 2 hours and 3 per local day, both
 //      kinds together; one zone alert per zone per hour. Day and night alike.
+//   5. App 1.0.4 (2026-12-27): a driver who switched « Demandes à proximité »
+//      off in Profil is never told; one whose app told us its language is told
+//      in it, on the app's own channel (db/driver-alert-prefs.sql).
 //
 // ── When ───────────────────────────────────────────────────────────────────
 // At the search: the app asks /fleet/fare-preview with the pickup point right
@@ -89,8 +92,8 @@ function wordsFor(kind, place) {
  * offline ones are the point. Haversine spelled out, as in fleet.js.
  */
 const CANDIDATES_SQL = `
-  SELECT id, device_token, metres FROM (
-    SELECT p.id, p.device_token,
+  SELECT id, device_token, language, new_app, metres FROM (
+    SELECT p.id, p.device_token, ap.language, (ap.driver_id IS NOT NULL) AS new_app,
            (6371000 * acos(least(1, greatest(-1,
               cos(radians($1)) * cos(radians(l.lat)) * cos(radians(l.lon) - radians($2)) +
               sin(radians($1)) * sin(radians(l.lat))
@@ -98,7 +101,9 @@ const CANDIDATES_SQL = `
       FROM atlas_driver_offer_bpp.driver_location l
       JOIN atlas_driver_offer_bpp.person p ON p.id = l.driver_id
       JOIN atlas_driver_offer_bpp.driver_information di ON di.driver_id = l.driver_id
+      LEFT JOIN movin.driver_alert_pref ap ON ap.driver_id = p.id
      WHERE p.role = 'DRIVER'
+       AND coalesce(ap.alerts, true)
        AND p.merchant_id = $3::text
        AND di.enabled AND NOT di.blocked AND NOT di.on_ride
        AND coalesce(p.device_token, '') <> ''
@@ -128,7 +133,7 @@ const DEPS = {
   async unpaid(pool) {
     return restricted.current() || (await restricted.compute(pool));
   },
-  send: (pool, token, kind, words, collapse) => driverPush.alert(pool, token, kind, words, collapse),
+  send: (pool, token, kind, words, collapse, how) => driverPush.alert(pool, token, kind, words, collapse, how),
 };
 
 /* ── memory ─────────────────────────────────────────────────────────────── */
@@ -202,8 +207,12 @@ async function tell(pool, deps, kind, at, from, to, words, unpaid, now) {
       continue;
     }
     const collapse = kind === 'DEMAND_ZONE' ? 'demand-zone' : 'demand-nearby';
+    // 1.0.4 told us its language and has its own channel; older apps did not.
+    const how = row.new_app
+      ? { lang: row.language || null, channel: 'demandes' }
+      : { lang: null, channel: 'course' };
     sends.push(
-      deps.send(pool, row.device_token, kind, words, collapse).then((r) => {
+      deps.send(pool, row.device_token, kind, words, collapse, how).then((r) => {
         if (r && r.ok) out.told += 1;
         else out.failed += 1;
       }),
