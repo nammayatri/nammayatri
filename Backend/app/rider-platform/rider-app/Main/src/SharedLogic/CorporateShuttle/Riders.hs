@@ -147,9 +147,10 @@ pausedOn date r = Store.pausedOn date r.trip.trip
 committed :: ShuttleRider -> Bool
 committed r = isJust r.trip.trip.activeFrom
 
--- | What the plan depends on: the legs' places, stops and times, the days.
+-- | What the plan depends on: the legs' places, the stops riders chose, their times, the days. A PLANNED stop is left
+-- out: the plan wrote it, so it must not make a new plan key (and a needless replan) when the GTFS is downloaded.
 fingerprint :: ShuttleRider -> Text
-fingerprint r = show (riderKey r, [(l.leg.direction, (l.origin.lat, l.origin.lon), (l.destination.lat, l.destination.lon), l.leg.stopCode, (l.leg.stopLat, l.leg.stopLon), show l.leg.departAt :: Text) | l <- r.trip.legs], map show r.trip.trip.daysOfWeek :: [Text])
+fingerprint r = show (riderKey r, [(l.leg.direction, (l.origin.lat, l.origin.lon), (l.destination.lat, l.destination.lon), Store.chosenStop l, show l.leg.departAt :: Text) | l <- r.trip.legs], map show r.trip.trip.daysOfWeek :: [Text])
 
 -- | The riders as the planner takes them: each way at its own point, with its time, on their days.
 plannerRiders :: [ShuttleRider] -> [Planning.Rider]

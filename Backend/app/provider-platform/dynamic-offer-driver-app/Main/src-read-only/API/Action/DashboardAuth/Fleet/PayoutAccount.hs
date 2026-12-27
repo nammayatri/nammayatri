@@ -10,6 +10,7 @@ where
 import qualified API.Types.ProviderPlatform.Fleet.PayoutAccount
 import qualified Control.Lens
 import qualified Domain.Action.Dashboard.Fleet.PayoutAccount
+import qualified Domain.Action.DashboardAuth.Fleet.PayoutAccount
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
@@ -25,11 +26,11 @@ import Tools.Auth.DashboardUserAuth
 
 type API = "fleet" :> (PostPayoutAccount :<|> PostPayoutAccountStatus)
 
-type PostPayoutAccount = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_FLEET/PAYOUT_ACCOUNT/POST_PAYOUT_ACCOUNT" :> API.Types.ProviderPlatform.Fleet.PayoutAccount.PostPayoutAccount
+type PostPayoutAccount = DashboardUserAuth ('DRIVER_OFFER_BPP_MANAGEMENT) "PROVIDER_FLEET/PAYOUT_ACCOUNT/POST_PAYOUT_ACCOUNT" :> API.Types.ProviderPlatform.Fleet.PayoutAccount.PostPayoutAccount
 
 type PostPayoutAccountStatus =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_FLEET/PAYOUT_ACCOUNT/POST_PAYOUT_ACCOUNT_STATUS"
     :> API.Types.ProviderPlatform.Fleet.PayoutAccount.PostPayoutAccountStatus
 
@@ -42,7 +43,7 @@ postPayoutAccount merchantShortId opCity dashboardUser req =
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_FLEET/PAYOUT_ACCOUNT/POST_PAYOUT_ACCOUNT" dashboardUser (Kernel.Prelude.Just req)
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Fleet.PayoutAccount.postPayoutAccount merchantShortId opCity (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser) req
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Fleet.PayoutAccount.postPayoutAccount merchantShortId opCity dashboardUser req
     )
 
 postPayoutAccountStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Fleet.PayoutAccount.PayoutAccountStatusReq -> Environment.FlowHandler API.Types.ProviderPlatform.Fleet.PayoutAccount.PayoutAccountStatusResp
@@ -51,5 +52,5 @@ postPayoutAccountStatus merchantShortId opCity dashboardUser req =
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_FLEET/PAYOUT_ACCOUNT/POST_PAYOUT_ACCOUNT_STATUS" dashboardUser (Kernel.Prelude.Just req)
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Fleet.PayoutAccount.postPayoutAccountStatus merchantShortId opCity (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser) req
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Fleet.PayoutAccount.postPayoutAccountStatus merchantShortId opCity dashboardUser req
     )

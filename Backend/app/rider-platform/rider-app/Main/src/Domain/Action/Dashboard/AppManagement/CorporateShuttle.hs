@@ -33,7 +33,7 @@ import qualified SharedLogic.CorporateShuttle.Sessions as Sessions
 getCorporateShuttlePublishedRoutes :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Text -> Maybe Bool -> Maybe Day -> Maybe DShuttleTrip.ShuttleSession -> Environment.Flow ShuttleAPI.ShuttlePublishedRoutesResp
 getCorporateShuttlePublishedRoutes = Sessions.publishedRoutesOf
 
-postCorporateShuttleRoutesPublish :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Bool -> Maybe Day -> Environment.Flow ShuttleAPI.ShuttleRoutesPublishResp
+postCorporateShuttleRoutesPublish :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Bool -> Maybe Day -> ShuttleAPI.ShuttleRoutesPublishReq -> Environment.Flow ShuttleAPI.ShuttleRoutesPublishResp
 postCorporateShuttleRoutesPublish = Sessions.publishGtfs
 
 getCorporateShuttleSubscriptions :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Day -> Maybe DShuttleTrip.ShuttleSession -> Environment.Flow ShuttleAPI.ShuttleSubscriptionListResp
@@ -42,7 +42,7 @@ getCorporateShuttleSubscriptions = Sessions.riderSubscriptions
 getCorporateShuttleSessionStatus :: Id.ShortId DMerchant.Merchant -> Context.City -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow ShuttleAPI.ShuttleSessionStatusResp
 getCorporateShuttleSessionStatus = Sessions.sessionStatusOf
 
-postCorporateShuttleSessionFinalise :: Id.ShortId DMerchant.Merchant -> Context.City -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow APISuccess
+postCorporateShuttleSessionFinalise :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe Text -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow APISuccess
 postCorporateShuttleSessionFinalise = Sessions.finaliseSessionNow
 
 postCorporateShuttleSessionReset :: Id.ShortId DMerchant.Merchant -> Context.City -> Day -> DShuttleTrip.ShuttleSession -> Environment.Flow APISuccess

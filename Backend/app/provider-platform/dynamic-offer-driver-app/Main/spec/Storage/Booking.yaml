@@ -102,7 +102,7 @@ Booking:
     estimateId: Maybe (Id Estimate)
     paymentId: Maybe Text
     isDashboardRequest: Bool
-    bookingType: BookingType
+    bookingType: Maybe BookingType
     senderDetails: Maybe DeliveryPersonDetails
     receiverDetails: Maybe DeliveryPersonDetails
     parcelType: Maybe ParcelType
@@ -159,6 +159,7 @@ Booking:
     - merchantId
 
   beamType:
+    bookingType: BookingType
     currency: Maybe Currency
     tripCategory: Maybe TripCategory
     riderId: Maybe Text
@@ -210,7 +211,7 @@ Booking:
     #estimatedFare: Kernel.Prelude.realToFrac|I
     distanceToPickup: (Kernel.Prelude.realToFrac <$> distanceToPickup)|E
     isScheduled: (Just isScheduled)|E
-    bookingType: bookingType|E
+    bookingType: (Kernel.Prelude.fromMaybe Domain.Types.Booking.NormalBooking bookingType)|E
     fromLocationId: (Just $ Storage.Queries.Transformers.SearchRequest.getLocationId fromLocation)|E
     toLocationId: Storage.Queries.Transformers.SearchRequest.getLocationId <$> toLocation|E
     vehicleVariant: vehicleServiceTier|E
@@ -245,7 +246,7 @@ Booking:
       - senderAndReceiverDetails: Storage.Queries.Transformers.Booking.getSenderAndReceiverDetails tripCategory senderId senderName senderPrimaryExophone receiverId receiverName receiverPrimaryExophone|EM
   fromTType:
     currency: fromMaybe Kernel.Types.Common.INR currency|E
-    bookingType: bookingType|E
+    bookingType: Kernel.Prelude.Just bookingType|E
     tripCategory: tripCategoryResolved|E
     merchantOperatingCityId: Storage.CachedQueries.Merchant.MerchantOperatingCity.getMerchantOpCityId (Kernel.Types.Id.Id <$> merchantOperatingCityId) merchant bapCity|EM
     fareParams: 'Storage.Queries.FareParameters.findById (Kernel.Types.Id.Id fareParametersId) >>= fromMaybeM (Kernel.Types.Error.InternalError ("FareParameters not found for booking: " <> show id))|EM'

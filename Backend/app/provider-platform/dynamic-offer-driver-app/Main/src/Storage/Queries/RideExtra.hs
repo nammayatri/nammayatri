@@ -119,7 +119,10 @@ createRide ride = do
       whenNothingM_ (QL.findById location.id) $ do QL.create location
 
     processMultipleLocations locations = do
-      locationMappings <- SLM.buildStopsLocationMapping locations ride.id.getId DLM.RIDE ride.merchantId (Just ride.merchantOperatingCityId)
+      -- a shared-route run's stops keep the booking's order numbers, which have gaps once a stop has left the run
+      orders <- if DTC.isSharedRouteTrip ride.tripCategory then map (\mapping -> (mapping.locationId, mapping.order)) <$> QLM.getLatestStopsByEntityId ride.bookingId.getId else pure []
+      locationMappings <- forM (zip locations [1 ..]) $ \(location, position) ->
+        SLM.buildStopLocationMapping location ride.id.getId DLM.RIDE ride.merchantId (Just ride.merchantOperatingCityId) (fromMaybe position (lookup location.id orders))
       QLM.createMany locationMappings
       locations `forM_` \location ->
         whenNothingM_ (QL.findById location.id) $ do QL.create location
@@ -628,6 +631,7 @@ updateHasStops rideId hasStops = do
 data RideItem = RideItem
   { rideShortId :: ShortId Ride,
     rideCreatedAt :: UTCTime,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
     rideDetails :: RideDetails,
     riderDetails :: RiderDetails,
     vehicleServiceTierName :: Maybe Text,
@@ -760,7 +764,7 @@ findAllRideItems ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Maybe Bool ->
   Merchant ->
-  DMOC.MerchantOperatingCity ->
+  [DMOC.MerchantOperatingCity] ->
   Int ->
   Int ->
   Maybe Common.BookingStatus ->
@@ -782,7 +786,7 @@ findAllRideItems ::
   Maybe [Text] ->
   Maybe Bool ->
   m [RideItem]
-findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBookingStatus mbPaymentMode mbRideShortId mbRideId mbCustomerPhoneDBHash mbDriverPhoneDBHash mbCustomerMobileCountryCode mbDriverMobileCountryCode mbDriverId now mbFrom mbTo mbVehicleNo mbFleetOwnerId mbFromAmount mbToAmount mbPaymentMethodIds mbHasSos
+findAllRideItems isDashboardRequest merchant opCities limitVal offsetVal mbBookingStatus mbPaymentMode mbRideShortId mbRideId mbCustomerPhoneDBHash mbDriverPhoneDBHash mbCustomerMobileCountryCode mbDriverMobileCountryCode mbDriverId now mbFrom mbTo mbVehicleNo mbFleetOwnerId mbFromAmount mbToAmount mbPaymentMethodIds mbHasSos
   | mbPaymentMethodIds == Just [] = pure []
   | otherwise =
     clearNonFinalRideInvoices =<< case mbRideShortId of
@@ -807,7 +811,7 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
 
         payoutRequest <- QPR.findByEntity (getId ride.id) Nothing
         let item = (mkRideItem fleetOwnerMap fleetOwnerPersonMap vrcMap (ride, rideDetails, riderDetails, booking, fareDiff, fare, estimatedFare, booking.paymentInstrument, mkBookingStatus now ride)) {payoutRequestId = (.id) <$> payoutRequest}
-        pure [item | booking.providerId == merchant.id, booking.merchantOperatingCityId == opCity.id, matchesPaymentMethod booking, matchesSos ride]
+        pure [item | booking.providerId == merchant.id, isInOpCities booking.merchantOperatingCityId, matchesPaymentMethod booking, matchesSos ride]
       Nothing -> do
         zippedRides <- case mbTo of
           Just toDate | roundToMidnightUTCToDate toDate >= now -> do
@@ -879,7 +883,7 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
                   B.filter_'
                     ( \(booking, ride, rideDetails, riderDetails) ->
                         booking.providerId B.==?. B.val_ (getId merchant.id)
-                          B.&&?. (booking.merchantOperatingCityId B.==?. B.val_ (Just $ getId opCity.id) B.||?. (B.sqlBool_ (B.isNothing_ booking.merchantOperatingCityId) B.&&?. B.sqlBool_ (B.val_ (merchant.city == opCity.city))))
+                          B.&&?. (B.sqlBool_ (booking.merchantOperatingCityId `B.in_` map (B.val_ . Just . getId . (.id)) opCities) B.||?. (B.sqlBool_ (B.isNothing_ booking.merchantOperatingCityId) B.&&?. B.sqlBool_ (B.val_ (merchant.city `elem` map (.city) opCities))))
                           B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\dr -> booking.isDashboardRequest B.==?. B.val_ (Just dr)) isDashboardRequest
                           B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\rideShortId -> ride.shortId B.==?. B.val_ (getShortId rideShortId)) mbRideShortId
                           B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\hash -> riderDetails.mobileNumberHash B.==?. B.val_ hash) mbCustomerPhoneDBHash
@@ -989,6 +993,10 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
       | ride.status == Ride.CANCELLED = Common.CANCELLED
       | otherwise = Common.ONGOING_6HRS
 
+    -- The list can cover several cities; a ride or booking found by its own id, phone or vehicle has to be in one of them.
+    isInOpCities :: Id DMOC.MerchantOperatingCity -> Bool
+    isInOpCities cityId = cityId `elem` map (.id) opCities
+
     matchesSos :: Ride.Ride -> Bool
     matchesSos ride = maybe True (== isJust ride.sosId) mbHasSos
 
@@ -1004,7 +1012,7 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
             ( \ride -> do
                 rideDetail <- ride.id `HMS.lookup` rideDetailsMap
                 booking <- ride.bookingId `HMS.lookup` bookingsMap
-                guard (booking.merchantOperatingCityId == opCity.id && matchesPaymentMethod booking && matchesSos ride)
+                guard (isInOpCities booking.merchantOperatingCityId && matchesPaymentMethod booking && matchesSos ride)
                 riderDetail <- booking.riderId >>= (`HMS.lookup` riderDetailsMap)
                 let fareDiff = mkPrice (Just ride.currency) <$> ride.fare - Just booking.estimatedFare
                     fare = mkPrice (Just ride.currency) <$> ride.fare
@@ -1021,6 +1029,7 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
        in RideItem
             { rideShortId = ride.shortId,
               rideCreatedAt = ride.createdAt,
+              merchantOperatingCityId = booking.merchantOperatingCityId,
               rideDetails = rideDetails,
               riderDetails = riderDetails,
               vehicleServiceTierName = ride.vehicleServiceTierName,
@@ -1067,8 +1076,10 @@ findAllRideItems isDashboardRequest merchant opCity limitVal offsetVal mbBooking
 
 findAllRideItemsV2 ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  -- | Holds the cached lookups to these cities.
+  Maybe [Id DMOC.MerchantOperatingCity] ->
   Merchant ->
-  DMOC.MerchantOperatingCity ->
+  [DMOC.MerchantOperatingCity] ->
   Int ->
   Int ->
   Maybe DRide.RideStatus ->
@@ -1086,7 +1097,7 @@ findAllRideItemsV2 ::
   Maybe HighPrecMoney ->
   Maybe Text ->
   m [RideItemV2]
-findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode mbRideShortId mbRideId mbCustomerPhoneDBHash mbDriverPhoneDBHash mbDriverIdParam mbDriverPhoneNo now mbFrom mbTo mbFromAmount mbToAmount mbFleetOwnerId = do
+findAllRideItemsV2 mbCacheCityIds merchant opCities limitVal offsetVal mbRideStatus mbPaymentMode mbRideShortId mbRideId mbCustomerPhoneDBHash mbDriverPhoneDBHash mbDriverIdParam mbDriverPhoneNo now mbFrom mbTo mbFromAmount mbToAmount mbFleetOwnerId = do
   mbDriver <- case mbDriverPhoneDBHash of
     Just _driverPhoneDBHash ->
       findOneWithKV
@@ -1111,7 +1122,7 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
         Just did | ride.driverId.getId /= did -> throwError $ InvalidRequest "Ride not found for driver"
         _ -> pure ()
       rideDetails <- findOneWithKV [Se.Is BeamRD.id $ Se.Eq $ getId ride.id] >>= fromMaybeM (RideNotFound $ "for ride id: " <> ride.id.getId)
-      pure $ mkRideItemV2 <$> [(rideShortId, ride.id, ride.createdAt, rideDetails.driverName, rideDetails.driverNumber, ride.status) | ride.merchantOperatingCityId == opCity.id]
+      pure $ mkRideItemV2 <$> [(rideShortId, ride.id, ride.createdAt, rideDetails.driverName, rideDetails.driverNumber, ride.status) | isInOpCities ride.merchantOperatingCityId]
     Nothing -> do
       zippedRides <-
         case (mbDriverPhoneDBHash, mbCustomerPhoneDBHash) of
@@ -1120,12 +1131,13 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
             rides <-
               findAllWithOptionsKV
                 [ Se.And
-                    ( [Se.Is BeamR.merchantOperatingCityId $ Se.Eq $ Just opCity.id.getId]
+                    ( [Se.Is BeamR.merchantOperatingCityId $ Se.In $ map (Just . getId . (.id)) opCities]
                         <> [Se.Is BeamR.status $ Se.Eq (fromJust mbRideStatus) | isJust mbRideStatus]
                         <> [Se.Is BeamR.createdAt $ Se.GreaterThanOrEq $ (roundToMidnightUTC $ fromJust mbFrom) | isJust mbFrom]
                         <> [Se.Is BeamR.createdAt $ Se.LessThanOrEq $ (roundToMidnightUTCToDate $ fromJust mbTo) | isJust mbTo]
                         <> [Se.Is BeamR.driverId $ Se.Eq $ fromJust mbDriverId | isJust mbDriverId]
                         <> maybe [] (\foid -> [Se.Is BeamR.fleetOwnerId $ Se.Eq (Just foid)]) mbFleetOwnerId
+                        <> cacheCityCond
                     )
                 ]
                 (Se.Desc BeamR.createdAt)
@@ -1152,6 +1164,7 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
                             <> [Se.Is BeamR.status $ Se.Eq (fromJust mbRideStatus) | isJust mbRideStatus]
                             <> maybe [] (\foid -> [Se.Is BeamR.fleetOwnerId $ Se.Eq (Just foid)]) mbFleetOwnerId
                             <> [Se.Is BeamR.driverId $ Se.Eq did | Just did <- [mbDriverId]]
+                            <> cacheCityCond
                         )
                     ]
                     Nothing
@@ -1172,7 +1185,7 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
                     B.filter_'
                       ( \(ride, rideDetails, booking, riderDetails) ->
                           booking.providerId B.==?. B.val_ (getId merchant.id)
-                            B.&&?. (ride.merchantOperatingCityId B.==?. B.val_ (Just $ getId opCity.id) B.||?. (B.sqlBool_ (B.isNothing_ ride.merchantOperatingCityId) B.&&?. B.sqlBool_ (B.val_ (merchant.city == opCity.city))))
+                            B.&&?. (B.sqlBool_ (ride.merchantOperatingCityId `B.in_` map (B.val_ . Just . getId . (.id)) opCities) B.||?. (B.sqlBool_ (B.isNothing_ ride.merchantOperatingCityId) B.&&?. B.sqlBool_ (B.val_ (merchant.city `elem` map (.city) opCities))))
                             B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\rideShortId -> ride.shortId B.==?. B.val_ (getShortId rideShortId)) mbRideShortId
                             B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\hash -> riderDetails.mobileNumberHash B.==?. B.val_ hash) mbCustomerPhoneDBHash
                             B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\hash -> rideDetails.driverNumberHash B.==?. B.val_ (Just hash)) mbDriverPhoneDBHash
@@ -1212,6 +1225,12 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
 
       pure $ zippedRides <> uniqueResults
   where
+    cacheCityCond = maybe [] (\cityIds -> [Se.Is BeamR.merchantOperatingCityId $ Se.In (Just . getId <$> cityIds)]) mbCacheCityIds
+
+    -- The list can cover several cities; a ride or booking found by its own id, phone or vehicle has to be in one of them.
+    isInOpCities :: Id DMOC.MerchantOperatingCity -> Bool
+    isInOpCities cityId = cityId `elem` map (.id) opCities
+
     mkRideItemV2 :: (ShortId Ride, Id Ride, UTCTime, Text, Maybe (EncryptedHashed Text), DRide.RideStatus) -> RideItemV2
     mkRideItemV2 (rideShortId, rideId, rideCreatedAt, driverName, driverPhoneNo, rideStatus) = do
       RideItemV2 {rideShortId, rideId, rideCreatedAt, driverName, driverPhoneNo, rideStatus}
@@ -1239,7 +1258,7 @@ findAllRideItemsV2 merchant opCity limitVal offsetVal mbRideStatus mbPaymentMode
             ( \ride -> do
                 rideDetail <- ride.id `HMS.lookup` rideDetailsMap
                 booking <- ride.bookingId `HMS.lookup` bookingsMap
-                guard (ride.merchantOperatingCityId == opCity.id)
+                guard (isInOpCities ride.merchantOperatingCityId)
                 _riderDetail <- booking.riderId >>= (`HMS.lookup` riderDetailsMap)
                 Just (mkRideItemV2 (ride.shortId, ride.id, ride.createdAt, rideDetail.driverName, rideDetail.driverNumber, ride.status))
             )

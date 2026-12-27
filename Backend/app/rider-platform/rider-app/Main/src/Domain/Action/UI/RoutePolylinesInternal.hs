@@ -1,5 +1,6 @@
 module Domain.Action.UI.RoutePolylinesInternal
   ( getInternalRoutePolylines,
+    checkApiKey,
   )
 where
 

@@ -94,8 +94,11 @@ and booking (`SharedLogic/CorporateShuttle/Trips.hs`): its route, trip, stop, ti
 was confirmed on (in the trip id), a no-show (a cancellation with reason `NO_SHOW`, the customer at fault). While a
 session is open the rows are where its riders ride: a rider's reschedule and ops moving someone for the day are written
 on the row, and the planner keeps each rider there while a trip serves it; a form change resets the rider's open rows so
-the plan places them afresh. Ops' hand placement of a rider is on their interest row (`morningOpsRouteId` and the like),
-ops' route edits in GIMS itself: stops in its editor, the vehicle as the route's tag. The fixed plan of a session is its confirmed rows, with Redis keeping the plan
+the plan places them afresh. Ops' hand placement of a rider is on their recurring trip leg (`opsRouteCode`, `opsStopCode`);
+a stop ops make themselves for a rider is the leg's stop (`stopCode`, `stopLat`, `stopLon`, `stopName`, source CHOSEN, as
+a stop chosen in the app), its code made from its place as the planner's are, so the planner plans them there and puts the
+stop on the route ops picked when the route lacks it; ops' route edits in GIMS itself: stops in its editor, the vehicle as the route's tag (the console's Routes view edits
+travel there in the GTFS feed published with them, nothing is kept on the backend). The fixed plan of a session is its confirmed rows, with Redis keeping the plan
 object (shapes, metrics) while the session lives and rebuilding it from the rows otherwise. A session's window and
 confirm-by time are computed from the config and the base plan, never stored. What remains in Redis: the planner's
 caches (plans, trial plans, road lines, maps results), the GIMS base copy with its road lines, the draft the feed was

@@ -20,6 +20,7 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.RefundRequest as DRefundRequest
 import qualified Domain.Types.Ride
 import qualified Domain.Types.RideStatus
+import qualified Domain.Types.SupportRefund as Fields
 import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Types.VehicleCategory as DV
@@ -61,6 +62,7 @@ import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
 import qualified SharedLogic.RiderPayment.Purpose.RideFare as RideFare
 import qualified SharedLogic.RiderPayment.Purpose.Tip as Tip
 import qualified SharedLogic.RiderPayment.Refund as Refund
+import qualified SharedLogic.SupportRefund.Policy as SupportRefundPolicy
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
@@ -70,6 +72,7 @@ import qualified Storage.Queries.PaymentCustomer as QPaymentCustomer
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.RefundRequest as QRefundRequest
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.SupportRefund as QSupportRefund
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Payment as TPayment
@@ -393,8 +396,15 @@ buildRefundRequestRow ctx evidenceS3Path code description requestedAmount refund
   pure
     DRefundRequest.RefundRequest
       { id = newId,
-        orderId = ctx.orderId,
-        transactionId = ctx.transaction.id,
+        requestType = Just DRefundRequest.STANDARD,
+        stage = Nothing,
+        subjectId = Nothing,
+        raisedById = Nothing,
+        currentPool = Nothing,
+        currentDeadline = Nothing,
+        supportDetails = Nothing,
+        orderId = Just ctx.orderId,
+        transactionId = Just ctx.transaction.id,
         transactionAmount = ctx.transaction.amount,
         currency = ctx.transaction.currency,
         refundPurpose = ctx.refundPurpose,
@@ -509,7 +519,7 @@ getPaymentRefundRequest (mbPersonId, _merchantId) rideId = do
   SPayment.getOrderIdForRide rideId >>= \case
     Nothing -> pure $ API.Types.UI.RidePayment.RefundRequestListResp {refundRequests = []}
     Just orderId -> do
-      rows <- QRefundRequest.findAllByOrderId orderId
+      rows <- QRefundRequest.findAllByOrderId (Just orderId)
       forM_ rows $ \rr ->
         unless (rr.personId == personId) $
           throwError $ InvalidRequest "Person is not the owner of the ride"
@@ -626,7 +636,7 @@ fetchPaymentRefundRequestInfo ::
   DRefundRequest.RefundRequest ->
   Environment.Flow resp
 fetchPaymentRefundRequestInfo h refreshRefunds refundRequest = do
-  let orderId = refundRequest.orderId
+  orderId <- QRefundRequest.orderIdOf refundRequest
   eResult <- Redis.whenWithLockRedisAndReturnValue (refundRequestProccessingKey orderId) 60 $ do
     h.validateRefundRequestOwner refundRequest
     evidence <- fetchEvidenceFromS3 refundRequest
@@ -636,7 +646,7 @@ fetchPaymentRefundRequestInfo h refreshRefunds refundRequest = do
         rideId <- SPayment.getRideIdForOrder orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> orderId.getId)
         ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
         booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-        mbResult <- SPayment.getRefundStatusForOrder refundRequest.merchantId refundRequest.merchantOperatingCityId booking.paymentMode refundRequest.orderId refundRequest.refundsId
+        mbResult <- SPayment.getRefundStatusForOrder refundRequest.merchantId refundRequest.merchantOperatingCityId booking.paymentMode orderId refundRequest.refundsId
         case mbResult of
           Nothing -> pure $ h.mkRefundRequestInfoResp refundRequest evidence Nothing Nothing Nothing
           Just result -> do
@@ -680,16 +690,17 @@ createPaymentRefundRequest ::
   Environment.Flow resp
 
 -- | The Charge a refund request is raised against, for the city's policy on refunds.
-chargePurposeOfRefund :: DRefundRequest.RefundPurpose -> RC.ChargePurpose
+chargePurposeOfRefund :: DRefundRequest.RefundPurpose -> Kernel.Prelude.Maybe RC.ChargePurpose
 chargePurposeOfRefund = \case
-  DRefundRequest.RIDE_FARE -> RC.RideFare
-  DRefundRequest.CANCELLATION_FEE -> RC.CancellationFee
-  DRefundRequest.BOOKING_DEPOSIT -> RC.BookingDeposit
+  DRefundRequest.RIDE_FARE -> Just RC.RideFare
+  DRefundRequest.CANCELLATION_FEE -> Just RC.CancellationFee
+  DRefundRequest.BOOKING_DEPOSIT -> Just RC.BookingDeposit
+  DRefundRequest.TICKET_FARE -> Nothing
 
 createPaymentRefundRequest h rideId = do
   orderId <- SPayment.getOrderIdForRide rideId >>= fromMaybeM (InvalidRequest $ "No payment order found for ride " <> rideId.getId <> " — cash/offline rides cannot be refunded")
   eResult <- Redis.whenWithLockRedisAndReturnValue (refundRequestProccessingKey orderId) 60 $ do
-    existingRequests <- QRefundRequest.findAllByOrderId orderId
+    existingRequests <- QRefundRequest.findAllByOrderId (Just orderId)
     when (any (\r -> r.status `elem` [DRefundRequest.OPEN, DRefundRequest.APPROVED]) existingRequests) $
       throwError (InvalidRequest $ "A refund request is already in process for this order; please retry after it is resolved. Order: " <> orderId.getId)
     ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
@@ -700,7 +711,7 @@ createPaymentRefundRequest h rideId = do
       Domain.Types.RideStatus.CANCELLED -> pure DRefundRequest.CANCELLATION_FEE
       _ -> throwError $ RideInvalidStatus ("Refund request available only for COMPLETED or CANCELLED ride. Ride status: " <> show ride.status)
     -- Per-city kill-switch: the city's policy for this purpose must allow refund requests.
-    refundsEnabled <- ChargePolicy.refundsEnabledFor booking.merchantOperatingCityId (chargePurposeOfRefund refundPurpose)
+    refundsEnabled <- maybe (pure False) (ChargePolicy.refundsEnabledFor booking.merchantOperatingCityId) (chargePurposeOfRefund refundPurpose)
     unless refundsEnabled $
       throwError (InvalidRequest "Payment refunds are not enabled for this city")
     unless (ride.paymentStatus == Domain.Types.Ride.Completed) $
@@ -756,6 +767,16 @@ validateRefundComponents rideId booking comps = do
               <> ") exceeds the refundable cap "
               <> show cap
         )
+  -- Support refunds are not split by component, so they are held against the ride's total.
+  supportRefunds <- filter (SupportRefundPolicy.countsTowardsCumulative . (.status)) <$> QSupportRefund.findAllBySubjectId rideId.getId
+  unless (null supportRefunds) $ do
+    let allComponents = [minBound .. maxBound]
+        rounded = roundAmountByCurrency booking.estimatedFare.currency
+        paid = sum $ map (uncurry (+) . componentAmounts) allComponents
+        refunded = sum (map (.amount) supportRefunds) + sum (map (RidePaymentFinance.settledRefundByComponent refundEntries) allComponents)
+        requested = sum $ map (.amount.amount) comps
+    when (SupportRefundPolicy.exceedsPaidAmount (Just $ rounded paid) 0 (rounded $ refunded + requested)) $
+      throwError (InvalidRequest $ "Refund of " <> show requested <> " exceeds what is left to refund on this ride (paid " <> show paid <> ", already refunded or being refunded " <> show refunded <> ")")
 
 -- | What a refund request gives back, per component, and the platform-funded discount recovered from
 --   the driver's side when ops said so. The inputs of 'SharedLogic.RiderPayment.Charge.refundSettled'.
@@ -790,7 +811,7 @@ fetchEvidenceFromS3 refundRequest = forM refundRequest.evidenceS3Path $ \evidenc
       S3.get $ Text.unpack evidenceS3Path
   case eImage of
     Left _err -> do
-      logError $ "Evidence image locked: " <> refundRequest.orderId.getId
+      logError $ "Evidence image locked for refund request: " <> refundRequest.id.getId
       throwError (InvalidRequest "Evidence image locked")
     Right image -> pure image
 

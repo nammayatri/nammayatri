@@ -6,7 +6,6 @@ module: CRIS
 
 types:
   GetSDKDataRequest:
-    mobileNo: Text
     deviceID: Text
     derive: "Show"
 

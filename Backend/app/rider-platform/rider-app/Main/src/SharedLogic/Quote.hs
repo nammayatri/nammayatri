@@ -72,7 +72,7 @@ data QuoteAPIEntity = QuoteAPIEntity
 
 data QuoteBreakupAPIEntity = QuoteBreakupAPIEntity
   { title :: Text,
-    priceWithCurrency :: PriceAPIEntity
+    priceWithCurrency :: PriceItemAPIEntity
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -109,7 +109,7 @@ mkQuoteBreakupAPIEntity :: QuoteBreakup -> QuoteBreakupAPIEntity
 mkQuoteBreakupAPIEntity QuoteBreakup {..} = do
   QuoteBreakupAPIEntity
     { title = title,
-      priceWithCurrency = mkRoundedPriceAPIEntity price
+      priceWithCurrency = mkPriceItemAPIEntity price
     }
 
 instance ToJSON QuoteAPIDetails where

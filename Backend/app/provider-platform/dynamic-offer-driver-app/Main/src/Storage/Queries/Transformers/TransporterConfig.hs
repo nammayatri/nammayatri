@@ -102,7 +102,8 @@ parseDriverWalletConfig merchantOperatingCityId mbVal = do
             connectAccountChargeDayOfWeek = Nothing,
             connectAccountChargeDayOfMonth = Nothing,
             instantPayoutExcludedRoles = Nothing,
-            requireBapSettlementConfirmation = Nothing
+            requireBapSettlementConfirmation = Nothing,
+            showWithdrawOption = Nothing
           }
   parseFieldWithDefaultM "transporterConfig" "driverWalletConfig" merchantOperatingCityId def parseDriverWalletConfigWithDefault mbVal
 

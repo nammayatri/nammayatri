@@ -33,7 +33,8 @@ findAllByBatchId batchId = do findAllWithKV [Se.Is Beam.batchId $ Se.Eq (Kernel.
 findByEntity ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Common.EntityName -> m (Maybe Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest))
+  Kernel.Prelude.Maybe Lib.Payment.Domain.Types.Common.EntityName ->
+  m (Maybe Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest)
 findByEntity entityId entityName = do findOneWithKV [Se.And [Se.Is Beam.entityId $ Se.Eq entityId, Se.Is Beam.entityName $ Se.Eq entityName]]
 
 findById ::
@@ -48,7 +49,10 @@ findManyByEntityIds entityId = do findAllWithKV [Se.And [Se.Is Beam.entityId $ S
 updateCashDetailsById ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> m ())))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest ->
+  m ()
 updateCashDetailsById cashMarkedById cashMarkedByName cashMarkedAt id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -62,24 +66,28 @@ updateCashDetailsById cashMarkedById cashMarkedByName cashMarkedAt id = do
 updatePayoutTransactionIdById ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> m ())
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest ->
+  m ()
 updatePayoutTransactionIdById payoutTransactionId id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.payoutTransactionId payoutTransactionId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateRetryCountById :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> m ())
+updateRetryCountById :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> m ()
 updateRetryCountById retryCount id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.retryCount retryCount, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateStatusById ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus ->
-  (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> m ())
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest ->
+  m ()
 updateStatusById status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateStatusWithReasonById ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest ->
+  m ()
 updateStatusWithReasonById status failureReason id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.failureReason failureReason, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]

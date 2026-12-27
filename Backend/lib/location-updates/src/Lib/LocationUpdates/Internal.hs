@@ -224,9 +224,8 @@ recalcDistanceBatches h@RideInterpolationHandler {..} ending driverId estDist es
   unless (null accWaypoints) $ do
     let currentLastTwoPoints = takeLastTwo (toList accWaypoints)
     Redis.setExp (lastTwoOnRidePointsRedisKey driverId) currentLastTwoPoints 21600 -- 6 hours
-    let recomputeIfPickupDropNotOutsideOfThreshold = getRecomputeIfPickupDropNotOutsideOfThreshold
     _ <- processPassedThroughDrop
-    let snapToRoadCallCondition = (routeDeviation && recomputeIfPickupDropNotOutsideOfThreshold) || pickupDropOutsideThreshold || isJust rectifyDistantPointsFailureUsing || isJust estTollCharges || tollRouteDeviation
+    let snapToRoadCallCondition = routeDeviation || pickupDropOutsideThreshold || isJust rectifyDistantPointsFailureUsing || isJust estTollCharges || tollRouteDeviation
     if ending
       then do
         let estimatedTollInfo =
@@ -328,7 +327,7 @@ recalcDistanceBatchStep RideInterpolationHandler {..} isMeterRide distanceCalcRe
   whenJust mbTollChargesAndNames $ \tollInfo -> do
     void $ Redis.rPushExp (onRideTollNamesKey driverId) tollInfo.tollNames 21600
     void $ Redis.rPushExp (onRideTollIdsKey driverId) tollInfo.tollIds 21600
-    void $ Redis.incrby (onRideTollChargesKey driverId) (round tollInfo.tollCharges.getHighPrecMoney)
+    void $ Redis.incrby Redis.ApproxCounter (onRideTollChargesKey driverId) (round tollInfo.tollCharges.getHighPrecMoney)
     Redis.expire (onRideTollChargesKey driverId) 21600 -- 6 hours
   whenJust (nonEmpty interpolatedWps) $ \nonEmptyInterpolatedWps -> do
     addInterpolatedPoints driverId nonEmptyInterpolatedWps

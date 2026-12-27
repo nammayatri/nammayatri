@@ -59,6 +59,7 @@ import Servant hiding (serveDirectoryWebApp)
 import Servant.OpenApi
 import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo as ActorInfo
+import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
 type DriverOfferAPI =
   MainAPI
@@ -85,12 +86,14 @@ type MainAPI =
              :> Idfy.IdfyWebhookAPI
          )
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
+             :> CCP.CloudIdentifier ('CCP.IdInBody '["content", "order", "order_id"]) 'CCP.ResolveTagged
              :> Juspay.JuspayWebhookAPI
          )
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
              :> QueryParam "city" Context.City
              :> QueryParam "serviceName" Plan.ServiceNames
              :> "v2"
+             :> CCP.CloudIdentifier ('CCP.IdInBody '["content", "order", "order_id"]) 'CCP.ResolveTagged
              :> Juspay.JuspayWebhookAPI
          )
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)

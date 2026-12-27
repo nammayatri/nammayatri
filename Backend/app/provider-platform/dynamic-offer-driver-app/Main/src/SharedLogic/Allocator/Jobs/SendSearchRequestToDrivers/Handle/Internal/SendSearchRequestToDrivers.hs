@@ -199,11 +199,12 @@ sendSearchRequestToDrivers ::
   DST.SearchTry ->
   DriverPoolConfig ->
   Maybe RiderDetails ->
+  Maybe DRB.Booking ->
   [SDP.DriverPoolWithActualDistResult] ->
   [Id Driver] ->
   GoHomeConfig ->
   m ()
-sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuoteDetails oldSearchReq searchTry driverPoolConfig mbRiderDetails driverPool prevBatchDrivers goHomeConfig = do
+sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuoteDetails oldSearchReq searchTry driverPoolConfig mbRiderDetails mbBooking driverPool prevBatchDrivers goHomeConfig = do
   logInfo $ "Send search requests to driver pool batch-" <> show driverPool
 
   -- We update few things during 1st batch in searchReq table which is not being passed in above Search request, hence fetch search request again if it is first batch
@@ -339,6 +340,8 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
   walletFloorByTier <- liftIO $ newIORef M.empty
   pushTemplateByLanguage <- liftIO $ newIORef M.empty
   tierNameByLanguageAndTier <- liftIO $ newIORef M.empty
+  -- A shared run's seat count, from the booking the caller already loaded: the same for every driver of the batch.
+  let mbRunPassengers = USRD.runPassengerCount searchTry mbBooking
   forM_ driverPoolZipSearchRequests $ \(dPoolRes, sReqFD) -> do
     let language = fromMaybe Maps.ENGLISH dPoolRes.driverPoolResult.language
     let needTranslation = language `elem` transporterConfig.languagesToBeTranslated
@@ -363,7 +366,7 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
     mbTierName <-
       lookupOncePerKey tierNameByLanguageAndTier (language, sReqFD.vehicleServiceTier, sReqFD.vehicleServiceTierName) $
         USRD.translatedTierName language searchReq sReqFD
-    let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
+    let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName, USRD.numberOfPassengers = mbRunPassengers}
     Notify.cachePayloadForIOS sReqFD.clientDevice (USRD.mkSentEntityKey sReqFD.id) entityData entityData.searchRequestValidTill
     -- Notify.notifyOnNewSearchRequestAvailable searchReq.merchantOperatingCityId sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData
     -- A failure for one driver (e.g. no push template for his language) must not stop the push

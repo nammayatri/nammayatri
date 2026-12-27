@@ -28,6 +28,7 @@ data SavedReqLocation = SavedReqLocation
     isMoved :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     kind :: Kernel.Prelude.Maybe Domain.Types.SavedReqLocation.SavedReqLocationKind,
     lat :: Kernel.Prelude.Double,
+    liveShard :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     locationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     lon :: Kernel.Prelude.Double,
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),

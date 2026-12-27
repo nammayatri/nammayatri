@@ -142,7 +142,7 @@ type GetDriverRegistrationUnderReviewDrivers =
     :> API.Types.ProviderPlatform.Management.DriverRegistration.GetDriverRegistrationUnderReviewDrivers
 
 type GetDriverRegistrationDocumentsInfo =
-  DashboardUserAuth
+  DashboardUserAuthS2S
     'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_MANAGEMENT/DRIVER_REGISTRATION/GET_DRIVER_REGISTRATION_DOCUMENTS_INFO"
     :> API.Types.ProviderPlatform.Management.DriverRegistration.GetDriverRegistrationDocumentsInfo
@@ -197,7 +197,7 @@ getDriverRegistrationDocumentsList merchantShortId opCity dashboardUser driverId
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.DriverRegistration.getDriverRegistrationDocumentsList merchantShortId opCity driverId docType rcId
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.DriverRegistration.getDriverRegistrationDocumentsList merchantShortId opCity dashboardUser driverId docType rcId
     )
 
 getDriverRegistrationGetDocument :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.DocumentType -> Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.EntityType -> Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.GetDocumentResponse

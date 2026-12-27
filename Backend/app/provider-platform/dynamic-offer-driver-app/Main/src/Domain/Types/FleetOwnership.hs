@@ -10,13 +10,14 @@ import qualified Dashboard.Common.VehicleOwnership as DVO
 import Data.Aeson
 import Data.OpenApi (ToSchema (..))
 import qualified Data.Text as T
+import qualified Domain.Types.Person as DP
 import Kernel.Prelude
 import qualified Kernel.Storage.ClickhouseV2 as CH
 import Kernel.Utils.TH
 import qualified Text.Show (show)
 import Tools.Beam.UtilsTH
 
-data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET | NORMAL_PRIVATE_VEHICLE_FLEET
+data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET | NORMAL_PRIVATE_VEHICLE_FLEET | DRIVER_PAID_FLEET
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema, Bounded, Enum)
 
 data FleetOnboardingType = AnyFleet | Fleet FleetType
@@ -108,6 +109,7 @@ fleetTypeDims = \case
   BUSINESS_FLEET -> (Commercial, DVO.FleetOwned, FleetOwned)
   NORMAL_PRIVATE_VEHICLE_FLEET -> (Private, DVO.FleetOwned, NoCompany)
   NORMAL_FLEET -> (Commercial, DVO.FleetOwned, NoCompany)
+  DRIVER_PAID_FLEET -> (Commercial, DVO.DriverOwned, DriverOwned)
 
 onboardingTypeDims :: OnboardingType -> (VehicleType, DVO.VehicleOwnership, CompanyOwnership)
 onboardingTypeDims = \case
@@ -131,6 +133,7 @@ isNormalFleet :: FleetType -> Bool
 isNormalFleet = \case
   NORMAL_FLEET -> True
   NORMAL_PRIVATE_VEHICLE_FLEET -> True
+  DRIVER_PAID_FLEET -> True
   RENTAL_FLEET -> False
   BUSINESS_FLEET -> False
 
@@ -138,3 +141,9 @@ isFleetOnboardingType :: OnboardingType -> Bool
 isFleetOnboardingType = \case
   Individual {} -> False
   _ -> True
+
+isFleetRole :: DP.Role -> Bool
+isFleetRole = \case
+  DP.FLEET_OWNER -> True
+  DP.FLEET_BUSINESS -> True
+  _ -> False

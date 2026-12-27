@@ -21,6 +21,7 @@ where
 
 import qualified API.Action.UI.LegalPublishInternal as LegalPublishInternal
 import qualified API.Action.UI.RoutePolylinesInternal as RoutePolylinesInternal
+import qualified API.Action.UI.TripActualsInternal as TripActualsInternal
 import qualified API.Beckn as Beckn
 import qualified API.Beckn.FRFSSeller as BecknFRFSSeller
 import qualified API.Beckn.FRFSSeller.Onboarding as BecknFRFSSellerOnboarding
@@ -56,6 +57,7 @@ import Servant.OpenApi
 import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo as ActorInfo
 import qualified Tools.Payment as TPayment
+import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 
 type API =
   MainAPI
@@ -79,6 +81,7 @@ type MainAPI =
              :> QueryParam "city" Context.City
              :> QueryParam "serviceType" TPayment.PaymentServiceType
              :> QueryParam "placeId" Text
+             :> CCP.CloudIdentifier ('CCP.IdInBody '["content", "order", "order_id"]) 'CCP.ResolveTagged
              :> Juspay.JuspayWebhookAPI
          )
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
@@ -99,6 +102,7 @@ type MainAPI =
     :<|> Internal.API
     :<|> LegalPublishInternal.API
     :<|> RoutePolylinesInternal.API
+    :<|> TripActualsInternal.API
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
              :> QueryParam "city" Context.City
              :> "v2"
@@ -139,6 +143,7 @@ mainServer =
     :<|> Internal.handler
     :<|> LegalPublishInternal.handler
     :<|> RoutePolylinesInternal.handler
+    :<|> TripActualsInternal.handler
     :<|> juspayPayoutWebhookHandlerV2
     :<|> FRFSMetrics.handler
     :<|> MetaWhatsappWebhook.handler

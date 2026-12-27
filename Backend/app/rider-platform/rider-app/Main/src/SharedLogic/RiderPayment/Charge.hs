@@ -843,7 +843,7 @@ refundToSource charge booking = do
       RC.CancellationFee -> DRefundRequest.CANCELLATION_FEE
       _ -> DRefundRequest.RIDE_FARE
     findOrCreateRequest order = do
-      existing <- filter (\r -> r.refundPurpose == requestPurpose) <$> QRefundRequest.findAllByOrderId order.id
+      existing <- filter (\r -> r.refundPurpose == requestPurpose) <$> QRefundRequest.findAllByOrderId (Just order.id)
       case find (\r -> r.status `elem` [DRefundRequest.OPEN, DRefundRequest.APPROVED]) existing of
         Just live -> pure (Just live)
         Nothing
@@ -858,8 +858,15 @@ refundToSource charge booking = do
                 let reqRow =
                       DRefundRequest.RefundRequest
                         { id = reqId,
-                          orderId = order.id,
-                          transactionId = txn.id,
+                          requestType = Just DRefundRequest.STANDARD,
+                          stage = Nothing,
+                          subjectId = Nothing,
+                          raisedById = Nothing,
+                          currentPool = Nothing,
+                          currentDeadline = Nothing,
+                          supportDetails = Nothing,
+                          orderId = Just order.id,
+                          transactionId = Just txn.id,
                           transactionAmount = order.amount,
                           currency = order.currency,
                           refundPurpose = requestPurpose,
@@ -900,7 +907,8 @@ refundSettled ::
   Bool ->
   m (Either FinanceError DT.Transfer)
 refundSettled booking ride req splits discountRecovery retry = do
-  order <- QOrder.findById req.orderId >>= fromMaybeM (PaymentOrderNotFound req.orderId.getId)
+  orderId <- QRefundRequest.orderIdOf req
+  order <- QOrder.findById orderId >>= fromMaybeM (PaymentOrderNotFound orderId.getId)
   account <- walletAccount booking req.currency
   let creditCtx = RidePayment.applyBookingProviderFieldsToCtx booking (walletCtx booking req.currency ride.id.getId)
       taxRegime = RidePayment.ledgerTaxRegime booking.riderTaxRates [] creditCtx

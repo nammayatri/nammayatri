@@ -207,7 +207,8 @@ mkHandle =
       syncCampaignMembership = Just $ \personId mbPayload -> do
         MgCampaignSync.syncCampaignMembership personId mbPayload
         FDS.reconcileAutoAssignAfterMgSync personId (fmap (.snapshot) mbPayload),
-      clearCampaignMembership = Just SLJourney.clearDriverCampaignMembership
+      clearCampaignMembership = Just SLJourney.clearDriverCampaignMembership,
+      findCampaignCancellationAmounts = Nothing
     }
 
 getIncentiveJourneyList ::

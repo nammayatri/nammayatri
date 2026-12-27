@@ -48,6 +48,22 @@ sumPendingByFromAccount accountId = do
       _ -> False
   pure $ sum [e.amount | e <- entries, e.toAccountId `notElem` govIds]
 
+-- | PENDING entries crediting an account, of the given reference types.
+findPendingToAccountByReferenceTypes ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Account.Account ->
+  [Text] ->
+  m [Domain.LedgerEntry]
+findPendingToAccountByReferenceTypes _ [] = pure []
+findPendingToAccountByReferenceTypes accountId referenceTypes =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is Beam.toAccountId $ Se.Eq (Kernel.Types.Id.getId accountId),
+          Se.Is Beam.status $ Se.Eq Domain.PENDING,
+          Se.Is Beam.referenceType $ Se.In referenceTypes
+        ]
+    ]
+
 -- | Every ledger entry under one reference id, whatever its reference type.
 findByReferenceId ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>

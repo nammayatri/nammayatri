@@ -9,6 +9,7 @@ import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time
+import qualified Domain.Types.TranslationKey
 import qualified Domain.Types.VehicleCategory
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
@@ -76,7 +77,8 @@ data OfferPayoutItem = OfferPayoutItem
     bookingId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rideId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rideShortId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    createdAt :: Kernel.Prelude.UTCTime
+    createdAt :: Kernel.Prelude.UTCTime,
+    failureReason :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -513,7 +515,10 @@ type GetPayoutPayoutOfferPayouts =
     :> QueryParam
          "phoneNumber"
          Kernel.Prelude.Text
-    :> MandatoryQueryParam "status" [Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus]
+    :> QueryParam "rideShortId" Kernel.Prelude.Text
+    :> MandatoryQueryParam
+         "status"
+         [Lib.Payment.Domain.Types.PayoutRequest.PayoutRequestStatus]
     :> Get
          '[JSON]
          OfferPayoutListRes
@@ -531,6 +536,13 @@ type PostPayoutPayoutApprove =
     :> Post
          '[JSON]
          Kernel.Types.APISuccess.APISuccess
+
+type PostPayoutPayoutReject =
+  "payout" :> Capture "payoutRequestId" (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest) :> "reject"
+    :> ReqBody
+         '[JSON]
+         Lib.Payment.API.Payout.Types.PayoutCancelReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostPayoutPayoutCancel =
   "payout" :> Capture "payoutRequestId" (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutRequest.PayoutRequest) :> "cancel"
@@ -626,6 +638,7 @@ data PayoutUserActionType
   | GET_PAYOUT_PAYOUT
   | POST_PAYOUT_PAYOUT_RETRY
   | POST_PAYOUT_PAYOUT_APPROVE
+  | POST_PAYOUT_PAYOUT_REJECT
   | POST_PAYOUT_PAYOUT_CANCEL
   | POST_PAYOUT_PAYOUT_CASH
   | POST_PAYOUT_PAYOUT_VPA_DELETE

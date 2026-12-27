@@ -34,6 +34,10 @@ types:
     riders: "Maybe [!Text]" # person ids of the route's riders who board or leave here (none at the office); none for a stop from GIMS
     riderWalkMeters: "Maybe [Int]" # each of those riders' walk from home to here along the streets, in the same order; none when not known
     riderDirectMinutes: "Maybe [Maybe Int]" # each of those riders' drive straight between home and the office with the plan's traffic, in the same order; none where not known
+    walks: "Maybe [ShuttleStopWalk]" # the walk here along the streets of every rider of the company that way who lives near, on the route or not (from the home of an open request); the city's routes only
+  ShuttleStopWalk:
+    personId: Id Person
+    meters: Int
 
   # A published trip on the day asked for (or on every day it runs, when no day is asked for).
   ShuttlePublishedTripInfo:
@@ -64,6 +68,26 @@ types:
     fileName: "!Text" # <city>.corp_shuttle.gtfs.zip
     gtfsZipBase64: "!Text"
 
+  # Ops' edits to the routes, made in the console's Routes view: laid over the routes once, into the feed published (the
+  # zip ops load into GIMS); the base saved from GIMS then has them. Nothing is kept here: GIMS is where the routes live.
+  ShuttleRoutesPublishReq:
+    edits: "[ShuttleRouteEdit]"
+    derive: "'HideSecrets"
+
+  # One route's edit: its pickup stops in the order driven (a stop left out is taken off, its riders go to the nearest stop
+  # kept; no stops: as they are), each where it was moved to (none: where it is), and the vehicle chosen for it (none: as
+  # it is)
+  ShuttleRouteEdit:
+    routeCode: Text
+    stops: "[ShuttleRouteEditStop]"
+    vehicle: Maybe ServiceTierType
+
+  ShuttleRouteEditStop:
+    stopCode: Text
+    name: Maybe Text # its new name, on every route that stops there (none: as it is)
+    lat: Maybe Double
+    lon: Maybe Double
+
   # A rider's shuttle subscription (purchased_pass with its latest term in purchased_pass_payment), with their form.
   ShuttleSubscriptionItem:
     personId: Id Person
@@ -80,6 +104,7 @@ types:
     routeId: "Maybe !Text"
     tripId: "Maybe !Text"
     timeSlot: "Maybe !Text" # HH:MM at the office
+    stopCode: "Maybe !Text" # the stop they board at (morning) or leave at (evening): routes can name two stops alike
     stopName: "Maybe !Text"
     stopTime: "Maybe !Text" # HH:MM pickup (morning) or drop (evening)
     officeName: "Maybe !Text"
@@ -97,6 +122,13 @@ types:
   ShuttleSubscriptionListResp:
     subscriptions: "[ShuttleSubscriptionItem]"
     finalised: Bool # the session's cancellation window closed and its plan is fixed
+    arrivals: "Maybe [ShuttleStopArrival]" # the stops the session's drivers have reached; none without a date and session
+
+  # A trip's driver arrived at a stop of it, as they said in the driver app.
+  ShuttleStopArrival:
+    tripId: "!Text"
+    stopCode: "!Text"
+    arrivedAt: UTCTime
 
   ShuttlePublishedRoutesResp:
     feedKey: "Maybe !Text" # corp_<city>: the city's corporate feed in GIMS
@@ -252,31 +284,71 @@ types:
   ShuttleHistoryResp:
     sessions: "[ShuttleHistorySession]" # newest first; only dates and sessions with a trip
 
-  # Run GIMS on riders' stop requests before ops review them: the city is planned as if those requests were approved (a
-  # trial plan, kept apart: the routes, the GTFS feed and the base are left as they are)
+  # Plan these riders and nobody else, for ops to look at (nothing is saved: requests/decisions saves it). Each way they
+  # have no stop: at a stop the routes have, else at a stop added to a route, else on a route of their own with the
+  # vehicles given.
+  # replan: instead, new routes are made for these riders both ways from nothing, in place of the routes only they are on;
+  # the other routes stay, without them. No other route is changed either way.
   ShuttleStopGimsCheckReq:
     personIds: "[Id Person]"
+    vehicles: "Maybe [ShuttleVehicleCount]"
+    replan: Maybe Bool
     derive: "'HideSecrets"
-
-  # A route the trial plan puts the rider on, and the stop they board or leave at
+  # How many of a vehicle the new routes may use
+  ShuttleVehicleCount:
+    serviceTier: ServiceTierType
+    count: Int
+  # A route the rider would be on one way, and the stop they board or leave at. kind: EXISTING_STOP (the route stops there),
+  # NEW_STOP (the stop is added to the route) or NEW_ROUTE (one of the routes of the answer)
   ShuttleStopGimsRoute:
+    session: ShuttleSession
+    kind: "!Text"
     routeCode: "!Text"
     routeName: "!Text"
     stopCode: "!Text"
     stopName: "!Text"
+    lat: Double
+    lon: Double
+    walkMeters: Maybe Int
     slots: "[!Text]" # HH:MM of the trips the rider is on
-
-  # served: the trial plan serves the rider (routes: where); else reason and detail say why not (as the unserved riders')
+  # served: the rider has a stop every way they ride (routes: the new ones); else reason and detail say why not (as the
+  # unserved riders')
   ShuttleStopGimsCheckItem:
     personId: Id Person
     served: Bool
     routes: "[ShuttleStopGimsRoute]"
     reason: "Maybe !Text"
     detail: "Maybe !Text"
-
+    options: "[ShuttleStopGimsOption]" # not served: the routes there are they could go on, with what that takes
+    waysLeft: "Maybe [ShuttleSession]" # not served: the ways they have no place yet
+  # A route the city's limits keep a rider off, and what it takes (up to the city's caps): each value given is one to
+  # change for them: the walk to the stop (walkMeters), the extra ride share (extraRidePercent), the route's vehicle (one that seats riders), or
+  # their time at the office (time, HH:MM: the route's trip). None given: it fits as it is.
+  ShuttleStopGimsOption:
+    place: ShuttleStopGimsRoute
+    walkMeters: Maybe Int
+    extraRidePercent: Maybe Int
+    vehicle: Maybe ServiceTierType # the smallest that seats them all (ops choose the one it gets)
+    riders: Maybe Int # with vehicle: the riders on the route's trip once they are added
+    time: "Maybe !Text"
   ShuttleStopGimsCheckResp:
     results: "[ShuttleStopGimsCheckItem]"
-
+    routes: "[ShuttleRoutePlan]" # the routes made, or planned again, as requests/decisions takes them
+  # A whole route with its one trip: its pickup stops in the order driven (the office is put at its end) and who uses each.
+  # Saved, it stands in for the route of that code, if there is one; with no stops that route is taken out.
+  ShuttleRoutePlan:
+    routeCode: "!Text"
+    passOrganizationId: Id PassOrganization
+    session: ShuttleSession
+    slot: "!Text" # HH:MM at the office
+    vehicle: ServiceTierType
+    stops: "[ShuttleRoutePlanStop]"
+  ShuttleRoutePlanStop:
+    stopCode: "!Text"
+    name: "!Text"
+    lat: Double
+    lon: Double
+    riders: "[Id Person]"
   # A company's stop mode: allowAnyLocation true: employees pick any location; false: one of the company's GIMS stops.
   # cityDefault: the company has no mode of its own and follows the city's corporateShuttleConfig.allowNewStops.
   ShuttleCompanyStopModeItem:
@@ -294,7 +366,7 @@ types:
     allowAnyLocation: Maybe Bool
     derive: "'HideSecrets"
 
-  # Manual mode: one date and session's routes typed in by ops instead of planned. Each route's stops in any order (they
+  # Manual mode: runs typed in by ops, beside the session's planned trips. Each route's stops in any order (they
   # are driven in time order), each with the mobile numbers of the riders it picks up (morning) or drops (evening), and
   # the driver whose phone number is given drives it: their run is handed to them, never searched for.
   ShuttleManualRunsReq:
@@ -323,7 +395,8 @@ types:
 
   ShuttleManualRider:
     name: "!Text"
-    mobileNumber: "!Text" # a number with no rider app account gets one, under this name
+    personId: "Maybe (Id Person)" # the rider, picked from the requests; without it they are found by their number
+    mobileNumber: "!Text" # empty with a personId
 
   ShuttleManualRunsResp:
     trips: "[ShuttleManualTrip]"
@@ -348,13 +421,27 @@ types:
     reconsiders: "[Id Person]"
     preferences: "[ShuttlePreferenceEdit]"
     leaves: "[ShuttleLeave]"
+    edits: "Maybe [ShuttleRouteEdit]" # ops' edits of the routes' stops and vehicles
+    routes: "Maybe [ShuttleRoutePlan]" # routes made or planned again (requests/gimsCheck)
+    allowed: Maybe Bool # ops saw what the changes break (seats, vehicles, ride and walk limits) and save them anyway
+    suboptimal: "Maybe [Text]" # with allowed: what ops were told it breaks, a line each; only kept, with the request, in the dashboard's transaction log
     derive: "'HideSecrets"
 
+  # Assignments, edits and routes are saved on the city's routes at once (Routes, Rides and the GTFS feed all show them);
+  # no other route is planned again. When they break a limit nothing is saved and the answer lists what, until allowed.
+  # stopCode: a stop the route has; newStop: a stop ops make themselves, where they put it (added to the route where it
+  # lengthens it least). One of the two.
   ShuttleRouteAssignment:
     personId: Id Person
     session: ShuttleSession # MORNING: the to-office leg; EVENING: the to-home leg
     routeCode: Text
-    stopCode: Text
+    stopCode: Maybe Text
+    newStop: Maybe ShuttleNewStop
+
+  ShuttleNewStop:
+    name: Maybe Text # as the riders see it; the road it is on when not given
+    lat: Double
+    lon: Double
 
   ShuttleRequestRejection:
     personId: Id Person
@@ -381,8 +468,8 @@ types:
   # trip leaving at another time (its first pickup, HH:MM); placements: a rider put on a trip at one of its stops (a guest
   # by name and mobile number: one with no app account gets one); crew: the driver who drives a trip, by mobile number;
   # cancellations: a trip not run (its riders' trips are cancelled); offDays: a company's day off ('' = everyone: no trip
-  # runs). A trip is named by its route and trip id (or slot, HH:MM, when it has no trip id). notify: tell the riders whose
-  # trip changed.
+  # runs); vehicles: a route's trips that session run with another vehicle (enough seats for the riders on each). A trip is
+  # named by its route and trip id (or slot, HH:MM, when it has no trip id). notify: tell the riders whose trip changed.
   ShuttleRideChangesReq:
     serviceDate: Day
     session: ShuttleSession
@@ -393,6 +480,7 @@ types:
     crew: "[ShuttleTripCrew]"
     cancellations: "[ShuttleTripCancellation]"
     offDays: "[ShuttleOffDay]"
+    vehicles: "Maybe [ShuttleRouteVehicle]"
     notify: Bool
     derive: "'HideSecrets"
 
@@ -426,6 +514,10 @@ types:
     slot: Maybe Text
     reason: Text
 
+  ShuttleRouteVehicle:
+    routeCode: Text
+    vehicle: ServiceTierType
+
   ShuttleOffDay:
     company: Text # the company's name or one of its email domains; '' = everyone
     reason: Text
@@ -457,6 +549,8 @@ apis:
       query:
         - subscribedOnly: Bool # only the riders subscribed and coming
         - serviceDate: Day # that date's morning and evening plans
+      request:
+        type: ShuttleRoutesPublishReq
       response:
         type: ShuttleRoutesPublishResp
   - GET:
@@ -487,6 +581,8 @@ apis:
       mandatoryQuery:
         - serviceDate: Day
         - session: ShuttleSession
+      query:
+        - routes: Text # route codes, comma-separated: only their trips are sent now; the rest when the session is finalised
       response:
         type: APISuccess
   - POST:
@@ -507,7 +603,7 @@ apis:
       mandatoryQuery:
         - serviceDate: Day
         - session: ShuttleSession
-        - what: Text # BASE: save the base from GIMS now (only the base is in GIMS)
+        - what: Text # BASE: sync the routes from GIMS (refused, saying what would change, when it differs); BASE_ALLOWED: sync them
       response:
         type: APISuccess
   - GET:

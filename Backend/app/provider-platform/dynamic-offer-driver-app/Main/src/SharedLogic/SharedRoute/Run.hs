@@ -31,11 +31,12 @@ module SharedLogic.SharedRoute.Run
     ensureRunFromInit,
     boundVehicleDrivers,
     runFareProduct,
+    removeEmptyStops,
   )
 where
 
 import qualified Data.HashMap.Strict as HM
-import Data.List (sortOn)
+import Data.List (partition, sortOn)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as M
 import qualified Domain.Action.Beckn.Init as DInit
@@ -44,14 +45,17 @@ import qualified Domain.Types as DTrip
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.FareProduct as DFareProduct
 import qualified Domain.Types.Location as DLoc
+import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as DQuote
+import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.ServiceTierType as DVST
 import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), sharedRunKey)
+import qualified Domain.Types.StopInformation as DSI
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleRouteMapping as DVRM
 import Kernel.External.Encryption (decrypt, getDbHash)
@@ -67,14 +71,19 @@ import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Ride as SRide
 import qualified SharedLogic.Type as SLT
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.FareProduct as QFareProduct
+import qualified Storage.Queries.Location as QL
+import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Quote as QQuote
+import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSR
+import qualified Storage.Queries.StopInformation as QSI
 import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Storage.Queries.VehicleRouteMapping as QVRM
 import Tools.Error
@@ -152,10 +161,39 @@ ensureRun merchant moc fareProduct origin spec mbDedicatedDriver = do
         whenJust spec.vehicleServiceTier $ \tier ->
           unless (booking.vehicleServiceTier == tier) $
             throwError (InvalidRequest $ "run " <> key <> " of " <> spec.routeCode <> " was made with " <> show booking.vehicleServiceTier <> "; a seat of " <> show tier <> " cannot join it")
+        addMissingStops merchant moc booking spec
         pure (booking, False)
       Nothing -> (,True) <$> createRun merchant moc fareProduct origin spec mbDedicatedDriver key
   where
     runEnded status = status `elem` [DRB.CANCELLED, DRB.COMPLETED, DRB.REALLOCATED]
+
+-- | A seat joins the run at a stop it does not have (or no longer has): the run takes the spec's stops, numbered afresh
+-- on its booking and its ride as the rider platform numbers them (its saveRunStops). Not once the run is on its way: its
+-- stops are known by their numbers then.
+addMissingStops :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DRB.Booking -> SharedRunSpec -> m ()
+addMissingStops merchant moc booking spec = do
+  let current = booking.fromLocation : booking.stops <> maybeToList booking.toLocation
+      existing :: SharedRunStop -> Maybe DLoc.Location
+      existing stop = find (\location -> location.address.extras == Just stop.code) current
+  when (any (isNothing . existing) spec.stops) $ do
+    mbRide <- QRide.findActiveByRBId booking.id
+    when (maybe False (\ride -> isJust ride.driverArrivalTime || ride.status `notElem` [DRide.UPCOMING, DRide.NEW]) mbRide) $
+      throwError (InvalidRequest $ "run " <> booking.id.getId <> " is on its way: no stop can be added to it")
+    now <- getCurrentTime
+    stopIds <- forM (sortOn (.time) spec.stops) $ \stop -> case existing stop of
+      Just location -> pure location.id
+      Nothing -> do
+        location <- stopLocation merchant moc now stop
+        QL.create location
+        pure location.id
+    case (stopIds, reverse stopIds) of
+      (pickupId : _ : _, dropId : _) ->
+        forM_ ((booking.id.getId, DLM.BOOKING) : [(ride.id.getId, DLM.RIDE) | ride <- maybeToList mbRide]) $ \(entityId, tag) -> do
+          unless (pickupId == booking.fromLocation.id) $
+            SLM.buildPickUpLocationMapping pickupId entityId tag (Just booking.providerId) (Just booking.merchantOperatingCityId) >>= QLM.create
+          SLM.syncStopMappings' entityId tag (Just booking.providerId) (Just booking.merchantOperatingCityId) (drop 1 (take (length stopIds - 1) stopIds)) dropId
+      _ -> pure ()
+    logInfo $ "shared run " <> booking.id.getId <> ": stops are now " <> show (map (.code) (sortOn (.time) spec.stops))
 
 createRun :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DFareProduct.FareProduct -> RunOrigin -> SharedRunSpec -> Maybe (Id DP.Person) -> Text -> m DRB.Booking
 createRun merchant moc fareProduct origin spec mbDedicatedDriver key = do
@@ -164,8 +202,10 @@ createRun merchant moc fareProduct origin spec mbDedicatedDriver key = do
   now <- getCurrentTime
   let firstStop = NE.head stops
       lastStop = NE.last stops
-      startTime = firstStop.time
-      endTime = lastStop.time
+      -- a run made after its time (the session was finalised late) starts now: with its own times it would be expired, and
+      -- cancelled for having no driver, as soon as it is made
+      startTime = max now firstStop.time
+      endTime = addUTCTime (diffUTCTime lastStop.time firstStop.time) startTime
       duration = Seconds (max 60 (roundToIntegral (diffUTCTime endTime startTime)))
       tripCategory = fareProduct.tripCategory
   locations <- forM stops (stopLocation merchant moc now)
@@ -301,6 +341,28 @@ stopLocation merchant moc now stop = do
         createdAt = now,
         updatedAt = now
       }
+
+-- | Takes the stops nobody uses any more (their codes) off the run's booking and its ride: a middle stop goes, the first
+-- one hands the pickup to the next, the last one the drop to the one before. The stops left keep their order numbers, by
+-- which the rider platform knows them. A stop the driver has already reached stays.
+removeEmptyStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DRB.Booking -> Maybe DRide.Ride -> [Text] -> m ()
+removeEmptyStops booking mbRide stopCodes = unless (null stopCodes) $ do
+  reached <- maybe (pure []) (\ride -> map DSI.stopLocId <$> QSI.findAllByRideId ride.id) mbRide
+  let isEmpty :: DLoc.Location -> Bool
+      isEmpty stop = maybe False (`elem` stopCodes) stop.address.extras && stop.id `notElem` reached
+      emptyIds = map (.id) (filter isEmpty (booking.stops <> maybeToList booking.toLocation))
+      atPickup = maybe False (\ride -> isJust ride.driverArrivalTime || ride.status `notElem` [DRide.UPCOMING, DRide.NEW]) mbRide
+      pickupEmpty = isEmpty booking.fromLocation && not atPickup
+  forM_ ((booking.id.getId, DLM.BOOKING) : [(ride.id.getId, DLM.RIDE) | ride <- maybeToList mbRide]) $ \(entityId, tag) -> do
+    (empties, kept) <- partition ((`elem` emptyIds) . (.locationId)) <$> QLM.getLatestStopsByEntityId' entityId
+    let retire mapping = QLM.updatePastMappingVersions entityId mapping.order
+    -- the run always keeps a drop
+    unless (null kept) $ mapM_ retire empties
+    case kept of
+      next : _ : _ | pickupEmpty -> do
+        SLM.buildPickUpLocationMapping next.locationId entityId tag (Just booking.providerId) (Just booking.merchantOperatingCityId) >>= QLM.create
+        retire next
+      _ -> pure ()
 
 -- | The drivers of the vehicles bound to the route in the run's city (vehicle_route_mapping), in binding order: the run
 -- is handed to the first who can take it (Domain.Action.Beckn.Confirm).

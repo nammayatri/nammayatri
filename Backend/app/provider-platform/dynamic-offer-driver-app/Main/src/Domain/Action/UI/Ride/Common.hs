@@ -134,7 +134,7 @@ import qualified Numeric
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.CancellationDues as SCD
 import qualified SharedLogic.FareBreakup as SFB
-import SharedLogic.FareCalculator (fareSum)
+import SharedLogic.FareCalculator (fareSum, isManualOfferRedemption)
 import qualified SharedLogic.FarePolicy as SFP
 import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoiceId)
 import SharedLogic.ManualTollCharge (isManualTollChargeEnabled)
@@ -321,6 +321,7 @@ data DriverRideRes = DriverRideRes
     amountToCollectInCashWithCurrency :: Maybe PriceAPIEntity,
     amountToBeSettledOnlineWithCurrency :: Maybe PriceAPIEntity,
     offerRedemptionMessage :: Maybe TranslatedText,
+    offerCustomerAmount :: Maybe HighPrecMoney,
     rideEarnings :: Maybe RideEarnings,
     customerLanguage :: Maybe Maps.Language,
     driverCancellationNotAllowed :: Maybe Bool,
@@ -351,7 +352,7 @@ instance FromJSON UiTranslationRaw where
 
 data FareUIComponentRaw = FareUIComponentRaw
   { title :: Text,
-    price :: PriceAPIEntity,
+    price :: PriceItemAPIEntity,
     uiTranslation :: Maybe UiTranslationRaw,
     section :: FareUISection,
     _type :: Maybe FareUIComponentType
@@ -481,7 +482,7 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
             Just
               FareUIComponent
                 { title = key,
-                  price = PriceAPIEntity (roundAmountByCurrency cur value) cur,
+                  price = PriceItemAPIEntity (HighPrecMoneyItem value) cur,
                   uiTranslation = fillTaxRates <$> mbLabel,
                   section = FareBreakup,
                   _type = componentType,
@@ -509,7 +510,7 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
         label <- fmap fillTaxRates <$> resolveConfiguredLabel inputs.inputCityId lang line.key
         kids <- mapM mkConfiguredSubItem line.subItems
         let lineType = if line.amount < 0 then Deduction else Earning
-        pure FareUISubItem {title = line.key, price = PriceAPIEntity (abs line.amount) cur, uiTranslation = label, _type = lineType, subItems = kids}
+        pure FareUISubItem {title = line.key, price = PriceItemAPIEntity (HighPrecMoneyItem (abs line.amount)) cur, uiTranslation = label, _type = lineType, subItems = kids}
       chargeBorneByDriver = customerBearsCharge || driverBearsCharge
   taxLabel <- resolveLabel inputs.inputCityId lang Tax
   commissionLabel <- taxInclusiveLabel CommissionInclTax lblCommission commissionTax
@@ -517,12 +518,12 @@ buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellatio
   farePaidComponentSubItems <-
     mapM mkConfiguredSubItem $
       case mbCancellationDues of
-        Just dues -> computeFareBreakupLines cur (fromMaybe [] mbFarePaidSubItemsConfig) (Map.fromList [(CustomerCancellationChargeComponent, dues.cancellationAmount), (PaymentChargePaidByCustomerComponent, customerPaymentCharge)])
-        Nothing -> SFB.computeFareBreakup cur (fromMaybe [] mbFarePaidSubItemsConfig) (fromMaybe estimatedFareParam finalFareParam)
+        Just dues -> computeFareBreakupLines (fromMaybe [] mbFarePaidSubItemsConfig) (Map.fromList [(CustomerCancellationChargeComponent, dues.cancellationAmount), (PaymentChargePaidByCustomerComponent, customerPaymentCharge)])
+        Nothing -> SFB.computeFareBreakup (fromMaybe [] mbFarePaidSubItemsConfig) (fromMaybe estimatedFareParam finalFareParam)
   buyerDiscountLabel <- resolveLabel inputs.inputCityId lang BuyerDiscount
   let farePaidSubItems =
         farePaidComponentSubItems
-          <> [ FareUISubItem {title = "BUYER_DISCOUNT", price = PriceAPIEntity (roundAmountByCurrency cur discount) cur, uiTranslation = buyerDiscountLabel <|> lblDiscount, _type = Deduction, subItems = []}
+          <> [ FareUISubItem {title = "BUYER_DISCOUNT", price = PriceItemAPIEntity (HighPrecMoneyItem discount) cur, uiTranslation = buyerDiscountLabel <|> lblDiscount, _type = Deduction, subItems = []}
                | isJust mbFarePaidSubItemsConfig,
                  isNothing mbCancellationDues,
                  discount > 0
@@ -616,14 +617,13 @@ buildFootnotes lang booking ride estimatedFareParams finalFareParams mbFreeWaiti
 resolveRawComponent :: HM.HashMap Text Text -> FareUIComponentRaw -> Maybe FareUIComponent
 resolveRawComponent txMap raw =
   let ui = resolveUiTranslationFromMap txMap raw.title raw.uiTranslation
-      roundedAmount = roundAmountByCurrency raw.price.currency raw.price.amount
-   in if maybe False (T.isInfixOf "{{") ui || roundedAmount == 0
+   in if maybe False (T.isInfixOf "{{") ui || roundItemAmount raw.price.amount == 0
         then Nothing
         else
           Just
             FareUIComponent
               { title = raw.title,
-                price = PriceAPIEntity roundedAmount raw.price.currency,
+                price = raw.price,
                 uiTranslation = ui,
                 section = raw.section,
                 _type = fromMaybe Info raw._type,
@@ -913,7 +913,8 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
 
     mbRideEarningsVal <- case mfilter (const (not (isCancelled && cancelledRideAmount == 0))) mbEarningsLabels of
       Just earningsLabels -> do
-        Just <$> buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
+        earnings <- buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
+        pure . Just $ if showGrossFares then RideEarnings {fareBreakup = filter ((/= Deduction) . (._type)) earnings.fareBreakup, footnotes = earnings.footnotes} else earnings
       Nothing -> pure Nothing
     tierName <- translatedTierName (Just language) booking
     offerRedemptionMessage <- fixedPriceOfferMessage language booking ride
@@ -1049,6 +1050,14 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           amountToCollectInCashWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> mbAmountToCollectInCash,
           amountToBeSettledOnlineWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> mbAmountToBeSettledOnline,
           offerRedemptionMessage,
+          offerCustomerAmount = case ride.discountAmount of
+            Just discount
+              | ride.status `elem` [DRide.NEW, DRide.INPROGRESS],
+                isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod discount,
+                isNothing booking.fareSettlementType,
+                DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument ->
+                Just (roundAmountByCurrency booking.currency (max 0 (booking.estimatedFare - discount)))
+            _ -> Nothing,
           rideEarnings = mbRideEarningsVal,
           customerLanguage = booking.customerLanguage,
           isAutoAccepted = booking.isAutoAccepted,
@@ -1086,15 +1095,21 @@ pickSlabBy threshold value slabs = do
     [] -> NE.head sorted
 
 -- | The run's passengers for the driver's ride response: those of a shared-route run assigned or under way, when the
--- caller wants them (the active rides, not the history list). The riders' numbers stay on this side, for the driver's
--- masked call (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
-runPassengersFor :: Bool -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
-runPassengersFor wanted ride booking
-  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.NEW, DRide.INPROGRESS] = Just . map withoutNumber <$> fetchSharedRunPassengers ride.id
+-- caller wants them (the active rides, not the history list). A passenger's number goes to the app, which dials it
+-- directly, under the city's calling option and the rider's own choice to share it (the rider app's setting, as for
+-- an ordinary ride's rider, 'mayDialDirectly'); otherwise the number stays on this side for the masked call
+-- (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
+runPassengersFor :: Bool -> DTConf.CallingOption -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
+runPassengersFor wanted callingOption ride booking
+  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.UPCOMING, DRide.NEW, DRide.INPROGRESS] = Just . map numberIfShared <$> fetchSharedRunPassengers ride.id
   | otherwise = pure Nothing
   where
+    -- a run has no booking-time consent snapshot of its own: each seat's consent stands in for both
+    dialsDirectly consent = mayDialDirectly callingOption consent consent
     -- rebuilt rather than updated: the field names are shared with OneShotDriverDetails
-    withoutNumber CallBAPInternal.SharedRunPassenger {..} = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
+    numberIfShared CallBAPInternal.SharedRunPassenger {..}
+      | dialsDirectly consentToShareMobileNumber = CallBAPInternal.SharedRunPassenger {..}
+      | otherwise = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
 
 fetchSharedRunPassengers :: Id DRide.Ride -> Flow [CallBAPInternal.SharedRunPassenger]
 fetchSharedRunPassengers runRideId = do
@@ -1319,5 +1334,5 @@ buildDriverRideResItem fetchPassengers driverId driverInfo driverLanguage mbEarn
     if ((.merchantOperatingCityId) <$> transporterConfig) == Just booking.merchantOperatingCityId
       then pure transporterConfig
       else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-  passengers <- runPassengersFor fetchPassengers ride booking
+  passengers <- runPassengersFor fetchPassengers callingOption ride booking
   mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTConf.showRoutePerRequest) (bookingCityConfig >>= DTConf.enableManualArrival) passengers

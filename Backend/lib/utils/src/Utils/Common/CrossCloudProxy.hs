@@ -15,6 +15,7 @@
 module Utils.Common.CrossCloudProxy
   ( crossCloudProxyMiddleware,
     AuthRouting (..),
+    module Utils.Common.CrossCloudProxy.CloudRoute,
     module Utils.Common.CrossCloudProxy.LoginRoutes,
     module Utils.Common.CrossCloudProxy.SignedClientIp,
   )
@@ -36,6 +37,7 @@ import Kernel.Utils.IOLogging (HasLog)
 import qualified Network.HTTP.Client as Http
 import qualified Network.HTTP.Types as HttpTypes
 import qualified Network.Wai as Wai
+import Utils.Common.CrossCloudProxy.CloudRoute
 import Utils.Common.CrossCloudProxy.LoginRoutes
 import Utils.Common.CrossCloudProxy.SignedClientIp
 
@@ -57,6 +59,8 @@ crossCloudProxyMiddleware ::
   AuthRouting env ->
   Wai.Middleware
 crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigning resolveOwner authRouting app req respond
+  | Just rule <- authRouting.webhookRuleOf (Wai.pathInfo req) =
+    routeWebhook rule
   | not isEligiblePath = app req respond
   | isJust (lookup forwardedFromHeader (Wai.requestHeaders req)) = app req respond
   | otherwise = do
@@ -84,6 +88,36 @@ crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigni
       [] -> False
 
     isOtherCloud cloud = cloud /= podCloud && cloud /= UNAVAILABLE
+
+    -- A route marked with a cloud rule (any method) sticks to the cloud that holds what it is about:
+    -- the rule says where the identifier is and how it names a cloud (its tag, a lookup of the
+    -- thing, or a fixed cloud). Handled on this cloud when that is the one, when it cannot be told,
+    -- or while the webhook switch is off. Same loop guard and no-local-retry rule as UI calls.
+    routeWebhook rule
+      | isJust (lookup forwardedFromHeader (Wai.requestHeaders req)) = app req respond
+      | otherwise = do
+        (mbBody, replayReq) <- case rule.webhookIdSource of
+          FromBodyField _ -> do
+            (bodyBytes, bufferedReq) <- bufferRequestBody req
+            pure (Just bodyBytes, bufferedReq)
+          _ -> pure (Nothing, req)
+        let mbEntityId = webhookIdOf rule.webhookIdSource req (mbBody >>= A.decode)
+        mbCloud <- case (mbEntityId, rule.webhookResolve) of
+          (_, FixedCloud cloud) -> pure (Just cloud)
+          (Nothing, _) -> pure Nothing
+          (Just entityId, TaggedAny) -> pure (cloudOfAnyId entityId)
+          (Just entityId, TaggedId) -> pure (cloudOfAuthId entityId)
+          (Just entityId, TaggedShortId) -> pure (cloudOfShortId entityId)
+          (Just entityId, LookupEntity entityKind) -> runLookup flowRt appEnv (authRouting.resolveEntityCloud entityKind entityId)
+        case mbCloud of
+          Just ownerCloud | isOtherCloud ownerCloud -> do
+            forwarderOn <- loadForwarderSwitch
+            webhookOn <- loadWebhookSwitch
+            mbOwner <- if forwarderOn && webhookOn then runLookup flowRt appEnv (authRouting.resolveCloudOwner ownerCloud) else pure Nothing
+            case mbOwner of
+              Just (cloud, url) -> forward [] mbBody cloud url
+              Nothing -> app replayReq respond
+          _ -> app replayReq respond
 
     -- Login calls (no token), only while routing is on and this cloud can sign:
     -- first call: to the cloud that owns the user's city.
@@ -113,6 +147,11 @@ crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigni
     loadForwarderSwitch =
       fromMaybe True
         <$> runLookup flowRt appEnv (Just <$> (authRouting.loadForwarderConfig >>= decodeForwarderConfig))
+
+    -- Webhook switch, cached by the app. A missing row, or any failure = off.
+    loadWebhookSwitch =
+      fromMaybe False
+        <$> runLookup flowRt appEnv (Just <$> (authRouting.loadWebhookForwarderConfig >>= decodeWebhookForwarderConfig))
 
     -- Routing switch, cached by the app, so no restart to turn it off. Any failure = off.
     loadRoutingConfig =
@@ -186,13 +225,26 @@ crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigni
     responseHopHeaders = ["content-length", "transfer-encoding", "connection", "content-encoding"]
 
 -- | What each app gives for login routing: the routing switch, a login's city and its
--- owning cloud, and the app's URL on a given cloud. 'Nothing' = don't route.
+-- owning cloud, the app's URL on a given cloud, and for webhooks: their switch, their routes, and
+-- the cloud a named kind of thing lives in. 'Nothing' = don't route.
 data AuthRouting env = AuthRouting
   { loadLoginRoutingConfig :: FlowR env (Maybe Text),
     resolveAuthOwner :: LoginKind -> LBS.ByteString -> FlowR env (Maybe (Text, (CloudType, BaseUrl))),
     resolveCloudOwner :: CloudType -> FlowR env (Maybe (CloudType, BaseUrl)),
-    loadForwarderConfig :: FlowR env (Maybe Text)
+    loadForwarderConfig :: FlowR env (Maybe Text),
+    loadWebhookForwarderConfig :: FlowR env (Maybe Text),
+    webhookRuleOf :: [Text] -> Maybe WebhookCloudRule,
+    resolveEntityCloud :: Text -> Text -> FlowR env (Maybe CloudType)
   }
+
+decodeWebhookForwarderConfig :: HasLog env => Maybe Text -> FlowR env Bool
+decodeWebhookForwarderConfig = \case
+  Nothing -> pure False
+  Just raw -> case parseForwarderEnabled raw of
+    Right isEnabled -> pure isEnabled
+    Left err -> do
+      logError $ "Webhook forwarding stays off: system config " <> webhookForwarderConfigId <> " is invalid: " <> T.pack err
+      pure False
 
 decodeForwarderConfig :: HasLog env => Maybe Text -> FlowR env Bool
 decodeForwarderConfig = \case

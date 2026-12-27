@@ -379,7 +379,7 @@ getSelectedOfferDetailsWithBasket merchantId personId merchantOperatingCityId pa
 bookedFixedPriceOffer :: (PaymentBeamFlow.BeamFlow m r) => Text -> [Text] -> Price -> OfferFareCtx -> m (Maybe Payment.OfferResp)
 bookedFixedPriceOffer offerId bookedCharges price mbFareCtx = do
   mbOffer <- mfilter ((== DOffer.FIXED_PRICE) . (.discountType)) <$> QOffer.findById (Id offerId)
-  pure $ mbOffer >>= \offer -> listToMaybe (DPayment.buildDomainOfferList price.amount (chargesOutsideOffer mbFareCtx) [(offer {DOffer.fixedPriceIncludedCharges = Just bookedCharges}, Nothing)]).offerResp
+  pure $ wholeDiscount price.currency <$> (mbOffer >>= \offer -> listToMaybe (DPayment.buildDomainOfferList price.amount (chargesOutsideOffer mbFareCtx) [(offer {DOffer.fixedPriceIncludedCharges = Just bookedCharges}, Nothing)]).offerResp)
 
 deriveComputedOfferAmount ::
   (MonadFlow m) =>
@@ -1190,7 +1190,16 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
         forM offersByProduct $ \(productId, offersForProduct) -> do
           filteredOffers <- applyOffersFraudChecksWithLogics fraudLogics offersForProduct mbRide mbBooking mbSearchReq mbRideData mbBookingData mbSearchReqData isMultipleOrNoDeviceIdExist isDriverNumberSameAsCustomer personOfferStats mbPersonStats person.hasTakenValidRide person.totalRidesCount
           pure (productId, filteredOffers)
-  pure $ map (\(productId, resp) -> (productId, overrideOfferListRespAutoApply autoApplyOfferCodes resp)) productOffers
+  let rideCurrencies = guard (isJust mbSearchReq || isJust mbBooking) *> map (\(pid, p, _) -> (pid, p.currency)) products
+      roundDiscounts productId resp = maybe resp (\currency -> resp {Payment.offerResp = map (wholeDiscount currency) resp.offerResp}) (lookup productId rideCurrencies)
+  pure $ map (\(productId, resp) -> (productId, overrideOfferListRespAutoApply autoApplyOfferCodes (roundDiscounts productId resp))) productOffers
+
+wholeDiscount :: Currency -> Payment.OfferResp -> Payment.OfferResp
+wholeDiscount currency offer@Payment.OfferResp {..}
+  | getAccuracy currency == 0 = Payment.OfferResp {discountAmount = whole, finalOrderAmount = finalOrderAmount + discountAmount - whole, ..}
+  | otherwise = offer
+  where
+    whole = fromIntegral (floor (discountAmount + 0.005) :: Integer)
 
 -- | Records a step only for the ride search quote flow, so other offer callers don't skew it.
 --   Calls 'withTime' directly because 'withTimeAPI' would add its flag fields to the constraints

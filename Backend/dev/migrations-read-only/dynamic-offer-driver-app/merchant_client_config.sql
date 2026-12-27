@@ -21,3 +21,10 @@ ALTER TABLE atlas_driver_offer_bpp.merchant_client_config ADD COLUMN client_os t
 
 ALTER TABLE atlas_driver_offer_bpp.merchant_client_config DROP CONSTRAINT merchant_client_config_pkey;
 ALTER TABLE atlas_driver_offer_bpp.merchant_client_config ADD PRIMARY KEY ( client_os, service_name, package_id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.merchant_client_config DROP CONSTRAINT merchant_client_config_pkey;
+ALTER TABLE atlas_driver_offer_bpp.merchant_client_config ADD PRIMARY KEY ( client_os, service_name, package_id);

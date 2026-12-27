@@ -41,7 +41,7 @@ onRideCountKey cityId = "driverSupply:onRideCount:" <> cityId
 -- business flow that triggered it.
 bumpCounter :: (Redis.HedisFlow m r, MonadFlow m) => (Text -> Text) -> Bool -> Id DMOC.MerchantOperatingCity -> m ()
 bumpCounter mkKey up cityId =
-  void $ withTryCatch "driverSupplyCounter" $ (if up then Redis.incr else Redis.decr) (mkKey cityId.getId)
+  void $ withTryCatch "driverSupplyCounter" $ (if up then Redis.incr else Redis.decr) Redis.ApproxCounter (mkKey cityId.getId)
 
 -- | ONLINE and SILENT are both dispatch-eligible; OFFLINE is not. A driver with no mode
 -- set has never gone online, so they do not count either.

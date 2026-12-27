@@ -39,8 +39,6 @@
           "  pm.collectionVariables.set('_test_auto_cohort_name', 'INT_TEST_IJ_AUTO_COHORT_' + suffix);",
           "  pm.collectionVariables.set('_test_auto_journey_name', 'INT_TEST_IJ_AUTO_JOURNEY_' + suffix);",
           "  var now = new Date();",
-          "  var validTill = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);",
-          "  pm.collectionVariables.set('_test_valid_till', validTill.toISOString());",
           "  // Ride eval period keys use the city local day (IST). Streak keys use utctDay(startDate).",
           "  // Midnight UTC on today's IST calendar day keeps Day:YYYY-MM-DD the same for both,",
           "  // and is already <= local time, including runs between midnight and 5:30 PM IST.",
@@ -53,6 +51,8 @@
           "  to.setUTCDate(to.getUTCDate() + 1);",
           "  var toDay = to.getUTCFullYear() + '-' + String(to.getUTCMonth() + 1).padStart(2, '0') + '-' + String(to.getUTCDate()).padStart(2, '0');",
           "  pm.collectionVariables.set('_test_to_date', toDay);",
+          "  // Exclusive campaign end = startDate + streakRange 1 Daily. Membership validTill matches that end.",
+          "  pm.collectionVariables.set('_test_valid_till', toDay + 'T00:00:00.000Z');",
           "  console.log('IJ test driver:', dNum, 'rider:', rNum, 'reg:', regNo, 'suffix:', suffix, 'istDay:', istDay);",
           "}"
         ]

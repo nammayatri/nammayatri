@@ -57,13 +57,27 @@ findLocationById ::
   UTCTime ->
   m (Maybe Location)
 findLocationById id createdAt = do
-  location <-
-    CH.findAll $
-      CH.select $
-        CH.filter_
-          ( \location ->
-              location.id CH.==. id
-                CH.&&. location.createdAt >=. addUTCTime (-604800) createdAt
+  -- The table has one partition for each week. It is sorted by created_at first.
+  -- The first query uses a short time window, so it reads one or two partitions.
+  -- The code does not set a time limit for a booking's location:
+  --   * The booking uses the locations of its search request (SharedLogic.Confirm).
+  --   * A destination edit adds a new location later
+  --     (Domain.Action.Beckn.OnUpdate, OUValidatedEditDestConfirmUpdateReq).
+  -- Thus, if the first query finds no row, the second query is the original query.
+  mbLocation <- findLocations (addUTCTime (-3600) createdAt) (Just (addUTCTime 300 createdAt))
+  case mbLocation of
+    Just location -> pure (Just location)
+    Nothing -> findLocations (addUTCTime (-604800) createdAt) Nothing
+  where
+    findLocations fromTime mbUpTo =
+      listToMaybe
+        <$> CH.findAll
+          ( CH.select $
+              CH.filter_
+                ( \location ->
+                    location.id CH.==. id
+                      CH.&&. location.createdAt >=. fromTime
+                      CH.&&. CH.whenJust_ mbUpTo (\upTo -> location.createdAt <=. upTo)
+                )
+                (CH.all_ @CH.APP_SERVICE_CLICKHOUSE locationTTable)
           )
-          (CH.all_ @CH.APP_SERVICE_CLICKHOUSE locationTTable)
-  return $ listToMaybe location

@@ -35,7 +35,7 @@ mkFareBreakupAPIEntity :: FareBreakup -> FareBreakupAPIEntity
 mkFareBreakupAPIEntity FareBreakup {..} =
   FareBreakupAPIEntity
     { amount = roundToIntegral amount.amount,
-      amountWithCurrency = mkRoundedPriceAPIEntity amount,
+      amountWithCurrency = mkPriceItemAPIEntity amount,
       ..
     }
 

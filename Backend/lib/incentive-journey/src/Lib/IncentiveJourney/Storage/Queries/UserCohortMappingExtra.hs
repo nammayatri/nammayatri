@@ -15,6 +15,19 @@ import qualified Lib.IncentiveJourney.Storage.Beam.UserCohortMapping as Beam
 import Lib.IncentiveJourney.Storage.Queries.OrphanInstances.UserCohortMapping ()
 import qualified Sequelize as Se
 
+updateValidTillById ::
+  (BeamFlow m r) =>
+  Id DUCM.UserCohortMapping ->
+  UTCTime ->
+  m ()
+updateValidTillById ucmId validTill = do
+  now <- getCurrentTime
+  updateWithKV
+    [ Se.Set Beam.validTill validTill,
+      Se.Set Beam.updatedAt now
+    ]
+    [Se.Is Beam.id $ Se.Eq (getId ucmId)]
+
 -- | Create or update enabled / validTill for (userId, cohortJourneyMappingId).
 -- Opt-in fields are left unchanged on update; new rows default to not opted in
 -- (Assigned cohorts ignore optedInAt; OptIn cohorts require a later optIn write).

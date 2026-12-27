@@ -23,9 +23,8 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Getter (invalidateConfigInMem)
 import Lib.ConfigPilot.Interface.Types (getConfigFromDB)
 import qualified Lib.Yudhishthira.Types as LYT
-import SharedLogic.Merchant (findMerchantByShortId)
+import SharedLogic.Merchant (findMerchantAndCity)
 import Storage.Beam.AppAttestation ()
-import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
 import qualified Storage.CachedQueries.Merchant.RiderConfig as CQRC
 import qualified Storage.ConfigPilot.Config.MerchantServiceConfig as CPMSC
@@ -99,11 +98,3 @@ saveServiceConfig merchantId merchantOperatingCityId serviceConfig = do
               CPMSC.serviceName = Just svcName
             }
       pure $ listToMaybe [row.updatedAt | row <- rows, fst (getServiceNameConfigJson row.serviceConfig) == svcName]
-
-findMerchantAndCity :: ShortId DM.Merchant -> Context.City -> Flow (DM.Merchant, DMOC.MerchantOperatingCity)
-findMerchantAndCity merchantShortId opCity = do
-  merchant <- findMerchantByShortId merchantShortId
-  merchantOpCity <-
-    CQMOC.findByMerchantIdAndCity merchant.id opCity
-      >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
-  pure (merchant, merchantOpCity)

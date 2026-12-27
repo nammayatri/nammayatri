@@ -337,7 +337,8 @@ putIncentiveJourneyCohortJourneyUpdate handle merchantShortId opCity req = do
   cjm <- QCJMExtra.findCohortJourneyMappingById cjmId >>= fromMaybeM (InvalidRequest "Cohort journey mapping not found")
   unless (cjm.merchantId == ID.cast merchant.id && cjm.merchantOperatingCityId == ID.cast merchantOpCityId) $
     throwError (InvalidRequest "Cohort journey mapping does not belong to this merchant/city")
-  void $ QJourney.findById cjm.journeyId >>= fromMaybeM (InvalidRequest "Incentive journey not found")
+  journey <- QJourney.findById cjm.journeyId >>= fromMaybeM (InvalidRequest "Incentive journey not found")
+  Core.assertCjmUpdateAllowed handle cjm journey
   let startDate = fromMaybe cjm.startDate req.startDate
       streakRange = fromMaybe cjm.streakRange req.streakRange
       enabled = fromMaybe cjm.enabled req.enabled

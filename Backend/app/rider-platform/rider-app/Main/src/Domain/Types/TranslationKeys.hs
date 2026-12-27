@@ -75,6 +75,7 @@ data RiderTranslationKey
   | Offer_Tnc Text
   | -- The title a fare line has on the rider's invoice
     FareBreakup_Title_RideEditCharge
+  | FareBreakup_Title_FareRoundOff
   | -- The error a rider sees when a stop can't be changed
     StopChange_Error_StopAlreadyReached
   | StopChange_Error_StopTooClose
@@ -111,6 +112,7 @@ instance IsTranslationKey RiderTranslationKey where
           Frfs_UpdatedField_BusNumber,
           Frfs_UpdatedField_Driver,
           FareBreakup_Title_RideEditCharge,
+          FareBreakup_Title_FareRoundOff,
           FareUpdate_Sentence_Increased,
           FareUpdate_Sentence_IncreasedDistanceLonger,
           FareUpdate_Sentence_IncreasedTimeLonger,
@@ -149,6 +151,7 @@ instance IsTranslationKey RiderTranslationKey where
     Frfs_UpdatedField_BusNumber -> Nothing
     Frfs_UpdatedField_Driver -> Nothing
     FareBreakup_Title_RideEditCharge -> Nothing
+    FareBreakup_Title_FareRoundOff -> Nothing
     FareUpdate_Sentence_Increased -> Nothing
     FareUpdate_Sentence_IncreasedDistanceLonger -> Nothing
     FareUpdate_Sentence_IncreasedTimeLonger -> Nothing
@@ -514,10 +517,10 @@ pushNotificationType = \case
   RiderPush_FavBus_Live -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
-  RiderPush_FavBus_Arriving -> Just Notification.BUS_REMINDER
-  RiderPush_Frfs_TripCancelledByOperatorOnline -> Just Notification.CANCELLED_PRODUCT
-  RiderPush_Frfs_TripCancelledByOperatorPass -> Just Notification.CANCELLED_PRODUCT
-  RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just Notification.CANCELLED_PRODUCT
+  RiderPush_FavBus_Arriving -> Just Notification.FAV_BUS_ARRIVING
+  RiderPush_Frfs_TripCancelledByOperatorOnline -> Just Notification.TRIGGER_FCM
+  RiderPush_Frfs_TripCancelledByOperatorPass -> Just Notification.TRIGGER_FCM
+  RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just Notification.TRIGGER_FCM
   RiderPush_Payment _ category -> Just category
   RiderPush_Shuttle_TripPlanned -> Just Notification.PASS_RELATED
   RiderPush_Shuttle_StopApproved -> Just Notification.PASS_RELATED

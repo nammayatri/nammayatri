@@ -171,7 +171,6 @@ data AppCfg = AppCfg
     loginRateLimitOptions :: APIRateLimitOptions,
     merchantUserAccountNumber :: Int,
     enforceStrongPasswordPolicy :: Bool,
-    is2faMandatory :: Bool,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
@@ -196,6 +195,8 @@ data AppCfg = AppCfg
     dashboardToken :: Text,
     driverDashboardToken :: Maybe Text,
     issueLookupToken :: Maybe Text,
+    -- One shared key for control-center's /internal endpoints (routePolylines, tripActuals).
+    -- The name is historical: renaming it breaks every deployed config, so it stays.
     routePolylinesAPIKey :: Maybe Text,
     cacheConfig :: CacheConfig,
     cacheTranslationConfig :: CacheTranslationConfig,
@@ -326,7 +327,6 @@ data AppEnv = AppEnv
     loginRateLimitOptions :: APIRateLimitOptions,
     merchantUserAccountNumber :: Int,
     enforceStrongPasswordPolicy :: Bool,
-    is2faMandatory :: Bool,
     twoFaOtpTTLInSecs :: Maybe Int,
     twoFaMaxOtpVerifyAttempts :: Maybe Int,
     totpStepSize :: Maybe Int,
@@ -370,6 +370,8 @@ data AppEnv = AppEnv
     dashboardToken :: Text,
     driverDashboardToken :: Maybe Text,
     issueLookupToken :: Maybe Text,
+    -- One shared key for control-center's /internal endpoints (routePolylines, tripActuals).
+    -- The name is historical: renaming it breaks every deployed config, so it stays.
     routePolylinesAPIKey :: Maybe Text,
     cacheConfig :: CacheConfig,
     cacheTranslationConfig :: CacheTranslationConfig,
@@ -486,11 +488,11 @@ buildAppEnv cfg@AppCfg {..} = do
   kafkaEnvs <- buildBAPKafkaEnvs
   let jobInfoMap :: (M.Map Text Bool) = M.mapKeys show jobInfoMapx
   let nonCriticalModifierFunc = ("ab:n_c:" <>)
-  hedisEnv <- connectHedis hedisCfg riderAppPrefix
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg riderAppPrefix
   let requestId = Nothing
   let sessionId = Nothing
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> SE.lookupEnv "SHOULD_LOG_REQUEST_ID"
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg nonCriticalModifierFunc
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg nonCriticalModifierFunc
   let kafkaProducerForART = Just kafkaProducerTools
   (localHedisClusterEnv, peerHedisClusterEnvs) <- connectHedisClusterClouds hedisClusterCfgs riderAppPrefix
   hedisClusterEnv <-

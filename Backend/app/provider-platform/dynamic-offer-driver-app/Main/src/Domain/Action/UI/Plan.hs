@@ -53,7 +53,6 @@ import qualified Domain.Types.VendorFee as Fields
 import Environment
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Beam.Functions as B
-import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Payment.Interface.Types as Payment
 import Kernel.External.Types (Language (ENGLISH))
 import qualified Kernel.Storage.Clickhouse.Config as CH
@@ -78,6 +77,7 @@ import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, getPrepaidBalanceByOwner, handleSubscriptionExpiry)
 import qualified SharedLogic.Finance.SubscriptionPurchase as SubscriptionPurchaseSvc
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
+import qualified SharedLogic.FleetContact as SFleetContact
 import qualified SharedLogic.Merchant as SMerchant
 import SharedLogic.Payment
 import qualified SharedLogic.Payment as SPayment
@@ -1264,13 +1264,14 @@ createPrepaidSubscriptionOrder serviceName driverId merchantId merchantOpCityId 
     CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing serviceName
       >>= fromMaybeM (NoSubscriptionConfigForService merchantOpCityId.getId $ show serviceName)
   driver <- B.runInReplica $ QP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-  driverPhone <- driver.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
+  contact <- SFleetContact.contactOf driver
+  driverPhone <- contact.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber")
   effectivePlanFee <- resolvePrepaidPlanFee driverId merchantId merchantOpCityId plan subscriptionConfig driver
   orderId <- generateGUIDText
   orderShortId <- generateShortId
   nwAddress <- asks (.nwAddress)
   offerBasket <- Payment.mkOfferBasket merchantOpCityId (Just subscriptionConfig.paymentServiceName) effectivePlanFee
-  let driverEmail = fromMaybe "test@juspay.in" driver.email
+  let driverEmail = fromMaybe "test@juspay.in" contact.email
       amount = effectivePlanFee
       createOrderReq =
         Payment.CreateOrderReq

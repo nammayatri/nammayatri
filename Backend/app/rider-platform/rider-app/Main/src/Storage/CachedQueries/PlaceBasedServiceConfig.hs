@@ -172,6 +172,7 @@ getServiceNameFromPlaceBasedConfigs msc = case msc.serviceConfig of
     EventTrackingInterface.ClevertapConfig _ -> EventTrackingService EventTracking.Clevertap
     EventTrackingInterface.FirebaseAnalyticsConfig _ -> EventTrackingService EventTracking.FirebaseAnalytics
     EventTrackingInterface.BreezeConfig _ -> EventTrackingService EventTracking.Breeze
+    EventTrackingInterface.AppMonitorConfig _ -> EventTrackingService EventTracking.AppMonitor
   FleetEngineServiceConfig _ -> FleetEngineService GoogleFleetEngine
   PartnerSdkServiceConfig partnerSdkCfg -> case partnerSdkCfg of
     PartnerSdk.AarokyaPartnerSdkConfig _ -> PartnerSdkService Aarokya

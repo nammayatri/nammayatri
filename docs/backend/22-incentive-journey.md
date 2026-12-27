@@ -69,7 +69,7 @@ Bulk audit (provider): BulkUserCohortMappingRun
 - **Journey** — template (name + period type). No merchant columns.
 - **Milestone** — one ordered step (condition + filters + reward).
 - **CohortJourneyMapping (CJM)** — live city campaign (start, streak length, streak-end payout).
-- **UserCohortMapping (UCM)** — this person is on that CJM until `validTill`.
+- **UserCohortMapping (UCM)** — this person is on that CJM until `validTill`. Membership `validTill` follows the CJM exclusive end (`computeStreakEndDate`). Daily/Weekly OptIn activity is separate: `optedInAt` + `optInPeriod`.
 - **Stats** — progress for one milestone in one period bucket under one CJM.
 
 ---
@@ -103,7 +103,7 @@ Bulk audit (provider): BulkUserCohortMappingRun
 | rewardType | `MilestoneRewardType` | |
 | rewardValue, rewardExpirationAt | Maybe Int | Coins/Cash/MG fallback; SWO: % and daysValidFor |
 | rewardMetadata | Maybe JSON | SWO `{serviceName, waiveOffMode}`; NetOff slabs (`mgAmountSlabs`, optional `mgAmountSlabsFromValueUnit` `Minutes`\|`Hours`, `percentSlabs`, …). Non-empty `mgAmountSlabs` preferred over static `rewardValue`. Calc always in online **minutes** (`Hours` → `fromValue*60` at resolve). **Dashboard `PUT /milestone/update`**: omit/null keeps stored metadata; send a full JSON object to replace (avoids silent NetOff slab wipe → 100% settle). Condition/rewardType unchanged; already-settled stats are not recomputed. |
-| timeBounds | Maybe TimeBound | ride peak filter **or** online-minutes / in-out metric slice |
+| timeBounds | Maybe TimeBound | ride peak filter **or** online-minutes / in-out metric slice. Provider create requires hour-aligned peaks (LTS online hours are per local hour). |
 
 **Enums**
 
@@ -134,13 +134,19 @@ Bulk audit (provider): BulkUserCohortMappingRun
 
 **endDate in APIs:** dashboard + app UI return the **inclusive** last day via `displayStreakEndDate` (exclusive backend end minus 1 calendar day). Eval still uses exclusive `computeStreakEndDate`.
 
+**Updates:** `PUT /cohortJourney/update` is allowed only while the campaign window is still open (`localTime < computeStreakEndDate`). After exclusive end, any update is rejected; roll a new mapping instead. A live window may still change `startDate` / `streakRange`. Assignment reads then sync each active UCM `validTill` to the new exclusive end (see §4.5).
+
 **Rolling campaigns:** do not mutate `startDate` on a finished window. `POST /cohortJourney/roll` inserts a new CJM (same cohort/journey/streak/rewards, new `startDate`, `parentId` = previous id). Requires `previousId` to be the **latest** city/cohort/journey mapping (by `startDate`) so auto-apply clone does not copy disabled ancestor rows; also `newStartDate >= previous exclusive endDate`, and the new half-open window must not overlap any existing city/cohort/journey mapping (blocks a second roll onto a later start that still overlaps a prior successor). Create rejects a second insert for the same city/cohort/journey (use roll). Auto-apply rows are cloned onto the new mapping and the old auto-apply rows are disabled. Drivers get new `user_cohort_mapping` rows for the new mapping id (bulk/CSV). Stats stay keyed by `cohortJourneyMappingId` + `periodKey`, so prior `Completed` / `WaivedOff` rows are not reused.
 
 ### 4.5 `user_cohort_mapping`
 
 `userId`, `cohortMappingId` (→ CJM), `enabled`, `validTill`, plus opt-in fields (`optInPeriod`, `optedInAt`, `optedInBy`, `termsAcceptedAt` — null for Assigned). Unique `(userId, cohortMappingId)`.
 
-**Active for eval / settle / tags:** `enabled && validTill >= now && (Assigned || OptIn period-active)`. **Cadence lives on CJM** (`optInPeriod` Daily/Weekly; OptIn + null → Daily; Assigned → null). List exposes that field; POST `/optIn` uses `resolveCampaignOptInPeriod` (CJM wins, else request, else Daily) and snapshots it onto UCM. OptIn period-active = `optedInAt` set and still in that bucket (`Daily` = same calendar day; `Weekly` = same **startDate-anchored** 7-day week as journey `Week:` keys). Invited-but-not-opted and **period-stale** OptIn rows stay out of `findAssignments*`. **Dashboard assignments + driver GET `/incentive/journey/list`** use `findMemberships*` (no period filter) so Pending invites stay visible; list **lazy-clears** stale OptIn via `clearOptInUserCohortMappingIfOptedInAt` (only if stored `optedInAt` still matches the stale stamp; tag clear only when that wins) then returns `optInStatus`, `optInPeriod`, `optedInAt`, `validTill`. On opt-in, invite `validTill` is `max(existing, requested)`. IJCampaign **tag** expiry is clamped to `min(campaign end, period end, stored UCM.validTill)`. FE popup: `optInStatus === Pending` only; Join can echo list `optInPeriod` (backend still prefers CJM). Auto-apply never applies to OptIn cohorts.
+**Membership `validTill`:** dashboard assign stores `min(requested, exclusive campaign end)` for both Assigned and OptIn. Control Center sends that exclusive end. Bulk CSV still inserts the CSV `validTill` as given; the next assignment read rewrites it if it is not the live exclusive end. Opt-in clamps the request to exclusive end, then stores `max(existing invite validTill, clamped request)` so a Daily/Weekly period-end request does not shrink membership. Period activity is **not** stored in `validTill`.
+
+**Lazy sync:** assignment / membership reads still load only active UCMs (`enabled && validTill >= now`). For those rows, if `validTill` is not the live CJM exclusive end, the row is updated to that end and the person assignment cache is rewritten. Expired UCMs are not loaded. This is how a still-open campaign’s date change reaches existing members without rewriting every UCM on `PUT /cohortJourney/update`.
+
+**Active for eval / settle / tags:** `enabled && validTill >= now && (Assigned || OptIn period-active)`. **Cadence lives on CJM** (`optInPeriod` Daily/Weekly; OptIn + null → Daily; Assigned → null). List exposes that field; POST `/optIn` uses `resolveCampaignOptInPeriod` (CJM wins, else request, else Daily) and snapshots it onto UCM. OptIn period-active = `optedInAt` set and still in that bucket (`Daily` = same calendar day; `Weekly` = same **startDate-anchored** 7-day week as journey `Week:` keys). Invited-but-not-opted and **period-stale** OptIn rows stay out of `findAssignments*`. **Dashboard assignments + driver GET `/incentive/journey/list`** use `findMemberships*` (no period filter) so Pending invites stay visible; list **lazy-clears** stale OptIn via `clearOptInUserCohortMappingIfOptedInAt` (only if stored `optedInAt` still matches the stale stamp; tag clear only when that wins) then returns `optInStatus`, `optInPeriod`, `optedInAt`, `validTill`. IJCampaign **tag** expiry is clamped to `min(campaign end, period end, stored UCM.validTill)`. FE popup: `optInStatus === Pending` only; Join can echo list `optInPeriod` (backend still prefers CJM). Auto-apply never applies to OptIn cohorts.
 
 ---
 
@@ -158,17 +164,18 @@ Bulk audit (provider): BulkUserCohortMappingRun
 
 Domain must call SharedLogic entrypoints that use BT policy (no raw `"rrAccepted"` strings). That satisfies “bumps from the library itself, not in domain separately.” Moving more bump **code** into the BT package does **not** reduce driver-app load: Redis INCR still executes in-process. A new producer/consumer for bumps is **only** needed if the hot path must stop talking to Redis (true offload) — **not** planned; keep in-process gated INCR + existing tick consumer for Postgres only.
 
-**Online minutes (ping-only, never decrease):** ClickHouse `atlas_kafka.driver_eda_kafka` pings are the only source. The ONLINE/OFFLINE toggle never writes campaign `onlineMinutes`; the list settle fork never banks open-period minutes but does write closed-period metrics when it settles (below). Every write is raise-only (`ij:bm` takes `max(stored, new)`; `setMetricCountSplitInCurrentMetrics` keeps the max of Inside and of the all-day total, with Outside = total − Inside so no minute counts twice; settle applies it against the milestone's own stored row, not the ij:bm-merged bag), so the value a driver has seen never goes down.
+**Online minutes (LTS, never decrease):** LTS stores each driver's online seconds per merchant-local day in `lts:driver_online_time:{merchantId}:{driverId}:{YYYY-MM-DD}` (`online_secs`, a 24-slot `hours` array, `last_updated_at`). Saarthi **`POST /driver/onlineHours`** reads today's hash and writes campaign `onlineMinutes`. The ONLINE/OFFLINE toggle never writes campaign `onlineMinutes`. ClickHouse online-time APIs (`/driver/onlineTime/refresh` and the dashboard reads) still exist, but they do **not** write campaign bags: LTS hour buckets start at the top of the hour, ClickHouse ping gaps keep real timestamps, and merging those two shapes would count the same minutes twice. Every campaign write is raise-only (`ij:bm` takes `max(stored, new)`; `setMetricCountSplitInCurrentMetrics` keeps the max of Inside and of the all-day total, with Outside = total − Inside so no minute counts twice), so the value a driver has seen never goes down. A repeat `/onlineHours` call unions the same (or longer) hour buckets into `driver-offer:LtsCampaignOnlineIntervalSet:{id}:{periodKey}` and recomputes minutes from that set; it does not add the day total again. Weekly / Monthly periods keep earlier days in that set (35-day TTL). On the list settle fork, each closed day in the last 7 days is folded into the week/month row once (`driver-offer:LtsFoldedDay:…`): the day's LTS hour buckets are unioned and minutes recomputed raise-only. A missing LTS key leaves the row unchanged and does not mark the day folded, but it also does not hold Weekly / Monthly settle. Days are not added as a raw minute delta.
+
+**Hour-aligned time bounds:** each LTS hour bucket is placed at the start of its local hour. Milestone `timeBounds` used with MG online-hour slabs must start and end on an hour boundary (dashboard create rejects other peaks). A peak such as 08:30–09:30 would classify an 08:00 bucket as outside.
 
 | Path | What happens |
 |------|----------------|
-| Saarthi **`POST /driver/onlineTime/refresh`** (today; the FE shows the button only while ONLINE) | **Today only, ≤1 CH call**: pings after the driver's last fetched ping when that watermark is still today (`driver-offer:OnlinePingWatermark:{id}`), else from local midnight. Missed earlier days are not backfilled on refresh. Response = today's totals (`driver-offer:RealOnlineHours:{id}:{day}`) + `lastUpdatedAt`. Custom `maxGapSeconds` → one-off totals, no campaign credit. **Fork** campaign sync with the new intervals (no second CH) into `driver-offer:CampaignOnlineIntervalSet:{id}:{periodKey}` (35-day TTL; failed store leaves the watermark unmoved). Watermark advances only after sync succeeds. Credits from campaign/opt-in eligibility only; minutes from the merged set (repeat = no-op; midnight/time-bound floors, e.g. 23:55:10–00:05:10 → 9 minutes) → `ij:bm` + per-milestone stats Inside/Outside. Saarthi UI from **`GET /incentive/journey/list`**. |
+| Saarthi **`POST /driver/onlineHours`** | Reads today's LTS hash, builds one local interval per non-empty hour, syncs tracking campaigns (optional `cjmId`), raise-only into `ij:bm` and per-milestone stats Inside/Outside. If `online_secs` > 0 but `hours` is missing or unreadable, the call fails instead of returning a total the campaigns did not receive. Campaign sync errors are logged and the handler still returns today's LTS totals, so HTTP 200 does not by itself prove campaigns received the minutes. Daily settle re-reads that LTS day; an open Weekly / Monthly day needs a later successful `/onlineHours` or fold. Rate-limited 5/min. |
+| Saarthi **`POST /driver/onlineTime/refresh`** | ClickHouse totals only. No campaign `onlineMinutes` write. After the totals cache, the ping watermark advances so the next refresh reads only new pings. |
 | Toggle ONLINE / OFFLINE | No campaign `onlineMinutes` write |
-| List settle fork | Closed-period settle only (writes the closed period's metrics; never banks the open period) |
+| List settle fork | Folds closed LTS days into Weekly / Monthly rows, then closed-period settle. A day is marked folded only after that assignment's write succeeds. Unreadable hour buckets or a failed write leave that period incomplete, so Weekly / Monthly settle waits and `settleDoneKey` cannot skip a later recovery. A missing LTS key is not treated as incomplete: the row stays unchanged and settle may still advance; if the key appears after that period is settled, the fold skips it. Never banks the open day's toggle time. |
 
-**Closed-period settle:** **Daily** — one full-day CH fetch of ping-credited local intervals; each deferred milestone writes `onlineMinutes` / `*InsideTimebound` / `*OutsideTimebound` from it split by **that milestone’s** `timeBounds` (flat = inside + outside), raise-only against the milestone's own stored row (never the campaign-wide `ij:bm` floor). CH miss/empty → keep the refresh-banked bag, still copying that milestone's own onlineMinutes keys so peak-window milestones do not inherit the all-day redis floor. **Weekly / Monthly** — **no CH** at settle (a multi-day sweep is too heavy). Settle keeps the bag Saarthi refresh already wrote into stats / `ij:bm` for the live period; minutes after the driver's last refresh until period close are not reconciled. Mid-period Saarthi UI lags until the next refresh — intentional.
-
-**CH query** (`findDriverStatusPings`): `partition_date` (UTC date of `ts`) bounded to `[utctDay start − 1, utctDay end + 1]` (one day of slack each side in case a ping's partition_date drifts from its ts) + `ts` range + `driver_id IN`. On the deployed table (`PARTITION BY toYYYYMMDD(partition_date)`, `PRIMARY KEY (partition_date, driver_id)`) ClickHouse prunes partitions and uses the primary key; the checked-in local seed defines neither, so locally the query is correct but unpruned. Partitions read follow the slice: a refresh that continues from today's watermark reads yesterday's and today's partitions (tomorrow's does not exist yet); after a gap the next refresh starts at today's midnight (missed days stay missed on the refresh path). Row caps: 200,000 per single-driver read (ts ascending). Bulk dashboard: 10,000,000 for ≤ 500 drivers × 1 day (20,000 per driver, above a 24 h day at a 5 s cadence).
+**Closed-period settle:** **Daily** reads that closed day's LTS key, builds the same hour-bucket intervals as `/driver/onlineHours`, and splits each deferred milestone by **that milestone’s** `timeBounds`. The write is raise-only, so a driver who never called `/driver/onlineHours` still settles on the full LTS day, and settling twice does not add the minutes again. If the LTS key is missing, or `online_secs` is set but `hours` cannot be read, settle keeps the banked bag instead of writing zero. **Weekly / Monthly** settle does not re-read every LTS day (a month outlives the 7-day key TTL). It uses the row built by `/driver/onlineHours` plus the once-per-day fold of closed LTS days. Fold writes from the assignment, not the live campaign tag, and settle skips a closed week or month while that period's fold is incomplete. ClickHouse is not used for this cap.
 
 | Milestone | Trigger | Eval / payout |
 |-----------|---------|----------------|
@@ -196,13 +203,13 @@ Domain must call SharedLogic entrypoints that use BT policy (no raw `"rrAccepted
 
 **Per CJM** (not journey template): `controlFeatures` JSON (cancel allow, auto-assign, pooling priority). NetOff MG amounts live on milestone / streak **`rewardMetadata`** slabs + optional `rewardValue`, not a separate `cjm.mgAmount` column.
 
-**NetOff milestone:** `rewardType = NetOffEarnings` → always deferred. Mid-period: accumulate earnings into `currentMetrics` (`earningInsideTimebound` / `earningOutsideTimebound`) + behaviour sync. After period closes: settle computes `max(0, (MG − earnings) * slabPercent / 100)` and dispatches Cash. MG amount from `mgAmountSlabs` uses period `onlineMinutes` (Daily: full-day ping fetch when CH succeeds — Inside/Outside split by milestone `timeBounds`, raise-only against that milestone's stored row; Weekly/Monthly: refresh-banked bag only, no settle CH; CH miss on Daily: same banked bag).
+**NetOff milestone:** `rewardType = NetOffEarnings` → always deferred. Mid-period: accumulate earnings into `currentMetrics` (`earningInsideTimebound` / `earningOutsideTimebound`) + behaviour sync. After period closes: settle computes `max(0, (MG − earnings) * slabPercent / 100)` and dispatches Cash. MG amount from `mgAmountSlabs` uses period `onlineMinutes`. Live value comes from `/driver/onlineHours`; closed-period settle re-reads the LTS day keys and raise-only updates the stored split. Default `includeMetricsAllDay` counts the whole day; `includeMetricsAllDay: false` with hour-aligned milestone `timeBounds` counts only inside-timebound minutes. Settle does not recompute online minutes from ClickHouse.
 
 **NetOff earnings base (campaign-level):** ride-end nets from final fare with **toll always kept**. Parking is subtracted unless CJM `streakEndRewardMetadata.includeExtraCharges` is **`true`** (default **`false`**). This flag is **CJM metadata**, not milestone `rewardMetadata` — one setting applies to all NetOff accumulation under that campaign (milestone + streak).
 
 **`slabPercent` (multi-slab):** for each `percentSlabs[]` entry, look up `metric` in `currentMetrics` (e.g. `acceptanceRate`, `cancellationRate`, `ridesCompleted`), pick that rule’s % from its ladder (`highest fromValue ≤ metric`). Do the same for `violationPercentSlabs` on the sum of `violationMetrics` (default `dxCancel`+`dafCancel`). **Final % = minimum of those rule %s** (most restrictive wins). No percent/violation slabs configured → 100%. `ridesCompleted` needs no extra backend field — same generic `percentSlabs` path; omit it in local `03` so closed-day seed (`ridesCompleted: 0`) does not zero payout.
 
-**IJCampaign person tag** on list-ensure (Assigned) / opt-in / unassign (`cjmId;linkType;tbKeys` + expiry). **CJM.controlFeatures** via in-mem cache. Each feature’s **`enableIn`** (`AllDay` | `TimeBound`, default `TimeBound` when omitted) gates that perk against first-milestone `timeBounds`; `ij:bm` counters still use milestone peaks. Assigned tag expiry = `min(UCM.validTill, streak end)`. At most one **live** controlFeatures campaign per driver — slot conflict only for in-window CJMs (`startDate <= now < exclusive end`); not-started and ended are ignored even when `UCM.validTill` is still open.
+**IJCampaign person tag** on list-ensure (Assigned) / opt-in / unassign (`cjmId;linkType;tbKeys` + expiry). **CJM.controlFeatures** via in-mem cache. Each feature’s **`enableIn`** (`AllDay` | `TimeBound`, default `TimeBound` when omitted) gates that perk against first-milestone `timeBounds`; `ij:bm` counters still use milestone peaks. Assigned tag expiry = `min(UCM.validTill, streak end)`. Membership `validTill` is kept on the live exclusive end by assignment-read sync. At most one **live** controlFeatures campaign per driver — slot conflict only for in-window CJMs (`startDate <= now < exclusive end`); not-started and ended are ignored even if a stale `UCM.validTill` is still open.
 
 Hot path (cancel forbid, pooling priority, auto-assign):
 - No **IJCampaign** tag → fleet path
@@ -316,7 +323,7 @@ Dashboard waiveOff ────────────────────�
    - `POST /assign/bulkFromS3` — CSV assign (provider)
    - `POST /unassign/bulkFromS3` — CSV unassign (provider)  
    - `POST /autoApplyCohort/create` — city/vehicle (provider)  
-6. Ops: list / assignments / stats history / `POST /stats/waiveOff` / `PUT /cohortJourney/update`
+6. Ops: list / assignments / stats history / `POST /stats/waiveOff` / `PUT /cohortJourney/update` (rejected after exclusive end; roll instead)
 
 **Capability:** `system-config.coins.read` / `.write` (ApiAuthV2).
 
@@ -345,7 +352,7 @@ App wrapper `SharedLogic.IncentiveJourney.findAssignmentsByUserId`:
 
 `findAssignmentsForDriver` rules:
 
-1. **UCM path:** load active UCMs (`enabled && validTill >= now`), join CJM by id. **No** merchant / city / vehicle re-filter on these rows — whatever CJM the UCM points at is returned (eval later still requires `cjm.enabled` + active window).  
+1. **UCM path:** load active UCMs (`enabled && validTill >= now`), sync each row’s `validTill` to the live CJM exclusive end when they differ, then join CJM by id. **No** merchant / city / vehicle re-filter on these rows — whatever CJM the UCM points at is returned (eval later still requires `cjm.enabled` + active window).  
 2. **Auto-apply path only:** load enabled auto-apply for merchant/city/vehicle (`null` vehicle = all categories); require `row.enabled`, `cjm.enabled`, and CJM merchant/city match; `allowIfNoMapping` only if driver has **no** active UCM.  
 3. Concatenate UCM + auto assignments; dedupe by `cohortJourneyMapping.id` (UCM wins uniqueness with auto for the same CJM).
 
@@ -546,7 +553,7 @@ Waive of mid-streak milestones still counts toward satisfaction once all periods
 | POST | `/cohort/create` |
 | GET | `/cohort/list` |
 | POST | `/cohortJourney/create` |
-| PUT | `/cohortJourney/update` |
+| PUT | `/cohortJourney/update` — rejected after exclusive campaign end |
 | POST | `/cohortJourney/roll` |
 | GET | `/cohortJourney/list` |
 | POST | `/assign` |
@@ -571,7 +578,7 @@ Auth: ApiAuthV2. Capability: `system-config.coins.read` / `.write`.
 | POST | `/stats/waiveOff` |
 | GET | `/person/{personId}/assignments` |
 | POST | `/cohort/create` |
-| POST/PUT/GET | `/cohortJourney/create`, `/update`, `/roll`, `/list` |
+| POST/PUT/GET | `/cohortJourney/create`, `/update`, `/roll`, `/list` — `/update` rejected after exclusive campaign end |
 | POST | `/assign`, `/unassign` |
 
 **Not on rider:** `/cohort/list`, auto-apply*, bulkFromS3*.
@@ -624,7 +631,7 @@ Dashboard + UI share `ServiceHandle` (cache clears, journey/milestone loaders, w
 
 | API | CSV headers | Per-row action |
 |-----|-------------|----------------|
-| `POST /assign/bulkFromS3` | `userId,cohortMappingId,validTill,enabled` | `insertUserCohortMappingIgnoringConflict` |
+| `POST /assign/bulkFromS3` | `userId,cohortMappingId,validTill,enabled` | `insertUserCohortMappingIgnoringConflict` (stores CSV `validTill`; next assignment read syncs it to the live CJM exclusive end) |
 | `POST /unassign/bulkFromS3` | `userId,cohortMappingId` | `disableUserCohortMapping` + clear IJCampaign tag / AA (same as single unassign) |
 
 (`cohortMappingId` = `cohort_journey_mapping.id`)
@@ -661,7 +668,7 @@ TTL generally `cacheConfig.configsExpTime` (idempotency 24h). Cross-app Redis.
 
 **Not actor-prefixed (shared literal):** cash payout lock `IncentiveJourneyCashLock:{referenceId}` in driver SharedLogic. Same key shape for all actors/cities; `referenceId` must stay globally unique for the payout.
 
-Clear assignment (and related) caches on assign / unassign / bulk insert / CJM or auto-apply updates via `ServiceHandle` clears.
+Clear assignment (and related) caches on assign / unassign / bulk insert / CJM or auto-apply updates via `ServiceHandle` clears. Person UCM cache is also rewritten when assignment read syncs `validTill` to a changed CJM exclusive end. CJM update clears the CJM cache; it does not walk every member UCM.
 
 ---
 
@@ -697,7 +704,9 @@ Ops: stats history / waiveOff / bulk run list
 9. Location filters with `Pickup`/`Drop`/`PickupDrop` require a non-empty `specialLocationIds` list or the filter fails.  
 10. Rider payouts are largely deferred; do not assume Coins/Cash work on rider-app.  
 11. Cash without VPA stays `RewardPending` until `retryVerifiedVpaJourneyCashPayouts`.  
-12. Bulk job must not use scheduler `jobRetryOnExceptionMap` on RedisBased allocators.
+12. Bulk job must not use scheduler `jobRetryOnExceptionMap` on RedisBased allocators.  
+13. UCM `validTill` is membership end and follows the live CJM exclusive end. Daily/Weekly OptIn uses `optedInAt` + `optInPeriod`.  
+14. `PUT /cohortJourney/update` is rejected after exclusive campaign end; roll a new mapping.
 
 ---
 

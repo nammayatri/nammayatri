@@ -35,6 +35,7 @@ import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.MultiModal as MM
 import qualified Tools.Notifications as Notifications
+import Utils.Common.Text (nonBlank)
 
 resolveBaseUrlAndGtfsId :: ShortId Merchant -> Context.City -> BecknSpec.VehicleCategory -> Flow (BaseUrl, Text)
 resolveBaseUrlAndGtfsId merchantShortId city vehicleCategory = do
@@ -358,10 +359,6 @@ transitOperatorExportRouteStopMappingUtil merchantShortId city vehicleCategory =
 
 -- ===== Vehicle management (GIMS) =====
 
--- Strip surrounding whitespace and treat blank/whitespace-only as absent — mirrors GIMS server-side normalization.
-nonBlankText :: Maybe Text -> Maybe Text
-nonBlankText = (>>= \t -> let t' = T.strip t in if T.null t' then Nothing else Just t')
-
 transitOperatorUpsertVehiclesUtil :: ShortId Merchant -> Context.City -> BecknSpec.VehicleCategory -> [VehicleUpsertRequest] -> Flow [Fleet]
 transitOperatorUpsertVehiclesUtil merchantShortId city vehicleCategory items = do
   when (null items) $ throwError $ InvalidRequest "upsertVehicles: body must contain at least one vehicle"
@@ -380,12 +377,12 @@ transitOperatorUpsertVehiclesUtil merchantShortId city vehicleCategory items = d
       when (T.null vNo) $ throwError $ InvalidRequest "upsertVehicles: vehicle_no must not be blank"
       pure
         req{VehicleUpsertRequest.vehicle_no = vNo,
-            VehicleUpsertRequest.fleet_no = nonBlankText req.fleet_no,
-            VehicleUpsertRequest.tag_number = nonBlankText req.tag_number,
-            VehicleUpsertRequest.status = nonBlankText req.status,
-            VehicleUpsertRequest.bus_service_type_id = nonBlankText req.bus_service_type_id,
-            VehicleUpsertRequest.entity_id = nonBlankText req.entity_id,
-            VehicleUpsertRequest.organization_id = nonBlankText req.organization_id
+            VehicleUpsertRequest.fleet_no = nonBlank req.fleet_no,
+            VehicleUpsertRequest.tag_number = nonBlank req.tag_number,
+            VehicleUpsertRequest.status = nonBlank req.status,
+            VehicleUpsertRequest.bus_service_type_id = nonBlank req.bus_service_type_id,
+            VehicleUpsertRequest.entity_id = nonBlank req.entity_id,
+            VehicleUpsertRequest.organization_id = nonBlank req.organization_id
            }
 
 transitOperatorDeleteVehicleUtil :: ShortId Merchant -> Context.City -> BecknSpec.VehicleCategory -> Text -> Flow RowsAffectedResp
@@ -398,10 +395,10 @@ transitOperatorDeleteVehicleUtil merchantShortId city vehicleCategory vehicleId 
 
 transitOperatorQueryVehicleUtil :: ShortId Merchant -> Context.City -> BecknSpec.VehicleCategory -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Flow [Fleet]
 transitOperatorQueryVehicleUtil merchantShortId city vehicleCategory vehicleNo tagNumber fleetNo vehicleTag = do
-  let vehicleNo' = nonBlankText vehicleNo
-      tagNumber' = nonBlankText tagNumber
-      fleetNo' = nonBlankText fleetNo
-      vehicleTag' = nonBlankText vehicleTag
+  let vehicleNo' = nonBlank vehicleNo
+      tagNumber' = nonBlank tagNumber
+      fleetNo' = nonBlank fleetNo
+      vehicleTag' = nonBlank vehicleTag
   when (isNothing vehicleNo' && isNothing tagNumber' && isNothing fleetNo' && isNothing vehicleTag') $
     throwError $ InvalidRequest "queryVehicle: at least one of vehicleNo, tagNumber, fleetNo, vehicleTag is required"
   (baseUrl, gtfsId) <- resolveBaseUrlAndGtfsId merchantShortId city vehicleCategory

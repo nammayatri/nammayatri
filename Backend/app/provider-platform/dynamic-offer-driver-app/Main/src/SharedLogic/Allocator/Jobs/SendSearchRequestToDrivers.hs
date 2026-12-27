@@ -479,7 +479,7 @@ sendSearchRequestToDriversWithMode dispatchMode mbTopUpSize driverPoolConfig sea
           getNextDriverPoolBatch = UI.getNextDriverPoolBatch driverPoolConfig driverSearchBatchInput.searchReq searchTry driverSearchBatchInput.tripQuoteDetails driverSearchBatchInput.paymentMethodInfo driverSearchBatchInput.riderDetails dispatchMode,
           popTopUpDrivers = I.popTopUpDrivers driverPoolConfig searchTry.requestId searchTry.id,
           markDriversAttempted = I.markDriversAttempted searchTry.id,
-          sendSearchRequestToDrivers = I.sendSearchRequestToDrivers dispatchMode driverSearchBatchInput.isAllocatorBatch (isJust mbTopUpSize) driverSearchBatchInput.tripQuoteDetails driverSearchBatchInput.searchReq searchTry driverPoolConfig driverSearchBatchInput.riderDetails,
+          sendSearchRequestToDrivers = I.sendSearchRequestToDrivers dispatchMode driverSearchBatchInput.isAllocatorBatch (isJust mbTopUpSize) driverSearchBatchInput.tripQuoteDetails driverSearchBatchInput.searchReq searchTry driverPoolConfig driverSearchBatchInput.riderDetails mbBooking,
           logDriversExhausted = do
             logInfo $ "Drivers exhausted mid-search for searchTry: " <> searchTry.id.getId <> "; inserting analytics marker row"
             batchNumber <- I.getPoolBatchNumFor dispatchMode searchTry.id -- read post-increment, matching real rows' numbering

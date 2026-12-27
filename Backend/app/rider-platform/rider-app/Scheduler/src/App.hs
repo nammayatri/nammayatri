@@ -172,8 +172,8 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env runNyRegularMasterJob
           & putJobHandlerInListWrapper flowRt env runPassExpiryReminderMaster
           & putJobHandlerInListWrapper flowRt env runNyRegularInstanceJob
-          & putJobHandlerInListWrapper flowRt env favouriteBusCardStartJob
-          & putJobHandlerInListWrapper flowRt env favouriteBusCardTickJob
+          & putJobHandlerInListWrapper flowRt (withRiderAppRedisKeys env) favouriteBusCardStartJob
+          & putJobHandlerInListWrapper flowRt (withRiderAppRedisKeys env) favouriteBusRouteTickJob
           & putJobHandlerInListWrapper flowRt env unblockCustomer
           & putJobHandlerInListWrapper flowRt env updateCRISRDSBalanceJob
           & putJobHandlerInListWrapper flowRt env frfsSeatHoldReaper

@@ -48,6 +48,7 @@ import Environment
 import qualified Environment as App
 import qualified EulerHS.Language as L
 import qualified IssueManagement.Common as IC
+import qualified IssueManagement.Common.XyneFormField as XyneFormField
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Ticket.Interface.Types as Ticket
 import Kernel.External.Types (Language (ENGLISH))
@@ -123,7 +124,8 @@ data XyneFeedbackFields = XyneFeedbackFields
     -- | The city's ride-end feedback channel; 'Nothing' uses its usual channel.
     channelId :: Maybe Text,
     body :: Text,
-    airportType :: Maybe Text
+    airportType :: Maybe Text,
+    isScheduled :: Bool
   }
 
 -- | First message on the Xyne ticket: the rating, the reasons the rider
@@ -214,7 +216,8 @@ feedback request personId = do
               { threadId = ride.id.getId,
                 channelId = rideEndFeedbackChannelId,
                 body = rideEndFeedbackBody ratingValue reasons feedbackDetails,
-                airportType = airportTypeFromSpecialLocationTag booking.specialLocationTag
+                airportType = airportTypeFromSpecialLocationTag booking.specialLocationTag,
+                isScheduled = booking.isScheduled
               }
           ticketReq = mkTicket person phoneNumber rideInfo filePath riderConfig.kaptureConfig.disposition queue xyneFields
       createTicketResp <- withTryCatch "createTicket:feedback" $ Ticket.createTicket merchant.id merchantOperatingCityId ticketReq
@@ -285,9 +288,18 @@ feedback request personId = do
           xyneTicketBody = Just xyneFields.body,
           xyneSenderName = Nothing,
           xyneExternalId = Nothing,
-          xyneBotLabel = Just "RIDE_END_FEEDBACK",
-          xyneCustomerRating = Just request.rating,
-          xyneAirportType = xyneFields.airportType
+          xyneBotLabel = Nothing,
+          xyneCustomerRating = Nothing,
+          xyneAirportType = Nothing,
+          xyneFormFields =
+            XyneFormField.xyneFormFields $
+              catMaybes
+                [ Just $ XyneFormField.BotLabel "RIDE_END_FEEDBACK",
+                  Just $ XyneFormField.CustomerRating request.rating,
+                  XyneFormField.AirportType <$> xyneFields.airportType,
+                  Just $ XyneFormField.IsScheduled xyneFields.isScheduled
+                ],
+          xyneAssignedToEmail = Nothing
         }
 
     generateSlackMessage :: Person.Person -> DRide.Ride -> Maybe Text -> Text -> Int -> Maybe Text -> Flow Text

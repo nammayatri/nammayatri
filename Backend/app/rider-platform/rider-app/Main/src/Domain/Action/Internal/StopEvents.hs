@@ -86,22 +86,28 @@ stopEvents apiKey StopEventsReq {..} = do
     -- move with it: told on arrival, on board or dropped on departure
     runStopEvent seat ride = do
       stops <- Seats.runStops seat
-      stop <- Seats.runStopOfOrder stopOrder stops & fromMaybeM (InvalidRequest $ "Stop " <> show stopOrder <> " is not a stop of run " <> Seats.runKey seat)
+      mbStop <- Seats.runStopOfOrder seat stopOrder
+      stop <- mbStop & fromMaybeM (InvalidRequest $ "Stop " <> show stopOrder <> " is not a stop of run " <> Seats.runKey seat)
       -- under the run's BPP booking id, not its BPP ride id: that is the driver platform's ride, with its own stop progress
       let runRideId = cast (Seats.runBookingId seat)
       seats <- Seats.fellowSeats seat
       case action of
         Depart -> do
           QSI.updateByStopOrderAndRideId waitingTimeEnd runRideId stopOrder
+          -- a no-show's seat is cancelled with the customer at fault, as ops mark one, whether it was still waiting
+          -- (the rider was not at their stop) or counted as on board (the driver ticked them by mistake and unticks
+          -- them at a later stop or the end of the run)
           let noShows = fromMaybe [] noShowBookingIds
+              isNoShow s seatRide = getId (DRB.id s) `elem` noShows && (Seats.seatWaiting seatRide || seatRide.status == DRide.INPROGRESS)
           Seats.forSeatsOn "stop departed" rideId seats $ \s seatRide ->
-            if seatRide.status == DRide.INPROGRESS && Seats.seatAlightsAt stop s
-              then Seats.dropSeat s seatRide
+            if isNoShow s seatRide
+              then Seats.noShowSeat s (Just seatRide) DBCR.ByDriver
               else
-                when (Seats.seatWaiting seatRide && Seats.seatBoardsAt stop s) $
-                  if getId (DRB.id s) `elem` noShows then Seats.cancelSeat s (Just seatRide) DBCR.ByDriver else Seats.boardSeat s seatRide
+                if seatRide.status == DRide.INPROGRESS && Seats.seatAlightsAt stop s
+                  then Seats.dropSeat s seatRide
+                  else when (Seats.seatWaiting seatRide && Seats.seatBoardsAt stop s) $ Seats.boardSeat s seatRide
           -- the run is on its way to the next stop: its riders see the driver coming, as on any ride
-          whenJust (Seats.runStopOfOrder (stopOrder + 1) stops) $ \nextStop ->
+          whenJust (find (\next -> any (Seats.seatBoardsAt next) seats) (drop 1 (dropWhile ((/= stop.id) . (.id)) stops))) $ \nextStop ->
             Seats.forSeatsOn "next stop on the way" rideId (filter (Seats.seatBoardsAt nextStop) seats) $ \s seatRide ->
               when (Seats.seatWaiting seatRide) $ Seats.notifySeatArrival s seatRide DRide.DRIVER_ON_THE_WAY
           pure (stopEventsDone Nothing Nothing)

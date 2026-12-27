@@ -55,7 +55,21 @@ data Ride = Ride
     driverId :: Maybe (Id Person),
     -- | "Airport Pickup", "Airport Drop" or "Airport" when the ride starts or
     -- ends at an airport; sent as the ticket's "Airport Type" field.
-    airportType :: Maybe Text
+    airportType :: Maybe Text,
+    isScheduled :: Maybe Bool,
+    -- | Intercity, rental, airport or scheduled ride. The city may keep a
+    -- separate Xyne channel for tickets about these.
+    isSpecialRide :: Bool
+  }
+
+-- | What a ticket takes from a booking that has no ride yet (a scheduled
+-- booking waiting for a driver).
+data BookingTicketInfo = BookingTicketInfo
+  { id :: Id Booking,
+    merchantOperatingCityId :: Id MerchantOperatingCity,
+    airportType :: Maybe Text,
+    isScheduled :: Bool,
+    isSpecialRide :: Bool
   }
 
 data Booking = Booking

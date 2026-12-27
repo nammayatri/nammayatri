@@ -9,13 +9,21 @@ imports:
   Currency: Kernel.Utils.Common
   RefundFareComponent: Domain.Types.FareBreakup
   Value: Data.Aeson
+  MediaFile: IssueManagement.Domain.Types.MediaFile
 
+# One table for every refund, told apart by requestType:
+#   STANDARD (or empty, on rows older than the column): a refund of a payment order, sent through the
+#   payment gateway by code.
+#   SUPPORT: raised by ops in Control Center, approved in steps, then only recorded as paid; no code pays
+#   it. It has no orderId, so nothing that looks refunds up by order sees it. Read and written only as
+#   Domain.Types.SupportRefund, through Storage.Queries.SupportRefund.
 RefundRequest:
   tableName: refund_request
   fields:
     id : Id RefundRequest
-    orderId: Id PaymentOrder
-    transactionId: Id PaymentTransaction
+    requestType: Maybe RefundRequestType
+    orderId: Maybe (Id PaymentOrder) # always set on STANDARD
+    transactionId: Maybe (Id PaymentTransaction) # always set on STANDARD
     transactionAmount: HighPrecMoney
     currency: Currency
     refundPurpose: RefundPurpose
@@ -35,17 +43,77 @@ RefundRequest:
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
     evidenceS3Path: Maybe Text # TODO image size validation
+    # SUPPORT only.
+    stage: Maybe RefundRequestStage
+    subjectId: Maybe Text # the ride id or ticket booking id
+    raisedById: Maybe Text # dashboard person id
+    currentPool: Maybe SupportRefundPool # the approvers it waits for
+    currentDeadline: Maybe UTCTime
+    supportDetails: Maybe SupportRefundDetails
   constraints:
     id: PrimaryKey
     orderId: SecondaryKey
     refundsId: SecondaryKey
+    subjectId: "!SecondaryKey"
 
   types:
     RefundRequestStatus:
       enum: "OPEN, APPROVED, REJECTED, FAILED, REFUNDED" # finally status should be REFUNDED or REJECTED
       derive: "HttpInstance"
     RefundPurpose:
-      enum: "RIDE_FARE, CANCELLATION_FEE, BOOKING_DEPOSIT"
+      enum: "RIDE_FARE, CANCELLATION_FEE, BOOKING_DEPOSIT, TICKET_FARE"
+    RefundRequestType:
+      enum: "STANDARD, SUPPORT"
+    # Where an OPEN support refund is; CANCELLED marks a REJECTED one its raiser withdrew.
+    RefundRequestStage:
+      enum: "DRAFT, PENDING_APPROVAL, HELD, CANCELLED"
+    SupportRefundMode:
+      enum: "RIDE_REFUND, TICKET_REFUND"
+      derive: "HttpInstance"
+    SupportRefundReason:
+      enum: "TOLL, WAITING_CHARGE, NIGHT_CHARGE, DUPLICATE_PAYMENT, DRIVER_CHARGED_EXTRA, TECH_ISSUE, TICKET_ISSUE, OTHER"
+      derive: "HttpInstance"
+    SupportRefundCostBearer:
+      enum: "COMPANY, DRIVER"
+      derive: "HttpInstance"
+    # How the complaint reached support.
+    SupportRefundSource:
+      enum: "EMAIL, APP, SOCIAL_MEDIA, CALL, SOS, OTHER_SOURCE"
+      derive: "HttpInstance"
+    SupportRefundBand:
+      enum: "B1, B2, B3, B4"
+      derive: "HttpInstance"
+    # TL: B1-B3 step 1. OPS_OR_FINANCE: B3 step 2. FINANCE_MANAGER: B4.
+    # No default band uses CITY_OPS or OPS_MANAGER; a city can.
+    SupportRefundPool:
+      enum: "TL, CITY_OPS, OPS_OR_FINANCE, FINANCE_MANAGER, OPS_MANAGER"
+      derive: "HttpInstance"
+    # What no list filters or sorts on. A new field must be a Maybe: stored rows don't have it.
+    SupportRefundDetails:
+      derive: "Eq"
+      source: Maybe SupportRefundSource
+      issueType: Maybe Text
+      costBearer: Maybe SupportRefundCostBearer # only recorded: nothing is taken from the driver
+      # Worked out on submit and kept: a change to the city's config doesn't move a request already
+      # in approval.
+      band: Maybe SupportRefundBand
+      approvalSteps: "[SupportRefundPool]"
+      cumulativeAtSubmit: Maybe HighPrecMoney
+      proofRequired: Bool
+      holdApplies: Bool
+      currentStepNo: Maybe Int
+      heldAt: Maybe UTCTime
+      xyneTicketId: Maybe Text
+      noTicketReason: Maybe Text
+      notes: Maybe Text
+      customerMessage: Maybe Text
+      paidSameReasonNote: Maybe Text # why a second refund for a reason already paid
+      raisedByName: Text
+      idempotencyKey: Maybe Text
+      paidUtr: Maybe Text # optional: whoever records the payment may not have it
+      paidOn: Maybe UTCTime
+      reraisedFromId: Maybe (Id RefundRequest)
+      proofFileIds: "[Id MediaFile]" # PNG, JPEG or PDF in S3, in upload order
     RefundComponentAmount:
       derive: "Eq"
       component: RefundFareComponent
@@ -54,15 +122,23 @@ RefundRequest:
   beamType:
     requestedRefundComponents: Maybe Value
     approvedRefundedComponents: Maybe Value
+    supportDetails: Maybe Value
   toTType:
     requestedRefundComponents: requestedRefundComponents >>= Just . Data.Aeson.toJSON|E
     approvedRefundedComponents: approvedRefundedComponents >>= Just . Data.Aeson.toJSON|E
+    supportDetails: Data.Aeson.toJSON <$> supportDetails|E
   fromTType:
     requestedRefundComponents: requestedRefundComponents >>= Kernel.Utils.JSON.valueToMaybe|E
     approvedRefundedComponents: approvedRefundedComponents >>= Kernel.Utils.JSON.valueToMaybe|E
+    supportDetails: supportDetails >>= Kernel.Utils.JSON.valueToMaybe|E
+  default:
+    orderId: "NULL"
+    transactionId: "NULL"
+
   sqlType:
     requestedRefundComponents: "json"
     approvedRefundedComponents: "json"
+    supportDetails: "json"
   queries:
     findById:
       kvFunction: findOneWithKV
@@ -101,7 +177,6 @@ RefundRequest:
   excludedDefaultQueries:
     - createMany
     - findByPrimaryKey
-    - updateByPrimaryKey
 
   extraOperations:
     - EXTRA_QUERY_FILE

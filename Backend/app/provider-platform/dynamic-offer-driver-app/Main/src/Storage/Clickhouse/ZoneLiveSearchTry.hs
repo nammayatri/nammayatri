@@ -6,7 +6,7 @@ module Storage.Clickhouse.ZoneLiveSearchTry
 where
 
 import qualified Data.Text as T
-import Domain.Types.Common (ServiceTierType)
+import Domain.Types.Common (ServiceTierType, TripCategory)
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchTry as DST
 import Kernel.Prelude
@@ -22,6 +22,7 @@ data SearchTryT f = SearchTryT
     searchRepeatCounter :: C f (Maybe Text),
     vehicleVariant :: C f (Maybe Text),
     vehicleServiceTierName :: C f (Maybe Text),
+    tripCategory :: C f (Maybe Text),
     createdAt :: C f UTCTime
   }
   deriving (Generic)
@@ -37,6 +38,7 @@ searchTryTTable =
       searchRepeatCounter = "search_repeat_counter",
       vehicleVariant = "vehicle_variant",
       vehicleServiceTierName = "vehicle_service_tier_name",
+      tripCategory = "trip_category",
       createdAt = "created_at"
     }
 
@@ -51,6 +53,8 @@ data ZoneSearchTry = ZoneSearchTry
     tryRepeatCounter :: Int,
     tryServiceTier :: Maybe ServiceTierType,
     tryServiceTierName :: Maybe Text,
+    -- | Stored as JSON, as booking.trip_category; Nothing when unset or unreadable.
+    tryTripCategory :: Maybe TripCategory,
     tryCreatedAt :: UTCTime
   }
 
@@ -90,6 +94,7 @@ toZoneSearchTry row = do
         tryRepeatCounter = fromMaybe 0 (readText =<< row.searchRepeatCounter),
         tryServiceTier = readText =<< row.vehicleVariant,
         tryServiceTierName = row.vehicleServiceTierName,
+        tryTripCategory = CHZoneBooking.decodeJsonText row.tripCategory,
         tryCreatedAt = row.createdAt
       }
 

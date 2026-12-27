@@ -57,8 +57,14 @@ updateActivityState locId token startedAt now =
 clearActivityStateIfRun :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> UTCTime -> UTCTime -> m ()
 clearActivityStateIfRun locId runStartedAt now =
   updateWithKV
-    [Se.Set BeamSRL.activityPushToken Nothing, Se.Set BeamSRL.activityStartedAt Nothing, Se.Set BeamSRL.updatedAt now]
+    [Se.Set BeamSRL.activityPushToken Nothing, Se.Set BeamSRL.activityStartedAt Nothing, Se.Set BeamSRL.liveShard Nothing, Se.Set BeamSRL.updatedAt now]
     [Se.And [Se.Is BeamSRL.id $ Se.Eq (getId locId), Se.Is BeamSRL.activityStartedAt $ Se.Eq (Just runStartedAt)]]
+
+updateLiveShard :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> Int -> UTCTime -> m ()
+updateLiveShard locId shard now =
+  updateWithKV
+    [Se.Set BeamSRL.liveShard (Just shard), Se.Set BeamSRL.updatedAt now]
+    [Se.Is BeamSRL.id $ Se.Eq (getId locId)]
 
 updateActivityPushToken :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> Text -> UTCTime -> m ()
 updateActivityPushToken locId token now =

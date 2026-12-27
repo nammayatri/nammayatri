@@ -336,7 +336,7 @@ let RiderJobType =
       | FinaliseShuttleSessions
       | FRFSTripCancel
       | FavouriteBusCardStart
-      | FavouriteBusCardTick
+      | FavouriteBusRouteTick
       >
 
 let jobRetryOnExceptionMapx =
@@ -392,7 +392,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
       , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
-      , { mapKey = RiderJobType.FavouriteBusCardTick, mapValue = False }
+      , { mapKey = RiderJobType.FavouriteBusRouteTick, mapValue = False }
       ]
 
 let LocationTrackingeServiceConfig =
@@ -503,7 +503,6 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
-    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30

@@ -12,7 +12,7 @@ import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
 import Domain.Types.FareBreakup (FareBreakupAPIEntity (..))
 import qualified Kernel.External.Types as Lang
 import Kernel.Prelude
-import Kernel.Types.Common (Currency (..), HighPrecMoney (..), Money (..), PriceAPIEntity (..), Seconds (..))
+import Kernel.Types.Common (Currency (..), HighPrecMoney (..), HighPrecMoneyItem (..), Money (..), PriceAPIEntity (..), PriceItemAPIEntity (..), Seconds (..))
 import SharedLogic.FareUpdateReason
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -24,7 +24,7 @@ line :: Text -> Rational -> FareBreakupAPIEntity
 line description amount =
   FareBreakupAPIEntity
     { amount = Money (round amount),
-      amountWithCurrency = price INR amount,
+      amountWithCurrency = PriceItemAPIEntity {amount = HighPrecMoneyItem (HighPrecMoney amount), currency = INR},
       description = description
     }
 

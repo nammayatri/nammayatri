@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# OPTIONS_GHC -freduction-depth=0 #-}
 
 module Domain.Action.UI.Driver
   ( DriverInformationRes (..),
@@ -171,6 +172,7 @@ import qualified Domain.Types.DriverStats as DStats
 import Domain.Types.Estimate
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import Domain.Types.FareParameters
+import Domain.Types.FareParametersAPIEntity (FareParametersAPIEntity, mkFareParametersAPIEntity)
 import qualified Domain.Types.FarePolicy as Fields
 import qualified Domain.Types.FleetConfig as Fields
 import qualified Domain.Types.FleetDriverAssociation as FDA
@@ -303,6 +305,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Types as SOnboardingFlags
+import SharedLogic.DriverOnboarding.ProfilePhoto (storeDriverProfilePhoto)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnlineHoursCache as DriverOnlineHoursCache
 import SharedLogic.DriverPool as DP
@@ -757,7 +760,7 @@ data BookingAPIEntity = BookingAPIEntity
     taxRates :: Maybe Tax.DriverTaxRates,
     currency :: Currency,
     estimatedDuration :: Maybe Seconds,
-    fareParams :: FareParameters,
+    fareParams :: FareParametersAPIEntity,
     tollNames :: Maybe [Text],
     billingCategory :: SLT.BillingCategory,
     createdAt :: UTCTime,
@@ -2224,8 +2227,13 @@ getNearbySearchRequests (driverId, _, merchantOpCityId) searchTryIdReq = do
       mbScheduledRideMinWalletBalance <- FWallet.getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime nowForWalletFlag (pure $ scheduledRideMinWalletFloor farePolicy.conditionalCharges) driverId.getId
       driverLanguage <- getDriverLanguage
       mbTierName <- USRD.translatedTierName driverLanguage searchRequest nearbyReq
+      -- No booking is at hand here, so a shared run's is read; any other trip reads nothing.
+      mbRunPassengers <-
+        if DTC.isSharedRouteTrip searchTry.tripCategory
+          then USRD.runPassengerCount searchTry <$> QBooking.findByQuoteId searchTry.estimateId
+          else pure Nothing
       -- Seconds 0 as we don't know where he/she lies within the driver pool, anyways this API is not used in prod now.
-      return $ (USRD.makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata popupDelaySeconds Nothing (Seconds 0) nearbyReq.vehicleServiceTier False isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharges safetyCharges (estimate >>= (.fareParams) >>= (.congestionCharge)) (estimate >>= (.fareParams) >>= (.petCharges)) (estimate >>= (.fareParams) >>= (.priorityCharges)) (estimate >>= (.fareParams) >>= (.tollCharges)) (estimate >>= (.fareParams) >>= (.govtCharges)) (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest Nothing) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
+      return $ (USRD.makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata popupDelaySeconds Nothing (Seconds 0) nearbyReq.vehicleServiceTier False isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharges safetyCharges (estimate >>= (.fareParams) >>= (.congestionCharge)) (estimate >>= (.fareParams) >>= (.petCharges)) (estimate >>= (.fareParams) >>= (.priorityCharges)) (estimate >>= (.fareParams) >>= (.tollCharges)) (estimate >>= (.fareParams) >>= (.govtCharges)) (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest Nothing) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName, USRD.numberOfPassengers = mbRunPassengers}
     mkCancellationScoreRelatedConfig :: TransporterConfig -> CancellationScoreRelatedConfig
     mkCancellationScoreRelatedConfig tc = CancellationScoreRelatedConfig tc.popupDelayToAddAsPenalty tc.thresholdCancellationScore tc.minRidesForCancellationScore
 
@@ -2870,30 +2878,32 @@ driverPhotoUpload (driverId, merchantId, merchantOpCityId) DriverPhotoUploadReq 
     let req = IF.FaceValidationReq {file = image, brisqueFeatures}
     void $ validateFaceImage merchantId merchantOpCityId req
 
-  filePath <- S3.createFilePath basePath ("driver-" <> getId driverId) fileType imageExtension
-  let fileUrl =
-        transporterConfig.mediaFileUrlPattern
-          & T.replace "<DOMAIN>" domain
-          & T.replace "<FILE_PATH>" filePath
+  case imageType_ of
+    ProfilePhoto -> do
+      storeDriverProfilePhoto transporterConfig person image imageExtension
+      pure Success
+    _ -> do
+      filePath <- S3.createFilePath basePath ("driver-" <> getId driverId) fileType imageExtension
+      let fileUrl =
+            transporterConfig.mediaFileUrlPattern
+              & T.replace "<DOMAIN>" domain
+              & T.replace "<FILE_PATH>" filePath
 
-  result <- withTryCatch "S3:put:driverPhotoUpload" $ S3.put (T.unpack filePath) image
-  case result of
-    Left err -> throwError $ InternalError ("S3 Upload Failed: " <> show err)
-    Right _ -> do
-      case imageType_ of
-        ProfilePhoto -> whenJust person.faceImageId $ \mediaFileId -> do
-          QPerson.updateMediaId driverId Nothing
-          MFQuery.deleteById mediaFileId
-        QrImage -> whenJust person.qrImageId $ \mediaFileId -> do
-          QPerson.updateQrMediaId driverId Nothing
-          MFQuery.deleteById mediaFileId
-        VehiclePhoto -> do
-          whenJust mbRc $ \rc -> do
-            whenJust rc.vehicleImageId $ \mediaFileId -> do
-              QRC.updateVehicleImageId Nothing rc.id
-              QVehicle.updateVehicleImageId Nothing driverId
+      result <- withTryCatch "S3:put:driverPhotoUpload" $ S3.put (T.unpack filePath) image
+      case result of
+        Left err -> throwError $ InternalError ("S3 Upload Failed: " <> show err)
+        Right _ -> do
+          case imageType_ of
+            QrImage -> whenJust person.qrImageId $ \mediaFileId -> do
+              QPerson.updateQrMediaId driverId Nothing
               MFQuery.deleteById mediaFileId
-  createMediaEntry driverId Common.AddLinkAsMedia {url = fileUrl, fileType} filePath imageType_ mbRc
+            VehiclePhoto -> do
+              whenJust mbRc $ \rc -> do
+                whenJust rc.vehicleImageId $ \mediaFileId -> do
+                  QRC.updateVehicleImageId Nothing rc.id
+                  QVehicle.updateVehicleImageId Nothing driverId
+                  MFQuery.deleteById mediaFileId
+      createMediaEntry driverId Common.AddLinkAsMedia {url = fileUrl, fileType} filePath imageType_ mbRc
   where
     validateContentType = do
       case fileType of
@@ -3117,7 +3127,7 @@ resendOtp (personId, merchantId, merchantOpCityId) req = do
     let sender = fromMaybe smsCfg.sender mbSender
     Sms.sendSMS merchantId merchantOpCityId (Sms.SendSMSReq message altphoneNumber sender templateId messageType)
       >>= Sms.checkSmsResult
-  updAttempts <- Redis.decrby (makeAlternateNumberAttemptsKey personId) 1
+  updAttempts <- Redis.decrby Redis.ApproxCounter (makeAlternateNumberAttemptsKey personId) 1
   let updAttempt = fromIntegral updAttempts
   return $ ResendAuth {auth = otpCode, attemptsLeft = updAttempt}
 
@@ -3702,9 +3712,13 @@ listScheduledBookings ::
   Maybe Day ->
   Maybe DTC.TripCategory ->
   Maybe LatLong ->
+  Maybe Text ->
   Flow ScheduledBookingRes
-listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc = do
+listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc mbClientFeatures = do
   driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  -- Saved here, on the request that needs it, so a shared run is listed only for an app that says it can show one.
+  SClientFeatures.saveClientFeatures driver mbClientFeatures
+  let showsSharedRuns = SClientFeatures.hasClientFeature SClientFeatures.SHARED_ROUTE_REQUESTS ((SClientFeatures.parseClientFeatures <$> mbClientFeatures) <|> driver.clientFeatures)
   driverInfo <- runInReplica $ QDriverInformation.findById personId >>= fromMaybeM DriverInfoNotFound
   let isDriverOnline = driverInfo.mode `elem` [Just DriverInfo.ONLINE, Just DriverInfo.SILENT]
   mbDLoc' <- case (mbDLoc, isDriverOnline) of
@@ -3737,7 +3751,7 @@ listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset 
             let availableServiceTiers = (.serviceTierType) <$> availableServiceTierItems
             now <- getCurrentTime
             let driverActiveTags = LYT.getTagNameValue . Yudhishthira.removeTagExpiry <$> Yudhishthira.filterExpiredTags' now (fromMaybe [] driver.driverTag)
-                tripCategory = maybe possibleScheduledTripCategories (: []) mbTripCategory
+                tripCategory = maybe (possibleScheduledTripCategories <> [DTC.SharedRoute DTC.OnDemandStaticOffer | showsSharedRuns]) (: []) mbTripCategory
                 limit = fromMaybe 10 mbLimit
                 offset = fromMaybe 0 mbOffset
                 safelimit = toInteger transporterConfig.recentScheduledBookingsSafeLimit
@@ -3853,8 +3867,9 @@ buildBookingAPIEntityFromBooking mbLanguage mbDriverLocation booking@DRB.Booking
           luggageChargeItem = mfilter (> 0) fareParams.luggageCharge >>= \luggageCharge -> mkBreakupItem currency luggageChargeCaption (show luggageCharge)
           fareDetails = catMaybes (filter (\item -> fmap (.title) item /= Just luggageChargeCaption) farePolicyBreakups) <> maybeToList luggageChargeItem
       let estimatedFareNet' = netTotalTaxInclusive (if fromMaybe False fareParams.isVatTaxType then Tax.VAT else Tax.GST) (Just (fromMaybe 0 commission + fromMaybe 0 cancellationDuesCommission)) paymentCharge mbBearer (sum (map (fromMaybe 0) ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))) (estimatedFare - (if mbBearer == Just DPCB.PAYMENT_CUSTOMER then fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax else 0))
+          shownEstimatedFare = if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then estimatedFare else estimatedFareNet'
       tierName <- RideCommon.translatedTierName mbLanguage booking
-      return $ Just $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFare = if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then estimatedFare else estimatedFareNet', estimatedFareNet = Just estimatedFareNet', ..} fareDetails
+      return $ Just $ roundPriceByCurrency currency $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFare = shownEstimatedFare, estimatedFareNet = Just shownEstimatedFare, fareParams = mkFareParametersAPIEntity fareParams, ..} fareDetails
 
 mkBreakupItem :: Currency -> Text -> Text -> Maybe DOVT.RateCardItem
 mkBreakupItem currency title valueInText = do
@@ -3863,7 +3878,7 @@ mkBreakupItem currency title valueInText = do
     DOVT.RateCardItem
       { title,
         price = priceObject.amountInt,
-        priceWithCurrency = mkPriceAPIEntity priceObject
+        priceWithCurrency = mkPriceItemAPIEntity priceObject
       }
 
 -- | Keeps the bookings whose group the driver's vehicle can take, given the vehicle's trunk.

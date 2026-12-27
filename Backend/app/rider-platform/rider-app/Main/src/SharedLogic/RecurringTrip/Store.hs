@@ -16,10 +16,12 @@ module SharedLogic.RecurringTrip.Store
     riderTrips,
     riderApproved,
     riderRequest,
+    endedByOps,
     legIn,
     ownPlace,
     hubPlace,
     legPoint,
+    chosenStop,
     minutesOf,
     ridesWeekday,
     pausedOn,
@@ -145,6 +147,11 @@ riderRequest versions =
   where
     approved = find ((== DRT.APPROVED) . (.trip.status)) versions
 
+-- | The rider's trip ops ended (endByOps), among their versions (newest first), when nothing came after it: to ops it is a
+-- rejection. One the rider ended has no note.
+endedByOps :: [Trip] -> Maybe Trip
+endedByOps versions = listToMaybe [t | t <- take 1 versions, t.trip.status == DRT.ENDED, isJust t.trip.reviewNote]
+
 legIn :: DRTL.LegDirection -> Trip -> Maybe Leg
 legIn direction t = find ((== Just direction) . (.leg.direction)) t.legs
 
@@ -159,11 +166,16 @@ hubPlace l = case l.leg.direction of
   Just DRTL.FROM_HUB -> Just l.origin
   Nothing -> Nothing
 
--- | Where the leg is planned from on the rider's side: their stop when they have one, else their own place.
+-- | The stop the rider chose in GIMS (CHOSEN): its code and place. A PLANNED stop is the planner's answer, never its
+-- input: planning from it would count the walk from the stop as none and let the stop drift further every plan.
+chosenStop :: Leg -> Maybe (Text, LatLong)
+chosenStop l = do
+  guard (l.leg.stopSource == Just DRTL.CHOSEN)
+  (,) <$> l.leg.stopCode <*> (LatLong <$> l.leg.stopLat <*> l.leg.stopLon)
+
+-- | Where the leg is planned from on the rider's side: the stop they chose when they chose one, else their own place.
 legPoint :: Leg -> LatLong
-legPoint l = case (l.leg.stopLat, l.leg.stopLon) of
-  (Just lat, Just lon) | isJust l.leg.stopCode -> LatLong lat lon
-  _ -> let p = ownPlace l in LatLong p.lat p.lon
+legPoint l = maybe (let p = ownPlace l in LatLong p.lat p.lon) snd (chosenStop l)
 
 minutesOf :: TimeOfDay -> Int
 minutesOf t = todHour t * 60 + todMin t
@@ -236,8 +248,9 @@ request person programId legsIn days vehicle = do
         legId <- generateGUID
         -- a leg at the same place as the version in force keeps where ops and the base put it
         let kept = mfilter (\l -> ownPlace l == li.origin || ownPlace l == li.destination) (approved >>= maybe (const Nothing) legIn li.direction)
-            -- the planner's stop stays the planner's: sent back unchanged, or not sent (the place is the same)
-            keptStop = mfilter (\l -> l.leg.stopSource == Just DRTL.PLANNED && maybe True ((== l.leg.stopCode) . Just . (.code)) li.stop) kept
+            -- the planner's stop stays the planner's: sent back unchanged, or not sent (the place is the same); the stop ops
+            -- made stays with ops' placement at it
+            keptStop = mfilter (\l -> (l.leg.stopSource == Just DRTL.PLANNED && maybe True ((== l.leg.stopCode) . Just . (.code)) li.stop) || (isJust l.leg.opsStopCode && l.leg.stopCode == l.leg.opsStopCode)) kept
         pure
           DRTL.RecurringTripLeg
             { id = Id legId,
@@ -306,7 +319,7 @@ newLocation person now place = do
   pure location
 
 -- | Ops approve a request: it is the version in force from now on; the one it replaces is superseded and hands over the
--- rider's commitment and pause.
+-- rider's commitment and pause, and where each leg at the same place rides now (ops or the base may have moved it since).
 approve :: Trip -> Maybe Text -> Flow Trip
 approve t note = do
   now <- getCurrentTime
@@ -325,6 +338,9 @@ approve t note = do
             DRT.pausedUntil = old >>= (.trip.pausedUntil),
             DRT.updatedAt = now
           }
+  forM_ t.legs $ \l -> whenJust (old >>= find (\o -> o.leg.direction == l.leg.direction && ownPlace o == ownPlace l) . (.legs)) $ \o -> do
+    setBasePlacement l ((,,) <$> o.leg.baseRouteCode <*> o.leg.baseTripId <*> o.leg.baseStopCode)
+    setOpsPlacement l ((,) <$> o.leg.opsRouteCode <*> o.leg.opsStopCode)
   QRT.updateByPrimaryKey row
   pure t {trip = row}
 
@@ -333,7 +349,7 @@ reject t note = do
   now <- getCurrentTime
   QRT.updateByPrimaryKey t.trip {DRT.status = DRT.REJECTED, DRT.reviewNote = Just note, DRT.reviewedAt = Just now, DRT.updatedAt = now}
 
--- | A rejection taken back: the request waits for ops again.
+-- | A rejection (or an end by ops) taken back: the trip waits for ops again.
 reconsider :: Trip -> Flow ()
 reconsider t = do
   now <- getCurrentTime

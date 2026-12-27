@@ -165,6 +165,7 @@ import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.MerchantState as DMerchantState
 import qualified Domain.Types.Overlay as DMO
 import qualified Domain.Types.PayoutConfig as DPC
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Plan as Plan
 import qualified Domain.Types.PlanTranslation as PlanTrans
 import qualified Domain.Types.RegistryMapFallback as RMF
@@ -430,6 +431,8 @@ mkMerchantCommonConfigRes cityCurrency tc@DTC.TransporterConfig {..} = do
       manualTollChargeConfig = mkManualTollChargeConfigItem <$> manualTollChargeConfig,
       rideEvidenceConfig = mkRideEvidenceConfigItem <$> rideEvidenceConfig,
       currency = Just cityCurrency,
+      timeDiffFromUtc = Just timeDiffFromUtc,
+      enableFleetOperatorDashboardAnalytics = Just analyticsConfig.enableFleetOperatorDashboardAnalytics,
       ..
     }
 
@@ -1219,11 +1222,12 @@ postMerchantConfigDriverIntelligentPoolUpdate merchantShortId opCity req = do
   pure Success
 
 ---------------------------------------------------------------------
-getMerchantConfigOnboardingDocument :: ShortId DM.Merchant -> Context.City -> Maybe Common.DocumentType -> Maybe Common.VehicleCategory -> Flow Common.DocumentVerificationConfigRes
-getMerchantConfigOnboardingDocument merchantShortId opCity mbReqDocumentType mbCategory = do
+getMerchantConfigOnboardingDocument :: ShortId DM.Merchant -> Context.City -> Maybe Common.DocumentType -> Maybe Common.VehicleCategory -> Maybe Common.DocumentVerificationConfigRole -> Flow Common.DocumentVerificationConfigRes
+getMerchantConfigOnboardingDocument merchantShortId opCity mbReqDocumentType mbCategory mbReqRole = do
+  let role = castDocumentVerificationConfigRole mbReqRole
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing
+  configs <- getConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = castDocumentType <$> mbReqDocumentType, vehicleCategory = mbCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing
   pure $ mkDocumentVerificationConfigRes <$> configs
 
 mkDocumentVerificationConfigRes :: DVC.DocumentVerificationConfig -> Common.DocumentVerificationConfigItem
@@ -1345,16 +1349,19 @@ castDDocumentType = \case
 postMerchantConfigOnboardingDocumentUpdate ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Common.DocumentVerificationConfigRole ->
   Common.DocumentType ->
   Common.VehicleCategory ->
   Common.DocumentVerificationConfigUpdateReq ->
   Flow APISuccess
-postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity reqDocumentType reqCategory req = do
+postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity mbReqRole reqDocumentType reqCategory req = do
+  let role = castDocumentVerificationConfigRole mbReqRole
+  validateDocumentVerificationConfigCategory role reqCategory
   -- runRequestValidation Common.validateDocumentVerificationConfigUpdateReq req
   merchant <- findMerchantByShortId merchantShortId
   let documentType = castDocumentType reqDocumentType
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
+  config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
   let updConfig =
         config{DVC.checkExtraction = maybe config.checkExtraction (.value) req.checkExtraction,
                DVC.checkExpiry = maybe config.checkExpiry (.value) req.checkExpiry,
@@ -1388,6 +1395,21 @@ castVehicleClassCheckType = \case
   Common.Prefix -> DVC.Prefix
   Common.Suffix -> DVC.Suffix
   Common.Exact -> DVC.Exact
+
+castDocumentVerificationConfigRole :: Maybe Common.DocumentVerificationConfigRole -> DP.Role
+castDocumentVerificationConfigRole = \case
+  Nothing -> DP.DRIVER
+  Just Common.FLEET_OWNER -> DP.FLEET_OWNER
+  Just Common.FLEET_BUSINESS -> DP.FLEET_BUSINESS
+
+validateDocumentVerificationConfigCategory :: (MonadThrow m, Log m) => DP.Role -> DVC.VehicleCategory -> m ()
+validateDocumentVerificationConfigCategory role category =
+  when (role /= DP.DRIVER && category /= DVC.CAR) $
+    throwError $ InvalidRequest "Only CAR vehicleCategory is allowed for non-DRIVER roles"
+
+roleOnboardingType :: DP.Role -> DFO.OnboardingType
+roleOnboardingType DP.DRIVER = DFO.individualBaseOnboardingType
+roleOnboardingType _ = DFO.FleetOnboarding DFO.AnyFleet
 
 castDocumentType :: Common.DocumentType -> DVC.DocumentType
 castDocumentType = \case
@@ -1472,20 +1494,23 @@ castDocumentType = \case
 postMerchantConfigOnboardingDocumentCreate ::
   ShortId DM.Merchant ->
   Context.City ->
+  Maybe Common.DocumentVerificationConfigRole ->
   Common.DocumentType ->
   Common.VehicleCategory ->
   Common.DocumentVerificationConfigCreateReq ->
   Flow APISuccess
-postMerchantConfigOnboardingDocumentCreate merchantShortId opCity reqDocumentType reqCategory req = do
+postMerchantConfigOnboardingDocumentCreate merchantShortId opCity mbReqRole reqDocumentType reqCategory req = do
+  let role = castDocumentVerificationConfigRole mbReqRole
+  validateDocumentVerificationConfigCategory role reqCategory
   -- runRequestValidation Common.validateDocumentVerificationConfigCreateReq req
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let documentType = castDocumentType reqDocumentType
-  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just DFO.individualBaseOnboardingType}) Nothing
+  mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing
   whenJust mbConfig $ \_ -> throwError (DocumentVerificationConfigAlreadyExists merchantOpCityId.getId $ show documentType)
-  newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId documentType req
-  isBackfilled <- any ((== DFO.FleetOnboarding DFO.AnyFleet) . (.onboardingType)) <$> QDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId
-  if isBackfilled
+  newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId role documentType req
+  isBackfilled <- any (\c -> c.role == DP.DRIVER && c.onboardingType == DFO.FleetOnboarding DFO.AnyFleet) <$> QDVC.findAllByMerchantOpCityId Nothing Nothing merchantOpCityId
+  if role == DP.DRIVER && isBackfilled
     then do
       CQDVC.create newConfig {DVC.applicableTo = DVC.INDIVIDUAL}
       CQDVC.create newConfig {DVC.onboardingType = DFO.FleetOnboarding DFO.AnyFleet, DVC.applicableTo = DVC.FLEET}
@@ -1499,15 +1524,17 @@ buildDocumentVerificationConfig ::
   MonadTime m =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
+  DP.Role ->
   DVC.DocumentType ->
   Common.DocumentVerificationConfigCreateReq ->
   m DVC.DocumentVerificationConfig
-buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.DocumentVerificationConfigCreateReq {..} = do
+buildDocumentVerificationConfig merchantId merchantOpCityId role documentType Common.DocumentVerificationConfigCreateReq {..} = do
   now <- getCurrentTime
   pure
     DVC.DocumentVerificationConfig
       { aiImageVerificationEnabled = Nothing,
-        onboardingType = DFO.individualBaseOnboardingType,
+        onboardingType = roleOnboardingType role,
+        role = role,
         merchantId = merchantId,
         merchantOperatingCityId = merchantOpCityId,
         vehicleClassCheckType = castVehicleClassCheckType vehicleClassCheckType,
@@ -1521,7 +1548,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId documentType Common.
         isMandatory = False,
         isMandatoryForEnabling = Just False,
         title = "Empty title",
-        vehicleCategory = DVC.AUTO_CATEGORY,
+        vehicleCategory = if role == DP.DRIVER then DVC.AUTO_CATEGORY else DVC.CAR,
         order = 0,
         isDefaultEnabledOnManualVerification = fromMaybe True isDefaultEnabledOnManualVerification,
         isImageValidationRequired = fromMaybe True isImageValidationRequired,
@@ -1960,7 +1987,8 @@ data FarePolicyCSVRow = FarePolicyCSVRow
     rideTaxConfig :: Text,
     tollTaxConfig :: Text,
     parkingTaxConfig :: Text,
-    commissionTaxConfig :: Text
+    commissionTaxConfig :: Text,
+    minimumFare :: Text
   }
   deriving (Show)
 
@@ -2082,7 +2110,8 @@ instance ToNamedRecord FarePolicyCSVRow where
           "ride_tax_config" .= rideTaxConfig,
           "toll_tax_config" .= tollTaxConfig,
           "parking_tax_config" .= parkingTaxConfig,
-          "commission_tax_config" .= commissionTaxConfig
+          "commission_tax_config" .= commissionTaxConfig,
+          "minimum_fare" .= minimumFare
         ]
     where
       sanitizeNamedField (columnName, value) =
@@ -2200,7 +2229,8 @@ farePolicyCSVHeader =
       "ride_tax_config",
       "toll_tax_config",
       "parking_tax_config",
-      "commission_tax_config"
+      "commission_tax_config",
+      "minimum_fare"
     ]
 
 instance FromNamedRecord FarePolicyCSVRow where
@@ -2325,6 +2355,7 @@ instance FromNamedRecord FarePolicyCSVRow where
           <*> (r .: "toll_tax_config" <|> pure "")
           <*> (r .: "parking_tax_config" <|> pure "")
           <*> (r .: "commission_tax_config" <|> pure "")
+          <*> (r .: "minimum_fare" <|> pure "")
 
 -- | Total UTF-8 decode. TEnc.decodeUtf8 is partial and throws UnicodeException; the CSV paths
 -- must not fail on a byte sequence Postgres happened to accept.
@@ -3004,7 +3035,8 @@ getMerchantConfigFarePolicyExport merchantShortId opCity = do
                     rideTaxConfig = taxConfigJson farePolicy.rideTaxConfig,
                     tollTaxConfig = taxConfigJson farePolicy.tollTaxConfig,
                     parkingTaxConfig = taxConfigJson farePolicy.parkingTaxConfig,
-                    commissionTaxConfig = taxConfigJson farePolicy.commissionTaxConfig
+                    commissionTaxConfig = taxConfigJson farePolicy.commissionTaxConfig,
+                    minimumFare = maybe "" showT farePolicy.minimumFare
                   }
        in map buildRow [0 .. numRows - 1]
 
@@ -3431,6 +3463,9 @@ postMerchantConfigFarePolicyUpsert merchantShortId opCity req = do
       let negotiationFareMinTolerancePct :: (Maybe Double) = readMaybeCSVField idx row.negotiationFareMinTolerancePct "Negotiation Fare Min Tolerance Pct"
       let negotiationFareMaxTolerancePct :: (Maybe Double) = readMaybeCSVField idx row.negotiationFareMaxTolerancePct "Negotiation Fare Max Tolerance Pct"
       let luggageFitEnabled :: (Maybe Bool) = readMaybeCSVField idx row.luggageFitEnabled "Luggage Fit Enabled"
+      let minimumFare :: (Maybe HighPrecMoney) = readMaybeCSVField idx row.minimumFare "Minimum Fare"
+      whenJust minimumFare $ \fare ->
+        when (fare < 0) $ throwError $ InvalidRequest "Minimum Fare must not be negative"
       let validateNegotiationTolerance label mbPct =
             whenJust mbPct $ \pct ->
               when (pct < 0 || pct > FarePolicy.maxNegotiationTolerancePct) $

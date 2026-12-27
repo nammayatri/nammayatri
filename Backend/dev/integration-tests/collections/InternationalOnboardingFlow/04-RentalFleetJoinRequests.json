@@ -101,7 +101,7 @@
               "});",
               "pm.test('every fleet type carries a title and a description', function () { d.forEach(function (x) { pm.expect(x.title).to.be.a('string').and.not.empty; pm.expect(x.description).to.be.a('string').and.not.empty; }); });",
               "pm.test('fleet type ownerships and vehicle type match the fleet type matrix', function () {",
-              "  var expected = { RENTAL_FLEET: ['Commercial', 'FleetOwned', 'DriverOwned'], BUSINESS_FLEET: ['Commercial', 'FleetOwned', 'FleetOwned'], NORMAL_FLEET: ['Commercial', 'FleetOwned', 'NoCompany'], NORMAL_PRIVATE_VEHICLE_FLEET: ['Private', 'FleetOwned', 'NoCompany'] };",
+              "  var expected = { RENTAL_FLEET: ['Commercial', 'FleetOwned', 'DriverOwned'], BUSINESS_FLEET: ['Commercial', 'FleetOwned', 'FleetOwned'], NORMAL_FLEET: ['Commercial', 'FleetOwned', 'NoCompany'], NORMAL_PRIVATE_VEHICLE_FLEET: ['Private', 'FleetOwned', 'NoCompany'], DRIVER_PAID_FLEET: ['Commercial', 'DriverOwned', 'DriverOwned'] };",
               "  d.forEach(function (x) { pm.expect([x.vehicleType, x.vehicleOwnership, x.companyOwnership]).to.eql(expected[x.fleetType]); });",
               "});"
             ]

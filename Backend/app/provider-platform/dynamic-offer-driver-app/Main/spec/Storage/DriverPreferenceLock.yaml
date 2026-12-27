@@ -3,7 +3,8 @@ imports:
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   PreferencePolicy: Domain.Types.DriverPreferencePolicy
 
-# A single driver-preference lock contributed by one "locker" (a fleet or a campaign).
+# A single driver-preference lock contributed by one "locker" (a fleet or a campaign; a campaign's auto-assign
+# lock can be its own CampaignAutoAssign row).
 # Resolution for a driver fetches all rows whose lockerId matches one of the driver's
 # fleet/campaign memberships, keeps the window-active ones, and merges them by `priority`
 # (highest wins per preference). Replaces the old embedded FleetConfig.preferencePolicy and
@@ -13,7 +14,7 @@ DriverPreferenceLock:
 
   types:
     LockerType:
-      enum: "Fleet, Campaign"
+      enum: "Fleet, Campaign, CampaignAutoAssign"
 
   fields:
     id: Id DriverPreferenceLock

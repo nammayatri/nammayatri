@@ -98,5 +98,5 @@ getOffsetCount key = do
 
 incrOffsetKey :: (MonadFlow m, CacheFlow m r) => Text -> m ()
 incrOffsetKey key = do
-  void $ Hedis.incr key
+  void $ Hedis.incr Hedis.ApproxCounter key
   Hedis.expire key (60 * 60 * 6)

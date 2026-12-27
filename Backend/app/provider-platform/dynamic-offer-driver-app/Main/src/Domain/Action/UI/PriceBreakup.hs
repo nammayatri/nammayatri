@@ -60,7 +60,7 @@ getPriceBreakup (_, _, merchantOpCityId) rideId = do
         DOVT.RateCardItem
           { title,
             price = priceObject.amountInt,
-            priceWithCurrency = mkPriceAPIEntity priceObject
+            priceWithCurrency = mkPriceItemAPIEntity priceObject
           }
 
 postMeterRidePrice ::

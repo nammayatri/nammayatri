@@ -38,7 +38,10 @@ data PayoutItem = PayoutItem
     transferAmount :: Maybe Common.HighPrecMoney,
     ledgerTransferAmount :: Maybe Common.HighPrecMoney,
     merchantTopUpAmount :: Maybe Common.HighPrecMoney,
-    supportReferences :: Maybe SupportReferences
+    supportReferences :: Maybe SupportReferences,
+    failureReason :: Maybe Text,
+    payoutRequestId :: Text,
+    ledgerEntryIds :: Maybe [Text]
   }
   deriving (Generic, Show)
 
@@ -95,7 +98,10 @@ toPayoutItem pr mbOrder =
       transferAmount = mbOrder >>= (.transferAmount),
       ledgerTransferAmount = mbOrder >>= (.ledgerTransferAmount),
       merchantTopUpAmount = mbOrder >>= (.merchantTopUpAmount),
-      supportReferences = payoutSupportReferences <$> mbOrder
+      supportReferences = payoutSupportReferences <$> mbOrder,
+      failureReason = pr.failureReason,
+      payoutRequestId = getId pr.id,
+      ledgerEntryIds = pr.ledgerEntryIds
     }
   where
     -- Short id, else the order id.

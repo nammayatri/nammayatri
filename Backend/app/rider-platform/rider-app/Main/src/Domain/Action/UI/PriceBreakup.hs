@@ -73,12 +73,12 @@ findQuoteBreakupCH quoteId createdAt = do
     itemToApi item =
       DQ.QuoteBreakupAPIEntity
         { title = item.title,
-          priceWithCurrency = mkRoundedPriceAPIEntity item.price
+          priceWithCurrency = mkPriceItemAPIEntity item.price
         }
 
 transformQuoteBreakup :: CHQ.QuoteBreakup -> DQ.QuoteBreakupAPIEntity
 transformQuoteBreakup quoteBreakup =
   DQ.QuoteBreakupAPIEntity
     { title = CHQ.title quoteBreakup,
-      priceWithCurrency = mkRoundedPriceAPIEntity (mkPrice (Just (CHQ.priceCurrency quoteBreakup)) (HighPrecMoney $ toRational (CHQ.priceValue quoteBreakup)))
+      priceWithCurrency = mkPriceItemAPIEntity (mkPrice (Just (CHQ.priceCurrency quoteBreakup)) (HighPrecMoney $ toRational (CHQ.priceValue quoteBreakup)))
     }

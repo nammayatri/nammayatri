@@ -35,6 +35,7 @@ import qualified Data.Text as T
 import Kernel.Prelude
 import qualified Kernel.Types.TimeBound as TB
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
+import qualified Lib.IncentiveJourney.Domain.Types.Common as Common
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourneyMilestone as DIJM
 
 -- | Legacy single-tag name (still accepted when reading).
@@ -171,9 +172,12 @@ membershipNeedsMetricTracking linkType hasControls hasBehavior =
     DCJM.Assigned -> hasControls || hasBehavior
 
 -- | Behaviour milestones that need campaign Redis / deferred settle tracking.
+-- NetOffEarnings counts even when conditionType is RideCompleted and evaluation is null:
+-- MG slabs read onlineMinutes, and percent slabs read dafCancel / acceptance from ij:bm.
 isBehaviorRelatedMilestone :: DIJM.IncentiveJourneyMilestone -> Bool
 isBehaviorRelatedMilestone m =
-  isJust m.evaluation
+  m.rewardType == Common.NetOffEarnings
+    || isJust m.evaluation
     || case m.conditionType of
       DIJM.AcceptanceRate -> True
       DIJM.CancellationRate -> True

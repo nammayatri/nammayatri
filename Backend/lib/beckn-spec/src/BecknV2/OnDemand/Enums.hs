@@ -234,8 +234,10 @@ data QuoteBreakupTitle
   | BOOTH_CHARGE
   | SCHEDULING_CHARGE
   | RIDE_EDIT_CHARGE -- added when a rider's edit during the ride changes the route distance (see Domain.Types.FareParameters.rideEditCharge)
+  | MINIMUM_FARE_ADDITION -- raises a ride fare below the fare policy's minimum fare up to it (see Domain.Types.FareParameters.minimumFareAddition)
   | NEGOTIATED_FARE_DELTA -- the accepted negotiation's total delta from the original quoted fare (see Domain.Types.FareParameters.negotiatedFareDelta)
   | ADD_ON_CHARGES -- total charge for the rider add-ons selected at /select (see Domain.Types.FareParameters.addOnCharges)
+  | FARE_ROUND_OFF
   | PER_STOP_CHARGES
   | NYREGULAR_SUBSCRIPTION_CHARGE
   | COMMISSION

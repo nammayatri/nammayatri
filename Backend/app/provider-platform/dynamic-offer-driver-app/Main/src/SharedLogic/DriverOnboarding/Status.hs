@@ -117,6 +117,7 @@ import SharedLogic.DriverOnboarding.OnboardingFlags.Flow
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.VehicleDocs
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as DocumentStatusItem (DocumentStatusItem (..))
+import qualified SharedLogic.FleetContact as SFleetContact
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -1775,7 +1776,8 @@ getRecentFleetDriverAssociationInfo driverId = do
       case mbFleetPerson of
         Nothing -> pure Nothing
         Just fleetPerson -> do
-          fleetPhoneNumber <- decrypt `mapM` fleetPerson.mobileNumber
+          -- The fleet is reached on its own contact; the owner's phone is only the fallback.
+          fleetPhoneNumber <- (.mobileNumber) <$> SFleetContact.contactOf fleetPerson
           fleetOwnerInfo <- QFOI.findByPrimaryKey (Id fda.fleetOwnerId)
           now <- getCurrentTime
           pure $
