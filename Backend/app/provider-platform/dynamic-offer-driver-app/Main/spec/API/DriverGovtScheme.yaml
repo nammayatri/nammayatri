@@ -1,0 +1,34 @@
+imports:
+  APISuccess: Kernel.Types.APISuccess
+  GovtScheme: Domain.Types.DriverGovtScheme
+
+module: DriverGovtScheme
+
+types:
+  GovtSchemeConsentReq:
+    scheme: GovtScheme
+    consent: Bool
+
+  GovtSchemeConsentInfo:
+    scheme: GovtScheme
+    consentGiven: Bool
+
+  GovtSchemeConsentRes:
+    schemes: "[GovtSchemeConsentInfo]"
+
+apis:
+  - GET: # Consent recorded for the given scheme; empty list when the driver has no row for it
+      endpoint: /driver/govtScheme/consent
+      auth: TokenAuth PROVIDER_TYPE
+      mandatoryQuery:
+        scheme: GovtScheme
+      response:
+        type: GovtSchemeConsentRes
+
+  - POST: # Record the driver's consent to share their details for a government scheme (NPS, eShram)
+      endpoint: /driver/govtScheme/consent
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: GovtSchemeConsentReq
+      response:
+        type: APISuccess

@@ -795,6 +795,18 @@ apis:
         type: APISuccess
       migrate:
         capability: city-operations.login_limit.write
+  - POST: # UpsertDriverGovtSchemeAPI: PRAN and PAN go to the NPS row, UAN to the ESHRAM row
+      endpoint: /{driverId}/govtScheme/upsert
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+      request:
+        type: UpdateDriverGovtSchemeReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.govt_scheme.write
+
 types:
   LoginLimitKind:
     - enum: "PHONE_LIMIT_1, PHONE_LIMIT_2, OTP_REQUEST_LIMIT, OTP_VERIFY_LIMIT"
@@ -821,6 +833,10 @@ types:
     - derive: "'HideSecrets"
   CourtRecordReportRes:
     - url: "!Text"
+  UpdateDriverGovtSchemeReq:
+    - pranNumber: Maybe Text
+    - panNumber: Maybe Text
+    - uanNumber: Maybe Text
   UpdateDriverIdentityInfoReq:
     - nomineeName: Maybe Text
     - nomineeRelationship: Maybe Text

@@ -89,6 +89,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import SharedLogic.Analytics as Analytics
 import SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.DriverFleetOperatorAssociation as SA
+import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
@@ -359,6 +360,9 @@ postDriverOperatorRespondHubRequest merchantShortId opCity req = withLogTag ("op
           mbVehicle <- QVehicle.findById personId
           when (isNothing mbVehicle && allVehicleDocsVerified) $
             -- OperatorHub, not AutoOnboarding: the operator checked the vehicle in person, so a clash needs no photo.
+            -- OperatorHub, not AutoOnboarding: the operator checked the vehicle in person, so a clash needs no photo.
+            
+            -- OperatorHub, not AutoOnboarding: the operator checked the vehicle in person, so a clash needs no photo.
             void $ withTryCatch "activateRCAutomatically:postDriverOperatorRespondHubRequest" (DomainRC.linkRCStatus (personId, merchantOpCity.merchantId, merchantOpCity.id) DomainRC.OperatorHub (DomainRC.RCStatusReq {rcNo = registrationNo, isActivate = True, supportsTakeoverPhoto = Nothing}))
 
     handleDriverInspectionApproval mShortId city request now personId merchantOpCity transporterConfig = do
@@ -434,7 +438,7 @@ postDriverOperatorRespondHubRequest merchantShortId opCity req = withLogTag ("op
 
     getPersonInfo merchantOpCity mbPerson = do
       let language = fromMaybe merchantOpCity.language $ mbPerson >>= (.language)
-      pure (language)
+      pure language
 
 opsHubRequestLockKey :: Text -> Text
 opsHubRequestLockKey reqId = "opsHub:Request:Id-" <> reqId
@@ -721,7 +725,7 @@ postDriverOperatorVerifyJoiningOtp merchantShortId opCity mbAuthId requestorId r
   case mbAuthId of
     Just authId -> do
       smsCfg <- asks (.smsCfg)
-      deviceToken <- fromMaybeM (DeviceTokenNotFound) $ req.deviceToken
+      deviceToken <- fromMaybeM DeviceTokenNotFound $ req.deviceToken
       let regId = Id authId :: Id SR.RegistrationToken
       -- The code is checked before anything changes: only a caller who has the code this driver was sent may end
       -- the driver's current links.
@@ -1317,7 +1321,9 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
                 whenJust rejectReason $ \r -> IQuery.updateVerificationStatusAndFailureReason Documents.INVALID (ImageNotValid r) img.id
               case entityType of
                 API.Types.ProviderPlatform.Operator.Driver.FLEET_OWNER -> QFOI.updateLocalAddressDetails Nothing Nothing Nothing personId
-                _ -> QDII.updateLocalAddressDetails Nothing Nothing Nothing personId
+                _ ->
+                  Redis.withWaitAndLockRedis (DIInfo.driverIdentityInfoLockKey personId) 10 50000 $
+                    QDII.updateLocalAddressDetails Nothing Nothing Nothing personId
             _ -> pure ()
 
 getDriverRequestReviewHistory ::
