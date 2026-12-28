@@ -163,7 +163,8 @@ resolveDriverLocks driver mbDriverInfo cityId = do
   association <- activeFleetAssociation driver mbDriverInfo
   campaigns <- resolveCampaignLocks cityId driver.driverTag
   rows <- readLockRows (maybeToList ((.fleetOwnerId) <$> association) <> campaignLockerIds campaigns)
-  cityRow <- cityRowCovering ((.createdAt) <$> mbDriverInfo) <$> findCityLockRow cityId
+  -- Read like the profile's other city lookups: a failure reads as 'no city row' and does not fail the request.
+  cityRow <- cityRowCovering ((.createdAt) <$> mbDriverInfo) <$> findCityLockRowOrNothing cityId
   -- A link whose label isn't set yet is only asked about when a city's cash ride rule could be applied wrongly.
   activeFleetLink <-
     if isNothing association && maybe False (any ((== CashRide) . (.preference)) . (.policy.rules)) cityRow
@@ -183,7 +184,7 @@ findCityLockRow cityId =
 -- rules. Dispatch's batch read keeps the plain version: its failure is caught there and the drivers are retried.
 findCityLockRowOrNothing :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> m (Maybe DPL.DriverPreferenceLock)
 findCityLockRowOrNothing cityId =
-  withTryCatch "findCityLockRowOrNothing" (findCityLockRow cityId) >>= \result -> case result of
+  withTryCatch "findCityLockRowOrNothing" (findCityLockRow cityId) >>= \case
     Right mbRow -> pure mbRow
     Left err -> Nothing <$ logError ("City lock row not read for " <> cityId.getId <> ": " <> show err)
 
