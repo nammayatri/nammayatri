@@ -1107,3 +1107,9 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_max_arrival_alerts i
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_config json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN dynamic_eta_jump_min_increase_seconds integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN dynamic_eta_jump_min_increase_percent integer ;

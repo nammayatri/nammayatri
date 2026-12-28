@@ -200,6 +200,8 @@ RiderConfig:
     routeCacheMaxDurationDeviation: Maybe Seconds
     enableDynamicPickupEta: Maybe Bool
     pickupEtaRefreshIntervalSeconds: Maybe Seconds
+    dynamicEtaJumpMinIncreaseSeconds: Maybe Seconds
+    dynamicEtaJumpMinIncreasePercent: Maybe Int
     autoUnblockSafetyCenterAfterDays: Int
     placeNameCacheExpiryDays: Maybe Int
     enableAdjacentGeoHashPlaceNameLookup: Maybe Bool

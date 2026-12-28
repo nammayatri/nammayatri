@@ -20,10 +20,14 @@ module Storage.CachedQueries.EtaRoute
     invalidateRouteCache,
     isRefreshDue,
     markRefreshed,
+    defaultRefreshIntervalSeconds,
     cacheEtaBasis,
     getEtaBasis,
     invalidateEtaBasis,
     isBasisTargetStale,
+    getHeldEtaJump,
+    holdEtaJump,
+    releaseEtaJump,
   )
 where
 
@@ -55,6 +59,10 @@ makeRefreshKey DropLeg rideId = "CachedQueries:DropEtaRefresh:RideId-" <> rideId
 makeEtaBasisKey :: EtaLeg -> Id Ride -> Text
 makeEtaBasisKey PickupLeg rideId = "CachedQueries:PickupEtaBasis:RideId-" <> rideId.getId
 makeEtaBasisKey DropLeg rideId = "CachedQueries:DropEtaBasis:RideId-" <> rideId.getId
+
+makeEtaJumpHeldKey :: EtaLeg -> Id Ride -> Text
+makeEtaJumpHeldKey PickupLeg rideId = "CachedQueries:PickupEtaJumpHeld:RideId-" <> rideId.getId
+makeEtaJumpHeldKey DropLeg rideId = "CachedQueries:DropEtaJumpHeld:RideId-" <> rideId.getId
 
 cacheRoute ::
   (CacheFlow m r) =>
@@ -115,3 +123,14 @@ isBasisTargetStale currentTarget basis =
     Nothing -> False
     Just cachedTarget ->
       realToFrac (getHighPrecMeters (CD.distanceBetweenInMeters cachedTarget currentTarget)) > targetMovedThresholdInMeters
+
+-- | The fetched ETA that jumped too far above the one shown and was discarded, if any: the
+-- next fetch is then taken as it comes, whatever it says.
+getHeldEtaJump :: (CacheFlow m r) => EtaLeg -> Id Ride -> m (Maybe Seconds)
+getHeldEtaJump leg rideId = Hedis.safeGet (makeEtaJumpHeldKey leg rideId)
+
+holdEtaJump :: (CacheFlow m r) => EtaLeg -> Id Ride -> Seconds -> m ()
+holdEtaJump leg rideId heldDuration = Hedis.setExp (makeEtaJumpHeldKey leg rideId) heldDuration routeTtlSeconds
+
+releaseEtaJump :: (CacheFlow m r) => EtaLeg -> Id Ride -> m ()
+releaseEtaJump leg rideId = Hedis.del (makeEtaJumpHeldKey leg rideId)

@@ -79,6 +79,8 @@ data RiderConfigT f = RiderConfigT
     domainRouteCalculationEnabledModes :: B.C f (Kernel.Prelude.Maybe [Kernel.External.MultiModal.Interface.Types.GeneralVehicleType]),
     driverReferredSearchReqExpiry :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
     dropSchedulesPastSourceStop :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
+    dynamicEtaJumpMinIncreasePercent :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    dynamicEtaJumpMinIncreaseSeconds :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
     dynamicLinkTagValidityHours :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     dynamicLogicUpdatePassword :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     earlyRideEndSafetyCheckThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),

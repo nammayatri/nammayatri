@@ -170,6 +170,39 @@ etaRetryAfterFailureSeconds = 10
 maxPlausibleSpeedInMPS :: Double
 maxPlausibleSpeedInMPS = 28 -- 100 km/h
 
+-- | How far a freshly fetched ETA may rise above the ETA the rider is currently shown before it
+-- is assumed to be a routing glitch. Both bounds must be crossed.
+data EtaJumpGate = EtaJumpGate
+  { minIncreaseSeconds :: Seconds,
+    minIncreasePercent :: Int
+  }
+
+mkEtaJumpGate :: Maybe Fields.RiderConfig -> EtaJumpGate
+mkEtaJumpGate mbRiderConfig =
+  EtaJumpGate
+    { minIncreaseSeconds = fromMaybe 180 (mbRiderConfig >>= (.dynamicEtaJumpMinIncreaseSeconds)),
+      minIncreasePercent = fromMaybe 50 (mbRiderConfig >>= (.dynamicEtaJumpMinIncreasePercent))
+    }
+
+remainingFromBasis :: UTCTime -> Double -> CQEtaRoute.EtaBasis -> Double
+remainingFromBasis now distanceRemaining basis =
+  max
+    (fromIntegral basis.durationSeconds - realToFrac (diffUTCTime now basis.computedAt))
+    (distanceRemaining / maxPlausibleSpeedInMPS)
+
+-- | A fetch is checked for a jump only against a recent basis.
+isBasisRecent :: Maybe Seconds -> UTCTime -> CQEtaRoute.EtaBasis -> Bool
+isBasisRecent mbRefreshInterval now basis =
+  let refreshInterval = maybe CQEtaRoute.defaultRefreshIntervalSeconds (.getSeconds) mbRefreshInterval
+   in diffUTCTime now basis.computedAt <= fromIntegral (3 * refreshInterval)
+
+-- | A drop in ETA is never suspicious.
+isSuspiciousEtaJump :: EtaJumpGate -> Seconds -> Seconds -> Bool
+isSuspiciousEtaJump gate previous fresh =
+  let increase = fresh.getSeconds - previous.getSeconds
+   in increase >= gate.minIncreaseSeconds.getSeconds
+        && increase * 100 >= gate.minIncreasePercent * previous.getSeconds
+
 -- | The leg of the trip whose ETA the driver-location ping is currently reporting, and
 -- the point that leg ends at.
 data EtaLegTarget = EtaLegTarget
@@ -223,7 +256,7 @@ calculateETA ::
 calculateETA ride booking driverLocation = do
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   if fromMaybe False (mbRiderConfig >>= (.enableDynamicPickupEta))
-    then calculateDynamicETA ride booking driverLocation (mbRiderConfig >>= (.pickupEtaRefreshIntervalSeconds))
+    then calculateDynamicETA ride booking driverLocation (mbRiderConfig >>= (.pickupEtaRefreshIntervalSeconds)) (mkEtaJumpGate mbRiderConfig)
     else calculateFlatSpeedPickupETA ride booking driverLocation
 
 -- Old func as is, save for the status guard hoisted to the top.
@@ -286,8 +319,9 @@ calculateDynamicETA ::
   DB.Booking ->
   MapSearch.LatLong ->
   Maybe Seconds ->
+  EtaJumpGate ->
   m (Maybe Int, Double)
-calculateDynamicETA ride booking driverLocation mbRefreshInterval = do
+calculateDynamicETA ride booking driverLocation mbRefreshInterval jumpGate = do
   case resolveLeg ride booking of
     Nothing -> return (Nothing, 0)
     Just legTarget -> do
@@ -311,18 +345,37 @@ calculateDynamicETA ride booking driverLocation mbRefreshInterval = do
           then do
             logInfo $ "Fetching " <> show legTarget.leg <> " route for rideId: " <> ride.id.getId <> " (cachedRoute=" <> show (isJust mbUsableRoute) <> " basis=" <> show (isJust mbBasis) <> " targetMoved=" <> show targetMoved <> ")"
             fetchedRoute <- fetchLegRoute ride booking driverLocation legTarget
-            let nextRefresh = case fetchedRoute of
-                  Just _ -> mbRefreshInterval
-                  Nothing -> if isJust mbBasis then mbRefreshInterval else Just etaRetryAfterFailureSeconds
-            CQEtaRoute.markRefreshed legTarget.leg ride.id nextRefresh
             case fetchedRoute of
               Just routeInfo -> do
-                unless (null routeInfo.points) $ CQEtaRoute.cacheRoute legTarget.leg ride.id routeInfo.points
-                whenJust routeInfo.duration $ \duration -> do
-                  now <- getCurrentTime
-                  CQEtaRoute.cacheEtaBasis legTarget.leg ride.id duration now (Just legTarget.target)
-              Nothing -> logWarning $ "Failed to fetch " <> show legTarget.leg <> " route, falling back for rideId: " <> ride.id.getId
-            return fetchedRoute
+                let isPickup = legTarget.leg == CQEtaRoute.PickupLeg -- pickup only.
+                mbHeld <- if isPickup then CQEtaRoute.getHeldEtaJump legTarget.leg ride.id else return Nothing
+                now <- getCurrentTime
+                let mbJump = do
+                      guard $ isPickup && isNothing mbHeld
+                      basis <- mbBasis
+                      guard $ isBasisRecent mbRefreshInterval now basis
+                      current <- routeInfo.duration
+                      let previous = Seconds $ ceiling $ remainingFromBasis now (distanceAlong (fromMaybe [] mbUsableRoute)) basis
+                      guard $ isSuspiciousEtaJump jumpGate previous current
+                      pure (previous, current)
+                case mbJump of
+                  Just (previous, current) -> do
+                    logWarning $ "Holding " <> show legTarget.leg <> " ETA jump " <> show previous.getSeconds <> "s -> " <> show current.getSeconds <> "s for rideId: " <> ride.id.getId <> ", re-fetching on next ping"
+                    CQEtaRoute.holdEtaJump legTarget.leg ride.id current
+                    return Nothing
+                  Nothing -> do
+                    whenJust mbHeld $ \held -> do
+                      logInfo $ "Taking " <> show legTarget.leg <> " ETA re-fetch " <> maybe "without duration" (\d -> show d.getSeconds <> "s") routeInfo.duration <> " after holding " <> show held.getSeconds <> "s for rideId: " <> ride.id.getId
+                      CQEtaRoute.releaseEtaJump legTarget.leg ride.id
+                    CQEtaRoute.markRefreshed legTarget.leg ride.id mbRefreshInterval
+                    unless (null routeInfo.points) $ CQEtaRoute.cacheRoute legTarget.leg ride.id routeInfo.points
+                    whenJust routeInfo.duration $ \duration ->
+                      CQEtaRoute.cacheEtaBasis legTarget.leg ride.id duration now (Just legTarget.target)
+                    return fetchedRoute
+              Nothing -> do
+                logWarning $ "Failed to fetch " <> show legTarget.leg <> " route, falling back for rideId: " <> ride.id.getId
+                CQEtaRoute.markRefreshed legTarget.leg ride.id $ if isJust mbBasis then mbRefreshInterval else Just etaRetryAfterFailureSeconds
+                return Nothing
           else return Nothing
 
       let freshPoints = maybe [] (.points) mbFetched
@@ -340,8 +393,7 @@ calculateDynamicETA ride booking driverLocation mbRefreshInterval = do
               return Nothing
             Just basis -> do
               now <- getCurrentTime
-              let remaining = fromIntegral basis.durationSeconds - realToFrac (diffUTCTime now basis.computedAt)
-              return $ Just $ max remaining (distanceRemaining / maxPlausibleSpeedInMPS)
+              return $ Just $ remainingFromBasis now distanceRemaining basis
       case mbRemainingSeconds of
         Just remainingSeconds -> return (Just $ ceiling (remainingSeconds / 60), distanceRemaining)
         _ -> return (Nothing, distanceRemaining)

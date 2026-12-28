@@ -82,6 +82,8 @@ data RiderConfig = RiderConfig
     domainRouteCalculationEnabledModes :: Kernel.Prelude.Maybe [Kernel.External.MultiModal.Interface.Types.GeneralVehicleType],
     driverReferredSearchReqExpiry :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     dropSchedulesPastSourceStop :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    dynamicEtaJumpMinIncreasePercent :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    dynamicEtaJumpMinIncreaseSeconds :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
     dynamicLinkTagValidityHours :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     dynamicLogicUpdatePassword :: Kernel.Prelude.Text,
     earlyRideEndSafetyCheckThreshold :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
