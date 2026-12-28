@@ -398,7 +398,6 @@ library
       Domain.Action.UI.NearestRoad
       Domain.Action.UI.NyRegularSubscription
       Domain.Action.UI.Offers
-      Domain.Action.UI.OnePass
       Domain.Action.UI.OpenMeter
       Domain.Action.UI.ParkingBooking
       Domain.Action.UI.ParkingVendorWebhook
@@ -1193,7 +1192,6 @@ library
       API.Action.UI.NearestRoad
       API.Action.UI.NyRegularSubscription
       API.Action.UI.Offers
-      API.Action.UI.OnePass
       API.Action.UI.OpenMeter
       API.Action.UI.ParkingBooking
       API.Action.UI.PartnerBookingStatement
@@ -1371,7 +1369,6 @@ library
       API.Types.UI.NearbyDrivers
       API.Types.UI.NearestRoad
       API.Types.UI.NyRegularSubscription
-      API.Types.UI.OnePass
       API.Types.UI.OpenMeter
       API.Types.UI.ParkingBooking
       API.Types.UI.PartnerBookingStatement
