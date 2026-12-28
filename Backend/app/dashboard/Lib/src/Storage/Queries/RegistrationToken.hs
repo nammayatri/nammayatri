@@ -77,18 +77,18 @@ deleteAllByPersonId personId = do
   deleteWithKV [Se.Is BeamRT.personId $ Se.Eq $ getId personId]
   bumpPersons [personId]
 
-findAllBySessionId :: BeamFlow m r => Text -> m [RegistrationToken]
+findAllBySessionId :: BeamFlow m r => Id DashboardSession -> m [RegistrationToken]
 findAllBySessionId = findAllWithKV . inSession
 
-deleteAllBySessionId :: BeamFlow m r => Text -> m ()
+deleteAllBySessionId :: BeamFlow m r => Id DashboardSession -> m ()
 deleteAllBySessionId sessionId = do
   persons <- map (.personId) <$> findAllBySessionId sessionId
   deleteWithKV $ inSession sessionId
   bumpPersons persons
 
 -- | A row minted before session rotation has no session id: it is the session its own id names.
-inSession :: Text -> [Se.Clause Postgres BeamRT.RegistrationTokenT]
-inSession sessionId = [Se.Or [Se.Is BeamRT.sessionId $ Se.Eq $ Just sessionId, Se.Is BeamRT.id $ Se.Eq sessionId]]
+inSession :: Id DashboardSession -> [Se.Clause Postgres BeamRT.RegistrationTokenT]
+inSession (Id sessionId) = [Se.Or [Se.Is BeamRT.sessionId $ Se.Eq $ Just sessionId, Se.Is BeamRT.id $ Se.Eq sessionId]]
 
 deleteByToken :: BeamFlow m r => RegToken -> m ()
 deleteByToken token = do
@@ -127,7 +127,7 @@ instance FromTType' BeamRT.RegistrationToken RegistrationToken where
             -- Only ever written by toTType' below, so a value that doesn't parse can't occur.
             deviceId = deviceId >>= UUID.fromText,
             -- A row minted before session rotation is a session of its own.
-            sessionId = fromMaybe id sessionId,
+            sessionId = Id $ fromMaybe id sessionId,
             sessionStartedAt = fromMaybe createdAt sessionStartedAt,
             ..
           }
@@ -146,7 +146,7 @@ instance ToTType' BeamRT.RegistrationToken RegistrationToken where
         userAgent = userAgent,
         isOtpSession = isOtpSession,
         selectedFleetIds = selectedFleetIds,
-        sessionId = Just sessionId,
+        sessionId = Just $ getId sessionId,
         sessionStartedAt = Just sessionStartedAt,
         -- Backward-compat sentinels so pre-refactor pods can still deserialize
         -- these columns (they expect NOT NULL) while both binaries coexist

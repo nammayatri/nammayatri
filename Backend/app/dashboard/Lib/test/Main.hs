@@ -183,7 +183,7 @@ freshToken = do
         userAgent = Nothing,
         isOtpSession = False,
         selectedFleetIds = Nothing,
-        sessionId = token,
+        sessionId = Id token,
         sessionStartedAt = now
       }
 
@@ -311,7 +311,7 @@ session mbDeviceId minutes =
       userAgent = Just chromeWindows,
       isOtpSession = False,
       selectedFleetIds = Nothing,
-      sessionId = show minutes,
+      sessionId = Id $ show minutes,
       sessionStartedAt = minute minutes
     }
 

@@ -88,12 +88,12 @@ verifyPerson ::
 verifyPerson rotation presented = do
   -- The replaced marker is read before the successor: a rotation writes the successor first, so a token replaced
   -- within its grace period always shows its successor here, even to a request racing that rotation.
-  mbReplacedSession <- Redis.get @Text =<< tokenReplacedKey presented
+  mbReplacedSession <- Redis.get @(Id DR.DashboardSession) =<< tokenReplacedKey presented
   mbSuccessor <- currentSuccessor presented
   token <- case (mbSuccessor, mbReplacedSession) of
     (Just successor, _) -> pure successor
     (Nothing, Just sessionId) -> do
-      logWarning $ "Replaced dashboard token presented after its grace period; ending session " <> sessionId
+      logWarning $ "Replaced dashboard token presented after its grace period; ending session " <> sessionId.getId
       revokeSession sessionId
       throwError $ InvalidToken presented
     (Nothing, Nothing) -> pure presented
@@ -203,7 +203,7 @@ revokeSession ::
     Redis.HedisFlow m r,
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
-  Text ->
+  Id DR.DashboardSession ->
   m ()
 revokeSession sessionId = do
   QR.findAllBySessionId sessionId >>= clearTokenCache

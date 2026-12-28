@@ -1210,7 +1210,7 @@ buildRegistrationToken device personId = do
         userAgent = device.userAgent,
         isOtpSession = False,
         selectedFleetIds = Nothing,
-        sessionId,
+        sessionId = Id sessionId,
         sessionStartedAt = now
       }
 
