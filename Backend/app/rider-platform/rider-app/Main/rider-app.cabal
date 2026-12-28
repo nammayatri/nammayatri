@@ -704,6 +704,7 @@ library
       SharedLogic.PersonDefaultEmergencyNumber
       SharedLogic.PersonPTStats
       SharedLogic.PickupETA
+      SharedLogic.PickupEtaNotification
       SharedLogic.PTCircuitBreaker
       SharedLogic.PublicTransport
       SharedLogic.Quote
@@ -771,7 +772,6 @@ library
       SharedLogic.Settlement
       SharedLogic.SharedRoute.Passengers
       SharedLogic.SharedRoute.Seats
-      SharedLogic.SharedRoute.StopEta
       SharedLogic.SilentReallocation
       SharedLogic.SocialLogin
       SharedLogic.SosLocationTracking
@@ -2330,10 +2330,10 @@ test-suite rider-app-test
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       PartnerOfferEnrollmentConfigTests
+      PickupEtaNotificationTests
       RiderPaymentTests
       SpecialRideTests
       StopDistanceTests
-      StopEtaTests
       SupportRefundPolicyTests
       TimeWindowBookingTests
       Paths_rider_app
