@@ -1834,7 +1834,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
     if nomineeOrAddressChanged
       then Redis.withWaitAndLockRedis (DIInfo.driverIdentityInfoLockKey personId) 10 50000 $ do
         mbExisting <- QDII.findByDriverId personId
-        Just <$> DIInfo.upsertDriverIdentityInfo mbExisting personId person.merchantId merchantOpCityId driverInfo req.nomineeName req.nomineeRelationship req.nomineeDob req.address req.addressDocumentType req.addressState
+        Just <$> DIInfo.upsertDriverIdentityInfo mbExisting personId person.merchantId merchantOpCityId driverInfo req.nomineeName req.nomineeRelationship req.nomineeDob req.address req.addressDocumentType req.addressState Nothing Nothing Nothing
       else QDII.findByDriverId personId
   let (legacyAddress, legacyAddressDocumentType, legacyNomineeName, legacyNomineeRelationship) =
         if nomineeOrAddressChanged

@@ -17,11 +17,14 @@ import qualified Tools.Beam.UtilsTH
 
 data DriverIdentityInfo = DriverIdentityInfo
   { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    addressCity :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     addressDocumentType :: Kernel.Prelude.Maybe Domain.Types.DriverInformation.AddressDocumentType,
+    addressPincode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     addressState :: Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.IndianState,
     courtRecord :: Kernel.Prelude.Maybe Domain.Types.DriverIdentityInfo.CourtRecordResult,
     createdAt :: Kernel.Prelude.UTCTime,
     driverId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
+    fatherName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
     nomineeDob :: Kernel.Prelude.Maybe Data.Time.Day,

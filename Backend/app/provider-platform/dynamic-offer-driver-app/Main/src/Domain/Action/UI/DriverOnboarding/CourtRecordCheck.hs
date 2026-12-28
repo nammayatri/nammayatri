@@ -44,7 +44,7 @@ runCourtRecordCheck person merchantOpCity = do
       Redis.withWaitAndLockRedis (DIInfo.driverIdentityInfoLockKey person.id) 10 50000 $ do
         mbExisting <- QDII.findByDriverId person.id
         when (isNothing mbExisting) $
-          void $ DIInfo.upsertDriverIdentityInfo mbExisting person.id person.merchantId merchantOpCity.id driverInfo Nothing Nothing Nothing Nothing Nothing Nothing
+          void $ DIInfo.upsertDriverIdentityInfo mbExisting person.id person.merchantId merchantOpCity.id driverInfo Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
     mbIdentityInfo <- QDII.findByDriverId person.id
     -- skip only when a successful result is already stored; a stored error should still retry
     if isJust (mbIdentityInfo >>= (.courtRecord) >>= (.result))

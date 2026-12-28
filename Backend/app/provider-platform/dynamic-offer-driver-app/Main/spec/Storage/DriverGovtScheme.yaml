@@ -1,0 +1,90 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+  EncryptedHashedField: Kernel.External.Encryption
+  DbHash: Kernel.External.Encryption
+
+DriverGovtScheme:
+  tableName: driver_govt_scheme
+
+  types:
+    GovtScheme:
+      enum: "NPS,ESHRAM"
+      derive: "HttpInstance"
+    SchemeConsentStatus:
+      enum: "GIVEN,DECLINED"
+
+  fields:
+    id: Id DriverGovtScheme
+    driverId: Id Person
+    scheme: GovtScheme
+    consentStatus: Maybe SchemeConsentStatus
+    pranNumber: Maybe (EncryptedHashedField e Text)
+    uanNumber: Maybe (EncryptedHashedField e Text)
+    panNumber: Maybe (EncryptedHashedField e Text)
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+    driverId: SecondaryKey
+
+  beamFields:
+    pranNumber:
+      pranNumberEncrypted: Maybe Text
+      pranNumberHash: Maybe DbHash
+    uanNumber:
+      uanNumberEncrypted: Maybe Text
+      uanNumberHash: Maybe DbHash
+    panNumber:
+      panNumberEncrypted: Maybe Text
+      panNumberHash: Maybe DbHash
+
+  fromTType:
+    pranNumber: EncryptedHashed <$> (Encrypted <$> pranNumberEncrypted) <*> pranNumberHash|E
+    uanNumber: EncryptedHashed <$> (Encrypted <$> uanNumberEncrypted) <*> uanNumberHash|E
+    panNumber: EncryptedHashed <$> (Encrypted <$> panNumberEncrypted) <*> panNumberHash|E
+
+  toTType:
+    pranNumberEncrypted: pranNumber <&> unEncrypted . (.encrypted)|E
+    pranNumberHash: pranNumber <&> (.hash)|E
+    uanNumberEncrypted: uanNumber <&> unEncrypted . (.encrypted)|E
+    uanNumberHash: uanNumber <&> (.hash)|E
+    panNumberEncrypted: panNumber <&> unEncrypted . (.encrypted)|E
+    panNumberHash: panNumber <&> (.hash)|E
+
+  sqlType:
+    pranNumberEncrypted: character varying(255)
+    pranNumberHash: bytea
+    uanNumberEncrypted: character varying(255)
+    uanNumberHash: bytea
+    panNumberEncrypted: character varying(255)
+    panNumberHash: bytea
+
+  default:
+    pranNumberEncrypted: "NULL"
+    pranNumberHash: "NULL"
+    uanNumberEncrypted: "NULL"
+    uanNumberHash: "NULL"
+    panNumberEncrypted: "NULL"
+    panNumberHash: "NULL"
+
+  queries:
+    findByDriverIdAndScheme:
+      kvFunction: findOneWithKV
+      where:
+        and: [driverId, scheme]
+    updateConsent:
+      kvFunction: updateOneWithKV
+      params: [consentStatus]
+      where: id
+    deleteByDriverId:
+      kvFunction: deleteWithKV
+      where: driverId
+
+  excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]
+
+

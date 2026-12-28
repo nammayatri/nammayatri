@@ -473,7 +473,7 @@ rideInfo merchantId mbLanguage reqRideId = do
   mbDriverPhoneNo <- getDriverMobileNumber ride
   let fareProductType = mkFareProductType booking.bookingDetails
   mbSos <- SafetyCQSos.findByRideId (cast ride.id)
-  let mbSosId = (cast @SafetyDSos.Sos @Dashboard.Common.Sos . (.id)) <$> mbSos
+  let mbSosId = cast @SafetyDSos.Sos @Dashboard.Common.Sos . (.id) <$> mbSos
   dashboardAgentName <- case booking.dashboardAgentId of
     Just agentId -> do
       result <- try $ runInDashboardDb $ QDashboardPerson.findById (Id agentId)

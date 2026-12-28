@@ -613,6 +613,10 @@ data UpdateDriverDataReq = UpdateDriverDataReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateDriverGovtSchemeReq = UpdateDriverGovtSchemeReq {pranNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text, panNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text, uanNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data UpdateDriverIdentityInfoReq = UpdateDriverIdentityInfoReq
   { nomineeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     nomineeRelationship :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -1038,6 +1042,12 @@ type GetDriverLoginLimit = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Comm
 
 type PostDriverLoginLimitReset = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "loginLimit" :> "reset" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
+type PostDriverGovtSchemeUpsert =
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "govtScheme" :> "upsert" :> ReqBody '[JSON] UpdateDriverGovtSchemeReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
+
 data DriverUserActionType
   = GET_DRIVER_DOCUMENTS_INFO
   | POST_DRIVER_PERSON_NUMBERS
@@ -1106,6 +1116,7 @@ data DriverUserActionType
   | POST_DRIVER_MEMBERSHIP_FEE_CREATE
   | GET_DRIVER_LOGIN_LIMIT
   | POST_DRIVER_LOGIN_LIMIT_RESET
+  | POST_DRIVER_GOVT_SCHEME_UPSERT
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

@@ -1300,6 +1300,9 @@ data UpdateDriverReq = UpdateDriverReq
     nomineeDob :: Kernel.Prelude.Maybe Data.Time.Day,
     nomineeRel :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     addressState :: Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.IndianState,
+    addressCity :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    addressPincode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fatherName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     onboardingAs :: Kernel.Prelude.Maybe Dashboard.Common.Driver.OnboardingAs,
     onboardingType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
