@@ -5,6 +5,7 @@ import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BSL
+import Data.Char (isControl)
 import qualified Data.List as DL
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
@@ -187,6 +188,12 @@ getLanguage personId mbLanguage issueHandle = do
         MaybeT $ pure personDetail.language
   return $ fromMaybe ENGLISH extractLanguage
 
+-- | The category behind the driver app's "Share Documents" chat. A city has the feature when it has an
+-- active category with this label. It is opened from its own entry and not picked as an issue, so
+-- 'getIssueCategory' leaves it out.
+isShareDocumentsCategory :: D.IssueCategory -> Bool
+isShareDocumentsCategory category = category.label == Just "SHARE_DOCUMENTS"
+
 getIssueCategory ::
   ( BeamFlow m r,
     EsqDBReplicaFlow m r,
@@ -205,13 +212,13 @@ getIssueCategory (personId, merchantId, merchantOpCityId) mbLanguage mbEnableXyn
     (Just True, Nothing) -> pure (Just False)
     _ -> pure Nothing
   issueCategoryTranslationList <- do
-    categoriesWithTranslations <- CQIC.findAllActiveByMerchantOpCityIdAndLanguage merchantOpCityId language identifier
+    categoriesWithTranslations <- filter (not . isShareDocumentsCategory . fst) <$> CQIC.findAllActiveByMerchantOpCityIdAndLanguage merchantOpCityId language identifier
     case categoriesWithTranslations of
       [] -> do
         defaultMerchantOpCityId <-
           issueHandle.findMOCityByMerchantShortIdAndCity shortId (Context.City "Bangalore")
             >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-short-Id-" <> shortId.getShortId <> "-city-" <> show (Context.City "Bangalore")) <&> (.id)
-        defaults <- CQIC.findAllActiveByMerchantOpCityIdAndLanguage defaultMerchantOpCityId language identifier
+        defaults <- filter (not . isShareDocumentsCategory . fst) <$> CQIC.findAllActiveByMerchantOpCityIdAndLanguage defaultMerchantOpCityId language identifier
         case identifier of
           CUSTOMER -> pure $ filter (\(c, _) -> c.showInDefault == Just True) defaults
           DRIVER -> pure defaults
@@ -441,7 +448,16 @@ issueReportList (personId, merchantId, merchantOpCityId) mbLanguage issueHandle 
           }
 
 createMediaEntry :: BeamFlow m r => Text -> S3.FileType -> Text -> m Common.IssueMediaUploadRes
-createMediaEntry url fileType filePath = do
+createMediaEntry = createNamedMediaEntry Nothing
+
+-- | The name a file had on the uploader's device, without any folders and cut to a sane length.
+cleanFileName :: Text -> Maybe Text
+cleanFileName rawName =
+  let name = T.takeEnd 200 . T.strip . T.filter (not . isControl) $ T.takeWhileEnd (`notElem` ['/', '\\']) rawName
+   in if T.null name then Nothing else Just name
+
+createNamedMediaEntry :: BeamFlow m r => Maybe Text -> Text -> S3.FileType -> Text -> m Common.IssueMediaUploadRes
+createNamedMediaEntry mbFileName url fileType filePath = do
   fileEntity <- mkFile url
   _ <- QMF.create fileEntity
   return $ Common.IssueMediaUploadRes {fileId = fileEntity.id}
@@ -457,9 +473,8 @@ createMediaEntry url fileType filePath = do
             s3FilePath = Just filePath,
             status = Just D.PENDING,
             fileHash = Nothing,
-            -- Multipart uploads don't carry the client's original filename, and
-            -- the size is already enforced by the caller's limit check.
-            name = Nothing,
+            name = mbFileName >>= cleanFileName,
+            -- The size is already enforced by the caller's limit check.
             size = Nothing,
             createdAt = now,
             updatedAt = Just now
@@ -546,7 +561,7 @@ mediaUploadToS3 mediaFileSizeUpperLimit mediaFileUrlPattern Common.IssueMediaUpl
         mediaFileUrlPattern
           & T.replace "<DOMAIN>" domain
           & T.replace "<FILE_PATH>" filePath
-  uploadRes <- createMediaEntry fileUrl fileType filePath
+  uploadRes <- createNamedMediaEntry fileName fileUrl fileType filePath
   fork "S3 Put Issue Media File" $
     ( do
         S3.put (T.unpack filePath) mediaFile
@@ -586,7 +601,7 @@ mediaUploadToS3WithFallback mediaFileSizeUpperLimit mediaFileUrlPattern Common.I
         mediaFileUrlPattern
           & T.replace "<DOMAIN>" domain
           & T.replace "<FILE_PATH>" filePath
-  uploadRes <- createMediaEntry fileUrl fileType filePath
+  uploadRes <- createNamedMediaEntry fileName fileUrl fileType filePath
   ( do
       S3.put (T.unpack filePath) mediaFile
       QMF.updateStatusById D.COMPLETED uploadRes.fileId
@@ -621,7 +636,7 @@ issueMediaUpload (personId, merchantId) issueHandle Common.IssueMediaUploadReq {
         config.mediaFileUrlPattern
           & T.replace "<DOMAIN>" "issue"
           & T.replace "<FILE_PATH>" filePath
-  uploadRes <- createMediaEntry fileUrl fileType filePath
+  uploadRes <- createNamedMediaEntry fileName fileUrl fileType filePath
   fork "S3 Put Issue Media File" $
     ( do
         S3.put (T.unpack filePath) mediaFile
@@ -2287,7 +2302,12 @@ forwardChatToTicketService issueReport identifier issueHandle messageText mediaI
             Nothing -> issueHandle.updateTicket merchantId mocId (issueReport.additionalTicketIds <|> issueReport.ticketId) ticketReq
       result <- withTryCatch "updateTicket:chatMessage" call
       case result of
-        Right _ -> pure ()
+        Right resp ->
+          -- The create call failed earlier, so this message is what opened the ticket on the desk. Keep its
+          -- id, or status changes made there would never find this report. Only when the desk is the primary
+          -- ticket service: otherwise 'ticketId' belongs to another provider.
+          when (isNothing issueReport.ticketId && isNothing issueReport.additionalTicketIds && isNothing issueHandle.mbUpdateTicketOnService) $
+            QIR.updateTicketId issueReport.id resp.ticketId
         Left err -> logTagInfo "Update Ticket (chat) failed - " (show err)
 
 -- | Same forwarding behaviour as 'forwardChatToTicketService', but for messages

@@ -132,6 +132,16 @@ findAllByPerson (Id personId) mbStatuses mbUpdatedFrom mbLimit mbOffset =
 findAllByPersonAndRideId :: BeamFlow m r => Id Person -> Id Ride -> m [IssueReport]
 findAllByPersonAndRideId (Id personId) (Id rideId) = findAllWithOptionsKV [And [Is BeamIR.personId $ Eq personId, Is BeamIR.rideId $ Eq (Just rideId), Is BeamIR.deleted $ Eq False]] (Desc BeamIR.updatedAt) Nothing Nothing
 
+-- | The first report a person opened under a category, for categories that keep one report per person.
+findFirstByPersonAndCategory :: BeamFlow m r => Id Person -> Id IssueCategory -> m (Maybe IssueReport)
+findFirstByPersonAndCategory (Id personId) (Id categoryId) =
+  listToMaybe
+    <$> findAllWithOptionsKV
+      [And [Is BeamIR.personId $ Eq personId, Is BeamIR.categoryId $ Eq (Just categoryId), Is BeamIR.deleted $ Eq False]]
+      (Asc BeamIR.createdAt)
+      (Just 1)
+      Nothing
+
 safeToDelete :: BeamFlow m r => Id IssueReport -> Id Person -> m (Maybe IssueReport)
 safeToDelete (Id issueReportId) (Id personId) = findOneWithKV [And [Is BeamIR.id $ Eq issueReportId, Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]]
 

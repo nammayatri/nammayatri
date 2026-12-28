@@ -1,0 +1,38 @@
+imports:
+  IssueReport: IssueManagement.Domain.Types.Issue.IssueReport
+  MediaFile: IssueManagement.Domain.Types.MediaFile
+  IssueStatus: IssueManagement.Common
+  ChatMessageItem: IssueManagement.Common.UI.Issue
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+
+module: ShareDocuments
+
+types:
+  ShareDocumentsRes:
+    enabled: Bool
+    issueReportId: Maybe (Id IssueReport)
+    status: Maybe IssueStatus
+  ShareDocumentsMessageReq:
+    text: Maybe Text
+    mediaFileIds: "[Id MediaFile]"
+  ShareDocumentsMessageRes:
+    issueReportId: Id IssueReport
+    message: ChatMessageItem
+
+apis:
+  # The driver's document chat, if they have one. Its messages are read through the issue chat endpoints.
+  - GET:
+      endpoint: /driver/shareDocuments
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: ShareDocumentsRes
+
+  # Sends a message to the driver's document chat. The first one opens its ticket and every later one goes to the same ticket.
+  - POST:
+      endpoint: /driver/shareDocuments/message
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: ShareDocumentsMessageReq
+      response:
+        type: ShareDocumentsMessageRes
