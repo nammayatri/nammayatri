@@ -1,5 +1,6 @@
 module SharedLogic.FavouriteBusLive.Watcher
   ( reviveStalledRoutes,
+    resetStalledGauge,
   )
 where
 
@@ -42,7 +43,11 @@ reviveStalledRoutes batch revive = do
     reviveRoute settings route dueAt = do
       remaining <- bucketSize route.integratedBppConfigId route.routeCode route.shard
       if remaining == 0
-        then dropLiveRoute route >> pure False
+        then do
+          dropLiveRoute route
+          rejoined <- bucketSize route.integratedBppConfigId route.routeCode route.shard
+          when (rejoined > 0) $ markRouteLive settings.stallAlertSecs route
+          pure False
         else do
           chainId <- generateGUID
           won <- takeTicker settings.tickerLockSecs route.integratedBppConfigId route.routeCode route.shard chainId
@@ -51,7 +56,11 @@ reviveStalledRoutes batch revive = do
             markRouteLive settings.stallAlertSecs route
             liftIO $ P.withLabel routeRevivedCounter (route.cityId.getId, route.routeCode, show route.shard) P.incCounter
             logError $ "FAV_BUS_ROUTE_STALLED route=" <> route.routeCode <> " shard=" <> show route.shard <> " city=" <> route.cityId.getId <> " dueAt=" <> show dueAt <> " chain=" <> chainId
+          unless won $ markRouteLive settings.tickerLockSecs route
           pure True
+
+resetStalledGauge :: MonadIO m => m ()
+resetStalledGauge = liftIO $ P.setGauge stalledRouteShardsGauge 0
 
 citySettings :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m LiveSettings
 citySettings cityId =

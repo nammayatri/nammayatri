@@ -39,12 +39,12 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
-import SharedLogic.FavouriteBusCard (CardAttributes, CardState, cardKey)
+import SharedLogic.FavouriteBusCard (CardAttributes, CardMode, CardState (..), cardKey)
 import SharedLogic.FavouriteBusCardCompute (buildCardAttributes, computeCardStateCached, computeCardStateFrom, routeInputs)
-import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, SendResult (..), alertLive, cardWindowSeconds, defaultArrivalAlertSecs, defaultMaxArrivalAlerts, defaultSecondPushDelaySecs, defaultWindowMins, endCard, endLive, secondPushLive, startCard, updateLive)
+import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, SendResult (..), alertLive, cardWindowSeconds, defaultArrivalAlertSecs, defaultMaxArrivalAlerts, defaultSecondPushDelaySecs, defaultWindowMins, endCard, endLive, modeChangeAlert, secondPushLive, startCard, updateLive)
 import SharedLogic.FavouriteBusLive.Plan
 import SharedLogic.FavouriteBusLive.Store
-import SharedLogic.FavouriteBusLive.Types (LiveRider (..), LiveRoute (..), LiveSettings (..), RunState (..), apnsPriority, liveSettings, pushBatch, startLockKey)
+import SharedLogic.FavouriteBusLive.Types (LiveRider (..), LiveRoute (..), LiveSettings (..), RunState (..), apnsPriority, defaultTickIntervalSecs, liveSettings, pushBatch, startLockKey)
 import SharedLogic.FavouriteBusSchedule (mkScheduleKey, windowSecondsFrom)
 import SharedLogic.JobScheduler
 import Storage.Beam.SchedulerJob ()
@@ -54,9 +54,6 @@ import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.SavedReqLocation as QSavedReqLocation
 import Tools.Error (RiderError (RiderConfigDoesNotExist))
 import Tools.Metrics.BAPMetrics (addFavBusRouteTickSeconds, incrementFavBusRouteTickCounter)
-
-defaultTickIntervalSecs :: Int
-defaultTickIntervalSecs = 30
 
 defaultArrivalAlertGapSecs :: Int
 defaultArrivalAlertGapSecs = 300
@@ -96,7 +93,7 @@ favouriteBusCardStartJob Job {jobInfo} = do
             queued <-
               if oneOff == Just True || row.notifyOnce == Just True
                 then pure (Right ())
-                else withTryCatch "FavouriteBusCardStart:queueNext" (scheduleStartJob person row.id (row.notifyOnce == Just True) reminderTime days stopCode (fromMaybe 0 row.reminderScheduleVersion))
+                else withTryCatch "FavouriteBusCardStart:queueNext" (scheduleStartJob now person row.id (row.notifyOnce == Just True) reminderTime days stopCode (fromMaybe 0 row.reminderScheduleVersion))
             case queued of
               Left err -> do
                 logError $ "FAV_BUS_NEXT_START_FAILED retrying favourite=" <> savedLocationId.getId <> " err=" <> show err
@@ -133,7 +130,7 @@ startTodaysCard person row now = case (row.routeCode, row.fromStopCode) of
             mbStartedAt <- startCard riderConfig person fresh attributes state
             whenJust mbStartedAt $ \_ -> do
               let integratedBppConfigId = integratedBPPConfig.id
-              withTryCatch "FavouriteBusCardStart:goLive" (goLive integratedBppConfigId riderConfig person routeCode row.id) >>= \case
+              withTryCatch "FavouriteBusCardStart:goLive" (goLive integratedBppConfigId riderConfig person routeCode row.id state.mode) >>= \case
                 Right True -> pure ()
                 Right False -> endNotLive integratedBppConfigId routeCode "run not found"
                 Left err -> endNotLive integratedBppConfigId routeCode (show err)
@@ -144,10 +141,10 @@ startTodaysCard person row now = case (row.routeCode, row.fromStopCode) of
       withTryCatch "FavouriteBusCardStart:endNotLive" (QSavedReqLocation.findById row.id >>= flip whenJust (\fresh -> whenJust fresh.liveShard (\shard -> removeLiveRider integratedBppConfigId routeCode shard row.id) >> endCard person fresh))
         >>= either (\err -> logError $ "FAV_BUS_NOT_LIVE_END_FAILED favourite=" <> row.id.getId <> " err=" <> show err) pure
 
-goLive :: FavouriteBusCardFlow m r => Id DIBC.IntegratedBPPConfig -> RiderConfig -> DP.Person -> Text -> Id DSRL.SavedReqLocation -> m Bool
-goLive integratedBppConfigId riderConfig person routeCode locId = do
+goLive :: FavouriteBusCardFlow m r => Id DIBC.IntegratedBPPConfig -> RiderConfig -> DP.Person -> Text -> Id DSRL.SavedReqLocation -> CardMode -> m Bool
+goLive integratedBppConfigId riderConfig person routeCode locId startMode = do
   mbRow <- QSavedReqLocation.findById locId
-  case mbRow >>= \row -> row.activityStartedAt >>= \startedAt -> mkLiveRider person row startedAt (liveWindowSeconds riderConfig row startedAt) of
+  case mbRow >>= \row -> row.activityStartedAt >>= \startedAt -> mkLiveRider person row startedAt (liveWindowSeconds riderConfig row startedAt) startMode of
     Nothing -> pure False
     Just rider -> do
       let maxWindowSecs = 60 * fromMaybe defaultMaxWindowMins (riderConfig.favouriteBusConfig >>= (.maxWindowMins))
@@ -168,7 +165,10 @@ liveWindowSeconds riderConfig row startedAt =
 ensureRouteTicker :: FavouriteBusCardFlow m r => Id DIBC.IntegratedBPPConfig -> RiderConfig -> DP.Person -> Text -> Int -> m ()
 ensureRouteTicker integratedBppConfigId riderConfig person routeCode shard = do
   chainId <- generateGUID
-  won <- takeTicker (settingsOf (Just riderConfig)).tickerLockSecs integratedBppConfigId routeCode shard chainId
+  let settings = settingsOf (Just riderConfig)
+      liveRoute = LiveRoute {merchantId = Just person.merchantId, cityId = person.merchantOperatingCityId, integratedBppConfigId, routeCode, shard}
+  won <- takeTicker settings.tickerLockSecs integratedBppConfigId routeCode shard chainId
+  unless won $ markRouteLive settings.tickerLockSecs liveRoute
   when won $ do
     queued <-
       withTryCatch "FavouriteBusCardStart:queueRouteTick" $
@@ -176,7 +176,7 @@ ensureRouteTicker integratedBppConfigId riderConfig person routeCode shard = do
           FavouriteBusRouteTickJobData {merchantOperatingCityId = person.merchantOperatingCityId, integratedBppConfigId, routeCode, shard, chainId}
     case queued of
       Right _ -> do
-        markRouteLive (settingsOf (Just riderConfig)).stallAlertSecs LiveRoute {merchantId = Just person.merchantId, cityId = person.merchantOperatingCityId, integratedBppConfigId, routeCode, shard}
+        markRouteLive settings.stallAlertSecs liveRoute
         logInfo $ "FAV_BUS_ROUTE_TICKER_STARTED route=" <> routeCode <> " shard=" <> show shard <> " chain=" <> chainId
       Left err -> do
         releaseTicker integratedBppConfigId routeCode shard chainId
@@ -323,7 +323,9 @@ runAction riderConfig routeCode mbAttributes action = case mbAttributes of
     updateResult <-
       if action.update
         then do
-          result <- attemptPush "update" action.rider.riderId PushFailed (updateLive settings.staleAfterSecs action.priority attributes action.rider action.card)
+          result <- attemptPush "update" action.rider.riderId PushFailed $ do
+            mbAlert <- if action.modeAlert then modeChangeAlert riderConfig attributes action.rider action.card else pure Nothing
+            updateLive settings.staleAfterSecs action.priority mbAlert attributes action.rider action.card
           logInfo $
             "FAV_BUS_CARD_UPDATE_SENT riderId=" <> action.rider.riderId.getId <> " route=" <> routeCode
               <> " priority="

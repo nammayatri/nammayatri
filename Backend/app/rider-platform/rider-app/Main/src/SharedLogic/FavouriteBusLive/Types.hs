@@ -6,6 +6,7 @@ module SharedLogic.FavouriteBusLive.Types
     apnsPriority,
     LiveSettings (..),
     defaultLiveSettings,
+    defaultTickIntervalSecs,
     liveSettings,
     LiveRoute (..),
     BucketField (..),
@@ -37,6 +38,7 @@ import qualified Domain.Types.SavedReqLocation as DSRL
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Version (DeviceType)
+import SharedLogic.FavouriteBusCard (CardMode)
 
 data LiveRider = LiveRider
   { reminderId :: Id DSRL.SavedReqLocation,
@@ -50,7 +52,8 @@ data LiveRider = LiveRider
     activityToken :: Maybe Text,
     hasPushToStart :: Bool,
     startedAt :: UTCTime,
-    windowEnd :: UTCTime
+    windowEnd :: UTCTime,
+    startMode :: Maybe CardMode
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
@@ -61,13 +64,14 @@ data RunState = RunState
     lastArrivingAlertAt :: Maybe UTCTime,
     secondPushSent :: Bool,
     startedAt :: UTCTime,
-    lastHighPriorityAt :: Maybe UTCTime
+    lastHighPriorityAt :: Maybe UTCTime,
+    lastSentMode :: Maybe CardMode
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
-emptyRunState :: UTCTime -> RunState
-emptyRunState startedAt =
-  RunState {lastSentKey = Nothing, lastSentWindowEnd = Nothing, arrivingVehicles = [], lastArrivingAlertAt = Nothing, secondPushSent = False, startedAt, lastHighPriorityAt = Nothing}
+emptyRunState :: UTCTime -> Maybe CardMode -> RunState
+emptyRunState startedAt lastSentMode =
+  RunState {lastSentKey = Nothing, lastSentWindowEnd = Nothing, arrivingVehicles = [], lastArrivingAlertAt = Nothing, secondPushSent = False, startedAt, lastHighPriorityAt = Nothing, lastSentMode}
 
 data UpdatePriority = HighPriority | LowPriority
   deriving (Show, Eq)
@@ -106,14 +110,18 @@ liveSettings mbConfig =
     { urgentEtaSecs = pick (>= 0) (mbConfig >>= (.urgentEtaSecs)) defaults.urgentEtaSecs,
       highPriorityEverySecs = pick (> 0) (mbConfig >>= (.highPriorityEverySecs)) defaults.highPriorityEverySecs,
       staleAfterSecs = pick (> 0) (mbConfig >>= (.liveActivityStaleAfterSecs)) defaults.staleAfterSecs,
-      tickerLockSecs = pick (> 0) (mbConfig >>= (.tickerLockSecs)) defaults.tickerLockSecs,
-      routeLockSecs = pick (> 0) (mbConfig >>= (.routeLockSecs)) defaults.routeLockSecs,
+      tickerLockSecs = max (2 * tickSecs + 30) (pick (> 0) (mbConfig >>= (.tickerLockSecs)) defaults.tickerLockSecs),
+      routeLockSecs = max (2 * tickSecs + 30) (pick (> 0) (mbConfig >>= (.routeLockSecs)) defaults.routeLockSecs),
       stallAlertSecs = pick (> 0) (mbConfig >>= (.stallAlertSecs)) defaults.stallAlertSecs,
       slowTickSecs = pick (> 0) (mbConfig >>= (.slowTickSecs)) defaults.slowTickSecs
     }
   where
     defaults = defaultLiveSettings
     pick valid value fallback = fromMaybe fallback (find valid value)
+    tickSecs = pick (> 0) (mbConfig >>= (.tickIntervalSecs)) defaultTickIntervalSecs
+
+defaultTickIntervalSecs :: Int
+defaultTickIntervalSecs = 30
 
 data LiveRoute = LiveRoute
   { merchantId :: Maybe (Id DM.Merchant),

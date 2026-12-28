@@ -66,6 +66,7 @@ SavedReqLocation:
     reminderScheduleVersion: Maybe Int
     reminderWindowMins: Maybe Int
     notifyOnce: Maybe Bool
+    notifyOnceDate: Maybe UTCTime
     liveShard: Maybe Int
 
   default:
