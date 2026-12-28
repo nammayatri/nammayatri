@@ -25,7 +25,7 @@ import qualified Domain.Types.SavedReqLocation as DSRL
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Version (Device (..), DeviceType (..))
-import SharedLogic.FavouriteBusCard (CardBus (..), CardState, arrivingBuses, cardKey)
+import SharedLogic.FavouriteBusCard (CardBus (..), CardState, arrivingBuses, cardKey, isUrgent)
 import SharedLogic.FavouriteBusLive.Types
 
 mkLiveRider :: DP.Person -> DSRL.SavedReqLocation -> UTCTime -> Int -> Maybe LiveRider
@@ -83,7 +83,9 @@ data PlanConfig = PlanConfig
     arrivalAlertMinSecs :: Integer,
     maxArrivalAlerts :: Int,
     arrivalAlertGapSecs :: Int,
-    secondPushDelaySecs :: Int
+    secondPushDelaySecs :: Int,
+    urgentEtaSecs :: Integer,
+    highPriorityEverySecs :: Int
   }
   deriving (Show, Eq)
 
@@ -92,6 +94,7 @@ data RiderAction = RiderAction
     runState :: RunState,
     card :: CardState,
     update :: Bool,
+    priority :: UpdatePriority,
     arriving :: Maybe CardBus,
     secondPush :: Bool
   }
@@ -120,8 +123,10 @@ planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = e
               && isNothing rider.activityToken
               && not runState.secondPushSent
               && diffUTCTime now rider.startedAt >= fromIntegral cfg.secondPushDelaySecs
+          highDue = maybe True (\sentAt -> diffUTCTime now sentAt >= fromIntegral cfg.highPriorityEverySecs) runState.lastHighPriorityAt
+          priority = if isUrgent cfg.urgentEtaSecs card || highDue then HighPriority else LowPriority
       guard (update || isJust arriving || secondPush)
-      pure RiderAction {rider, runState, card, update, arriving, secondPush}
+      pure RiderAction {rider, runState, card, update, priority, arriving, secondPush}
     canUpdate rider = case rider.platform of
       IOS -> isJust rider.activityToken
       ANDROID -> isJust rider.deviceToken
@@ -134,7 +139,8 @@ nextRunState now action updateSent arrivingSent secondSent =
       arrivingVehicles = action.runState.arrivingVehicles <> [bus.vehicleNumber | arrivingSent, Just bus <- [action.arriving]],
       lastArrivingAlertAt = if arrivingSent then Just now else action.runState.lastArrivingAlertAt,
       secondPushSent = secondSent || action.runState.secondPushSent,
-      startedAt = action.rider.startedAt
+      startedAt = action.rider.startedAt,
+      lastHighPriorityAt = if updateSent && action.priority == HighPriority then Just now else action.runState.lastHighPriorityAt
     }
 
 stillEnding :: UTCTime -> LiveRider -> Maybe LiveRider -> Bool

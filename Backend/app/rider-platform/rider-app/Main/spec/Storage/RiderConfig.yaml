@@ -143,6 +143,13 @@ RiderConfig:
       arrivalAlertMinSecs: Maybe Int
       maxArrivalAlerts: Maybe Int
       arrivalAlertGapSecs: Maybe Int
+      urgentEtaSecs: Maybe Int
+      highPriorityEverySecs: Maybe Int
+      liveActivityStaleAfterSecs: Maybe Int
+      tickerLockSecs: Maybe Int
+      routeLockSecs: Maybe Int
+      stallAlertSecs: Maybe Int
+      slowTickSecs: Maybe Int
     ParkingConfig:
       derive: "Eq"
       advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)

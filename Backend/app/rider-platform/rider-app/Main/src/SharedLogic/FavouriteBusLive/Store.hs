@@ -12,20 +12,26 @@ module SharedLogic.FavouriteBusLive.Store
     releaseTicker,
     releaseRouteLock,
     bucketSize,
+    markRouteLive,
+    dropLiveRoute,
+    liveRoutesDueBy,
     syncShardCount,
     withLock,
   )
 where
 
 import qualified Data.Aeson as Aeson
+import qualified Data.ByteString.Lazy as BSL
 import qualified Data.Map.Strict as Map
+import qualified Data.Text.Encoding as TE
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.SavedReqLocation as DSRL
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id
-import Kernel.Utils.Common (MonadFlow, logError, throwError, withTryCatch)
+import Kernel.Utils.Common (MonadFlow, addUTCTime, getCurrentTime, logError, throwError, withTryCatch)
 import SharedLogic.FavouriteBusLive.Plan (openShards, sameRun, stillEnding)
 import SharedLogic.FavouriteBusLive.Types
 
@@ -99,8 +105,8 @@ withLock lockKey busyError action = do
   Redis.unlockRedis lockKey
   either throwM pure result
 
-readRoute :: (MonadFlow m, Redis.HedisFlow m r) => Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text -> m (Maybe Text, Bool, [(Text, Aeson.Value)])
-readRoute integratedBppConfigId routeCode shard chainId = do
+readRoute :: (MonadFlow m, Redis.HedisFlow m r) => Int -> Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text -> m (Maybe Text, Bool, [(Text, Aeson.Value)])
+readRoute routeLockSecs integratedBppConfigId routeCode shard chainId = do
   ticker <- Redis.get (routeTickerKey integratedBppConfigId routeCode shard)
   lockWon <- Redis.setNxExpire (routeLockKey integratedBppConfigId routeCode shard) routeLockSecs chainId
   fields <- Redis.hGetAll (bucketKey integratedBppConfigId routeCode shard)
@@ -141,11 +147,11 @@ currentRunRiders integratedBppConfigId routeCode shard riders = do
 currentRiders :: (MonadFlow m, Redis.HedisFlow m r) => Text -> [LiveRider] -> m [Maybe LiveRider]
 currentRiders key riders = Redis.hmGet key (map (riderField . (.reminderId)) riders)
 
-takeTicker :: (MonadFlow m, Redis.HedisFlow m r) => Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text -> m Bool
-takeTicker integratedBppConfigId routeCode shard chainId = Redis.setNxExpire (routeTickerKey integratedBppConfigId routeCode shard) tickerLockSecs chainId
+takeTicker :: (MonadFlow m, Redis.HedisFlow m r) => Int -> Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text -> m Bool
+takeTicker tickerLockSecs integratedBppConfigId routeCode shard chainId = Redis.setNxExpire (routeTickerKey integratedBppConfigId routeCode shard) tickerLockSecs chainId
 
-renewTicker :: (MonadFlow m, Redis.HedisFlow m r) => Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text -> m ()
-renewTicker integratedBppConfigId routeCode shard chainId = do
+renewTicker :: (MonadFlow m, Redis.HedisFlow m r) => Int -> Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text -> m ()
+renewTicker tickerLockSecs integratedBppConfigId routeCode shard chainId = do
   let key = routeTickerKey integratedBppConfigId routeCode shard
   current <- Redis.get key
   when (maybe True (== chainId) current) $ Redis.setExp key chainId tickerLockSecs
@@ -164,3 +170,20 @@ releaseRouteLock integratedBppConfigId routeCode shard chainId = do
 
 bucketSize :: (MonadFlow m, Redis.HedisFlow m r) => Id DIBC.IntegratedBPPConfig -> Text -> Int -> m Integer
 bucketSize integratedBppConfigId routeCode shard = Redis.hLen (bucketKey integratedBppConfigId routeCode shard)
+
+markRouteLive :: (MonadFlow m, Redis.HedisFlow m r) => Int -> LiveRoute -> m ()
+markRouteLive stallSecs route = do
+  now <- getCurrentTime
+  Redis.zAdd liveRoutesKey [(realToFrac (utcTimeToPOSIXSeconds (addUTCTime (fromIntegral stallSecs) now)), route)]
+
+dropLiveRoute :: (MonadFlow m, Redis.HedisFlow m r) => LiveRoute -> m ()
+dropLiveRoute route = void $ Redis.zRem liveRoutesKey [routeMember route]
+
+liveRoutesDueBy :: (MonadFlow m, Redis.HedisFlow m r) => UTCTime -> Integer -> m [(LiveRoute, UTCTime)]
+liveRoutesDueBy cutoff limit = do
+  members <- Redis.zRangeByScoreByCount liveRoutesKey 0 (realToFrac (utcTimeToPOSIXSeconds cutoff)) 0 limit
+  fmap catMaybes . forM (mapMaybe Aeson.decodeStrict members) $ \route ->
+    fmap (\score -> (route, posixSecondsToUTCTime (realToFrac score))) <$> Redis.zScore liveRoutesKey (routeMember route)
+
+routeMember :: LiveRoute -> Text
+routeMember = TE.decodeUtf8 . BSL.toStrict . Aeson.encode

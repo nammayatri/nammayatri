@@ -80,7 +80,10 @@ startProducerWithEnv flowRt appCfg appEnv producerType = do
         >> L.setOption KVCM.KVMetricCfg appEnv.coreMetrics.kvRedisMetricsContainer
     )
   let producers = map (\_ -> PF.runProducer) [1 .. appCfg.producersPerPod]
-  let looperFlows = bool producers ([PF.runReviver producerType] <> producers) appEnv.runReviver
+  let watcherFlows = case producerType of
+        Rider | appEnv.runFavBusWatcher -> [PF.runFavBusWatcher]
+        _ -> []
+      looperFlows = bool producers ([PF.runReviver producerType] <> producers) appEnv.runReviver <> watcherFlows
   healthCheckPort <- fromMaybe defaultHealthCheckPort . (>>= readMaybe) <$> lookupEnv "PRODUCER_HEALTHCHECK_PORT"
   -- Run the producer looper(s) in the background and expose a health-check
   -- HTTP server on the foreground thread. The server reports 200 only when the
