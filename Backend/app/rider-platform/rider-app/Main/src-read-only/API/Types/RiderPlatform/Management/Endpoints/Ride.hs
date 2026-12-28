@@ -242,7 +242,10 @@ data RideInfoRes = RideInfoRes
     isScheduled :: Kernel.Prelude.Bool,
     customerId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Customer),
     paymentStatus :: Kernel.Prelude.Maybe Domain.Types.Ride.PaymentStatus,
-    cardInfo :: Kernel.Prelude.Maybe RideCardDetails
+    cardInfo :: Kernel.Prelude.Maybe RideCardDetails,
+    isDashboardRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    dashboardAgentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    dashboardAgentName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -262,7 +265,10 @@ data RideListItem = RideListItem
     fareProductType :: Domain.Types.FareProductType,
     tripCategory :: Domain.Types.TripCategory,
     endOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    isSafetyPlus :: Kernel.Prelude.Bool
+    isSafetyPlus :: Kernel.Prelude.Bool,
+    isDashboardRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    dashboardAgentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    dashboardAgentName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

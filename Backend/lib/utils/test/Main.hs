@@ -18,7 +18,7 @@ import Network.Wai (Application, Request, defaultRequest, pathInfo, rawPathInfo,
 import Network.Wai.Handler.Warp (testWithApplication)
 import Network.Wai.Internal (ResponseReceived (..))
 import Test.Hspec
-import Utils.Common.CrossCloudProxy (AuthRoute (..), AuthRouting (..), ForwardSecrets (..), ForwardSigning (..), LoginKind (..), LoginRoutingConfig (..), UnverifiedIdToken (..), appSecretCodeOf, authRouteOf, cloudBaseUrlsFrom, cloudOfAuthId, crossCloudProxyMiddleware, firstCompleteOwner, forwardedClientIpMiddleware, parseLoginRoutingConfig, readUnverifiedIdToken, routesLoginForCity, signForward, throttledLogger, verifyForward, xffWithClientIp)
+import Utils.Common.CrossCloudProxy (AuthRoute (..), AuthRouting (..), ForwardSecrets (..), ForwardSigning (..), LoginKind (..), LoginRoutingConfig (..), UnverifiedIdToken (..), appSecretCodeOf, authRouteOf, cloudBaseUrlsFrom, cloudOfAuthId, crossCloudProxyMiddleware, firstCompleteOwner, forwardedClientIpMiddleware, parseForwarderEnabled, parseLoginRoutingConfig, readUnverifiedIdToken, routesLoginForCity, signForward, throttledLogger, verifyForward, xffWithClientIp)
 import Utils.Common.RateLimit
 
 main :: IO ()
@@ -36,6 +36,10 @@ pureSpec = do
       clientIpFromXff 3 [] "1.1.1.1, 2.2.2.2, 3.3.3.3, 4.4.4.4" `shouldBe` Just "2.2.2.2"
     it "strips a port" $
       clientIpFromXff 1 [] "1.1.1.1:5555" `shouldBe` Just "1.1.1.1"
+    it "keeps IPv6 whole and strips its brackets and port" $ do
+      clientIpFromXff 1 [] "2001:db8::1" `shouldBe` Just "2001:db8::1"
+      clientIpFromXff 1 [] "[2001:db8::1]" `shouldBe` Just "2001:db8::1"
+      clientIpFromXff 1 [] "[2001:db8::1]:443" `shouldBe` Just "2001:db8::1"
     it "returns Nothing when the header has too few entries" $
       clientIpFromXff 3 [] "1.1.1.1, 2.2.2.2" `shouldBe` Nothing
     it "ignores empty entries" $
@@ -352,10 +356,12 @@ crossCloudSpec = do
       authRouteOf (post ["ui", "auth"]) `shouldBe` Just (LoginStart OtpLogin)
       authRouteOf (post ["v2", "auth", "email", "v2"]) `shouldBe` Just (LoginStart EmailOtpLogin)
       authRouteOf (post ["v2", "social", "login"]) `shouldBe` Just (LoginStart SocialLogin)
-      authRouteOf (post ["v2", "social", "login", "v2"]) `shouldBe` Just (LoginStart SocialLoginV2)
+      authRouteOf (post ["v2", "social", "login", "v2"]) `shouldBe` Just (LoginStart (SocialLoginV2 Nothing Nothing))
       authRouteOf (post ["ui", "auth", "signature"]) `shouldBe` Just (LoginStart SignatureLogin)
       authRouteOf (post ["v2", "auth", "password"]) `shouldBe` Just (LoginStart PasswordLogin)
       authRouteOf (post ["ui", "auth", "attestation", "ios", "key"]) `shouldBe` Just (LoginStart AttestKeyRegistration)
+    it "keeps the forwarded IPs and the app's package name of a social login" $
+      authRouteOf ((post ["v2", "social", "login", "v2"]) {requestHeaders = [("x-forwarded-for", "1.2.3.4"), ("x-package", "in.juspay.nammayatri")]}) `shouldBe` Just (LoginStart (SocialLoginV2 (Just "1.2.3.4") (Just "in.juspay.nammayatri")))
     it "matches verify with its auth id" $ authRouteOf (post ["v2", "auth", "abc", "verify"]) `shouldBe` Just (AuthById "abc")
     it "matches resend with its auth id" $ authRouteOf (post ["ui", "auth", "otp", "abc", "resend"]) `shouldBe` Just (AuthById "abc")
     it "matches get-token, routed by the code in its body" $ authRouteOf (post ["ui", "auth", "get-token"]) `shouldBe` Just ByTempAppCode
@@ -581,6 +587,14 @@ loginProxySpec = describe "crossCloudProxyMiddleware, logins without a token" $ 
     outcome <- throughLoginProxy routingOn secret =<< postWithBody ["v2", "auth", awsTaggedId, "verify"] clientXff otpBody
     outcome.servedHere `shouldBe` Just otpBody
     outcome.reachedGcp `shouldBe` Nothing
+  it "forwards nothing while the forwarder is off" $ do
+    outcome <- throughLoginProxyWith (Just "{\"enabled\": false}") routingOn secret =<< postWithBody ["v2", "auth", gcpTaggedId, "verify"] clientXff otpBody
+    outcome.servedHere `shouldBe` Just otpBody
+    outcome.reachedGcp `shouldBe` Nothing
+  it "reads the forwarder switch, and rejects a row without enabled" $ do
+    parseForwarderEnabled "{\"enabled\": false}" `shouldBe` Right False
+    parseForwarderEnabled "{\"enabled\": true}" `shouldBe` Right True
+    parseForwarderEnabled "{\"enable\": false}" `shouldSatisfy` either (const True) (const False)
   it "never forwards a login another cloud already forwarded" $ do
     req <- postWithBody ["v2", "auth"] clientXff loginBody
     outcome <- throughLoginProxy routingOn secret req {requestHeaders = ("x-ny-forwarded-from", "GCP") : requestHeaders req}
@@ -610,7 +624,10 @@ data ProxyTestEnv = ProxyTestEnv
 -- the routing switch and signing secret given. Every login belongs to city @moc-1@ on
 -- GCP, a local server that records what reaches it.
 throughLoginProxy :: Text -> Maybe ByteString -> Request -> IO LoginProxyOutcome
-throughLoginProxy routingSwitch mbSecret req = do
+throughLoginProxy = throughLoginProxyWith Nothing
+
+throughLoginProxyWith :: Maybe Text -> Text -> Maybe ByteString -> Request -> IO LoginProxyOutcome
+throughLoginProxyWith forwarderSwitch routingSwitch mbSecret req = do
   servedRef <- newIORef Nothing
   gcpRef <- newIORef Nothing
   lookupsRef <- newIORef []
@@ -632,7 +649,11 @@ throughLoginProxy routingSwitch mbSecret req = do
               resolveAuthOwner = \_ lookupBody -> do
                 liftIO $ modifyIORef' lookupsRef (lookupBody :)
                 pure (Just ("moc-1", (GCP, gcpUrl))),
-              resolveCloudOwner = \cloud -> pure (if cloud == GCP then Just (GCP, gcpUrl) else Nothing)
+              resolveCloudOwner = \cloud -> pure (if cloud == GCP then Just (GCP, gcpUrl) else Nothing),
+              loadForwarderConfig = pure forwarderSwitch,
+              loadWebhookForwarderConfig = pure Nothing,
+              webhookRuleOf = const Nothing,
+              resolveEntityCloud = \_ _ -> pure Nothing
             }
         signing = ForwardSigning (ForwardSecrets mbSecret Nothing) 3
     R.withFlowRuntime Nothing $ \flowRt -> do

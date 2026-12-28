@@ -65,6 +65,7 @@ import qualified Kernel.Types.Beckn.DecimalValue as DecimalValue
 import Kernel.Types.Common
 import Kernel.Utils.Common
 import SharedLogic.Beckn.Common as Common
+import SharedLogic.Beckn.InvoiceInfo (mkBPPInvoiceInfoTagGroup, resolveBPPInvoiceInfoFor)
 import qualified SharedLogic.FareCalculator as Fare
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Tools.Error
@@ -266,12 +267,13 @@ tfAssignedReqToOrder Common.DRideAssignedReq {..} mbFarePolicy becknConfig fulfi
       payment = UtilsOU.mkPaymentParams paymentMethodInfo paymentUrl merchant bppConfig booking
   logDebug $ "currentRideDropLocation: " <> show currentRideDropLocation
   let orderSettlementTags = mkOrderSettlementTags bppConfig merchant
+  bppInvoiceInfo <- resolveBPPInvoiceInfoFor merchant booking (Just driver)
   fulfillment <- Utils.mkFulfillmentV2 (Just driver) (Just driverStats) ride booking (Just vehicle) image tagGroups Nothing isDriverBirthDay isFreeRide driverAccountId (Just $ show fulfillmentState) isValueAddNP riderPhone isAlreadyFav favCount
   pure
     Spec.Order
       { orderDocuments = Nothing,
         orderId = Just $ booking.id.getId,
-        orderTags = Just orderSettlementTags,
+        orderTags = Just $ orderSettlementTags <> fromMaybe [] (mkBPPInvoiceInfoTagGroup bppInvoiceInfo),
         orderStatus = Just $ show EventEnum.ACTIVE,
         orderFulfillments = Just [fulfillment],
         orderBilling = Nothing,

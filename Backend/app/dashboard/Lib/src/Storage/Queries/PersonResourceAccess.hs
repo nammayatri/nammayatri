@@ -25,9 +25,13 @@ import Kernel.Types.Id
 import Sequelize as Se
 import Storage.Beam.BeamFlow
 import qualified Storage.Beam.PersonResourceAccess as BeamPRA
+import Storage.CachedQueries.AuthKeys (bumpPersons)
 
+-- | Every write here retires the person's cached rows after writing ('Storage.CachedQueries.AuthKeys').
 create :: BeamFlow m r => DRS.PersonResourceAccess -> m ()
-create = createWithKV
+create access = do
+  createWithKV access
+  bumpPersons [access.personId]
 
 -- | Every resource-scope row for a person, across all merchants/cities/types.
 -- Used by /user/resourceScope and the admin "view assignments" endpoint.
@@ -73,7 +77,7 @@ deleteByPersonMerchantCityType ::
   City.City ->
   DRS.ResourceType ->
   m ()
-deleteByPersonMerchantCityType personId merchantId city resourceType =
+deleteByPersonMerchantCityType personId merchantId city resourceType = do
   deleteWithKV
     [ Se.And
         [ Se.Is BeamPRA.personId $ Se.Eq $ getId personId,
@@ -82,12 +86,14 @@ deleteByPersonMerchantCityType personId merchantId city resourceType =
           Se.Is BeamPRA.resourceType $ Se.Eq resourceType
         ]
     ]
+  bumpPersons [personId]
 
 -- | Remove all of a departing person's rows before the person row is deleted
 -- (person_resource_access.person_id is a NOT NULL FK to person).
 deleteAllByPersonId :: BeamFlow m r => Id DP.Person -> m ()
-deleteAllByPersonId personId =
+deleteAllByPersonId personId = do
   deleteWithKV [Se.Is BeamPRA.personId $ Se.Eq $ getId personId]
+  bumpPersons [personId]
 
 instance FromTType' BeamPRA.PersonResourceAccess DRS.PersonResourceAccess where
   fromTType' BeamPRA.PersonResourceAccessT {..} =

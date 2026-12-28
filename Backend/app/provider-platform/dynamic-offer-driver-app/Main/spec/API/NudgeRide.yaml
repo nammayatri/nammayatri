@@ -2,27 +2,51 @@ imports:
   Ride: Domain.Types.Ride
   APISuccess: Kernel.Types.APISuccess
   LatLong: Kernel.External.Maps.Types
+  DriverRideRes: Domain.Action.UI.Ride.Common
+
 
 module: NudgeRide
 
 apis:
+  - POST:
+      endpoint: /nudge-ride/respond
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: NudgeRideDecision
+      response:
+        type: NudgeRideDecisionResult
+
   - POST:
       endpoint: /nudge-ride/{nudgeRideId}/nudgeEvent
       auth: TokenAuth PROVIDER_TYPE
       params:
         nudgeRideId: Id Ride
       request:
-        type: NudgeRideEvent
+        type: CompleteNudgeData
       response:
         type: APISuccess
 
+
+  - GET:
+      endpoint: /nudge-ride/active
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: "[DriverRideRes]"
+
 types:
-  NudgeRideEvent:
-    enum: "StartNudge StartNudgeData, CompleteNudge CompleteNudgeData, CancelNudge NudgeRideCancelData"
+  NudgeRideDecision:
+    enum: "StartNudge StartNudgeData, CancelNudge NudgeRideCancelData"
     derive': "Show, Generic, ToJSON, FromJSON, ToSchema"
+
+  NudgeRideDecisionResult:
+    nudgeRideId: "Maybe (Id Ride)"
+    derive: "Show"
 
   StartNudgeData:
     point: "Maybe LatLong"
+    hotspotLoc: LatLong
+    estimatedFare: HighPrecMoney
+    estimatedDistanceMeters: Meters
     derive: "Show"
 
   CompleteNudgeData:
@@ -30,5 +54,8 @@ types:
     derive: "Show"
 
   NudgeRideCancelData:
+    hotspotLoc: LatLong
+    point: "Maybe LatLong"
     reason: "Maybe Text"
     derive: "Show"
+

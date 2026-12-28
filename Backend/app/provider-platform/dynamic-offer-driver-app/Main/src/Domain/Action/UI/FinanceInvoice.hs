@@ -27,11 +27,12 @@ import Lib.Finance.Invoice.PdfService
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTaxExtra
 import qualified Lib.Finance.Storage.Queries.Invoice as QFinanceInvoice
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
-import Lib.Finance.Utils.GstBreakdown (mkComponentRateFromTxn)
+import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
 import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
 import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoiceId)
+import SharedLogic.Merchant (withCityCurrencyRounding)
 import Storage.Beam.Payment ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
@@ -41,6 +42,14 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SubscriptionPurchase as QSubscriptionPurchase
 import Tools.Error
 import qualified Tools.Fields as Fields
+
+-- | Invoice-level component rate (CGST/SGST/IGST %) from the summed amount
+--   and summed taxable value across ITT rows. Returns Nothing when the
+--   invoice has no taxable base or no component contribution.
+mkInvoiceComponentRate :: HighPrecMoney -> HighPrecMoney -> Maybe Double
+mkInvoiceComponentRate componentAmount taxableValue
+  | componentAmount <= 0 || taxableValue <= 0 = Nothing
+  | otherwise = Just $ realToFrac (componentAmount / taxableValue) * 100.0
 
 -- | List finance invoices for the authenticated driver/fleet owner.
 getSubscriptionInvoices ::
@@ -54,7 +63,7 @@ getSubscriptionInvoices ::
   Maybe Int ->
   Maybe UTCTime ->
   Flow API.FinanceInvoiceListRes
-getSubscriptionInvoices (mbDriverId, _, _) mbFrom mbInvoiceType mbLimit mbOffset mbTo = do
+getSubscriptionInvoices (mbDriverId, _, merchantOpCityId) mbFrom mbInvoiceType mbLimit mbOffset mbTo = withCityCurrencyRounding merchantOpCityId $ do
   driverId <- mbDriverId & fromMaybeM (PersonNotFound "No person found")
   _driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
 
@@ -98,7 +107,16 @@ getSubscriptionInvoices (mbDriverId, _, _) mbFrom mbInvoiceType mbLimit mbOffset
     buildInvoiceItem :: FinanceInvoice.Invoice -> Flow API.FinanceInvoiceItem
     buildInvoiceItem invoice = do
       indirectTaxTxns <- QIndirectTaxExtra.findByInvoiceNumber (Just invoice.invoiceNumber)
-      let mbTaxTxn = Kernel.Prelude.listToMaybe indirectTaxTxns
+      -- Each ITT row carries only a scaled slice of the invoice breakdown;
+      -- summariseInvoiceTaxTxns folds them into one synthesised invoice-level
+      -- row we can read sums + effective rate off directly.
+      let mbSummary = summariseInvoiceTaxTxns indirectTaxTxns
+          totalCgst = maybe 0 (.cgstAmount) mbSummary
+          totalSgst = maybe 0 (.sgstAmount) mbSummary
+          totalIgst = maybe 0 (.igstAmount) mbSummary
+          totalGstAcrossRows = maybe 0 (.totalGstAmount) mbSummary
+          totalTaxable = maybe 0 (.taxableValue) mbSummary
+          invoiceGstRate = (.gstRate) <$> mbSummary
 
       mbPaymentMethod <- case invoice.entityReferenceId of
         Just orderId -> do
@@ -113,7 +131,7 @@ getSubscriptionInvoices (mbDriverId, _, _) mbFrom mbInvoiceType mbLimit mbOffset
         _ -> pure Nothing
 
       let taxAmount = case invoice.invoiceType of
-            SubscriptionFee -> maybe (invoice.totalAmount - invoice.subtotal) (.totalGstAmount) mbTaxTxn
+            SubscriptionFee -> maybe (invoice.totalAmount - invoice.subtotal) (const totalGstAcrossRows) mbSummary
             _ -> invoice.totalAmount - invoice.subtotal
 
       pure $
@@ -125,14 +143,14 @@ getSubscriptionInvoices (mbDriverId, _, _) mbFrom mbInvoiceType mbLimit mbOffset
             taxAmount = taxAmount,
             taxableValue = invoice.subtotal,
             totalAmountPayable = invoice.totalAmount,
-            gstRate = (.gstRate) <$> mbTaxTxn,
-            cgstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.cgstAmount)),
-            sgstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.sgstAmount)),
-            igstRate = mbTaxTxn >>= mkComponentRateFromTxn (Just . (.igstAmount)),
-            sgstAmount = (.sgstAmount) <$> mbTaxTxn,
-            cgstAmount = (.cgstAmount) <$> mbTaxTxn,
-            igstAmount = (.igstAmount) <$> mbTaxTxn,
-            totalGstAmount = (.totalGstAmount) <$> mbTaxTxn,
+            gstRate = invoiceGstRate,
+            cgstRate = mkInvoiceComponentRate totalCgst totalTaxable,
+            sgstRate = mkInvoiceComponentRate totalSgst totalTaxable,
+            igstRate = mkInvoiceComponentRate totalIgst totalTaxable,
+            sgstAmount = (.sgstAmount) <$> mbSummary,
+            cgstAmount = (.cgstAmount) <$> mbSummary,
+            igstAmount = (.igstAmount) <$> mbSummary,
+            totalGstAmount = (.totalGstAmount) <$> mbSummary,
             paymentMethod = mbPaymentMethod <|> invoice.paymentMode,
             issuedToName = invoice.issuedToName,
             issuedToAddress = invoice.issuedToAddress,
@@ -143,13 +161,15 @@ getSubscriptionInvoices (mbDriverId, _, _) mbFrom mbInvoiceType mbLimit mbOffset
             supplierGSTIN = invoice.supplierGSTIN,
             supplierTaxNo = invoice.supplierTaxNo,
             merchantGstin = invoice.merchantGstin,
-            gstinOfParty = mbTaxTxn >>= (.gstinOfParty),
-            sacCode = mbTaxTxn >>= (.sacCode),
+            -- summariseInvoiceTaxTxns preserves categorical fields from the first row,
+            -- which are invariant across an invoice's ITT rows.
+            gstinOfParty = mbSummary >>= (.gstinOfParty),
+            sacCode = mbSummary >>= (.sacCode),
             lineItems = Just invoice.lineItems,
             totalCredit = mbTotalCredit,
-            taxRate = mbTaxTxn >>= (.taxRate),
-            issuedToTaxNo = mbTaxTxn >>= (.issuedToTaxNo),
-            issuedByTaxNo = mbTaxTxn >>= (.issuedByTaxNo)
+            taxRate = mbSummary >>= (.taxRate),
+            issuedToTaxNo = mbSummary >>= (.issuedToTaxNo),
+            issuedByTaxNo = mbSummary >>= (.issuedByTaxNo)
           }
 
 -- | Generate a PDF for a single invoice.

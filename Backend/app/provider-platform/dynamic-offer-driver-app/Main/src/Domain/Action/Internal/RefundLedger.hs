@@ -319,6 +319,7 @@ createRefundInvoice ctx ride booking refundsRequestId comps = do
           tanOfDeductee = Nothing,
           lineItems = lineItems,
           gstBreakdown = Nothing,
+          taxableBaseByEntryRef = mempty, -- refund invoice; no ledger entries → no ITT writes
           currency = ctx.currency,
           dueAt = Nothing,
           periodStart = Nothing,
@@ -422,6 +423,7 @@ createCommissionRefundInvoice ctx req totals ride booking rideCommission cancell
             tanOfDeductee = Nothing,
             lineItems = commissionRefundLines,
             gstBreakdown = Nothing,
+            taxableBaseByEntryRef = mempty, -- commission refund; no ledger entries → no ITT writes
             currency = ctx.currency,
             dueAt = Nothing,
             periodStart = Nothing,

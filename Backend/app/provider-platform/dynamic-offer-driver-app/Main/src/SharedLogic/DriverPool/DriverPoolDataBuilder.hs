@@ -146,6 +146,7 @@ withLocksFrom fresh entry =
       lockedUntil = fresh.lockedUntil,
       locksCheckedAt = fresh.locksCheckedAt,
       locksOutdated = fresh.locksOutdated,
+      locksFailed = fresh.locksFailed,
       -- The lockers come from it: left out of date, the entry would ask for a rebuild on every read.
       fleetOwnerId = fresh.fleetOwnerId
     }
@@ -369,5 +370,9 @@ buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled driverIds = do
               HashMap.lookup did lockedMap <&> \case
                 LocksApplied checkedAt _ _ -> checkedAt
                 LocksFailed checkedAt -> checkedAt,
-            locksOutdated = Nothing
+            locksOutdated = Nothing,
+            locksFailed =
+              HashMap.lookup did lockedMap <&> \case
+                LocksApplied {} -> False
+                LocksFailed _ -> True
           }

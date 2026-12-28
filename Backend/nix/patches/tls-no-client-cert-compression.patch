@@ -1,0 +1,21 @@
+Do not offer compressed certificates (RFC 8879) as a TLS client.
+
+tls 2.1.7 up to 2.2.0 re-encodes a compressed certificate when it computes the
+handshake transcript, so the hash differs from the server's and the handshake
+fails with "cannot verify CertificateVerify". graph.facebook.com compresses its
+certificate, so every WhatsApp bot reply failed.
+
+Same change as tls 2.2.1: https://github.com/haskell-tls/hs-tls/issues/514
+Remove this patch once tls is 2.2.1 or newer.
+
+--- a/Network/TLS/Handshake/Client/ClientHello.hs
++++ b/Network/TLS/Handshake/Client/ClientHello.hs
+@@ -181,7 +181,7 @@
+                 then Nothing
+                 else Just $ toExtensionRaw ExtendedMainSecret
+
+-    compCertExt = return $ Just $ toExtensionRaw (CompressCertificate [CCA_Zlib])
++    compCertExt = return Nothing
+
+     recordSizeLimitExt = case limitRecordSize $ sharedLimit $ clientShared cparams of
+         Nothing -> return Nothing

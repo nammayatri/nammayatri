@@ -16,6 +16,12 @@ imports:
   Lifecycle: Lib.Finance.Reconciliation.Types
 
 ReconciliationEntry:
+  sqlType:
+    actualAmount: double precision # numeric
+    expectedAmount: double precision # numeric
+    groupSourceTotal: double precision # numeric
+    groupTargetAmount: double precision # numeric
+    variance: double precision # numeric
   tableName: finance_reconciliation_entry
   derives: "Generic"
 

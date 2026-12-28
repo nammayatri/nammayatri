@@ -2,6 +2,7 @@
 
 module Storage.Queries.QueriesExtra.BookingLite where
 
+import Control.Applicative ((<|>))
 import qualified Domain.Types.Booking
 import qualified Domain.Types.BookingStatus
 import qualified Domain.Types.Common
@@ -30,8 +31,14 @@ import qualified Storage.Queries.Transformers.Booking
 findByIdLite :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Booking.Booking -> m (Maybe BookingLite))
 findByIdLite id = findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+-- | The booking on a BPP booking: a shared-route run is one BPP booking with a booking per seat here, so the rows are
+-- read as a list (a single-row read finds nothing when two match) and a live one is preferred, as in
+-- Storage.Queries.BookingExtra.findByBPPBookingId.
 findByBPPBookingIdLite :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Booking.BPPBooking -> m (Maybe BookingLite)
-findByBPPBookingIdLite (Kernel.Types.Id.Id bppRbId) = findOneWithKV [Se.Is Beam.bppBookingId $ Se.Eq $ Just bppRbId]
+findByBPPBookingIdLite (Kernel.Types.Id.Id bppRbId) = do
+  bookings <- findAllWithKV [Se.Is Beam.bppBookingId $ Se.Eq $ Just bppRbId]
+  let live = [b | b <- bookings, b.status `elem` [Domain.Types.BookingStatus.NEW, Domain.Types.BookingStatus.CONFIRMED, Domain.Types.BookingStatus.TRIP_ASSIGNED, Domain.Types.BookingStatus.AWAITING_REASSIGNMENT]]
+  pure (listToMaybe live <|> listToMaybe bookings)
 
 data BookingLite = BookingLite
   { id :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,

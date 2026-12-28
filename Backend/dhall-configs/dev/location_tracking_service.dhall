@@ -701,4 +701,6 @@ in  { logger_cfg
     , duration_cache_time_slots =
       [ "06:00:00", "12:00:00", "18:00:00", "19:55:00" ]
     , external_gps_api_key = ""
+    , driver_online_time = Some
+      { max_ping_gap_secs = 600, expiry_secs = 604800, utc_offset_mins = +330 }
     }

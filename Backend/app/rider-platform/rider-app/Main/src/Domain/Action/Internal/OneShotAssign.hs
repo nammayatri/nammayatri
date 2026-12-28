@@ -224,7 +224,6 @@ processAssignment req = do
                 paymentMethodId = searchRequest.selectedPaymentMethodId,
                 paymentInstrument = searchRequest.selectedPaymentInstrument,
                 merchant = merchant,
-                requiresPaymentBeforeConfirm = False,
                 supportsBookingDeposit = Nothing,
                 numberOfPassengers = Nothing,
                 numberOfCheckInBags = Nothing,

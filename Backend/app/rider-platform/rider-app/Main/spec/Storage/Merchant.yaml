@@ -372,6 +372,7 @@ MerchantServiceUsageConfig:
     getMultiModalService: MultiModalService
     getMultimodalWalkDistance: MapsService
     getBetterPointWalkDistance: MapsService
+    getRouteAtDeparture: MapsService
     insuranceService: InsuranceService
     eventTrackingProviders: "[EventTrackingService]"
     eventTrackingOverrides: "Maybe (Map Text [EventTrackingService])"
@@ -384,6 +385,7 @@ MerchantServiceUsageConfig:
     getMultiModalService: Maybe MultiModalService
     getMultimodalWalkDistance: Maybe MapsService
     getBetterPointWalkDistance: Maybe MapsService
+    getRouteAtDeparture: Maybe MapsService
     getInstructionRoute: Maybe MapsService
     insuranceService: Maybe InsuranceService
     createRefunds: Maybe PaymentService
@@ -399,6 +401,7 @@ MerchantServiceUsageConfig:
     getMultiModalService: fromMaybe (Kernel.External.MultiModal.Types.OTPTransit)|I
     getMultimodalWalkDistance: fromMaybe (Kernel.External.Maps.Types.OSRM)|I
     getBetterPointWalkDistance: fromMaybe (Kernel.External.Maps.Types.OSRM)|I
+    getRouteAtDeparture: fromMaybe (Kernel.External.Maps.Types.Google)|I
     getInstructionRoute: fromMaybe (Kernel.External.Maps.Types.OSRM)|I
     insuranceService: fromMaybe (Kernel.External.Insurance.Types.Acko) insuranceService|E
     createRefunds: fromMaybe (Kernel.External.Payment.Types.Stripe)|I
@@ -413,6 +416,7 @@ MerchantServiceUsageConfig:
     getMultiModalService: Kernel.Prelude.Just|I
     getMultimodalWalkDistance: Kernel.Prelude.Just|I
     getBetterPointWalkDistance: Kernel.Prelude.Just|I
+    getRouteAtDeparture: Kernel.Prelude.Just|I
     getInstructionRoute: Kernel.Prelude.Just|I
     insuranceService: Kernel.Prelude.Just|I
     createRefunds: Kernel.Prelude.Just|I
@@ -493,6 +497,7 @@ MerchantServiceUsageConfig:
     getMultiModalService: "'OTPTransit'"
     getMultimodalWalkDistance: "'OSRM'"
     getBetterPointWalkDistance: "'OSRM'"
+    getRouteAtDeparture: "'Google'"
     insuranceService: "'Acko'"
 
 MerchantPaymentMethod:

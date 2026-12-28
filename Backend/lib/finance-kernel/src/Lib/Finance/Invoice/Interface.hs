@@ -16,6 +16,7 @@ module Lib.Finance.Invoice.Interface
   )
 where
 
+import Data.Map.Strict (Map)
 import Domain.Types.Invoice (InvoiceType, IssuedToType)
 import Kernel.Prelude
 import Kernel.Types.Common (Currency, HighPrecMoney)
@@ -133,6 +134,7 @@ data InvoiceInput = InvoiceInput
     tanOfDeductee :: Maybe Text,
     lineItems :: [InvoiceLineItem],
     gstBreakdown :: Maybe GstAmountBreakdown, -- caller-provided CGST/SGST/IGST amounts
+    taxableBaseByEntryRef :: Map Text HighPrecMoney, -- Per-tax-entry taxable base, keyed by the ledger entry's referenceType (e.g. "RideGST" → BaseRide amount). When populated, the invoice service uses this to stamp each ITT row's taxable_value with the actual base the tax applies to (so taxable_value / cgst / sgst / igst / tax_rate per row are all self-consistent AND sum correctly across rows for one invoice). Empty map → fallback to legacy per-entry formula (correct for single-entry invoices; wrong for multi-entry ones).
     currency :: Currency,
     dueAt :: Maybe UTCTime,
     -- Period bounds for aggregated invoices; Nothing for per-event invoices.
@@ -178,7 +180,12 @@ data IndirectTaxInput = IndirectTaxInput
     isVat :: Bool,
     issuedToTaxNo :: Maybe Text,
     issuedByTaxNo :: Maybe Text,
-    taxRateOverride :: Maybe Double
+    taxRateOverride :: Maybe Double,
+    -- Originating ledger-entry referenceType (e.g. "rideBaseFareRef").
+    -- Lets regeneration flows recover per-component taxable bases without
+    -- relying on matching by tax amount. Nullable for callers that don't
+    -- know (legacy writers, non-GST paths).
+    referenceType :: Maybe Text
   }
   deriving (Eq, Show, Generic)
 

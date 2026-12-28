@@ -99,6 +99,7 @@ import qualified SharedLogic.Offer as SOffer
 import SharedLogic.PassengerLuggage (validatePassengerLuggageCounts, validatePassengerLuggageFit)
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.Quote
+import qualified SharedLogic.RiderPayment.Dues as Dues
 import qualified SharedLogic.Settlement as Settlement
 import SharedLogic.Type
 import qualified Storage.CachedQueries.BppDetails as CQBPP
@@ -144,6 +145,7 @@ type SelectFlow m r c =
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
     HasFlowEnv m r '["version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
     Redis.HedisFlow m r,
     CHV2.HasClickhouseEnv CHV2.APP_SERVICE_CLICKHOUSE m,
@@ -376,7 +378,7 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
   when merchant.onlinePayment $ do
     whenJust paymentMethodId $ \pmId ->
       SPayment.updateDefaultPersonPaymentMethodId person pmId -- Make payment method as default payment method for customer
-    SPayment.capturePendingPaymentIfExists person merchantOperatingCityId
+    Dues.guardNewRide person
 
   merchantPaymentMethod <- maybe (return Nothing) (\pmId -> getOneConfig (MerchantPaymentMethodDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, configId = Just pmId}) (Just (maybeToList <$> QMPM.findById (Id pmId)))) req.paymentMethodId
   let paymentMethodInfo = mkPaymentMethodInfo <$> merchantPaymentMethod

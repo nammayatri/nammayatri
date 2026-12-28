@@ -1178,7 +1178,11 @@ buildExternalSOSDetails req person sosConfig _serviceConfig mbRide emergencyCont
   (lat, lon) <- resolveLocation req.customerLocation person mbRide
   let localNow = addUTCTime (secondsToNominalDiffTime riderConfig.timeDiffFromUtc) now
   let dateTimeStr = T.pack $ formatTime defaultTimeLocale "%Y-%m-%d %H:%M:%S" localNow
-  let trackLink = (mbRide >>= (.trackingUrl) <&> showBaseUrl) <|> (mbSosId <&> \sosId -> buildSosTrackUrl riderConfig (mbRide <&> (.id.getId)) sosId)
+  -- Our tracking page, as sent to emergency contacts: the SOS tracking link when configured and the SOS id
+  -- is known, else the ride's share-ride link (ride.trackingUrl is the BPP's JSON driver-location API, not a page)
+  let trackLink = case (riderConfig.sosTrackingLink, mbSosId) of
+        (Just sosLink, Just sosId) -> Just $ T.replace "{#vp#}" "sosTracking" sosLink <> sosId.getId
+        _ -> mbRide <&> \ride -> T.replace "{#vp#}" "shareRide" riderConfig.trackingShortUrlPattern <> ride.id.getId
   let (ec1Name, ec1Phone, ec2Name, ec2Phone) = case emergencyContacts of
         (c1 : c2 : _) -> (Just c1.name, Just c1.mobileNumber, Just c2.name, Just c2.mobileNumber)
         (c1 : _) -> (Just c1.name, Just c1.mobileNumber, Nothing, Nothing)

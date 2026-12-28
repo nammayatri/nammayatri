@@ -7,6 +7,8 @@ import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MessageDictionary as DMD
 import qualified Domain.Types.Person
 import qualified Domain.Types.Ride
+import Domain.Types.TranslationKey (translatedTextWithFallback)
+import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Types as Language
@@ -68,7 +70,7 @@ getRideGetCancellationReasons (mbDriverId, _merchantId, _merchantOpCityId) rideI
 
   -- For each message key, look up the translation in driver's language (falls back to ENGLISH)
   forM visibleEntries $ \entry -> do
-    reasonMessage <- CQTranslations.findTranslatedTextByOpsKey (Just merchantOpCityId) driverLanguage entry.messageKey entry.messageKey
+    reasonMessage <- translatedTextWithFallback entry.messageKey <$> CQTranslations.findTextByKey (Just merchantOpCityId) driverLanguage (Untyped_Key entry.messageKey)
     pure $
       API.Types.UI.CancellationReasonLookup.CancellationReasonResp
         { reasonCode = entry.messageKey,

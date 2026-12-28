@@ -38,6 +38,7 @@ import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchRequestForDriver as SReqD
 import Domain.Types.SearchTry
 import qualified Domain.Types.ServiceTierType as DST
+import Domain.Types.TranslationKey (translatedTextWithFallback)
 import Domain.Types.TranslationKeys (DriverPushKey (..))
 import qualified Domain.Types.TranslationKeys as TK
 import qualified Domain.Types.TransporterConfig as DTC
@@ -661,15 +662,16 @@ mkOfferFareSplit driver booking = case booking.discountAmount of
       isNothing booking.fareSettlementType,
       DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument -> do
       let fareSplitKey = TK.OfferRedemption_FareSplit
-      translated <- CQTranslations.findTranslatedTexts (Just booking.merchantOperatingCityId) (fromMaybe KET.ENGLISH driver.language) (map fareSplitKey [minBound .. maxBound])
+      texts <- CQTranslations.findTextsByKeys (Just booking.merchantOperatingCityId) (fromMaybe KET.ENGLISH driver.language) (map fareSplitKey [minBound .. maxBound])
+      let translated key english = translatedTextWithFallback english (texts key)
       pure $
         Just
           Notify.OfferFareSplit
             { title = translated (fareSplitKey TK.SplitTitle) "Collect your fare in 2 steps",
               subtitle = translated (fareSplitKey TK.SplitSubtitle) "This ride includes a customer discount",
-              customerAmount = roundAmountByCurrency' booking.currency (max 0 (booking.estimatedFare - discount)),
+              customerAmount = roundAmountByCurrency booking.currency (max 0 (booking.estimatedFare - discount)),
               customerLabel = translated (fareSplitKey TK.FromCustomer) "from customer",
-              boothAmount = roundAmountByCurrency' booking.currency discount,
+              boothAmount = roundAmountByCurrency booking.currency discount,
               boothLabel = translated (fareSplitKey TK.FromBooth) "from the airport booth",
               currency = booking.currency
             }

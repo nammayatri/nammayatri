@@ -73,7 +73,6 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Yudhishthira.Types as LYT
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.DisplayBookingId as DBI
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.JobScheduler
@@ -81,6 +80,7 @@ import SharedLogic.MerchantPaymentMethod
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Reschedule as SReschedule
+import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import qualified SharedLogic.Settlement as Settlement
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Exophone as CQExophone
@@ -115,7 +115,6 @@ data DConfirmReq = DConfirmReq
     paymentMethodId :: Maybe Payment.PaymentMethodId,
     paymentInstrument :: Maybe DMPM.PaymentInstrument,
     merchant :: DM.Merchant,
-    requiresPaymentBeforeConfirm :: Bool,
     -- | One-shot assignment (internal oneShotAssign API): the BPP booking already
     -- exists, so the booking row is born TRIP_ASSIGNED with the BPP-known fields set —
     -- no NEW -> TRIP_ASSIGNED staircase. Nothing on every Beckn/UI path.
@@ -276,7 +275,9 @@ confirm DConfirmReq {..} = do
             DSReq.numberOfCheckInBags = maybe searchRequest.numberOfCheckInBags Just numberOfCheckInBags,
             DSReq.numberOfCabinBags = maybe searchRequest.numberOfCabinBags Just numberOfCabinBags
           }
-  (builtBooking, bookingParties) <- buildBooking merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails supportsBookingDeposit
+  -- requiresPaymentBeforeConfirm and the deposit amount are decided below, once the row exists, by the
+  -- Charges the city's policy times BeforeConfirm (SharedLogic.RiderPayment.BeforeConfirm)
+  (builtBooking, bookingParties) <- buildBooking merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId False driverPreference mbOneShotDetails Nothing
   let booking0 = maybe builtBooking (`SReschedule.forReplacementOf` builtBooking) mbRescheduleSource
   mbFixedPriceTerms <- maybe (pure Nothing) SOffer.fixedPriceTerms booking0.selectedOfferId
   mbBookingOfferEntity <-
@@ -334,27 +335,22 @@ confirm DConfirmReq {..} = do
   void $ QBPL.createMany bookingParties
   whenJust mbReplacedBooking $ \swapDetails ->
     QRideB.updateSupersededByBookingId swapDetails.oldBookingId (Just booking0.id)
-  needsFeePayment <- case booking0.bookingDepositAmount of
-    Nothing -> pure False
-    -- Reschedule: the old booking's deposit is moved onto this booking on on_confirm.
-    Just _ | isJust mbRescheduleSource -> pure False
-    Just fee -> do
-      res <- withTryCatch "confirm:reserveBookingDeposit" $ BookingDeposit.reserveBookingDeposit booking0 fee
-      case res of
-        Right BookingDeposit.Reserved -> pure False
-        Right BookingDeposit.Insufficient -> pure True
-        Left err -> do
-          logError $ "Booking fee reserve failed at confirm for " <> booking0.id.getId <> "; treating as pending: " <> show err
-          pure True
+  -- Every Charge the city's policy collects before confirm (a deposit, a booth rider's prepaid fare) is
+  -- planned and reserved now; the confirm is withheld while any of them waits for money. A reschedule
+  -- plans nothing: the old booking's Charges move onto this one at on_confirm.
+  planned <-
+    if isJust mbRescheduleSource
+      then pure BeforeConfirm.PlanOutcome {awaitingFunds = False, depositAmount = Nothing, payWindowSeconds = 0}
+      else BeforeConfirm.planAtConfirm booking0 quote supportsBookingDeposit
   let booking =
         booking0
-          { DRB.requiresPaymentBeforeConfirm = booking0.requiresPaymentBeforeConfirm || needsFeePayment
+          { DRB.requiresPaymentBeforeConfirm = planned.awaitingFunds,
+            DRB.bookingDepositAmount = booking0.bookingDepositAmount <|> planned.depositAmount
           }
-  when (needsFeePayment && not booking0.requiresPaymentBeforeConfirm) $
+  when planned.awaitingFunds $
     QRideB.updateRequiresPaymentBeforeConfirm booking.id True
-  when needsFeePayment $
-    createJobIn @_ @'BookingDepositExpiry (Just searchRequest.merchantId) (Just merchantOperatingCityId) (fromIntegral BookingDeposit.unpaidFeeGraceSeconds) $
-      BookingDepositExpiryJobData {bookingId = booking.id}
+  whenJust planned.depositAmount $ \amount ->
+    QRideB.updateBookingDepositAmount booking.id (Just amount)
   when isScheduled $ do
     let scheduledRideReminderTime = addUTCTime (- (merchant.scheduleRideBufferTime + 10 * 60)) booking.startTime
     let scheduleAfter = diffUTCTime scheduledRideReminderTime now
@@ -366,18 +362,18 @@ confirm DConfirmReq {..} = do
   triggerBookingCreatedEvent BookingEventData {booking = booking}
   whenJust mbBookingOfferEntity $ \bookingOfferEntity -> do
     QOfferEntity.create bookingOfferEntity
-  if needsFeePayment
+  if planned.awaitingFunds
     then
       void $
         QPFS.updateStatusWithTtl
           personId
           DPFS.WAITING_FOR_BOOKING_FEE_PAYMENT
             { bookingId = booking.id,
-              validTill = addUTCTime (fromIntegral BookingDeposit.unpaidFeeGraceSeconds) booking.createdAt,
+              validTill = addUTCTime (fromIntegral planned.payWindowSeconds) booking.createdAt,
               fareProductType = Just (QTB.getFareProductType booking.bookingDetails),
               tripCategory = booking.tripCategory
             }
-          (BookingDeposit.unpaidFeeGraceSeconds + 60)
+          (planned.payWindowSeconds + 60)
     else
       unless isScheduled $
         void $ QPFS.updateStatus personId DPFS.WAITING_FOR_DRIVER_ASSIGNMENT {bookingId = booking.id, validTill = searchRequest.validTill, fareProductType = Just (QTB.getFareProductType booking.bookingDetails), tripCategory = booking.tripCategory}
@@ -401,7 +397,7 @@ confirm DConfirmReq {..} = do
             else pure (Nothing, False)
 
   paymentChargeDetails <- Settlement.resolvePaymentChargeDetails merchantOperatingCityId paymentInstrument
-  pure $ mkDConfirmRes merchant person searchRequest quote booking bppQuoteId city riderPhone ConfirmPayment {..} confirmResDetails mbBookingOfferEntity (mbFixedPriceTerms >>= (.driverRedemptionMethod)) needsFeePayment (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags) Nothing
+  pure $ mkDConfirmRes merchant person searchRequest quote booking bppQuoteId city riderPhone ConfirmPayment {..} confirmResDetails mbBookingOfferEntity (mbFixedPriceTerms >>= (.driverRedemptionMethod)) planned.awaitingFunds (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags) Nothing
   where
     isSharedRouteQuote q = Trip.hasSharedRouteTrip q.tripCategory
 
@@ -559,9 +555,10 @@ buildBooking ::
   Maybe [Text] ->
   -- | One-shot assignment: booking is born TRIP_ASSIGNED with the BPP fields set (single write)
   Maybe OneShotConfirmDetails ->
-  Maybe Bool ->
+  -- | the deposit this booking carries; Nothing at confirm, set once the city's before-confirm Charges are planned
+  Maybe HighPrecMoney ->
   m (DRB.Booking, [DBPL.BookingPartiesLink])
-buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exophone now otpCode paymentMethodId paymentInstrument isScheduled disabilityTag configInExperimentVersions paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails supportsBookingDeposit = do
+buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exophone now otpCode paymentMethodId paymentInstrument isScheduled disabilityTag configInExperimentVersions paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails bookingDepositAmount = do
   id <- generateGUID
   let bookingId = Id id
   displayBookingId <- Just <$> DBI.generateDisplayBookingId merchant.shortId bookingId now
@@ -620,7 +617,7 @@ buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exo
           estimatedFare = quote.estimatedFare,
           discount = quote.discount,
           estimatedTotalFare = quote.estimatedTotalFare,
-          bookingDepositAmount = if supportsBookingDeposit == Just True && isScheduled then mfilter (> 0) quote.bookingDeposit else Nothing,
+          bookingDepositAmount,
           estimatedDistance = searchRequest.distance,
           estimatedDuration = searchRequest.estimatedRideDuration,
           estimatedStaticDuration = searchRequest.estimatedRideStaticDuration,

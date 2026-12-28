@@ -37,7 +37,7 @@ import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Clickhouse.Config
 import Kernel.Storage.Esqueleto.Config
-import Kernel.Storage.Hedis (HedisEnv, connectHedis, connectHedisCluster, connectHedisClusterClouds, connectHedisStandaloneClouds, disconnectHedis)
+import Kernel.Storage.Hedis (HedisEnv, connectHedis, connectHedisCluster, connectHedisClusterClouds, connectHedisMigrationSecondary, connectHedisStandaloneClouds, disconnectHedis)
 import Kernel.Storage.Hedis.AppPrefixes (riderAppPrefix)
 import qualified Kernel.Storage.Hedis.Config as HedisConfig
 import Kernel.Storage.InMem as IM
@@ -172,8 +172,8 @@ buildHandlerEnv HandlerCfg {..} = do
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   let sessionId = Nothing
   let kafkaProducerForART = Just kafkaProducerTools
-  hedisEnv <- connectHedis appCfg.hedisCfg ("rider-app-scheduler:" <>)
-  hedisNonCriticalEnv <- connectHedis appCfg.hedisNonCriticalCfg ("ras:n_c:" <>)
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage appCfg.hedisCfg ("rider-app-scheduler:" <>)
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage appCfg.hedisNonCriticalCfg ("ras:n_c:" <>)
   (localHedisClusterEnv, peerHedisClusterEnvs) <- connectHedisClusterClouds hedisClusterCfgs ("rider-app-scheduler:" <>)
   hedisClusterEnv <-
     if cutOffHedisCluster

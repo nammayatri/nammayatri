@@ -2,7 +2,6 @@ module Domain.Action.Dashboard.RideBooking.Cancel (postCancelBooking) where
 
 import qualified Beckn.ACL.Cancel as ACL
 import qualified "this" Domain.Action.UI.Cancel
-import qualified Domain.Action.UI.Payment as DPayment
 import qualified "this" Domain.Types.Booking
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.Merchant
@@ -16,6 +15,7 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.CallBPP as CallBPP
 import SharedLogic.Merchant (findMerchantByShortId)
+import qualified SharedLogic.RiderPayment.TopUp as TopUp
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.Ride as QR
 import Tools.Error
@@ -37,5 +37,5 @@ postCancelBooking merchantShortId _opCity bookingId personId req = withPersonIdL
   -- (frontend sends abortPaytmEdc=true only from the EDC payment confirmation popup, not from the regular Cancel Ride button)
   when (fromMaybe False req.abortPaytmEdc) $
     fork "PaytmEDC:AbortOnCancel" $
-      DPayment.abortPaytmEdcIfActive booking.id
+      TopUp.abortBoothOrder booking.id
   return Kernel.Types.APISuccess.Success

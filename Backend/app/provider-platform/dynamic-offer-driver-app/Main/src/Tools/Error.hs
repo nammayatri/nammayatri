@@ -221,6 +221,16 @@ instance IsBaseError ShardMappingError where
 
 instanceExceptionWithParent 'BaseException ''ShardMappingError
 
+data SAPDispatchError = SAPCategoryTotalsShapeMismatch Text
+  deriving (Show, Typeable)
+
+instance IsBaseError SAPDispatchError where
+  toMessage = \case
+    SAPCategoryTotalsShapeMismatch cat ->
+      Just $ "SAP dispatch: category/totals shape mismatch for category " <> cat
+
+instanceExceptionWithParent 'BaseException ''SAPDispatchError
+
 data BlockReasonFlag = CancellationRateWeekly | CancellationRateDaily | CancellationRate | CancellationRateEvents | ByDashboard | ExtraFareDaily | ExtraFareWeekly | DrunkAndDriveViolation | DocumentExpiry | PickupStall | DocumentInvalid | LowRating | ExtraFareEvents deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(mkBeamInstancesForEnum ''BlockReasonFlag)
@@ -2201,6 +2211,36 @@ instance IsHTTPError FleetOwnerNotFoundError where
 
 instance IsAPIError FleetOwnerNotFoundError
 
+data SAPSettlementFetchError
+  = RideFareITTRowsFetchFailed Text
+  | SettledRsfOrderRowsFetchFailed Text
+  | BaseRideOwnerLiabilityRowsFetchFailed Text
+  | SubscriptionTotalsFetchFailed Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''SAPSettlementFetchError
+
+instance IsBaseError SAPSettlementFetchError where
+  toMessage = \case
+    RideFareITTRowsFetchFailed details -> Just $ "findRideFareITTRowsByLedgerTaxRefs failed: " <> details
+    SettledRsfOrderRowsFetchFailed details -> Just $ "findSettledRsfOrderRows failed: " <> details
+    BaseRideOwnerLiabilityRowsFetchFailed details -> Just $ "findBaseRideOwnerLiabilityRows failed: " <> details
+    SubscriptionTotalsFetchFailed details -> Just $ "findSubscriptionTotalsByDateRange failed: " <> details
+
+instance IsHTTPError SAPSettlementFetchError where
+  toErrorCode = \case
+    RideFareITTRowsFetchFailed _ -> "RIDE_FARE_ITT_ROWS_FETCH_FAILED"
+    SettledRsfOrderRowsFetchFailed _ -> "SETTLED_RSF_ORDER_ROWS_FETCH_FAILED"
+    BaseRideOwnerLiabilityRowsFetchFailed _ -> "BASE_RIDE_OWNER_LIABILITY_ROWS_FETCH_FAILED"
+    SubscriptionTotalsFetchFailed _ -> "SUBSCRIPTION_TOTALS_FETCH_FAILED"
+  toHttpCode = \case
+    RideFareITTRowsFetchFailed _ -> E500
+    SettledRsfOrderRowsFetchFailed _ -> E500
+    BaseRideOwnerLiabilityRowsFetchFailed _ -> E500
+    SubscriptionTotalsFetchFailed _ -> E500
+
+instance IsAPIError SAPSettlementFetchError
+
 newtype OperatorError
   = OperatorNotFound Text
   deriving (Eq, Show, IsBecknAPIError)
@@ -2857,3 +2897,46 @@ instance FromResponse BapProxyError where
   fromResponse (Response status _ _ body) = do
     APIError code message payload <- decode body
     pure $ BapProxyResponseError (codeToHttpCodeWith500Default (HTTP.statusCode status)) code message payload
+
+data EInvoiceError
+  = EInvoiceMissingTaxRecord Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''EInvoiceError
+
+instance IsBaseError EInvoiceError where
+  toMessage (EInvoiceMissingTaxRecord invoiceNumber) =
+    Just $ "No GST record (indirect_tax_transaction) for invoice \"" <> invoiceNumber <> "\"; nothing to report on e-invoice."
+
+instance IsHTTPError EInvoiceError where
+  toErrorCode = \case
+    EInvoiceMissingTaxRecord _ -> "E_INVOICE_MISSING_TAX_RECORD"
+  toHttpCode = \case
+    EInvoiceMissingTaxRecord _ -> E500
+
+instance IsAPIError EInvoiceError
+
+-- | Zone Live Bookings: starting an OTP ride from the dashboard with the code the rider reads out.
+data ZoneLiveBookingsError
+  = -- | The code does not match; how many tries are left before the booking or the agent is blocked.
+    ZoneRideOtpIncorrect Int
+  | -- | Too many wrong codes on this booking or by this agent; minutes until tries open again.
+    ZoneRideOtpTriesBlocked Int
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''ZoneLiveBookingsError
+
+instance IsBaseError ZoneLiveBookingsError where
+  toMessage = \case
+    ZoneRideOtpIncorrect triesLeft -> Just $ "Wrong ride code. " <> show triesLeft <> (if triesLeft == 1 then " try left." else " tries left.")
+    ZoneRideOtpTriesBlocked minutes -> Just $ "Too many wrong ride codes. Try again in " <> show minutes <> (if minutes == 1 then " minute." else " minutes.")
+
+instance IsHTTPError ZoneLiveBookingsError where
+  toErrorCode = \case
+    ZoneRideOtpIncorrect _ -> "ZONE_RIDE_OTP_INCORRECT"
+    ZoneRideOtpTriesBlocked _ -> "ZONE_RIDE_OTP_TRIES_BLOCKED"
+  toHttpCode = \case
+    ZoneRideOtpIncorrect _ -> E400
+    ZoneRideOtpTriesBlocked _ -> E429
+
+instance IsAPIError ZoneLiveBookingsError

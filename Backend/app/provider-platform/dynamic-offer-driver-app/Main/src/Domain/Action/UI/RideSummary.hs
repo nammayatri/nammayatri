@@ -60,13 +60,13 @@ mkRideSummaryList showGrossFares =
         let shownEarnings = (if showGrossFares then x.totalGrossEarnings else x.totalEarnings) + x.tipAmount
          in DriverRideSummaryResp
               { earnings = roundToIntegral shownEarnings,
-                earningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' x.currency shownEarnings) x.currency,
+                earningsWithCurrency = PriceAPIEntity (roundAmountByCurrency x.currency shownEarnings) x.currency,
                 rideDistance = x.totalDistance,
                 rideDistanceWithUnit = convertMetersToDistance x.distanceUnit x.totalDistance,
                 rideDate = x.merchantLocalDate,
                 noOfRides = x.numRides,
                 tipAmount = PriceAPIEntity x.tipAmount x.currency,
-                cancellationCharges = PriceAPIEntity (roundAmountByCurrency' x.currency x.cancellationCharges) x.currency,
+                cancellationCharges = PriceAPIEntity (roundAmountByCurrency x.currency x.cancellationCharges) x.currency,
                 rideDuration = x.totalRideTime
               }
     )

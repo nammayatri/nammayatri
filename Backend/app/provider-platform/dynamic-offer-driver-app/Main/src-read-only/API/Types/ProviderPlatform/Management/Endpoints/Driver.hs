@@ -178,6 +178,10 @@ newtype ClearOnRideStuckDriversRes = ClearOnRideStuckDriversRes {driverIds :: [K
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data CourtRecordReportRes = CourtRecordReportRes {url :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 newtype DeleteRCReq = DeleteRCReq {rcNo :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -707,6 +711,9 @@ type GetDriverList =
          "mbNameSearchString"
          Kernel.Prelude.Text
     :> QueryParam
+         "emailSearchString"
+         Kernel.Prelude.Text
+    :> QueryParam
          "approvalStatus"
          Dashboard.Common.Driver.ApprovalStatusFilter
     :> QueryParam
@@ -983,6 +990,8 @@ type PostDriverIdentityInfoUpdate =
          '[JSON]
          Kernel.Types.APISuccess.APISuccess
 
+type GetDriverCourtRecordReport = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "courtRecord" :> "report" :> Get '[JSON] CourtRecordReportRes
+
 type PostDriverAssociationChange =
   Capture "subjectId" Kernel.Prelude.Text :> "association" :> "change" :> ReqBody '[JSON] ChangeAssociationReq
     :> Post
@@ -1054,6 +1063,7 @@ data DriverUserActionType
   | GET_DRIVER_SEARCH_REQUEST_STATS
   | GET_DRIVER_IDENTITY_INFO
   | POST_DRIVER_IDENTITY_INFO_UPDATE
+  | GET_DRIVER_COURT_RECORD_REPORT
   | POST_DRIVER_ASSOCIATION_CHANGE
   | POST_DRIVER_MEMBERSHIP_FEE_CREATE
   deriving stock (Show, Read, Generic, Eq, Ord)

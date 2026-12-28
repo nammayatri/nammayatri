@@ -31,10 +31,13 @@ import Storage.Beam.SystemConfigs ()
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Auth
 import Tools.FlowHandling (withFlowHandlerAPIPersonId)
+import Tools.NoOwnershipCheck (NoOwnershipCheck)
 
 type API =
   "rideBooking"
     :> ( Capture "rideBookingId" (Id SRB.Booking)
+           -- a shared-route seat's booking lists its fellow riders, whose bookings belong to other riders
+           :> NoOwnershipCheck
            :> TokenAuth
            :> QueryParam "dontNeedFareBreakup" Bool
            :> Post '[JSON] BookingAPIEntity
@@ -43,6 +46,7 @@ type API =
              :> TokenAuth
              :> Get '[JSON] BookingStatusAPIEntity
            :<|> "list"
+             :> NoOwnershipCheck
              :> TokenAuth
              :> QueryParam "limit" Integer
              :> QueryParam "offset" Integer
@@ -56,6 +60,7 @@ type API =
              :> QueryParam "dontNeedFareBreakup" Bool
              :> Get '[JSON] DBooking.BookingListRes
            :<|> "listV2"
+             :> NoOwnershipCheck
              :> TokenAuth
              :> QueryParam "limit" Integer
              :> QueryParam "offset" Integer

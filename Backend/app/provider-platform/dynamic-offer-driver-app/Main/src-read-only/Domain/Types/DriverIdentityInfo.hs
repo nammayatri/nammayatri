@@ -31,5 +31,9 @@ data DriverIdentityInfo = DriverIdentityInfo
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data CourtRecordResult = CourtRecordResult {errorMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text, result :: Kernel.Prelude.Maybe Kernel.External.Verification.Types.CRCVerificationResponse}
+data CourtRecordResult = CourtRecordResult
+  { errorMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    reportFilePath :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    result :: Kernel.Prelude.Maybe Kernel.External.Verification.Types.CRCVerificationResponse
+  }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)

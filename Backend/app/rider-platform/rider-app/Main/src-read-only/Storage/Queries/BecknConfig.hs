@@ -40,13 +40,16 @@ findByMerchantId merchantId = do findAllWithKV [Se.And [Se.Is Beam.merchantId $ 
 findByMerchantIdAndDomain ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
-  (Kernel.Prelude.Text -> m [Domain.Types.BecknConfig.BecknConfig])
+  Kernel.Prelude.Text ->
+  m [Domain.Types.BecknConfig.BecknConfig]
 findByMerchantIdAndDomain merchantId domain = do findAllWithKV [Se.And [Se.Is Beam.merchantId $ Se.Eq (Kernel.Types.Id.getId <$> merchantId), Se.Is Beam.domain $ Se.Eq domain]]
 
 findByMerchantIdDomainAndBecknProtocol ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
-  (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Domain.Types.BecknProtocol -> m (Maybe Domain.Types.BecknConfig.BecknConfig)))
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Domain.Types.BecknProtocol ->
+  m (Maybe Domain.Types.BecknConfig.BecknConfig)
 findByMerchantIdDomainAndBecknProtocol merchantId domain becknProtocol = do
   findOneWithKV
     [ Se.And
@@ -59,7 +62,9 @@ findByMerchantIdDomainAndBecknProtocol merchantId domain becknProtocol = do
 findByMerchantIdDomainandMerchantOperatingCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
-  (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) -> m [Domain.Types.BecknConfig.BecknConfig]))
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity) ->
+  m [Domain.Types.BecknConfig.BecknConfig]
 findByMerchantIdDomainandMerchantOperatingCityId merchantId domain merchantOperatingCityId = do
   findAllWithKV
     [ Se.And

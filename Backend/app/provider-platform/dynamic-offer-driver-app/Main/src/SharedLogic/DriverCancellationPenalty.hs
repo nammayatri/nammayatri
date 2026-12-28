@@ -220,6 +220,7 @@ accumulateCancellationPenalty isWalletEnabled booking ride mbPenaltyAmount trans
                   lineItems =
                     [ InvoiceLineItem {description = "Driver Cancellation Penalty", descriptionType = Just DriverCancellationPenalty, quantity = 1, unitPrice = penaltyAmount, lineTotal = penaltyAmount, isExternalCharge = False, groupId = Just "g-penalty", itemType = Just Fare}
                     ],
+                  taxableBaseByEntryRef = mempty, -- single-entry; fallback formula is correct
                   isVat = False,
                   issuedToTaxNo = Nothing,
                   issuedByTaxNo = Nothing,

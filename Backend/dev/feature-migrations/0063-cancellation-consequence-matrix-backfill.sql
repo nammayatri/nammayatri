@@ -33,6 +33,7 @@ VALUES
    '[{"name":"pickup_stall","description":"Driver stalled/retreated/went dark en route to pickup","active":true},
      {"name":"customer_no_show","description":"Driver cancelled after arriving near pickup or waiting; customer did not show","active":true},
      {"name":"customer_cancelled_driver_arrived","description":"Customer cancelled after the driver arrived or was waiting at pickup","active":true},
+     {"name":"customer_late_cancel","description":"Customer cancelled after the free window, before the driver arrived","active":true},
      {"name":"customer_late_cancel_driver_moved","description":"Customer cancelled after the driver covered significant distance toward pickup","active":true},
      {"name":"driver_not_moving_complaint","description":"Customer cancelled citing driver not moving / wait too long, corroborated by signals","active":true},
      {"name":"driver_avoidable_cancel","description":"Driver cancelled without acceptable cause (after the early window)","active":true},

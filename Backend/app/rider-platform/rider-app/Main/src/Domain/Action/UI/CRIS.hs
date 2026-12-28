@@ -19,6 +19,7 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common (fromMaybeM, throwError, withTryCatch)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified Storage.Queries.Person as QP
+import qualified Tools.Error as TE
 import qualified Tools.Fields as Fields
 
 postCrisGetSDKData ::
@@ -36,7 +37,9 @@ postCrisGetSDKData (mbPersonId, _) mbIntegratedBPPConfigId request = do
       integratedBPPConfig <- SIBC.findIntegratedBPPConfig mbIntegratedBPPConfigId person.merchantOperatingCityId BecknV2.OnDemand.Enums.SUBWAY DIBC.MULTIMODAL
       case integratedBPPConfig.providerConfig of
         DIBC.CRIS config' -> do
-          resp <- withTryCatch "getSDKData" $ GetSDKData.getSDKData config' request
+          mobileNumber <- person.mobileNumber & fromMaybeM TE.CRISMobileNumberRequired
+          decryptedMobileNumber <- decrypt mobileNumber
+          resp <- withTryCatch "getSDKData" $ GetSDKData.getSDKData config' decryptedMobileNumber request.deviceID
           case resp of
             Left _ -> throwError $ InternalError "Error in get-sdk-data!"
             Right sdkData -> do
@@ -59,7 +62,7 @@ getCrisOtpGeneration (mbPersonId, _) mbIntegratedBPPConfigId = do
   integratedBPPConfig <- SIBC.findIntegratedBPPConfig mbIntegratedBPPConfigId person.merchantOperatingCityId BecknV2.OnDemand.Enums.SUBWAY DIBC.MULTIMODAL
   case integratedBPPConfig.providerConfig of
     DIBC.CRIS config' -> do
-      mobileNumber <- person.mobileNumber & fromMaybeM (InvalidRequest "mobile no. not found")
+      mobileNumber <- person.mobileNumber & fromMaybeM TE.CRISMobileNumberRequired
       imeiNumber <- person.imeiNumber & fromMaybeM (InvalidRequest "imeiNumber not found")
       decryptedMobileNumber <- decrypt mobileNumber
       decryptedImeiNumber <- decrypt imeiNumber
@@ -94,7 +97,7 @@ postCrisChangeDevice (mbPersonId, _) mbIntegratedBPPConfigId req = do
   integratedBPPConfig <- SIBC.findIntegratedBPPConfig mbIntegratedBPPConfigId person.merchantOperatingCityId BecknV2.OnDemand.Enums.SUBWAY DIBC.MULTIMODAL
   case integratedBPPConfig.providerConfig of
     DIBC.CRIS config' -> do
-      mobileNumber <- person.mobileNumber & fromMaybeM (InvalidRequest "mobile no. not found")
+      mobileNumber <- person.mobileNumber & fromMaybeM TE.CRISMobileNumberRequired
       imeiNumber <- person.imeiNumber & fromMaybeM (InvalidRequest "imeiNumber not found")
       decryptedMobileNumber <- decrypt mobileNumber
       decryptedImeiNumber <- decrypt imeiNumber

@@ -22,6 +22,7 @@ imports:
   Person: Domain.Types.Person
   Role: Domain.Types.Person
   PriceAPIEntity: Kernel.Types.Common
+  PriceItemAPIEntity: Kernel.Types.Common
   Money: Kernel.Types.Common
   VehicleCategory: Domain.Types.VehicleCategory
   Driver: Domain.Types.Person
@@ -232,7 +233,7 @@ types:
   RateCardItem:
     title: "!Text"
     price: Money
-    priceWithCurrency: PriceAPIEntity
+    priceWithCurrency: PriceItemAPIEntity
     derive: Show
   SSNReq:
     ssn: Text

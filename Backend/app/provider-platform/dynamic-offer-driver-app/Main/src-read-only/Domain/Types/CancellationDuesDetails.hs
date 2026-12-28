@@ -37,6 +37,10 @@ data CancellationDuesDetails = CancellationDuesDetails
   }
   deriving (Generic)
 
-data CancellationDuesPaymentStatus = PENDING | PAID | WAIVED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data CancellationDuesPaymentStatus
+  = PENDING
+  | PAID
+  | WAIVED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''CancellationDuesPaymentStatus)

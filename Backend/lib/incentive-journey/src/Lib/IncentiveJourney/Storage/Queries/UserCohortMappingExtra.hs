@@ -15,6 +15,19 @@ import qualified Lib.IncentiveJourney.Storage.Beam.UserCohortMapping as Beam
 import Lib.IncentiveJourney.Storage.Queries.OrphanInstances.UserCohortMapping ()
 import qualified Sequelize as Se
 
+updateValidTillById ::
+  (BeamFlow m r) =>
+  Id DUCM.UserCohortMapping ->
+  UTCTime ->
+  m ()
+updateValidTillById ucmId validTill = do
+  now <- getCurrentTime
+  updateWithKV
+    [ Se.Set Beam.validTill validTill,
+      Se.Set Beam.updatedAt now
+    ]
+    [Se.Is Beam.id $ Se.Eq (getId ucmId)]
+
 -- | Create or update enabled / validTill for (userId, cohortJourneyMappingId).
 -- Opt-in fields are left unchanged on update; new rows default to not opted in
 -- (Assigned cohorts ignore optedInAt; OptIn cohorts require a later optIn write).
@@ -47,7 +60,6 @@ upsertUserCohortMapping userId cohortMappingId enabled validTill = do
                 optInPeriod = Nothing,
                 optedInAt = Nothing,
                 optedInBy = Nothing,
-                termsAcceptedAt = Nothing,
                 createdAt = now,
                 updatedAt = now
               }
@@ -69,7 +81,7 @@ upsertUserCohortMapping userId cohortMappingId enabled validTill = do
       pure updated
 
 -- | Mark an invite row as opted in for the current period.
--- membershipValidTill / optedInAt / termsAcceptedAt must be city-local wall-clock (same as UCM.validTill).
+-- membershipValidTill / optedInAt must be city-local wall-clock (same as UCM.validTill).
 -- Do not shrink invite validTill below the existing invite end — period activity uses optedInAt + optInPeriod.
 markUserCohortMappingOptedIn ::
   (BeamFlow m r) =>
@@ -98,7 +110,6 @@ markUserCohortMappingOptedIn userId cohortMappingId optInPeriod reqValidTill loc
             DUCM.optInPeriod = Just optInPeriod,
             DUCM.optedInAt = Just localOptedInAt,
             DUCM.optedInBy = Just optedInBy,
-            DUCM.termsAcceptedAt = Just localOptedInAt,
             DUCM.updatedAt = now
           }
   updateWithKV
@@ -107,7 +118,6 @@ markUserCohortMappingOptedIn userId cohortMappingId optInPeriod reqValidTill loc
       Se.Set Beam.optInPeriod (Just optInPeriod),
       Se.Set Beam.optedInAt (Just localOptedInAt),
       Se.Set Beam.optedInBy (Just optedInBy),
-      Se.Set Beam.termsAcceptedAt (Just localOptedInAt),
       Se.Set Beam.updatedAt now
     ]
     [Se.Is Beam.id $ Se.Eq (getId existing.id)]
@@ -170,7 +180,6 @@ insertUserCohortMappingIgnoringConflict userId cohortMappingId enabled validTill
             optInPeriod = Nothing,
             optedInAt = Nothing,
             optedInBy = Nothing,
-            termsAcceptedAt = Nothing,
             createdAt = now,
             updatedAt = now
           }
@@ -200,7 +209,6 @@ disableUserCohortMapping userId cohortMappingId = do
       Se.Set Beam.optInPeriod Nothing,
       Se.Set Beam.optedInAt Nothing,
       Se.Set Beam.optedInBy Nothing,
-      Se.Set Beam.termsAcceptedAt Nothing,
       Se.Set Beam.updatedAt now
     ]
     [ Se.And
@@ -222,7 +230,6 @@ clearOptInUserCohortMapping userId cohortMappingId = do
     [ Se.Set Beam.optInPeriod Nothing,
       Se.Set Beam.optedInAt Nothing,
       Se.Set Beam.optedInBy Nothing,
-      Se.Set Beam.termsAcceptedAt Nothing,
       Se.Set Beam.updatedAt now
     ]
     [ Se.And
@@ -246,7 +253,6 @@ clearOptInUserCohortMappingIfOptedInAt userId cohortMappingId expectedOptedInAt 
     [ Se.Set Beam.optInPeriod Nothing,
       Se.Set Beam.optedInAt Nothing,
       Se.Set Beam.optedInBy Nothing,
-      Se.Set Beam.termsAcceptedAt Nothing,
       Se.Set Beam.updatedAt now
     ]
     [ Se.And

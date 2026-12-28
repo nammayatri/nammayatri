@@ -43,6 +43,11 @@ checkCurrencies currency fields =
   unless (all (\field -> field.currency == currency) (catMaybes fields)) $
     throwError (InvalidRequest "Invalid currency")
 
+withCityCurrencyRounding :: (CacheFlow m r, EsqDBFlow m r, HasPriceFields s) => Id DMOC.MerchantOperatingCity -> m s -> m s
+withCityCurrencyRounding merchantOpCityId action = do
+  currency <- getCurrencyByMerchantOpCity merchantOpCityId
+  roundPriceByCurrency currency <$> action
+
 getDistanceUnitByMerchantOpCity :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m DistanceUnit
 getDistanceUnitByMerchantOpCity merchantOpCityId = do
   merchantOperatingCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)

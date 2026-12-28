@@ -544,6 +544,14 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
                   if customerBearsPayment then mkPair "Payment Charge" PaymentCharge Fare paymentChargeAmt else Nothing,
                   if customerBearsPayment then mkPair "Payment Charge VAT" PaymentChargeTax Tax paymentChargeVatAmt else Nothing
                 ]
+            cancelTaxRegime = if cancelIsVat then Tax.VAT else Tax.GST
+            -- Per-tax-entry taxable base: each GovtIndirect transfer on the cancellation
+            -- invoice maps to the fare component it taxes. Zero-amount keys are harmless.
+            cancellationTaxableBaseByEntryRef =
+              M.fromList
+                [ (walletReferenceCustomerCancellationTax cancelTaxRegime, baseCancellation),
+                  (walletReferencePaymentChargeTaxPaidByCustomer cancelTaxRegime, paymentChargeAmt)
+                ]
             cancellationInvoiceConfig =
               InvoiceConfig
                 { invoiceType = RideCancellation,
@@ -553,6 +561,7 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
                   issuedToAddress = booking.fromLocation.address.fullAddress,
                   issuedById = ctx.supplierId,
                   gstBreakdown = rideGstBreakdown,
+                  taxableBaseByEntryRef = cancellationTaxableBaseByEntryRef,
                   lineItems = cancellationLines,
                   referenceId = Just booking.id.getId,
                   isVat = cancelIsVat,
@@ -735,6 +744,7 @@ settleCancellationLedger booking ride transporterConfig = do
                         else Nothing
                     ],
                 gstBreakdown = Nothing,
+                taxableBaseByEntryRef = mempty, -- cancellation commission entries target SellerRevenue → no ITT writes
                 isVat = fromMaybe False booking.fareParams.isVatTaxType,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,

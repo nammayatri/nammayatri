@@ -55,8 +55,8 @@ import qualified Lib.IncentiveJourney.Common as IJC
 import qualified Lib.IncentiveJourney.Domain.Action.Dashboard.Provider as LibProvider
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Types.BulkAssignUserCohortFromS3 as DBulkAssign
-import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
+import qualified Lib.IncentiveJourney.Domain.Types.UserCohortMapping as Fields
 import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
@@ -64,6 +64,7 @@ import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourney as 
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourneyMilestone as CQMilestone
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.IncentiveJourneyStats as CQStats
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyStatsExtra as QStats
+import qualified Lib.IncentiveJourney.Storage.Queries.UserCohortMapping as QUCM
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobByTime)
 import SharedLogic.Allocator
   ( AllocatorJobType (..),
@@ -206,7 +207,8 @@ mkHandle =
       syncCampaignMembership = Just $ \personId mbPayload -> do
         MgCampaignSync.syncCampaignMembership personId mbPayload
         FDS.reconcileAutoAssignAfterMgSync personId (fmap (.snapshot) mbPayload),
-      clearCampaignMembership = Just SLJourney.clearDriverCampaignMembership
+      clearCampaignMembership = Just SLJourney.clearDriverCampaignMembership,
+      findCampaignCancellationAmounts = Nothing
     }
 
 getIncentiveJourneyList ::
@@ -346,8 +348,12 @@ postIncentiveJourneyCohortJourneyRoll ::
   Common.RollCohortJourneyMappingReq ->
   Environment.Flow Common.RollCohortJourneyMappingRes
 postIncentiveJourneyCohortJourneyRoll merchantShortId opCity req = do
-  -- The rolled campaign's lock and priority, read from its row: the cached controls can be a minute old.
-  mbPolicy <- fmap (\row -> (row.policy, row.priority)) <$> QDPL.findByLockerTypeAndLockerId DPL.Campaign req.cohortJourneyMappingId.getId
+  -- The rolled campaign's lock (both rows) and priority, read from its rows: the cached controls can be a minute old.
+  mbRow <- QDPL.findByLockerTypeAndLockerId DPL.Campaign req.cohortJourneyMappingId.getId
+  mbAutoAssignRow <- QDPL.findByLockerTypeAndLockerId DPL.CampaignAutoAssign req.cohortJourneyMappingId.getId
+  let autoAssignRules = maybe [] (.policy.rules) mbAutoAssignRow
+      withAutoAssign row = DDPP.PreferencePolicy row.policy.hidden (row.policy.rules <> autoAssignRules)
+      mbPolicy = (\row -> (withAutoAssign row, row.priority)) <$> mbRow
   res <- LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId) opCity req
   saveCampaignLock merchantShortId opCity res.cohortJourneyMappingId mbPolicy
   pure res
@@ -369,7 +375,7 @@ putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity req = do
   CampaignControlsCache.refreshCampaignControls (cast req.cohortJourneyMappingId)
   pure res
 
--- | The campaign's lock row: what it locks and at which priority (its controlFeatures only say when).
+-- | The campaign's lock rows: what it locks and at which priority (its controlFeatures only say when).
 saveCampaignLock ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
@@ -379,7 +385,11 @@ saveCampaignLock ::
 saveCampaignLock merchantShortId opCity cjmId mbPolicy = do
   merchant <- SMerchant.findMerchantByShortId (ShortId merchantShortId.getShortId)
   cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign cjmId.getId (maybe DPP.defaultCampaignLockPriority snd mbPolicy) (fst <$> mbPolicy)
+  let priority = maybe DPP.defaultCampaignLockPriority snd mbPolicy
+      rows = DPP.splitCampaignPolicy . fst <$> mbPolicy
+  -- The auto-assign row first: the Campaign row's write marks the campaign's drivers stale, after both are written.
+  DPP.saveDriverPrefLock merchant.id cityId DPL.CampaignAutoAssign cjmId.getId priority (snd =<< rows)
+  DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign cjmId.getId priority (fst <$> rows)
 
 validateCampaignAreaPreference ::
   ShortId DM.Merchant ->
@@ -411,9 +421,20 @@ postIncentiveJourneyAssign ::
   Common.AssignUserToIncentiveJourneyReq ->
   Environment.Flow APISuccess
 postIncentiveJourneyAssign merchantShortId opCity req = do
+  merchant <- SMerchant.findMerchantByShortId merchantShortId
+  cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  now <- getLocalCurrentTime =<< mkHandle.getTimeDiffFromUtc (cast cityId)
+  -- Only a new or re-enabled member gets the cells: an active member may have changed them since enrolment.
+  -- Read before the upsert, so two concurrent assigns can both write; harmless, the write is idempotent.
+  existing <- QUCM.findByUserIdAndCohortMappingId (cast req.driverId) cjmId
+  let wasActive = maybe False (\ucm -> ucm.enabled && ucm.validTill >= now) existing
   res <- LibProvider.postIncentiveJourneyAssign mkHandle (ShortId merchantShortId.getShortId) opCity req
-  when req.enabled $ DAreaPref.applyCampaignAreaPreference DCJM.Assigned (cast req.cohortJourneyMappingId) [cast req.driverId]
+  -- An active member is only re-checked like an opt-in, so missing cells of an all-day-hidden campaign still land.
+  when req.enabled $
+    DAreaPref.applyCampaignAreaPreference (if wasActive then DAreaPref.OnOptIn else DAreaPref.OnEnrolment) cjmId [cast req.driverId]
   pure res
+  where
+    cjmId = cast req.cohortJourneyMappingId
 
 postIncentiveJourneyOptIn ::
   ShortId DM.Merchant ->
@@ -422,7 +443,7 @@ postIncentiveJourneyOptIn ::
   Environment.Flow APISuccess
 postIncentiveJourneyOptIn merchantShortId opCity req = do
   res <- LibProvider.postIncentiveJourneyOptIn mkHandle (ShortId merchantShortId.getShortId) opCity req
-  DAreaPref.applyCampaignAreaPreference DCJM.OptIn (cast req.cohortJourneyMappingId) [cast req.driverId]
+  DAreaPref.applyCampaignAreaPreference DAreaPref.OnOptIn (cast req.cohortJourneyMappingId) [cast req.driverId]
   pure res
 
 postIncentiveJourneyUnassign ::

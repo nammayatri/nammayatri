@@ -53,7 +53,8 @@ $(TH.mkClickhouseInstances ''LedgerEntryT 'NO_SELECT_MODIFIER)
 
 -- | Minimal row shape consumed by the wallet summary aggregator.
 data WalletEntryRow = WalletEntryRow
-  { walletAmount :: HighPrecMoney,
+  { walletEntryId :: Id DLE.LedgerEntry,
+    walletAmount :: HighPrecMoney,
     walletToAccountId :: Id FAccount.Account,
     walletReferenceType :: Text,
     walletTimestamp :: UTCTime
@@ -72,7 +73,7 @@ findWalletEntries accountIds mbConcerned fromDate toDate_ refs = do
   rows <-
     CH.findAll $
       CH.select_
-        (\e -> CH.notGrouped (e.amount, e.toAccountId, e.referenceType, e.timestamp))
+        (\e -> CH.notGrouped (e.id, e.amount, e.toAccountId, e.referenceType, e.timestamp))
         $ CH.filter_
           ( \e ->
               ( e.fromAccountId `in_` accountIds
@@ -86,9 +87,10 @@ findWalletEntries accountIds mbConcerned fromDate toDate_ refs = do
           (CH.all_ @CH.APP_SERVICE_CLICKHOUSE ledgerEntryTTable)
   pure $ map mkRow rows
   where
-    mkRow (amount, toAccountId, referenceType, ts) =
+    mkRow (entryId, amount, toAccountId, referenceType, ts) =
       WalletEntryRow
-        { walletAmount = amount,
+        { walletEntryId = entryId,
+          walletAmount = amount,
           walletToAccountId = toAccountId,
           walletReferenceType = referenceType,
           walletTimestamp = ts

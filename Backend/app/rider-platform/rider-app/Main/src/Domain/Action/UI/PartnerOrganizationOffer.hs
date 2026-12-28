@@ -256,7 +256,7 @@ enrollLocked ctx customer countryCode mobile mobileHash =
 
 createRider :: EnrollCtx -> Text -> Text -> Flow SP.Person
 createRider ctx countryCode mobile = do
-  person <- DReg.createPerson (partnerAuthReq ctx.merchant countryCode mobile) SP.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing Nothing ctx.merchant (Just ctx.partnerOrg.orgId) Nothing
+  person <- DReg.createPerson (DReg.mobileNumberAuthReq ctx.merchant.shortId countryCode mobile) SP.MOBILENUMBER Nothing Nothing Nothing Nothing Nothing Nothing Nothing ctx.merchant (Just ctx.partnerOrg.orgId) Nothing
   -- createPerson puts the rider in the merchant default city. Move it to the requested city.
   when (person.merchantOperatingCityId /= ctx.moc.id) $
     CQP.updateCityInfoById person.id ctx.merchant.id ctx.moc.city ctx.moc.id
@@ -309,35 +309,6 @@ validateMobile enrollCfg countryCode mobile
   | T.length mobile < 5 || T.length mobile > 15 =
     Just ("INVALID_MOBILE_NUMBER", "Mobile number must have 5 to 15 digits.")
   | otherwise = Nothing
-
-partnerAuthReq :: DM.Merchant -> Text -> Text -> DReg.AuthReq
-partnerAuthReq bapMerchant countryCode mobile =
-  DReg.AuthReq
-    { mobileNumber = Just mobile,
-      mobileCountryCode = Just countryCode,
-      identifierType = Just SP.MOBILENUMBER,
-      merchantId = bapMerchant.shortId,
-      deviceToken = Nothing,
-      notificationToken = Nothing,
-      whatsappNotificationEnroll = Nothing,
-      firstName = Nothing,
-      middleName = Nothing,
-      lastName = Nothing,
-      email = Nothing,
-      businessEmail = Nothing,
-      language = Nothing,
-      gender = Nothing,
-      otpChannel = Nothing,
-      registrationLat = Nothing,
-      registrationLon = Nothing,
-      enableOtpLessRide = Nothing,
-      allowBlockedUserLogin = Nothing,
-      isOperatorReq = Nothing,
-      reuseToken = Nothing,
-      operatorBadgeToken = Nothing,
-      deviceSerialNumber = Nothing,
-      vehicleType = Nothing
-    }
 
 maskMobile :: Text -> Text
 maskMobile mobile =

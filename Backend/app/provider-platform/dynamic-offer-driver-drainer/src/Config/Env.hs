@@ -27,6 +27,12 @@ getDrainerRetryDelay = fromMaybe 5000000 . (>>= readMaybe) <$> SE.lookupEnv drai
 getMaxRetries :: IO Int
 getMaxRetries = fromMaybe 3 . (>>= readMaybe) <$> SE.lookupEnv maxDbFailureRetries
 
+getUniqueViolationRetryDelay :: IO Int
+getUniqueViolationRetryDelay = (1000000 *) . fromMaybe 1 . (>>= readMaybe) <$> SE.lookupEnv uniqueViolationRetryDelayEnvKey
+
+getMaxUniqueViolationRetries :: IO Int
+getMaxUniqueViolationRetries = fromMaybe 5 . (>>= readMaybe) <$> SE.lookupEnv maxUniqueViolationRetriesEnvKey
+
 getDrainerExecutionDelay :: IO Int
 getDrainerExecutionDelay = fromMaybe 0 . (>>= readMaybe) <$> SE.lookupEnv drainerExecutionDelayEnvKey
 

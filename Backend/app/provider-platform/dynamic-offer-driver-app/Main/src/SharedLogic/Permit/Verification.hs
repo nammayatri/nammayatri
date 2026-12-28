@@ -156,7 +156,7 @@ reevaluate details document key attempts =
 underDailyCap :: (PermitFlow m r) => PermitApplication -> m Bool
 underDailyCap application = do
   let counter = "permit:checksToday:" <> application.applicantId.getId
-  hits <- Redis.incr counter
+  hits <- Redis.incr Redis.ApproxCounter counter
   when (hits == 1) $ Redis.expire counter (24 * 3600)
   pure (hits <= fromIntegral dailyChecksPerApplicant)
 

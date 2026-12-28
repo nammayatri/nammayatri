@@ -59,7 +59,7 @@ import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
 import SharedLogic.DriverFee (calculatePlatformFeeAttr, roundToHalf)
 import qualified SharedLogic.Finance.EInvoice as EInvoice
-import SharedLogic.Finance.GstBreakdown (computeGstBreakdownForPerson, computeGstBreakdownGSTIN)
+import SharedLogic.Finance.GstBreakdown (computeGstBreakdownForPerson, computeGstBreakdownGSTIN, splitSubscriptionGst)
 import SharedLogic.Finance.RideInvoice (resolveInvoiceIssuedToAddress)
 import SharedLogic.Finance.WalletAccount (computeTdsRateReason)
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -232,14 +232,13 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
           opCityAddress = show merchantOperatingCity.city <> ", " <> show merchantOperatingCity.state <> ", " <> show merchantOperatingCity.country
           issuedToAddress = Just $ resolveInvoiceIssuedToAddress mbBuyerGstinRow mbFleetInfo opCityAddress
           issuedToName = Just $ fromMaybe person.firstName (mbFleetInfo >>= (.fleetName))
-          subscriptionGst = transporterConfig.taxConfig.subscriptionGst
       gstBreakdown <-
         if totalGst <= 0
           then pure Nothing
-          else
+          else splitSubscriptionGst referenceId merchantOperatingCity transporterConfig totalGst $ \gstRates ->
             if person.role == DP.FLEET_BUSINESS && isJust sellerGstin && isJust buyerGstin
-              then pure $ computeGstBreakdownGSTIN subscriptionGst sellerGstin buyerGstin totalGst
-              else computeGstBreakdownForPerson subscriptionGst merchantOperatingCity person.id isFleetOwner mbFleetInfo Nothing totalGst
+              then pure $ computeGstBreakdownGSTIN gstRates sellerGstin buyerGstin totalGst
+              else computeGstBreakdownForPerson gstRates merchantOperatingCity person.id isFleetOwner mbFleetInfo Nothing totalGst
       feePlans <- fmap catMaybes . forM (nub [(pId, pMode) | f <- invoiceableFees, Just pId <- [f.planId], Just pMode <- [f.planMode]]) $
         \(pId, pMode) -> CQPlan.findByIdAndPaymentModeWithServiceName pId pMode DPlan.YATRI_SUBSCRIPTION
       let splitMatchesPlan plan f =
@@ -279,6 +278,7 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
                 tanOfDeductee = Nothing,
                 lineItems = concatMap feeLineItems (zip [1 ..] (sortOn (\f -> (f.startTime, isNothing f.splitOfDriverFeeId)) invoiceableFees)),
                 gstBreakdown = gstBreakdown,
+                taxableBaseByEntryRef = mempty, -- single-entry postpaid fee; fallback formula is correct
                 currency = currency,
                 dueAt = Nothing,
                 merchantId = merchantId.getId,
@@ -319,7 +319,10 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
                       isVat = False,
                       issuedToTaxNo = gstinOfParty,
                       issuedByTaxNo = sellerGstin,
-                      taxRateOverride = planGstRate
+                      taxRateOverride = planGstRate,
+                      -- Standalone post-invoice writer (not the per-entry
+                      -- Invoice.Service loop); no ledger-entry referenceType to carry.
+                      referenceType = Nothing
                     }
               )
               `catch` (\(e :: SomeException) -> logError $ "Failed to create GST entry for postpaid fee invoice " <> inv.invoiceNumber <> ": " <> show e)

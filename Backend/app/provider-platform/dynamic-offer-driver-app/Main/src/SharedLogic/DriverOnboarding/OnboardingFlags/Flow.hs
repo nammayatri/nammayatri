@@ -532,7 +532,7 @@ adjustOnboardingCounters useUnifiedOnboardingFlagsRecompute entity merchantOpCit
 incrementCounterKeys :: OnboardingFlow m r => [Text -> Text] -> OnboardingBuckets -> OnboardingBuckets -> m ()
 incrementCounterKeys keysFor old new =
   forM_ changed $ \(bucket, delta) ->
-    forM_ keysFor $ \keyFor -> void $ Hedis.incrby (keyFor bucket) delta
+    forM_ keysFor $ \keyFor -> void $ Hedis.incrby Hedis.ApproxCounter (keyFor bucket) delta
   where
     step o n
       | o == n = 0

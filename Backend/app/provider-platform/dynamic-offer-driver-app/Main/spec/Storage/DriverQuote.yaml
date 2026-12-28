@@ -166,6 +166,8 @@ DriverQuote:
     driverRating: double precision
     estimateId : text
 
+    commissionCharges: double precision # numeric
+    estimatedFareAmount: double precision # numeric
 
   default:
     providerId: "'7f7896dd-787e-4a0b-8675-e9e6fe93bb8f'"

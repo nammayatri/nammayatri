@@ -18,5 +18,5 @@ data NearestRoadResp = NearestRoadResp {waypoints :: [NearestRoadWaypoint]}
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data NearestRoadWaypoint = NearestRoadWaypoint {distance :: Kernel.Prelude.Double, location :: Kernel.External.Maps.Types.LatLong, name :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
-  deriving stock (Generic)
+  deriving stock (Generic, Show, Eq)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

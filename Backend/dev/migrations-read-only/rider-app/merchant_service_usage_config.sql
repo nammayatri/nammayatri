@@ -135,3 +135,8 @@ ALTER TABLE atlas_app.merchant_service_usage_config ADD COLUMN notify_person_pro
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.merchant_service_usage_config ADD COLUMN notify_person_providers_categories text[] ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.merchant_service_usage_config ADD COLUMN get_route_at_departure text  default 'Google';

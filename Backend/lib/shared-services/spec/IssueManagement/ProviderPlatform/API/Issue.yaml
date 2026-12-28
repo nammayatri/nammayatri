@@ -180,6 +180,7 @@ apis:
         type: Text
   - POST:  # TicketStatusCallBackAPI
       endpoint: /kapture/ticketStatus
+      s2sAccessible: true
       name: PostIssueTicketStatusCallBack
       auth: ApiAuthV2
       request:

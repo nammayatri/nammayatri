@@ -76,3 +76,11 @@ ALTER TABLE atlas_app.integrated_bpp_config ADD COLUMN pass_ticket_overlap_warni
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.integrated_bpp_config ADD COLUMN signing_private_key text ;
+
+
+------- SQL updates -------
+
+CREATE INDEX CONCURRENTLY integrated_bpp_config_idx_feed_key ON atlas_app.integrated_bpp_config USING btree (feed_key);
+ALTER TABLE atlas_app.integrated_bpp_config ALTER COLUMN sort_quotes_by_route_service_tiers SET DEFAULT false;
+ALTER TABLE atlas_app.integrated_bpp_config ALTER COLUMN pass_override_applicable SET DEFAULT false;
+ALTER TABLE atlas_app.integrated_bpp_config ALTER COLUMN is_ticket_valid_on_multiple_routes SET DEFAULT true;

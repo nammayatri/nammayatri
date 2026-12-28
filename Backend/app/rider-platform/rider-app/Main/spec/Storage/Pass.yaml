@@ -2,6 +2,7 @@ imports:
   Merchant: Domain.Types.Merchant
   MerchantOperatingCity: Domain.Types.MerchantOperatingCity
   PassType: Domain.Types.PassType
+  PassOrganization: Domain.Types.PassOrganization
   HighPrecMoney: Kernel.Types.Common
   FRFSVehicleServiceTier: Domain.Types.FRFSVehicleServiceTier
   Value: Data.Aeson
@@ -66,6 +67,8 @@ Pass:
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: Maybe [Int]
+    # the programme (a corporate shuttle company) whose riders buy this plan; none: a city-wide pass
+    passOrganizationId: Maybe (Id PassOrganization)
 
   beamFields:
     passConfig:
@@ -102,6 +105,11 @@ Pass:
     formVerificationConfig: jsonb
     overrideBenefitConfigJson: jsonb
     dayCountRecommendations: integer[]
+
+  queries:
+    findAllByPassOrganizationId:
+      kvFunction: findAllWithKV
+      where: passOrganizationId
 
   extraOperations:
     - EXTRA_QUERY_FILE

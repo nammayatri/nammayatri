@@ -98,7 +98,8 @@ trackEvent merchantId merchantOperatingCityId event = do
                     EventTracking.attributes = attrs,
                     EventTracking.timestamp = Just now,
                     EventTracking.appInstanceId = appInstanceId,
-                    EventTracking.platform = platform
+                    EventTracking.platform = platform,
+                    EventTracking.appPackageName = Nothing
                   }
           unless (null notEnabled) $
             logDebug $ "EventTracking: providers not enabled for this merchantOperatingCity: " <> show notEnabled

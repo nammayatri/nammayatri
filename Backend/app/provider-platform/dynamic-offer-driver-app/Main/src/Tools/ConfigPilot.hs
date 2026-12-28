@@ -13,6 +13,7 @@ import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Getter (invalidateConfigsInMem)
 import Lib.ConfigPilot.Interface.Types (getConfig, getConfigFromDB, getConfigList)
 import Lib.Yudhishthira.Storage.Beam.BeamFlow
 import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as LYTBF
@@ -32,7 +33,9 @@ import Storage.ConfigPilot.Config.DocumentVerificationConfig (DocumentVerificati
 import Storage.ConfigPilot.Config.DocumentVerificationStagesConfig (DocumentVerificationStagesConfigDimensions (..))
 import Storage.ConfigPilot.Config.DriverPoolConfig (DriverPoolConfigDimensions (..))
 import Storage.ConfigPilot.Config.Exophone (ExophoneDimensions (..))
-import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
+import Storage.ConfigPilot.Config.FinanceAccountConfig (FinanceAccountConfigDimensions (..))
+import qualified Storage.ConfigPilot.Config.FinanceAccountConfig as FACC
+import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..), fleetConfigsLiveInDvc)
 import Storage.ConfigPilot.Config.GoHomeConfig (GoHomeConfigDimensions (..))
 import Storage.ConfigPilot.Config.IssueConfig (IssueConfigDimensions (..))
 import Storage.ConfigPilot.Config.LeaderBoardConfigs (LeaderBoardConfigsDimensions (..))
@@ -96,7 +99,7 @@ returnConfigs logicDomain merchantOpCityId merchantId opCity = do
       msuc <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       return LYT.TableDataResp {configs = map A.toJSON (maybeToList msuc)}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationConfig -> do
-      dvCfg <- getConfigList (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing})
+      dvCfg <- getConfigList (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing, role = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON dvCfg}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationStagesConfig -> do
       dvsCfg <- getConfigList (DocumentVerificationStagesConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, applicableTo = Nothing, documentCategory = Nothing})
@@ -111,6 +114,9 @@ returnConfigs logicDomain merchantOpCityId merchantId opCity = do
     LYT.DRIVER_CONFIG LYT.LeaderBoardConfig -> do
       lbCfg <- getConfigList (LeaderBoardConfigsDimensions {merchantOperatingCityId = merchantOpCityId.getId, leaderBoardType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON lbCfg}
+    LYT.DRIVER_CONFIG LYT.FinanceAccountConfig -> do
+      facCfg <- getConfigList (FinanceAccountConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, counterpartyType = Nothing})
+      return LYT.TableDataResp {configs = map A.toJSON facCfg}
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       reminderCfg <- getConfigList (ReminderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON reminderCfg}
@@ -178,7 +184,7 @@ returnDBConfigs logicDomain merchantOpCityId merchantId opCity = do
       msuc <- getConfigFromDB (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
       return LYT.TableDataResp {configs = map A.toJSON (maybeToList msuc)}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationConfig -> do
-      dvCfg <- getConfigFromDB (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing})
+      dvCfg <- getConfigFromDB (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing, vehicleCategory = Nothing, onboardingType = Nothing, role = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON dvCfg}
     LYT.DRIVER_CONFIG LYT.DocumentVerificationStagesConfig -> do
       dvsCfg <- getConfigFromDB (DocumentVerificationStagesConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, applicableTo = Nothing, documentCategory = Nothing})
@@ -189,6 +195,9 @@ returnDBConfigs logicDomain merchantOpCityId merchantId opCity = do
     LYT.DRIVER_CONFIG LYT.LeaderBoardConfig -> do
       lbCfg <- getConfigFromDB (LeaderBoardConfigsDimensions {merchantOperatingCityId = merchantOpCityId.getId, leaderBoardType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON lbCfg}
+    LYT.DRIVER_CONFIG LYT.FinanceAccountConfig -> do
+      facCfg <- getConfigFromDB (FinanceAccountConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, counterpartyType = Nothing})
+      return LYT.TableDataResp {configs = map A.toJSON facCfg}
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       reminderCfg <- getConfigFromDB (ReminderConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Nothing})
       return LYT.TableDataResp {configs = map A.toJSON reminderCfg}
@@ -260,7 +269,19 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
     LYT.DRIVER_CONFIG LYT.TagActionNotificationConfig -> do
       handleConfigUpdateViaJson (\mocId' -> SQTANC.findAllByMerchantOperatingCityId (cast mocId')) (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.TagActionNotificationConfig)) SQTANC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.DRIVER_CONFIG LYT.FleetOwnerDocumentVerificationConfig -> do
+      whenM (fleetConfigsLiveInDvc (cast merchantOpCityId)) $
+        throwError $ InvalidRequest "Fleet document configs of this city are in DocumentVerificationConfig; conclude the change there."
       handleConfigUpdateViaJson (\mocId' -> SQFODVC.findAllByMerchantOpCityId Nothing Nothing mocId') (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.FleetOwnerDocumentVerificationConfig)) SQFODVC.updateByPrimaryKey (cast merchantOpCityId)
+    LYT.DRIVER_CONFIG LYT.FinanceAccountConfig -> do
+      -- The runtime reads the stored rows through the finance kernel (its own per-merchant cache), never through
+      -- Config Pilot, so conclude stores the rows as the concluded version leaves them (other configs store the
+      -- previous base and apply the promoted version when read), and each changed row clears the kernel's cache.
+      concludedLogics <- map (.logic) <$> LTSCADLE.findByDomainAndVersion concludeReq.domain concludeReq.version
+      configs <- FACC.findAllForCity (cast merchantOpCityId)
+      let configWrapper = convertToConfigWrapper configs
+      patchedConfigs <- applyLogicsToConfig concludedLogics configWrapper
+      mapM_ FACC.updateAndClearCache =<< getConfigsToUpdateViaJson configWrapper patchedConfigs
+      DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.FinanceAccountConfig)
     LYT.DRIVER_CONFIG LYT.ReminderConfig -> do
       handleConfigUpdateViaJson SQRMC.findAllByMerchantOpCityId (DynamicLogic.deleteConfigHashKey (cast merchantOpCityId) (LYT.DRIVER_CONFIG LYT.ReminderConfig)) SQRMC.updateByPrimaryKey (cast merchantOpCityId)
     LYT.DRIVER_CONFIG LYT.RideEditChargeConfig -> do
@@ -280,8 +301,11 @@ handleConfigDBUpdate merchantOpCityId concludeReq baseLogics mbMerchantId opCity
         (map (\cfg -> LYT.Config {config = cfg, extraDimensions = Nothing, identifier = 0}) configs)
 
     applyPatchToConfig :: forall b m. (FromJSON b, MonadFlow m, ToJSON b) => [LYT.Config b] -> m [LYT.Config b]
-    applyPatchToConfig configWrapper = do
-      patchedConfigs <- mapM (LYTU.runLogics baseLogics) configWrapper
+    applyPatchToConfig = applyLogicsToConfig baseLogics
+
+    applyLogicsToConfig :: forall b m. (FromJSON b, MonadFlow m, ToJSON b) => [A.Value] -> [LYT.Config b] -> m [LYT.Config b]
+    applyLogicsToConfig logics configWrapper = do
+      patchedConfigs <- mapM (LYTU.runLogics logics) configWrapper
       mapM
         ( \resp ->
             case (A.fromJSON (resp.result) :: A.Result (LYT.Config b)) of
@@ -415,3 +439,11 @@ toCacheConfigType cfgType = case cfgType of
   LYT.MerchantServiceUsageConfig -> LYT.MerchantServiceUsageConfigDriver
   LYT.MerchantServiceConfig -> LYT.MerchantServiceConfigDriver
   other -> other
+
+invalidateConfigCaches :: (MonadFlow m, CacheFlow m r, CoreMetrics m, HasInMemEnv r) => LYT.ConfigType -> m ()
+invalidateConfigCaches cfgType = invalidateConfigsInMem (cacheConfigTypesToInvalidate cfgType)
+
+cacheConfigTypesToInvalidate :: LYT.ConfigType -> [LYT.ConfigType]
+cacheConfigTypesToInvalidate cfgType = case toCacheConfigType cfgType of
+  LYT.DocumentVerificationConfig -> [LYT.DocumentVerificationConfig, LYT.FleetOwnerDocumentVerificationConfig]
+  other -> [other]

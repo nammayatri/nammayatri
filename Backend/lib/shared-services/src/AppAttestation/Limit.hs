@@ -30,7 +30,7 @@ withinLimit key limit windowSeconds = (<= fromIntegral limit) <$> recordHit key 
 recordHit :: (MonadFlow m, CacheFlow m r) => Text -> Int -> m Integer
 recordHit key windowSeconds = do
   windowKey <- currentWindowKey key windowSeconds
-  hits <- Hedis.incr windowKey
+  hits <- Hedis.incr Hedis.ApproxCounter windowKey
   when (hits == 1) $ Hedis.expire windowKey windowSeconds
   pure hits
 

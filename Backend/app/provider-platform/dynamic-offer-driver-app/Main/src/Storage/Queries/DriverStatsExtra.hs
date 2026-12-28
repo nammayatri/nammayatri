@@ -152,7 +152,7 @@ incrementTotalRidesAndTotalDistAndIdleTime (Id driverId') rideDist = do
     totalRideKey :: (Maybe Int) <- Redis.safeGet $ mkCachedKeyTotalRidesByDriverId (Id driverId')
     case totalRideKey of
       Nothing -> Redis.setExp (mkCachedKeyTotalRidesByDriverId (Id driverId')) (rides + 1) 86400
-      Just _ -> void $ Redis.incr (mkCachedKeyTotalRidesByDriverId (Id driverId'))
+      Just _ -> void $ Redis.incr Redis.ApproxCounter (mkCachedKeyTotalRidesByDriverId (Id driverId'))
     pure (rides + 1)
 
 findTotalRides :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> m (Int, Meters)

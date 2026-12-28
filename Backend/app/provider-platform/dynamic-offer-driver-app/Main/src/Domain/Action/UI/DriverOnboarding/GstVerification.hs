@@ -146,7 +146,7 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
   let gstPanLinkCheckRequired = DCommon.checkFleetOwnerRole person.role && fromMaybe False transporterConfig.isGstPanLinkCheckRequired
   promoteToBusinessFleet <-
     if person.role == Person.FLEET_OWNER
-      then (/= Just FOI.RENTAL_FLEET) . fmap (.fleetType) <$> QFOI.findByPrimaryKey person.id
+      then (`notElem` [Just FOI.RENTAL_FLEET, Just FOI.DRIVER_PAID_FLEET]) . fmap (.fleetType) <$> QFOI.findByPrimaryKey person.id
       else pure False
   let runBody = do
         -- Inside the lock so the read of the existing PAN and the create of this GST
