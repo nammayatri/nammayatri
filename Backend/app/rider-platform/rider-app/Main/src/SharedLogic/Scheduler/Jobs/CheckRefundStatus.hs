@@ -22,6 +22,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import Kernel.External.MasterCloudForward (HasMasterCloudForwarder)
+import qualified Kernel.External.Payment.Types as PaymentTypes
 import Kernel.External.Types (SchedulerFlow, ServiceFlow)
 import Kernel.Prelude
 import Kernel.Sms.Config (SmsConfig)
@@ -48,7 +49,10 @@ import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import qualified SharedLogic.RiderPayment.Refund as Refund
 import Storage.Beam.SchedulerJob ()
+import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Person as QP
+import qualified Storage.Queries.Ride as QRide
+import qualified Tools.Fields as Fields
 import Tools.Metrics.BAPMetrics (HasBAPMetrics)
 import qualified Tools.Payment as Payment
 import qualified UrlShortner.Common as UrlShortner
@@ -145,8 +149,20 @@ processRefundStatus refundEntry person paymentOrder = do
   -- gateway: keep asking it until the gateway answers.
   kernelTransfer <- Refund.transferOfAttempt refundEntry.id
   let unknownDepositOutcome = isJust kernelTransfer && Refund.unknownRefundOutcome refundEntry
-  if refundEntry.status `elem` nonTerminalStatuses || unknownDepositOutcome
-    then do
+      stillOpen = refundEntry.status `elem` nonTerminalStatuses || unknownDepositOutcome
+  case kernelTransfer of
+    _ | not stillOpen -> return False
+    -- Stripe keeps a refund as its own object: the order's status does not carry it
+    Just t | Refund.isChargeRefund t && paymentOrder.serviceProvider `elem` [PaymentTypes.Stripe, PaymentTypes.StripeTest] -> do
+      rideId <- Id <$> paymentOrder.domainEntityId & fromMaybeM (InternalError $ "No ride mapping found for order: " <> paymentOrder.id.getId)
+      ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
+      booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+      void $ SPayment.getRefundStatusForOrder booking.merchantId booking.merchantOperatingCityId booking.paymentMode paymentOrder.id (Just refundEntry.id)
+      refreshed <- fromMaybe refundEntry <$> HQRefunds.findById refundEntry.id
+      let unknownOutcome = Refund.unknownRefundOutcome refreshed
+      Refund.landAttempt Refund.fullAfterEffects refreshed.id refreshed.status unknownOutcome
+      return $ refreshed.status `elem` nonTerminalStatuses || unknownOutcome
+    _ -> do
       let orderStatusCall = Payment.orderStatus person.merchantId person.merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
           commonMerchantOperatingCityId = Kernel.Types.Id.cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity person.merchantOperatingCityId
       paymentStatusResponse <- DPayment.orderStatusService commonMerchantOperatingCityId paymentOrder.personId paymentOrder.id orderStatusCall
@@ -168,7 +184,6 @@ processRefundStatus refundEntry person paymentOrder = do
             void $ SPayment.orderStatusHandler person.merchantOperatingCityId fulfillmentHandler paymentServiceType paymentOrder orderStatusCall
           return True
         Nothing -> return unknownDepositOutcome
-    else return False
   where
     -- Helper to create fulfillment handler based on payment service type
     mkFulfillmentHandler :: Payment.PaymentServiceType -> Id DM.Merchant -> Id DPaymentOrder.PaymentOrder -> DPayment.PaymentStatusResp -> m (DPayment.PaymentFulfillmentStatus, Maybe Text, Maybe Text)
