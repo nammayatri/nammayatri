@@ -1,12 +1,12 @@
 {-# LANGUAGE PackageImports #-}
 
--- | The pickup ETA push rules (SharedLogic.SharedRoute.StopEta).
-module StopEtaTests (tests) where
+-- | The pickup ETA notification rules (SharedLogic.PickupEtaNotification).
+module PickupEtaNotificationTests (tests) where
 
 import qualified "beckn-spec" Domain.Types.Trip as Trip
 import "mobility-core" Kernel.Prelude
+import qualified "rider-app" SharedLogic.PickupEtaNotification as E
 import qualified "rider-app" SharedLogic.ScheduledNotifications as SN
-import qualified "rider-app" SharedLogic.SharedRoute.StopEta as E
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -16,7 +16,7 @@ data Row = Row {tripCategory :: Maybe Trip.TripCategory, tag :: Int}
 tests :: TestTree
 tests =
   testGroup
-    "StopEta"
+    "PickupEtaNotification"
     [ testCase "each stop's ETA adds the drives so far and the wait at each stop before it" $
         E.stopEtas 60 [300, 120, 240] @?= [300, 480, 780],
       testCase "no stops, no ETAs" $
