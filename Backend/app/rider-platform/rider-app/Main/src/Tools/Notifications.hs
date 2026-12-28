@@ -2936,6 +2936,16 @@ notifyShuttleTripPlanned person serviceDate session tripId stopName boardingAt b
           }
   notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing
 
+-- | The corporate shuttle's daily trip details on WhatsApp, for a city that sends them there too
+-- (corporateShuttleConfig.sendTripPlannedViaWhatsapp): the WHATSAPP_SHUTTLE_TRIP_PLANNED template with the rider's
+-- name, the stop they board at and when (the city's local date and time). Riders opted in only; never throws.
+whatsappShuttleTripPlanned :: ServiceFlow m r => Person -> Text -> UTCTime -> m ()
+whatsappShuttleTripPlanned person stopName boardingAt = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOperatingCityId.getId)
+  let riderName = fromMaybe "Rider" person.firstName
+  sendWhatsAppTemplateIfOptedIn person DMM.WHATSAPP_SHUTTLE_TRIP_PLANNED [Just riderName, Just stopName, Just (showLocalTime riderConfig.timeDiffFromUtc boardingAt)]
+
 -- | What the app gets with the corporate shuttle's stop-review push: it tells approved (SHUTTLE_STOP_APPROVED) from
 -- rejected (SHUTTLE_STOP_REJECTED) by notificationKey and opens the shuttle preference page. stopCode and stopName: the
 -- stop asked for; none for an own location the planner has not given a stop yet.

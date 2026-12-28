@@ -31,7 +31,8 @@ findAllByMerchantOperatingCityId merchantOperatingCityId = do findAllWithKV [Se.
 findAllByMerchantOperatingCityIdAndTimeDiffEvent ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.RideRelatedNotificationConfig.TimeDiffEvent -> m [Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig])
+  Domain.Types.RideRelatedNotificationConfig.TimeDiffEvent ->
+  m [Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig]
 findAllByMerchantOperatingCityIdAndTimeDiffEvent merchantOperatingCityId timeDiffEvent = do
   findAllWithKV
     [ Se.And
@@ -43,7 +44,8 @@ findAllByMerchantOperatingCityIdAndTimeDiffEvent merchantOperatingCityId timeDif
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m (Maybe Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig))
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m (Maybe Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig)
 findByPrimaryKey id merchantOperatingCityId = do
   findOneWithKV
     [ Se.And

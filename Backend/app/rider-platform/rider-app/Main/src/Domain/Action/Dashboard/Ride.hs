@@ -111,8 +111,8 @@ import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.Ride
-import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified SharedLogic.RiderPayment.Charge as Charge
+import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
