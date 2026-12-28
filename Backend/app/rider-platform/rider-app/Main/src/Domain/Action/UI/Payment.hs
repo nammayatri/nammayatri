@@ -88,9 +88,9 @@ import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
 import Servant (BasicAuthData)
 import qualified SharedLogic.Payment as SPayment
-import qualified SharedLogic.Towing as Towing
 import qualified SharedLogic.RiderPayment.Refund as Refund
 import qualified SharedLogic.RiderPayment.Webhook as Webhook
+import qualified SharedLogic.Towing as Towing
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
