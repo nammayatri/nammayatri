@@ -12,12 +12,15 @@ module SharedLogic.CorporateShuttle.TripRules
     localDay,
     localMidnightUtc,
     departureAt,
+    runRemade,
+    nextOwnCode,
   )
 where
 
 import Control.Applicative ((<|>))
 import Data.Containers.ListUtils (nubOrd)
 import Data.List (sortOn)
+import qualified Data.Text as T
 import Data.Time (Day, addUTCTime)
 import qualified Data.Time as DT
 import qualified Domain.Types.RiderConfig as DRC
@@ -77,3 +80,18 @@ localMidnightUtc timeDiff day = addUTCTime (negate $ fromIntegral timeDiff.getSe
 -- | GTFS departure: seconds after local midnight of the service day (may exceed 24h for a late trip).
 departureAt :: Seconds -> Day -> Int -> UTCTime
 departureAt timeDiff day secondsAfterMidnight = addUTCTime (fromIntegral secondsAfterMidnight) (localMidnightUtc timeDiff day)
+
+-- | Whether a run already with the driver platform has to be made again for its route's new stops: it starts elsewhere or
+-- at another time, or its stops come in another order or by another name. Only stops with riders count (before, after: each
+-- one's code, name and time), as only those are the driver's; a stop taken off, or one more on the way, joins the run as it is.
+runRemade :: [(Text, Text, Int)] -> [(Text, Text, Int)] -> Int -> Int -> Bool
+runRemade before' after startBefore startAfter
+  | null before' || null after = False
+  | otherwise = startBefore /= startAfter || shared before' (codes after) /= shared after (codes before')
+  where
+    codes stops = [code | (code, _, _) <- stops]
+    shared stops others = [(code, name) | (code, name, _) <- stops, code `elem` others]
+
+-- | A code of its own under the prefix: one past the highest number any of the codes has, so never one in use.
+nextOwnCode :: Text -> [Text] -> Text
+nextOwnCode prefix codes = prefix <> show (1 + maximum (0 : mapMaybe (\code -> T.stripPrefix prefix code >>= readMaybe . T.unpack) codes) :: Int)

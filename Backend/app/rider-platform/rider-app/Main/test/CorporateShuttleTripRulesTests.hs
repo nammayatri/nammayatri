@@ -144,7 +144,20 @@ tests =
         S.legPoint (withStop DRTL.CHOSEN homeLeg) @?= stopAt,
       testCase "a stop the planner gave is its answer, not its input: the leg is still planned from home" $ do
         S.chosenStop (withStop DRTL.PLANNED homeLeg) @?= Nothing
-        S.legPoint (withStop DRTL.PLANNED homeLeg) @?= home
+        S.legPoint (withStop DRTL.PLANNED homeLeg) @?= home,
+      testCase "a run with its driver is made again for another order, name or start, not for a stop more or less" $ do
+        let was = [("S1", "One", 480), ("S2", "Two", 490), ("S3", "Three", 500)]
+            remade after start = R.runRemade was after 480 start
+        remade was 480 @?= False
+        remade [("S1", "One", 480), ("S2", "Two", 490), ("NEW", "New", 495), ("S3", "Three", 502)] 480 @?= False
+        remade [("S1", "One", 480), ("S3", "Three", 500)] 480 @?= False
+        remade [("S1", "One", 480), ("S3", "Three", 490), ("S2", "Two", 500)] 480 @?= True
+        remade [("S1", "First", 480), ("S2", "Two", 490), ("S3", "Three", 500)] 480 @?= True
+        remade was 470 @?= True
+        remade [] 480 @?= False,
+      testCase "a new route never takes a code in use, nor one between them" $ do
+        R.nextOwnCode "CORP-NY-X" ["CORP-NY-1", "CORP-NY-X1", "CORP-NY-X4", "CORP-ACME-X9"] @?= "CORP-NY-X5"
+        R.nextOwnCode "CORP-NY-X" ["CORP-NY-7"] @?= "CORP-NY-X1"
     ]
 
 home, stopAt :: LatLong
