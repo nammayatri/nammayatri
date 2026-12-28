@@ -103,6 +103,24 @@ validateUpdateDriverNameReqWithLooseCheck UpdateDriverNameReq {..} =
       validateField "lastName" lastName $ InMaybe (MaxLength 50 `And` P.nameWithSymbols)
     ]
 
+validateUpdateDriverGovtSchemeReq :: Validate UpdateDriverGovtSchemeReq
+validateUpdateDriverGovtSchemeReq UpdateDriverGovtSchemeReq {..} =
+  sequenceA_
+    [ validateField "pranNumber" pranNumber $ InMaybe $ ExactLength 12 `And` star P.digit,
+      validateField "panNumber" panNumber $ InMaybe panFormat,
+      validateField "uanNumber" uanNumber $ InMaybe $ ExactLength 12 `And` star P.digit
+    ]
+  where
+    panFormat = mconcat (replicate 5 P.latinUC) <> mconcat (replicate 4 P.digit) <> P.latinUC
+
+instance HideSecrets UpdateDriverGovtSchemeReq where
+  hideSecrets UpdateDriverGovtSchemeReq {..} =
+    UpdateDriverGovtSchemeReq
+      { pranNumber = maskText <$> pranNumber,
+        panNumber = maskText <$> panNumber,
+        uanNumber = maskText <$> uanNumber
+      }
+
 instance HideSecrets ClearDriverFeeReq where
   hideSecrets = identity
 

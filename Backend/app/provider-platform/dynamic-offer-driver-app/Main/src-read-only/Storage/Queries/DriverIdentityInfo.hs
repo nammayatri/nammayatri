@@ -65,9 +65,12 @@ updateByPrimaryKey (Domain.Types.DriverIdentityInfo.DriverIdentityInfo {..}) = d
   _now <- getCurrentTime
   updateWithKV
     [ Se.Set Beam.address address,
+      Se.Set Beam.addressCity addressCity,
       Se.Set Beam.addressDocumentType addressDocumentType,
+      Se.Set Beam.addressPincode addressPincode,
       Se.Set Beam.addressState addressState,
       Se.Set Beam.courtRecord (Data.Aeson.toJSON <$> courtRecord),
+      Se.Set Beam.fatherName fatherName,
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId merchantOperatingCityId),
       Se.Set Beam.nomineeDob nomineeDob,
@@ -83,11 +86,14 @@ instance FromTType' Beam.DriverIdentityInfo Domain.Types.DriverIdentityInfo.Driv
       Just
         Domain.Types.DriverIdentityInfo.DriverIdentityInfo
           { address = address,
+            addressCity = addressCity,
             addressDocumentType = addressDocumentType,
+            addressPincode = addressPincode,
             addressState = addressState,
             courtRecord = Kernel.Utils.JSON.valueToMaybe =<< courtRecord,
             createdAt = createdAt,
             driverId = Kernel.Types.Id.Id driverId,
+            fatherName = fatherName,
             merchantId = Kernel.Types.Id.Id merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id merchantOperatingCityId,
             nomineeDob = nomineeDob,
@@ -100,11 +106,14 @@ instance ToTType' Beam.DriverIdentityInfo Domain.Types.DriverIdentityInfo.Driver
   toTType' (Domain.Types.DriverIdentityInfo.DriverIdentityInfo {..}) = do
     Beam.DriverIdentityInfoT
       { Beam.address = address,
+        Beam.addressCity = addressCity,
         Beam.addressDocumentType = addressDocumentType,
+        Beam.addressPincode = addressPincode,
         Beam.addressState = addressState,
         Beam.courtRecord = Data.Aeson.toJSON <$> courtRecord,
         Beam.createdAt = createdAt,
         Beam.driverId = Kernel.Types.Id.getId driverId,
+        Beam.fatherName = fatherName,
         Beam.merchantId = Kernel.Types.Id.getId merchantId,
         Beam.merchantOperatingCityId = Kernel.Types.Id.getId merchantOperatingCityId,
         Beam.nomineeDob = nomineeDob,

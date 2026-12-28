@@ -155,6 +155,7 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
 import SharedLogic.Analytics as Analytics
 import qualified SharedLogic.Association.Change as AC
 import qualified SharedLogic.DriverFleetOperatorAssociation as DFOA
+import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverOnboarding.Common as SOnbCommon
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
@@ -328,7 +329,7 @@ getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcI
   medicalCertificateImgs <- whenMatch DVC.MedicalCertificate $ getDriverImages merchant.id DVC.MedicalCertificate
   commonDocumentsData <- runInReplica (QCommonDriverOnboardingDocuments.findByDriverId (Just (cast driverId)))
   let commonDocuments = map toCommonDocumentItem $ filter (\doc -> matches doc.documentType) commonDocumentsData
-  allDlImgs <- runInReplica (QDL.findAllByImageId (map (Id) $ mapMaybe listToMaybe dlImgs))
+  allDlImgs <- runInReplica (QDL.findAllByImageId (map Id $ mapMaybe listToMaybe dlImgs))
   allRCImgs <- runInReplica (QRC.findAllByImageId (map (.id) vehRegImgs))
   allDLDetails <- mapM convertDLToDLDetails allDlImgs
   allRCDetails <- mapM convertRCToRCDetails allRCImgs
@@ -2729,7 +2730,7 @@ approveAndUpdateLocalResidenceProof req merchantId merchantOperatingCityId = do
         (Just addressState)
         (Just (DDriver.castFromCommon proofDocumentType))
         image.personId
-    else do
+    else Redis.withWaitAndLockRedis (DIInfo.driverIdentityInfoLockKey image.personId) 10 50000 $ do
       mbInfo <- QDII.findByPrimaryKey image.personId
       case mbInfo of
         Just info ->
@@ -2743,6 +2744,9 @@ approveAndUpdateLocalResidenceProof req merchantId merchantOperatingCityId = do
                 DII.addressState = Just addressState,
                 DII.addressDocumentType = Just (DDriver.castFromCommon proofDocumentType),
                 DII.address = Just address,
+                DII.addressCity = Nothing,
+                DII.addressPincode = Nothing,
+                DII.fatherName = Nothing,
                 DII.courtRecord = Nothing,
                 DII.nomineeDob = Nothing,
                 DII.nomineeName = Nothing,
@@ -2900,7 +2904,9 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
           person <- QPerson.findById image.personId >>= fromMaybeM (PersonNotFound image.personId.getId)
           if DCommon.checkFleetOwnerRole person.role
             then QFOI.updateLocalAddressDetails Nothing Nothing Nothing image.personId
-            else QDII.updateLocalAddressDetails Nothing Nothing Nothing image.personId
+            else
+              Redis.withWaitAndLockRedis (DIInfo.driverIdentityInfoLockKey image.personId) 10 50000 $
+                QDII.updateLocalAddressDetails Nothing Nothing Nothing image.personId
         DVC.UDYAMCertificate -> do
           rejectImage imageId
           mbUdyam <- QUdyam.findByImageId imageId
