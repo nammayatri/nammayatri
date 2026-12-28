@@ -294,6 +294,7 @@ data CorporateShuttleConfig = CorporateShuttleConfig
     finaliseBeforeSec :: Kernel.Prelude.Int,
     planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
     requireSubscription :: Kernel.Prelude.Bool,
+    sendTripPlannedViaWhatsapp :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     vehicles :: Kernel.Prelude.Maybe [Domain.Types.RiderConfig.ShuttleVehicle]
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)

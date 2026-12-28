@@ -67,6 +67,7 @@ import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.SearchRequest as Fields
+import Domain.Types.SharedRoute (runReplacedCancellationReason)
 import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DV
@@ -1486,7 +1487,11 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
     else
       if isJust booking.supersededByBookingId
         then logInfo $ "Skipping cancel push for booking " <> booking.id.getId <> ": swapped out for a closer driver"
-        else Notify.notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParties
+        else -- a seat on a shared run dropped to be sent again: the seat replacing it follows and names this one
+
+          if mbReasonCode == Just runReplacedCancellationReason
+            then logInfo $ "Skipping cancel push for booking " <> booking.id.getId <> ": its shared run is replaced, the seat superseding it follows"
+            else Notify.notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParties
   when (booking.isDashboardRequest == Just True && riderConfig.autoSendBookingDetailsViaWhatsapp == Just True) $ do
     fork "Sending Dashboard Cancelled Ride Message" $ do
       sendBookingCancelledMessageViaWhatsapp booking.riderId riderConfig
