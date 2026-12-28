@@ -17,6 +17,7 @@ module SharedLogic.ScheduledNotifications where
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.Ride as DR
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
+import Domain.Types.Trip (TripCategory)
 import Kernel.External.Types (SchedulerFlow)
 import Kernel.Prelude
 import Kernel.Utils.Common
@@ -24,13 +25,15 @@ import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import SharedLogic.JobScheduler
 import Storage.Beam.SchedulerJob ()
 
+-- | The rows for the trip category, or the rows without a trip category when it has none.
+forTripCategory :: HasField "tripCategory" a (Maybe TripCategory) => Maybe TripCategory -> [a] -> [a]
+forTripCategory tripCategory rows =
+  case filter (\row -> isJust tripCategory && row.tripCategory == tripCategory) rows of
+    [] -> filter (isNothing . (.tripCategory)) rows
+    own -> own
+
 pushReminderUpdatesInScheduler :: (MonadFlow m, SchedulerFlow r, EsqDBFlow m r, CacheFlow m r, HasField "blackListedJobs" r [Text]) => DB.Booking -> DR.Ride -> UTCTime -> DRN.RideRelatedNotificationConfig -> m ()
-pushReminderUpdatesInScheduler booking ride now DRN.RideRelatedNotificationConfig {..} = do
-  let eventAt = case timeDiffEvent of
-        DRN.RIDE_ASSIGNED -> ride.createdAt -- gives the time of TRIP_ASSIGNED
-        DRN.PICKUP_TIME -> booking.startTime -- scheduled time
-        DRN.START_TIME -> fromMaybe now ride.rideStartTime
-        DRN.END_TIME -> fromMaybe now ride.rideEndTime
+pushReminderUpdatesInScheduler booking ride now DRN.RideRelatedNotificationConfig {..} = whenJust mbEventAt $ \eventAt -> do
   let currentTimeDiffFromEventTime = diffUTCTime eventAt now
       toSchedule = if onScheduledBooking then booking.isScheduled else True
   when (toSchedule && (eventTime /= DRN.PreEvent || currentTimeDiffFromEventTime >= timeDiff)) do
@@ -47,3 +50,10 @@ pushReminderUpdatesInScheduler booking ride now DRN.RideRelatedNotificationConfi
           bookingId = booking.id,
           personId = booking.riderId
         }
+  where
+    mbEventAt = case timeDiffEvent of
+      DRN.RIDE_ASSIGNED -> Just ride.createdAt -- gives the time of TRIP_ASSIGNED
+      DRN.PICKUP_TIME -> Just booking.startTime -- scheduled time
+      DRN.START_TIME -> Just $ fromMaybe now ride.rideStartTime
+      DRN.END_TIME -> Just $ fromMaybe now ride.rideEndTime
+      DRN.PICKUP_ETA -> Nothing -- sent by the pickup ETA job

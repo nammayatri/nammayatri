@@ -80,6 +80,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.SafetyIVR
 import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
+import "rider-app" SharedLogic.Scheduler.Jobs.SendPickupEtaNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
@@ -184,6 +185,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env riderChargeDeadlineJob
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
           & putAppJobHandlerInListWrapper flowRt appEnv finaliseShuttleSessions
+          & putAppJobHandlerInListWrapper flowRt appEnv sendPickupEtaNotification
     }
 
 runRiderAppScheduler ::
