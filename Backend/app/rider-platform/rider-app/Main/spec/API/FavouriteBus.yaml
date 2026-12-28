@@ -22,6 +22,7 @@ types:
     riderGeoHash: "Maybe !Text"
     reminderWindowMins: Int
     notifyOnce: Bool
+    notifyOnceDate: "Maybe UTCTime"
 
   FavouriteBusListRes:
     list: "[FavouriteBusAPIEntity]"

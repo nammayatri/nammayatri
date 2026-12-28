@@ -284,6 +284,7 @@ endFavouriteBusCard person savedLocation =
               liveActivityDismissalDate = Just nowUnix,
               liveActivityAlertTitle = Nothing,
               liveActivityAlertBody = Nothing,
+              liveActivityAlertSound = Nothing,
               liveActivityApnsPriority = "10"
             }
     result <- try @_ @SomeException $ sendLiveActivityToPerson person.merchantId person.merchantOperatingCityId person.id person.deviceToken endReq
@@ -445,6 +446,7 @@ notifyOnRideSearchExpired searchReq = do
               liveActivityDismissalDate = Nothing,
               liveActivityAlertTitle = Just "LIVE",
               liveActivityAlertBody = Nothing,
+              liveActivityAlertSound = Nothing,
               liveActivityApnsPriority = "10"
             }
       dynamicNotifyPerson
@@ -581,6 +583,7 @@ notifyOnDriverAssignedWith category pushKey booking ride = do
                   liveActivityDismissalDate = Nothing,
                   liveActivityAlertTitle = Just "LIVE",
                   liveActivityAlertBody = Nothing,
+                  liveActivityAlertSound = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -657,6 +660,7 @@ notifyOtpRideConfirmed booking otp = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -814,6 +818,7 @@ notifyOnRideStarted booking ride = do
                   liveActivityDismissalDate = Nothing,
                   liveActivityAlertTitle = Just "LIVE",
                   liveActivityAlertBody = Nothing,
+                  liveActivityAlertSound = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -923,6 +928,7 @@ notifyOnRideCompleted booking ride otherParties rideDiscountAmount = do
                   liveActivityDismissalDate = Nothing,
                   liveActivityAlertTitle = Just "LIVE",
                   liveActivityAlertBody = Nothing,
+                  liveActivityAlertSound = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -1110,6 +1116,7 @@ notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParti
           liveActivityDismissalDate = Nothing,
           liveActivityAlertTitle = Just "LIVE",
           liveActivityAlertBody = Nothing,
+          liveActivityAlertSound = Nothing,
           liveActivityApnsPriority = "10"
         }
   forM_ (person : otherParties) $ \person' -> do
@@ -1304,6 +1311,7 @@ notifyOnEstOrQuoteReallocated cancellationSource booking estOrQuoteId = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1448,6 +1456,7 @@ notifyDriverOnTheWay personId tripCategory ride = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1529,6 +1538,7 @@ notifyDriverHasReached personId tripCategory ride = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1599,6 +1609,7 @@ notifyDriverReaching personId tripCategory ride = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -2123,6 +2134,7 @@ notifyOnTripUpdate booking mbRide err = do
                     liveActivityDismissalDate = Nothing,
                     liveActivityAlertTitle = Just "LIVE",
                     liveActivityAlertBody = Nothing,
+                    liveActivityAlertSound = Nothing,
                     liveActivityApnsPriority = "10"
                   }
             _ -> Nothing

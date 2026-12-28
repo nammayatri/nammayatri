@@ -36,7 +36,7 @@ import Producer.SchedulerJob ()
 import qualified Sequelize as Se
 import SharedLogic.Allocator
 import "rider-app" SharedLogic.FavouriteBusLive.Types (LiveRoute (..))
-import "rider-app" SharedLogic.FavouriteBusLive.Watcher (reviveStalledRoutes)
+import "rider-app" SharedLogic.FavouriteBusLive.Watcher (resetStalledGauge, reviveStalledRoutes)
 import "rider-app" SharedLogic.JobScheduler (FavouriteBusRouteTickJobData (..), RiderJobType (..))
 
 producerLockKey :: Text
@@ -115,7 +115,7 @@ runFavBusWatcher = do
   batch <- asks (.favBusWatcherBatch)
   someErr <- withTryCatch "runFavBusWatcher" $ do
     gotLock <- Hedis.tryLockRedis favBusWatcherLockKey intervalSecs
-    when gotLock $ withRiderAppKeys $ reviveStalledRoutes (fromIntegral batch) reviveRouteTick
+    if gotLock then withRiderAppKeys $ reviveStalledRoutes (fromIntegral batch) reviveRouteTick else resetStalledGauge
   case someErr of
     Left err -> logError $ "fav bus watcher pass failed: " <> show err
     Right _ -> pure ()
