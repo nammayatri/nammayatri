@@ -14,6 +14,8 @@ import qualified Data.UUID as UU
 import Environment
 import Kernel.Beam.Functions (createWithKVScheduler, updateWithKVScheduler)
 import Kernel.Prelude
+import Kernel.Storage.Hedis.AppPrefixes (riderAppPrefix)
+import qualified Kernel.Storage.Hedis.Config as HedisConfig
 import qualified Kernel.Storage.Hedis.Queries as Hedis
 import Kernel.Tools.Metrics.CoreMetrics (addSchedulerProducerStageCount)
 import Kernel.Types.CacheFlow
@@ -33,13 +35,18 @@ import Lib.Scheduler.Types as ST
 import Producer.SchedulerJob ()
 import qualified Sequelize as Se
 import SharedLogic.Allocator
-import "rider-app" SharedLogic.JobScheduler (RiderJobType (..))
+import "rider-app" SharedLogic.FavouriteBusLive.Types (LiveRoute (..))
+import "rider-app" SharedLogic.FavouriteBusLive.Watcher (reviveStalledRoutes)
+import "rider-app" SharedLogic.JobScheduler (FavouriteBusRouteTickJobData (..), RiderJobType (..))
 
 producerLockKey :: Text
 producerLockKey = "Producer:Lock:key"
 
 reviverLockKey :: Text
 reviverLockKey = "Reviver:Lock:Key"
+
+favBusWatcherLockKey :: Text
+favBusWatcherLockKey = "FavBusWatcher:Lock:Key"
 
 myShardKey :: Text
 myShardKey = "MyShard:Key"
@@ -101,6 +108,50 @@ runReviver producerType = do
         addReviverStageCount ReviverPassFailed 1
       Right _ -> pure ()
   threadDelayMilliSec 60000
+
+runFavBusWatcher :: Flow ()
+runFavBusWatcher = do
+  intervalSecs <- asks (.favBusWatcherIntervalSecs)
+  batch <- asks (.favBusWatcherBatch)
+  someErr <- withTryCatch "runFavBusWatcher" $ do
+    gotLock <- Hedis.tryLockRedis favBusWatcherLockKey intervalSecs
+    when gotLock $ withRiderAppKeys $ reviveStalledRoutes (fromIntegral batch) reviveRouteTick
+  case someErr of
+    Left err -> logError $ "fav bus watcher pass failed: " <> show err
+    Right _ -> pure ()
+  threadDelayMilliSec . Milliseconds $ intervalSecs * 1000
+
+withRiderAppKeys :: Flow a -> Flow a
+withRiderAppKeys = local (\env -> env {hedisEnv = withKeys env.hedisEnv, hedisClusterEnv = withKeys env.hedisClusterEnv})
+  where
+    withKeys hedis = hedis {HedisConfig.keyModifier = riderAppPrefix}
+
+reviveRouteTick :: LiveRoute -> Text -> Flow ()
+reviveRouteTick route chainId = do
+  now <- getCurrentTime
+  uuid <- generateGUIDText
+  maxShards <- asks (.maxShards)
+  let jobId :: Id AnyJob = Id uuid
+      jobShard :: Int = fromIntegral ((\(a, b, c, d) -> a + b + c + d) (UU.toWords (fromJust $ UU.fromText uuid))) `mod` maxShards
+      job :: Job 'FavouriteBusRouteTick =
+        Job
+          { id = jobId,
+            parentJobId = jobId,
+            scheduledAt = now,
+            jobInfo = JobInfo {jobType = sing, jobData = FavouriteBusRouteTickJobData {merchantOperatingCityId = route.cityId, integratedBppConfigId = route.integratedBppConfigId, routeCode = route.routeCode, shard = route.shard, chainId}},
+            shardId = jobShard,
+            maxErrors = 5,
+            createdAt = now,
+            updatedAt = now,
+            currErrors = 0,
+            status = Pending,
+            merchantId = route.merchantId,
+            merchantOperatingCityId = Just route.cityId
+          }
+  streamName <- asks (.streamName)
+  entryId <- asks (.entryId)
+  eqId <- generateGUID
+  void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xAdd streamName entryId [(TE.encodeUtf8 eqId, BSL.toStrict (Ae.encode (AnyJob job)))]
 
 countJobTypes :: (JobProcessor t) => ReviverJobStatus -> [AnyJob t] -> Flow ()
 countJobTypes reviverStatus jobs =
