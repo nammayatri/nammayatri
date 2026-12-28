@@ -162,6 +162,8 @@ RiderConfig:
       towingFee: Maybe HighPrecMoney # null = 500
       storageFeePerDay: Maybe HighPrecMoney # per started day a towed vehicle stays in the yard; null = 100
       plateOcrUrl: Maybe BaseUrl # Internal-OCR base URL for number plates; null = plate reading off
+      stayEndReminderMinutes: Maybe Int # minutes before a stay ends that the rider is reminded to extend it; null = 5, 0 = off
+      violationNoticeDays: Maybe Int # a violation is pushed to the riders who parked its plate in these many days; null = 30
     ParkingViolationFines:
       derive: "Eq"
       clamping: Maybe Kernel.Types.Common.HighPrecMoney # null = 0

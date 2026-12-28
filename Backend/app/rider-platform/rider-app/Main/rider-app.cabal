@@ -704,6 +704,7 @@ library
       SharedLogic.OTP
       SharedLogic.Ownership
       SharedLogic.ParkingDuty
+      SharedLogic.ParkingNotification
       SharedLogic.ParkingViolation
       SharedLogic.Pass.Eligibility
       SharedLogic.PassengerLuggage
@@ -760,6 +761,7 @@ library
       SharedLogic.Scheduler.Jobs.NyRegularInstance
       SharedLogic.Scheduler.Jobs.NyRegularMaster
       SharedLogic.Scheduler.Jobs.OnePassSweep
+      SharedLogic.Scheduler.Jobs.ParkingStayEndReminder
       SharedLogic.Scheduler.Jobs.PartnerInvoiceDataExport
       SharedLogic.Scheduler.Jobs.PassExpiryReminderMaster
       SharedLogic.Scheduler.Jobs.PaymentOrderStatusCheck
@@ -2360,6 +2362,7 @@ test-suite rider-app-test
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       ParkingDutyTests
+      ParkingPushTests
       PartnerOfferEnrollmentConfigTests
       PickupEtaNotificationTests
       RiderPaymentTests

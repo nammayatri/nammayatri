@@ -290,6 +290,17 @@ data RiderPushKey
   | RiderPush_FavBus_Scheduled
   | RiderPush_FavBus_NoBus
   | RiderPush_FavBus_Arriving
+  | -- Parking: the stay is ending, and each step of a violation of a plate the rider parked
+    RiderPush_Parking_StayEndingSoon
+  | RiderPush_Parking_Warned
+  | RiderPush_Parking_FineApproved
+  | RiderPush_Parking_Clamped
+  | RiderPush_Parking_Towed
+  | RiderPush_Parking_Paid
+  | RiderPush_Parking_Waived
+  | RiderPush_Parking_Cancelled
+  | RiderPush_Parking_Released
+  | RiderPush_Parking_BayChanged
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
   | -- Untyped: a push name held by a config row (a scheduled notification, a feedback rule) or
@@ -397,7 +408,17 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_FavBus_Live,
            RiderPush_FavBus_Scheduled,
            RiderPush_FavBus_NoBus,
-           RiderPush_FavBus_Arriving
+           RiderPush_FavBus_Arriving,
+           RiderPush_Parking_StayEndingSoon,
+           RiderPush_Parking_Warned,
+           RiderPush_Parking_FineApproved,
+           RiderPush_Parking_Clamped,
+           RiderPush_Parking_Towed,
+           RiderPush_Parking_Paid,
+           RiderPush_Parking_Waived,
+           RiderPush_Parking_Cancelled,
+           RiderPush_Parking_Released,
+           RiderPush_Parking_BayChanged
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
       <> map RiderPush_AcUpgrade_Error [minBound .. maxBound]
@@ -506,6 +527,16 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_FavBus_Scheduled -> Just "FAV_BUS_REMINDER_SCHEDULED"
     RiderPush_FavBus_NoBus -> Just "FAV_BUS_REMINDER_NO_BUS"
     RiderPush_FavBus_Arriving -> Just "FAV_BUS_REMINDER_ARRIVING"
+    RiderPush_Parking_StayEndingSoon -> Nothing
+    RiderPush_Parking_Warned -> Nothing
+    RiderPush_Parking_FineApproved -> Nothing
+    RiderPush_Parking_Clamped -> Nothing
+    RiderPush_Parking_Towed -> Nothing
+    RiderPush_Parking_Paid -> Nothing
+    RiderPush_Parking_Waived -> Nothing
+    RiderPush_Parking_Cancelled -> Nothing
+    RiderPush_Parking_Released -> Nothing
+    RiderPush_Parking_BayChanged -> Nothing
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
     RiderPush_Untyped _ -> Nothing
 
@@ -542,6 +573,16 @@ pushNotificationType = \case
   RiderPush_Frfs_TripCancelledByOperatorPass -> Just Notification.TRIGGER_FCM
   RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just Notification.TRIGGER_FCM
   RiderPush_Payment _ category -> Just category
+  RiderPush_Parking_StayEndingSoon -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_Warned -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_FineApproved -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_Clamped -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_Towed -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_Paid -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_Waived -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_Cancelled -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_Released -> Just Notification.TRIGGER_FCM
+  RiderPush_Parking_BayChanged -> Just Notification.TRIGGER_FCM
   RiderPush_Shuttle_TripPlanned -> Just Notification.PASS_RELATED
   RiderPush_Shuttle_StopApproved -> Just Notification.PASS_RELATED
   RiderPush_Shuttle_StopRejected -> Just Notification.PASS_RELATED

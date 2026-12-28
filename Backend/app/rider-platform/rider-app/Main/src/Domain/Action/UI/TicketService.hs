@@ -36,9 +36,11 @@ import qualified Domain.Types.TicketBookingPeopleCategory as DTB
 import qualified Domain.Types.TicketBookingService as DTB
 import qualified Domain.Types.TicketBookingService as Domain.Types.TicketBookingService
 import qualified Domain.Types.TicketBookingServiceCategory as DTB
+import qualified Domain.Types.TicketBookingServiceCategory as DTBSC
 import qualified Domain.Types.TicketPlace as Domain.Types.TicketPlace
 import qualified Domain.Types.TicketService as Domain.Types.TicketService
 import qualified Domain.Types.TicketSubPlace as Domain.Types.TicketSubPlace
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Environment as Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions as B
@@ -65,9 +67,12 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder as Fields
 import Lib.Payment.Domain.Types.Refunds (Refunds (..))
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
+import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import SMS.OtpCountryRestriction (validateSmsOtpCountryCode)
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
+import SharedLogic.JobScheduler (ParkingStayEndReminderJobData (..), RiderJobType (..))
 import qualified SharedLogic.MessageBuilder as MessageBuilder
+import qualified SharedLogic.ParkingNotification as PN
 import qualified SharedLogic.TicketRule.Apply as TicketRule
 import qualified SharedLogic.TicketRule.Core
 import SharedLogic.TicketUtils
@@ -494,9 +499,65 @@ heldParkingWindows ticketService categoryId hold start end now =
 
 -- | Of these booking rows, the windows holding a space of this category.
 holdingWindows :: Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> NominalDiffTime -> Kernel.Prelude.UTCTime -> [DTB.TicketBookingService] -> [(Kernel.Prelude.UTCTime, Kernel.Prelude.UTCTime)]
-holdingWindows categoryId hold now rows = mapMaybe (\r -> (,) <$> r.startTime <*> r.expiryDate) (filter holdsCapacity rows)
-  where
-    holdsCapacity r = r.serviceCategoryId == Just categoryId && (r.status /= DTB.Pending || r.createdAt > addUTCTime (negate hold) now)
+holdingWindows categoryId hold now rows = mapMaybe rowWindow (holdingRows categoryId hold now rows)
+
+holdingRows :: Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> NominalDiffTime -> Kernel.Prelude.UTCTime -> [DTB.TicketBookingService] -> [DTB.TicketBookingService]
+holdingRows categoryId hold now = filter (\r -> r.serviceCategoryId == Just categoryId && (r.status /= DTB.Pending || r.createdAt > addUTCTime (negate hold) now))
+
+rowWindow :: DTB.TicketBookingService -> Maybe (Kernel.Prelude.UTCTime, Kernel.Prelude.UTCTime)
+rowWindow r = (,) <$> r.startTime <*> r.expiryDate
+
+-- | Moves that free `bay` in [start, end) for the stay `ownRoot`: each other stay holding it then goes, with its extensions, to the
+-- first of `others` free for its whole stay. Nothing when one has nowhere to go.
+-- shortcut: moves every stay in the way, not just enough of them; differs only for a category with several spaces.
+bayMoves ::
+  Domain.Types.TicketService.TicketService ->
+  NominalDiffTime ->
+  Kernel.Prelude.UTCTime ->
+  Kernel.Types.Id.Id DTB.TicketBookingService ->
+  [Domain.Types.ServiceCategory.ServiceCategory] ->
+  Domain.Types.ServiceCategory.ServiceCategory ->
+  Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.UTCTime ->
+  [DTB.TicketBookingService] ->
+  Environment.Flow (Maybe [([DTB.TicketBookingService], Domain.Types.ServiceCategory.ServiceCategory)])
+bayMoves ticketService hold now ownRoot others bay start end rows = do
+  let roots = nub [root | r <- holdingRows bay.id hold now rows, maybe False (TWB.overlaps start end) (rowWindow r), let root = fromMaybe r.id r.parentBookingServiceId, root /= ownRoot]
+  stays <- fmap catMaybes . forM roots $ \rootId -> do
+    root <- QTicketBookingService.findById rootId >>= fromMaybeM (InternalError $ "Parking booking missing: " <> rootId.getId)
+    stayRows <- (root :) <$> QTicketBookingService.findAllByParentBookingServiceId (Just rootId)
+    let held = holdingWindows bay.id hold now stayRows
+    pure $ (\ws -> (stayRows, (minimum (fst <$> ws), maximum (snd <$> ws)))) <$> nonEmpty held
+  let from = minimum (start :| map (fst . snd) stays)
+      to = maximum (end :| map (snd . snd) stays)
+  targetRows <- QTicketBookingService.findTimeWindowOverlapping ticketService.id from to
+  let plan = TWB.relocateStays [(c.id, c.availableSeats, holdingWindows c.id hold now targetRows) | c <- others] (sortOn (fst . snd) stays)
+  pure $ fmap (\p -> [(stayRows, c) | (stayRows, cid) <- p, c <- others, c.id == cid]) plan
+
+-- | Puts a parking stay, its booking and extension rows, on another bay of the same tariff, so its price stays the same,
+-- and tells its rider once something of it is paid. The push runs in the background, so the extension never waits on it.
+moveStay :: [DTB.TicketBookingService] -> Domain.Types.ServiceCategory.ServiceCategory -> Environment.Flow ()
+moveStay stayRows bay = do
+  forM_ stayRows $ \r -> do
+    logInfo $ "Parking booking " <> r.id.getId <> " moved to bay " <> bay.name <> " for an extension on its bay"
+    QTicketBookingService.updateByPrimaryKey r {Domain.Types.TicketBookingService.serviceCategoryId = Just bay.id}
+    QTBSC.findAllByTicketBookingServiceId r.id >>= mapM_ (\c -> QTBSC.updateByPrimaryKey c {DTBSC.serviceCategoryId = Just bay.id.getId, DTBSC.name = bay.name})
+  case stayRows of
+    root : _ | not (null (paidRows stayRows)) -> fork "parking bay changed push" $ do
+      booking <- QTB.findById root.ticketBookingId >>= fromMaybeM (InvalidRequest "Parking booking not found")
+      person <- QP.findById booking.personId >>= fromMaybeM (PersonNotFound booking.personId.getId)
+      place <- QTicketPlace.findById booking.ticketPlaceId
+      tz <- cityTimeZone booking.merchantOperatingCityId
+      PN.notifyRider
+        person
+        RiderPush_Parking_BayChanged
+        PN.ParkingPushEntity {notificationKey = "PARKING", violationId = Nothing, bookingServiceId = Just root.id.getId}
+        [ ("vehicleNumber", fromMaybe "" root.vehicleNumber),
+          ("bayName", bay.name),
+          ("startTime", maybe "" (Notifications.showLocalTime tz) root.startTime),
+          ("placeName", maybe "" (.name) place)
+        ]
+    _ -> pure ()
 
 -- | A parking category's vehicle type: a bay of a slot-level zone carries it, otherwise the category's name is the vehicle type.
 categoryVehicleType :: Domain.Types.ServiceCategory.ServiceCategory -> Text
@@ -534,6 +595,24 @@ paidRows = filter ((`elem` [DTB.Confirmed, DTB.Verified]) . (.status))
 -- Empty windows (an extension cut off by stop before it began) do not extend the stay.
 parkingChainWindow :: (DTB.TicketBookingService, [DTB.TicketBookingService]) -> Maybe (Kernel.Prelude.UTCTime, Kernel.Prelude.UTCTime)
 parkingChainWindow (root, paid) = (,) <$> root.startTime <*> (maximum <$> nonEmpty [e | r <- paid, Just s <- [r.startTime], Just e <- [r.expiryDate], e > s])
+
+-- | Queues the push that reminds the rider to extend each paid parking stay of a booking, rider_config.parkingConfig.stayEndReminderMinutes
+-- (5 when unset, 0 for none) before the stay, with its extensions, ends. In the background, so a booking never fails on it.
+scheduleStayEndReminders :: DTTB.TicketBooking -> Environment.Flow ()
+scheduleStayEndReminders booking = fork "parking stay end reminder" $ do
+  rows <- QTicketBookingService.findAllByBookingId booking.id
+  config <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
+  let minutes = fromMaybe 5 (config.parkingConfig >>= (.stayEndReminderMinutes))
+  city <- CQMOC.findById booking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound booking.merchantOperatingCityId.getId)
+  now <- getCurrentTime
+  when (minutes > 0) $
+    forM_ (filter (\r -> isJust r.startTime && isJust r.expiryDate) rows) $ \row -> do
+      chain@(root, _) <- parkingChain row
+      whenJust (parkingChainWindow chain) $ \(_, stayEnd) -> do
+        let remindAt = addUTCTime (negate . fromIntegral $ minutes * 60) stayEnd
+        when (remindAt > now) $
+          createJobIn @_ @'ParkingStayEndReminder (Just city.merchantId) (Just city.id) (diffUTCTime remindAt now) $
+            ParkingStayEndReminderJobData {bookingServiceId = root.id, stayEnd}
 
 -- | Rows that keep seat counts; parking rows (with a time window) do not.
 seatRows :: [DTB.TicketBookingService] -> [DTB.TicketBookingService]
@@ -674,15 +753,20 @@ resolveTimeWindow merchantOperatingCityId visitDate ticketService req now = do
     throwError $ InvalidRequest "This vehicle already has a booking for the selected time"
 
   -- anySlot: the first free bay by name with the same vehicle type and tariff under the same business hour; an extension keeps its bay
-  let candidates
-        | req.anySlot == Just True && isNothing extension =
-          sortOn (.name) [c | (h, c, p) <- vehicleTypes, h == req.businessHourId, p == peopleCategoryId, categoryVehicleType c == categoryVehicleType requestedCategory]
+  let sameKind = sortOn (.name) [c | (h, c, p) <- vehicleTypes, h == req.businessHourId, p == peopleCategoryId, categoryVehicleType c == categoryVehicleType requestedCategory]
+      candidates
+        | req.anySlot == Just True && isNothing extension = sameKind
         | otherwise = [requestedCategory]
       hold = TWB.parkingHoldSeconds (riderConfig.parkingConfig >>= (.holdSeconds))
   rows <- QTicketBookingService.findTimeWindowOverlapping ticketService.id start end
-  bookedCategory <-
-    TWB.firstWithRoom start end [(c, c.availableSeats, holdingWindows c.id hold now rows) | c <- candidates]
-      & fromMaybeM (InvalidRequest "Zone is full for the selected time")
+  (bookedCategory, moves) <- case TWB.firstWithRoom start end [(c, c.availableSeats, holdingWindows c.id hold now rows) | c <- candidates] of
+    Just c -> pure (c, [])
+    Nothing -> do
+      -- the parked vehicle keeps its bay, so the stays booked on it later move to another free bay of the same type and tariff
+      mbMoves <- case extension of
+        Just (rootId, _, _, _) -> bayMoves ticketService hold now rootId (filter ((/= requestedCategory.id) . (.id)) sameKind) requestedCategory start end rows
+        Nothing -> pure Nothing
+      (requestedCategory,) <$> fromMaybeM (InvalidRequest "Zone is full for the selected time") mbMoves
 
   -- An extension pays the whole-stay fee minus the fee for the stay so far, as in ParkWise.
   let fee = TWB.calculateFee tz tariff stayStart end - TWB.calculateFee tz tariff stayStart start
@@ -692,6 +776,7 @@ resolveTimeWindow merchantOperatingCityId visitDate ticketService req now = do
       if isJust extension
         then "This stay's tariff charges nothing for extra time, so it can't be extended; book the full duration instead"
         else "This booking has nothing to pay for the selected time"
+  mapM_ (uncurry moveStay) moves
   pure TimeWindowBooking {windowStart = start, windowEnd = end, windowPlate = plate, windowFee = fee, windowParent = (\(rid, _, _, _) -> rid) <$> extension, windowCategory = bookedCategory.id}
 
 -- Accumulate vendor splits from multiple sources
@@ -1882,6 +1967,7 @@ applyTicketPaymentStatus merchantId person _shortId paymentStatus =
                 LockBookingSuccess _ -> do
                   QTicketBookingService.updateAllStatusByBookingId DTB.Confirmed ticketBooking'.id
                   QTB.updateStatusByShortId DTTB.Booked _shortId
+                  scheduleStayEndReminders ticketBooking'
                 LockBookingFailed -> pure ()
               pure res'
             case res of
@@ -2127,6 +2213,7 @@ createDirectBookingForCash (personId, merchantId) mbRequestorId placeId req = do
           -- Update service statuses, then the booking, to success
           QTicketBookingService.updateAllStatusByBookingId DTB.Confirmed ticketBooking.id
           QTB.updateStatusByShortId DTTB.Booked ticketBooking.shortId
+          scheduleStayEndReminders ticketBooking
         LockBookingFailed -> do
           -- Update booking and service statuses to failed using correct shortId
           QTB.updateStatusByShortId DTTB.Failed ticketBooking.shortId
@@ -2205,6 +2292,7 @@ postTicketBookingsCashCollect (mbPersonId, merchantId) _shortId@(Kernel.Types.Id
       QTB.updateStatusByShortId DTTB.Booked _shortId
       QTicketBookingService.updateAllStatusByBookingId DTB.Confirmed ticketBooking'.id
       QTB.updatePaymentMethodByShortId (Just DTTB.CASH) _shortId
+      scheduleStayEndReminders ticketBooking'
       mapM_
         ( \tbsc ->
             whenJust tbsc.serviceCategoryId $ \serviceId ->

@@ -32,6 +32,7 @@ import qualified Domain.Types.Ride as DR
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.SavedReqLocation as DSRL
+import qualified Domain.Types.TicketBookingService as DTBS
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Dhall (FromDhall)
@@ -87,6 +88,7 @@ data RiderJobType
   | FavouriteBusRouteTick
   | FRFSTripCancel
   | OnePassSweep
+  | ParkingStayEndReminder
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 genSingletons [''RiderJobType]
@@ -135,6 +137,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SFRFSSeatHoldReaper jobData = AnyJobInfo <$> restoreJobInfo SFRFSSeatHoldReaper jobData
   restoreAnyJobInfo SDailyPassStatusUpdate jobData = AnyJobInfo <$> restoreJobInfo SDailyPassStatusUpdate jobData
   restoreAnyJobInfo SOnePassSweep jobData = AnyJobInfo <$> restoreJobInfo SOnePassSweep jobData
+  restoreAnyJobInfo SParkingStayEndReminder jobData = AnyJobInfo <$> restoreJobInfo SParkingStayEndReminder jobData
   restoreAnyJobInfo SPassExpiryReminderMaster jobData = AnyJobInfo <$> restoreJobInfo SPassExpiryReminderMaster jobData
   restoreAnyJobInfo SSettlementReportIngestion jobData = AnyJobInfo <$> restoreJobInfo SSettlementReportIngestion jobData
   restoreAnyJobInfo SReconcileRewardInflight jobData = AnyJobInfo <$> restoreJobInfo SReconcileRewardInflight jobData
@@ -488,6 +491,18 @@ data OnePassSweepJobData = OnePassSweepJobData
 instance JobInfoProcessor 'OnePassSweep
 
 type instance JobContent 'OnePassSweep = OnePassSweepJobData
+
+-- | The push a few minutes before a parking stay ends. It is sent only if the stay still ends at stayEnd: an extension queues
+-- its own reminder, and an early stop needs none.
+data ParkingStayEndReminderJobData = ParkingStayEndReminderJobData
+  { bookingServiceId :: Id DTBS.TicketBookingService,
+    stayEnd :: UTCTime
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'ParkingStayEndReminder
+
+type instance JobContent 'ParkingStayEndReminder = ParkingStayEndReminderJobData
 
 data SettlementReportIngestionJobData = SettlementReportIngestionJobData
   { merchantId :: Id DM.Merchant,
