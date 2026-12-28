@@ -20,9 +20,14 @@ data MarkAsSafeReq = MarkAsSafeReq {contacts :: Kernel.Prelude.Maybe [Data.Text.
 
 data RideDetailsForDriverRes = RideDetailsForDriverRes
   { driverName :: Data.Text.Text,
+    dropLocation :: Kernel.Prelude.Maybe SosRideLocation,
+    pickupLocation :: Kernel.Prelude.Maybe SosRideLocation,
+    rideStatus :: Kernel.Prelude.Maybe Domain.Types.Ride.RideStatus,
     trackingUrl :: Data.Text.Text,
     tripEndPos :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
     tripStartPos :: Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong,
+    vehicleColor :: Kernel.Prelude.Maybe Data.Text.Text,
+    vehicleModel :: Kernel.Prelude.Maybe Data.Text.Text,
     vehicleNumber :: Data.Text.Text,
     vehicleVariant :: Kernel.Prelude.Maybe Domain.Types.VehicleVariant.VehicleVariant
   }
@@ -45,5 +50,9 @@ data SosReq = SosReq
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data SosRes = SosRes {sosId :: Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data SosRideLocation = SosRideLocation {address :: Kernel.Prelude.Maybe Data.Text.Text, lat :: Kernel.Prelude.Double, lon :: Kernel.Prelude.Double}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

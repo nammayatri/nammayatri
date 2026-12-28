@@ -83,6 +83,7 @@ import qualified Domain.Types.HotSpotConfig as DHSC
 import qualified "beckn-spec" Domain.Types.Invoice as DTI
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantConfig as DTM
+import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.MerchantPushNotification as DTPN
 import qualified Domain.Types.MerchantServiceConfig as DTMSC
@@ -91,8 +92,10 @@ import qualified Domain.Types.PassCategory as DPC
 import qualified Domain.Types.PayoutConfig as DTP
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RideRelatedNotificationConfig as DTRN
+import qualified Domain.Types.RiderChargePolicy as DRCP
 import qualified Domain.Types.RiderConfig as DTR
 import qualified Domain.Types.StopFare as DSF
+import qualified Domain.Types.SupportRefundConfig as DSRC
 import qualified Domain.Types.Translations as DTL
 import Domain.Types.UiRiderConfig (UiRiderConfig (..))
 import qualified Domain.Types.UiRiderConfig as DTRC
@@ -120,12 +123,14 @@ import qualified Lib.Yudhishthira.Event.KaalChakra.JobControl as ChakraJobContro
 import qualified Lib.Yudhishthira.Flow.Dashboard as YudhishthiraFlow
 import Lib.Yudhishthira.SchemaTH
 import Lib.Yudhishthira.SchemaUtils
+import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicElement as CADLE
 import qualified Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicRollout as CADLR
 import qualified Lib.Yudhishthira.Storage.Queries.NammaTagTriggerV2 as QNammaTagTriggerV2
 import qualified Lib.Yudhishthira.Storage.Queries.NammaTagV2 as QNammaTagV2
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
 import qualified Lib.Yudhishthira.Types
 import qualified Lib.Yudhishthira.Types as LYTU
+import qualified Lib.Yudhishthira.Types.AppDynamicLogicElement as ADLE
 import qualified Lib.Yudhishthira.Types.AppDynamicLogicRollout as Fields
 import qualified Lib.Yudhishthira.Types.Common as C
 import qualified Lib.Yudhishthira.Types.KaalChakraJobRun as DKCJR
@@ -139,7 +144,9 @@ import SharedLogic.Offer
 import qualified SharedLogic.OfferSegment as SOfferSegment
 import qualified SharedLogic.Pass.Eligibility as SLE
 import qualified SharedLogic.PickupETA as PickupETA
+import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
 import qualified SharedLogic.Scheduler.Jobs.Chakras as Chakras
+import SharedLogic.SupportRefund.Policy (supportRefundConfigErrors)
 import Storage.Beam.SchedulerJob ()
 import Storage.Beam.Yudhishthira ()
 import qualified Storage.CachedQueries.BecknConfig as SQBecknConfig
@@ -170,7 +177,11 @@ import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsa
 import Storage.ConfigPilot.Config.PassCategory (PassCategoryDimensions (..))
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import Storage.ConfigPilot.Config.RideRelatedNotificationConfig (RideRelatedNotificationConfigDimensions (..))
+import Storage.ConfigPilot.Config.RiderChargePolicy (RiderChargePolicyDimensions (..))
+import qualified Storage.ConfigPilot.Config.RiderChargePolicy as CPRiderChargePolicy
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
+import Storage.ConfigPilot.Config.SupportRefundConfig (SupportRefundConfigDimensions (..))
+import qualified Storage.ConfigPilot.Config.SupportRefundConfig as CPSupportRefundConfig
 import Storage.ConfigPilot.Config.Translation (TranslationDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
 import qualified Storage.Queries.CancellationReason as SQCR
@@ -180,18 +191,22 @@ import qualified Storage.Queries.MerchantPaymentMethod as SQMPM
 import qualified Storage.Queries.MerchantServiceConfig as SQMSC
 import qualified Storage.Queries.PassCategory as SQPC
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.RiderChargePolicy as SQRCP
+import qualified Storage.Queries.SupportRefundConfig as SQSRC
 import qualified Storage.Queries.Translations as SQTL
 import qualified Storage.Queries.UiRiderConfig as SQU
 import Storage.Queries.UiRiderConfigExtra ()
 import qualified Tools.ConfigPilot as TC
 import qualified Tools.DynamicLogic as TDL
-import qualified Tools.Fields as Fields
 
 $(YTH.generateGenericDefault ''DTR.RiderConfig)
 $(YTH.generateGenericDefault ''CumulativeOfferReq)
 $(YTH.generateGenericDefault ''OffersFraudChecksReq)
 $(YTH.generateGenericDefault ''DTP.PayoutConfig)
 $(YTH.generateGenericDefault ''DTRN.RideRelatedNotificationConfig)
+$(YTH.generateGenericDefault ''DRCP.RiderChargePolicy)
+
+$(YTH.generateGenericDefault ''DSRC.SupportRefundConfig)
 $(YTH.generateGenericDefault ''DTM.MerchantConfig)
 $(YTH.generateGenericDefault ''DTMSUC.MerchantServiceUsageConfig)
 $(YTH.generateGenericDefault ''DTPN.MerchantPushNotification)
@@ -213,6 +228,9 @@ $(genToSchema ''CumulativeOfferReq)
 $(genToSchema ''OffersFraudChecksReq)
 $(genToSchema ''DTP.PayoutConfig)
 $(genToSchema ''DTRN.RideRelatedNotificationConfig)
+$(genToSchema ''DRCP.RiderChargePolicy)
+
+$(genToSchema ''DSRC.SupportRefundConfig)
 $(genToSchema ''DTM.MerchantConfig)
 $(genToSchema ''DTPN.MerchantPushNotification)
 $(genToSchema ''DFRFS.FRFSConfig)
@@ -435,6 +453,41 @@ postNammaTagAppDynamicLogicVerify merchantShortId opCity req = do
       let configWrap = LYTU.Config def' Nothing 1
       logicData :: (LYTU.Config DTRN.RideRelatedNotificationConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
       YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DTRN.RideRelatedNotificationConfig)) req logicData
+    LYTU.RIDER_CONFIG LYTU.RiderChargePolicy -> do
+      -- Every row of the city must stay valid as the staged rules would leave it (stored rows, base patch,
+      -- then these rules), before the change is saved.
+      cityErrors <- riderChargePolicyPatchErrors merchantOpCityId req.rules
+      when (fromMaybe False req.shouldUpdateRule && not (null cityErrors)) $
+        throwError $ InvalidRequest (Text.intercalate "; " cityErrors)
+      def' <- fromMaybeM (InvalidRequest "RiderChargePolicy not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DRCP.RiderChargePolicy))
+      let configWrap = LYTU.Config def' Nothing 1
+      logicData :: (LYTU.Config DRCP.RiderChargePolicy) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
+      verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DRCP.RiderChargePolicy)) req logicData
+      -- a construction, not an update: two response records in the types module share the errors field
+      pure
+        LYTU.AppDynamicLogicResp
+          { result = verified.result,
+            isRuleUpdated = verified.isRuleUpdated,
+            domain = verified.domain,
+            version = verified.version,
+            errors = verified.errors <> map Text.unpack cityErrors
+          }
+    LYTU.RIDER_CONFIG LYTU.SupportRefundConfig -> do
+      cityErrors <- supportRefundConfigPatchErrors merchantOpCityId req.rules
+      when (fromMaybe False req.shouldUpdateRule && not (null cityErrors)) $
+        throwError $ InvalidRequest (Text.intercalate "; " cityErrors)
+      def' <- fromMaybeM (InvalidRequest "SupportRefundConfig not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DSRC.SupportRefundConfig))
+      let configWrap = LYTU.Config def' Nothing 1
+      logicData :: (LYTU.Config DSRC.SupportRefundConfig) <- YudhishthiraFlow.createLogicData configWrap (Prelude.listToMaybe req.inputData)
+      verified <- YudhishthiraFlow.verifyAndUpdateDynamicLogic mbMerchantid (cast merchantOpCityId) (Proxy :: Proxy (LYTU.Config DSRC.SupportRefundConfig)) req logicData
+      pure
+        LYTU.AppDynamicLogicResp
+          { result = verified.result,
+            isRuleUpdated = verified.isRuleUpdated,
+            domain = verified.domain,
+            version = verified.version,
+            errors = verified.errors <> map Text.unpack cityErrors
+          }
     LYTU.RIDER_CONFIG LYTU.MerchantConfig -> do
       def' <- fromMaybeM (InvalidRequest "MerchantConfig not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DTM.MerchantConfig))
       let configWrap = LYTU.Config def' Nothing 1
@@ -709,6 +762,20 @@ getNammaTagAppDynamicLogicGetDomainSchema _mrchntShortId _opCity domain = do
         LYTU.DomainSchemaResp
           { LYTU.defaultValue = A.toJSON (LYTU.Config def' Nothing 1),
             LYTU.schema = toInlinedSchemaValue (Proxy @(LYTU.Config DTRN.RideRelatedNotificationConfig))
+          }
+    LYTU.RIDER_CONFIG LYTU.RiderChargePolicy -> do
+      def' <- fromMaybeM (InvalidRequest "RiderChargePolicy not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DRCP.RiderChargePolicy))
+      return $
+        LYTU.DomainSchemaResp
+          { LYTU.defaultValue = A.toJSON (LYTU.Config def' Nothing 1),
+            LYTU.schema = toInlinedSchemaValue (Proxy @(LYTU.Config DRCP.RiderChargePolicy))
+          }
+    LYTU.RIDER_CONFIG LYTU.SupportRefundConfig -> do
+      def' <- fromMaybeM (InvalidRequest "SupportRefundConfig not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DSRC.SupportRefundConfig))
+      return $
+        LYTU.DomainSchemaResp
+          { LYTU.defaultValue = A.toJSON (LYTU.Config def' Nothing 1),
+            LYTU.schema = toInlinedSchemaValue (Proxy @(LYTU.Config DSRC.SupportRefundConfig))
           }
     LYTU.RIDER_CONFIG LYTU.MerchantConfig -> do
       def' <- fromMaybeM (InvalidRequest "MerchantConfig not found") (Prelude.listToMaybe $ YTH.genDef (Proxy @DTM.MerchantConfig))
@@ -1063,6 +1130,12 @@ postNammaTagConfigPilotGetConfigWithDimensions merchantShortId opCity configType
     LYTU.RideRelatedNotificationConfigRider -> do
       cfgs <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = mocId, timeDiffEvent = Nothing}) (Just (SQRRNC.findAllByMerchantOperatingCityId (Id mocId) (Just [])))
       pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
+    LYTU.RiderChargePolicy -> do
+      cfgs <- getConfig (RiderChargePolicyDimensions {merchantOperatingCityId = mocId, purpose = Nothing, vehicleCategory = Nothing, isScheduled = Nothing, paymentInstrument = Nothing}) (Just (CPRiderChargePolicy.findAllCurrent (Id mocId)))
+      pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
+    LYTU.SupportRefundConfig -> do
+      cfgs <- getConfig (SupportRefundConfigDimensions {merchantOperatingCityId = mocId}) (Just (CPSupportRefundConfig.findAllCurrent (Id mocId)))
+      pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
     LYTU.HotSpotConfig -> do
       cfgs <- maybeToList <$> getConfig (HotSpotConfigDimensions {merchantOperatingCityId = mocId, merchantId = merchantOperatingCity.merchantId.getId}) Nothing
       pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
@@ -1113,6 +1186,10 @@ getNammaTagConfigPilotGetDimensionSchema _merchantShortId _opCity configType = d
       pure $ mkDimSchema (Proxy @MerchantConfigDimensions)
     LYTU.RideRelatedNotificationConfigRider ->
       pure $ mkDimSchema (Proxy @RideRelatedNotificationConfigDimensions)
+    LYTU.RiderChargePolicy ->
+      pure $ mkDimSchema (Proxy @RiderChargePolicyDimensions)
+    LYTU.SupportRefundConfig ->
+      pure $ mkDimSchema (Proxy @SupportRefundConfigDimensions)
     LYTU.HotSpotConfig ->
       pure $ mkDimSchema (Proxy @HotSpotConfigDimensions)
     LYTU.MerchantPaymentMethod ->
@@ -1171,6 +1248,31 @@ postNammaTagConfigPilotCreateRow merchantShortId opCity configType req = do
       cfg :: DTRN.RideRelatedNotificationConfig <- parseConfigData req.configData
       SQRRNC.create cfg
       invalidateConfigInMem LYTU.RideRelatedNotificationConfigRider
+    LYTU.RiderChargePolicy -> do
+      cfg :: DRCP.RiderChargePolicy <- parseConfigData req.configData
+      unless (cfg.merchantOperatingCityId == mocId) $
+        throwError $ InvalidRequest "RiderChargePolicy row must belong to this merchantOperatingCityId"
+      let rowErrors = ChargePolicy.riderChargePolicyErrors cfg
+      unless (null rowErrors) $
+        throwError $ InvalidRequest (Text.intercalate "; " rowErrors)
+      existing <- CPRiderChargePolicy.findAllCurrent mocId
+      when (any (\r -> r.purpose == cfg.purpose && r.vehicleCategory == cfg.vehicleCategory && r.isScheduled == cfg.isScheduled && r.paymentInstrument == cfg.paymentInstrument) existing) $
+        throwError $ InvalidRequest "A RiderChargePolicy row for this purpose, vehicle category, schedule and payment instrument already exists"
+      SQRCP.create cfg
+      invalidateConfigInMem LYTU.RiderChargePolicy
+    LYTU.SupportRefundConfig -> do
+      cfg :: DSRC.SupportRefundConfig <- parseConfigData req.configData
+      mocOfConfig <- CQMOC.findById mocId >>= fromMaybeM (MerchantOperatingCityNotFound mocId.getId)
+      unless (cfg.merchantOperatingCityId == mocId && cfg.merchantId == mocOfConfig.merchantId) $
+        throwError $ InvalidRequest "SupportRefundConfig row must belong to this merchant and merchantOperatingCityId"
+      let rowErrors = supportRefundConfigErrors cfg
+      unless (null rowErrors) $
+        throwError $ InvalidRequest (Text.intercalate "; " rowErrors)
+      existing <- CPSupportRefundConfig.findAllCurrent mocId
+      unless (null existing) $
+        throwError $ InvalidRequest "This city already has a SupportRefundConfig row"
+      SQSRC.create cfg
+      invalidateConfigInMem LYTU.SupportRefundConfig
     LYTU.MerchantPushNotificationRider -> do
       cfg :: DTPN.MerchantPushNotification <- parseConfigData req.configData
       SQMerchantPN.create cfg
@@ -1327,3 +1429,32 @@ chakraJobControlResult :: Either Text () -> Environment.Flow Kernel.Types.APISuc
 chakraJobControlResult = \case
   Left err -> throwError (InvalidRequest err)
   Right () -> pure Kernel.Types.APISuccess.Success
+
+-- | What is wrong with each of a city's rider Charge policy rows once @rules@ are applied on top of the
+--   base patch (SharedLogic.RiderPayment.Policy.riderChargePolicyErrors).
+riderChargePolicyPatchErrors :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> [A.Value] -> Environment.Flow [Text]
+riderChargePolicyPatchErrors merchantOpCityId rules = do
+  rows <- CPRiderChargePolicy.findAllCurrent merchantOpCityId
+  let domain = LYTU.RIDER_CONFIG LYTU.RiderChargePolicy
+  mbBase <- CADLR.findBaseRolloutByMerchantOpCityAndDomain (cast merchantOpCityId) domain
+  baseLogics <- maybe (pure []) (\base -> map (\(el :: ADLE.AppDynamicLogicElement) -> el.logic) <$> CADLE.findByDomainAndVersion domain base.version) mbBase
+  fmap concat . forM (zip [0 ..] rows) $ \(identifier, row) -> do
+    resp <- LYTU.runLogics (baseLogics <> rules) (LYTU.Config row Nothing identifier)
+    let rowName = show row.purpose <> maybe "" ((" / " <>) . show) row.vehicleCategory <> ": "
+    pure $ case A.fromJSON resp.result of
+      A.Success (cfg :: LYTU.Config DRCP.RiderChargePolicy) -> map (rowName <>) (ChargePolicy.riderChargePolicyErrors cfg.config)
+      A.Error err -> [rowName <> Text.pack err]
+
+-- | What is wrong with a city's support refund config once @rules@ are applied on top of the base patch
+--   (SharedLogic.SupportRefund.Policy.supportRefundConfigErrors).
+supportRefundConfigPatchErrors :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> [A.Value] -> Environment.Flow [Text]
+supportRefundConfigPatchErrors merchantOpCityId rules = do
+  rows <- CPSupportRefundConfig.findAllCurrent merchantOpCityId
+  let domain = LYTU.RIDER_CONFIG LYTU.SupportRefundConfig
+  mbBase <- CADLR.findBaseRolloutByMerchantOpCityAndDomain (cast merchantOpCityId) domain
+  baseLogics <- maybe (pure []) (\base -> map (\(el :: ADLE.AppDynamicLogicElement) -> el.logic) <$> CADLE.findByDomainAndVersion domain base.version) mbBase
+  fmap concat . forM (zip [0 ..] rows) $ \(identifier, row) -> do
+    resp <- LYTU.runLogics (baseLogics <> rules) (LYTU.Config row Nothing identifier)
+    pure $ case A.fromJSON resp.result of
+      A.Success (cfg :: LYTU.Config DSRC.SupportRefundConfig) -> supportRefundConfigErrors cfg.config
+      A.Error err -> [Text.pack err]

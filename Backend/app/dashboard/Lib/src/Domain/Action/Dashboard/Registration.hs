@@ -16,17 +16,22 @@
 module Domain.Action.Dashboard.Registration where
 
 import qualified Data.HashMap.Strict as HM
-import Data.List (groupBy, sortOn)
+import Data.List (groupBy, nub, nubBy, sortOn)
 import qualified Data.Map.Strict as Map
+import Data.Ord (Down (..))
 import qualified Data.Text as T
+import Data.UUID (UUID)
+import qualified Domain.Action.Dashboard.AssignmentSync as AssignSync
 import qualified Domain.Action.Dashboard.Person as DP
 import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.Entity as Entity
 import qualified Domain.Types.EntityAccess as Fields
+import qualified Domain.Types.LoginDevice as DLD
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantAccess as DAccess
 import Domain.Types.Person as DP
 import qualified Domain.Types.Person.Type as PT
+import qualified Domain.Types.PersonRoleAssignment as DPRA
 import qualified Domain.Types.RegistrationToken as DR
 import Domain.Types.Role as DRole
 import qualified Domain.Types.ServerName as DTServer
@@ -56,12 +61,14 @@ import qualified Storage.Queries.Merchant as QMerchant
 import qualified Storage.Queries.MerchantAccess as QAccess
 import qualified Storage.Queries.PasskeyCredential as QPK
 import qualified Storage.Queries.Person as QP
+import qualified Storage.Queries.PersonRoleAssignment as QPRA
 import qualified Storage.Queries.RegistrationToken as QR
 import qualified Storage.Queries.Role as QRole
 import qualified Storage.Queries.Transaction as QT
 import Tools.Auth.Capability (isSuperAdmin)
 import qualified Tools.Auth.Common as Auth
 import Tools.Auth.Dashboard
+import qualified Tools.Auth.FleetScope as FleetScope
 import Tools.Auth.Merchant
 import Tools.Error
 import qualified Tools.InternalClient as InternalClient
@@ -137,9 +144,32 @@ data LoginRes = LoginRes
     firstName :: Maybe Text,
     lastName :: Maybe Text,
     entityName :: Maybe Text,
-    entityShortIds :: [ShortId Entity.Entity]
+    entityShortIds :: [ShortId Entity.Entity],
+    -- | The person's active sessions on other browsers when this login succeeded. Empty until both
+    -- the password and the second factor have passed, and on a merchant switch.
+    otherSessions :: [OtherSession],
+    -- | True when this login ended 'otherSessions'; False when they are still running.
+    otherSessionsLoggedOut :: Bool
   }
   deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+
+data OtherSession = OtherSession
+  { -- | The device's latest session, which 'logoutOtherSessions' takes to sign the device out.
+    registrationTokenId :: Id DR.RegistrationToken,
+    -- | The name the person gave the device, if any.
+    deviceName :: Maybe Text,
+    -- | The browser's User-Agent as sent, for the frontend to describe. Nothing for sessions older
+    -- than this field.
+    userAgent :: Maybe Text,
+    loggedInAt :: UTCTime
+  }
+  deriving (Show, Eq, Generic, FromJSON, ToJSON, ToSchema)
+
+-- | Why a session token is being minted.
+data SessionReason
+  = NewLogin DLD.LoginMethod
+  | -- | An already logged-in person changing scope: not a login, so neither listed nor audited.
+    MerchantSwitch
 
 data TwoFaStatusRes = TwoFaStatusRes
   { twoFaMode :: DRole.TwoFaMode,
@@ -176,14 +206,14 @@ data FleetRegisterReq = FleetRegisterReq
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
-data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET | BOAT_FLEET | NORMAL_PRIVATE_VEHICLE_FLEET
+data FleetType = RENTAL_FLEET | NORMAL_FLEET | BUSINESS_FLEET | BOAT_FLEET | NORMAL_PRIVATE_VEHICLE_FLEET | DRIVER_PAID_FLEET
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
 login ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
     HasRequestId r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     HasFlowEnv m r '["loginRateLimitOptions" ::: APIRateLimitOptions],
     HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int],
@@ -192,14 +222,15 @@ login ::
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
-    HasFlowEnv m r '["is2faMandatory" ::: Bool],
+    HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text],
     EncFlow m r
   ) =>
+  DLD.LoginDevice ->
   LoginReq ->
   m LoginRes
-login rawReq = do
+login device rawReq = do
   let LoginReq {..} = sanitizeLoginReq rawReq
-  person <-
+  (person, loginMethod) <-
     case (mobileNumber, mobileCountryCode, tokenNo, email, password) of
       -- tokenNo branch keeps the error generic so callers can't tell
       -- "phone not registered" from "wrong token".
@@ -214,7 +245,7 @@ login rawReq = do
           Just p
             | (p.tokenNo <&> (.hash)) == Just tokenDbHash,
               p.dashboardAccessType == Just DRole.DASHBOARD_USER ->
-              pure p
+              pure (p, DLD.TOKEN_NO)
           _ -> throwError (InvalidRequest "Invalid mobile number or token")
       (_, _, _, Just em, Just pwd) -> do
         loginRateLimitOptions <- asks (.loginRateLimitOptions)
@@ -222,15 +253,12 @@ login rawReq = do
         p <- QP.findByEmailAndPassword em pwd >>= fromMaybeM (PersonDoesNotExist em)
         Auth.checkForcedPasswordChange p
         Auth.checkPasswordExpiry p
-        pure p
+        pure (p, DLD.PASSWORD)
       _ ->
         throwError $
           InvalidRequest "Provide email+password, or mobileNumber+mobileCountryCode+tokenNo"
   (merchant', city') <- resolvePrimaryMerchantCity person
-  loginRes <- generateLoginRes person merchant' otp city'
-  when (not $ T.null loginRes.authToken) $ do
-    buildAndCreateAuthTransaction DT.DashboardUserLogin person merchant'
-  pure loginRes
+  generateLoginRes loginMethod device person merchant' otp city'
 
 makeMobileHitsCountKey :: Text -> Text -> Text
 makeMobileHitsCountKey cc mobile = "MobileTokenLogin:" <> cc <> ":" <> mobile <> ":hitsCount"
@@ -257,34 +285,64 @@ sanitizeLoginReq r =
 switchMerchant ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     EncFlow m r
   ) =>
+  DLD.LoginDevice ->
   TokenInfo ->
   SwitchMerchantReq ->
   m LoginRes
-switchMerchant authToken req = do
+switchMerchant device authToken req = do
   merchant <- QMerchant.findByShortId req.merchantId >>= fromMaybeM (MerchantDoesNotExist req.merchantId.getShortId)
   merchantServerAccessCheck merchant
   person <- QP.findById authToken.personId >>= fromMaybeM (PersonDoesNotExist authToken.personId.getId)
-  generateLoginResWithoutOtp person merchant merchant.defaultOperatingCity
+  switchSession device authToken.token person merchant merchant.defaultOperatingCity
+
+-- | The fleets to work on in this session. Empty means all of the person's fleets.
+newtype SwitchScopeReq = SwitchScopeReq
+  { fleetIds :: [Text]
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema)
+
+-- | The fleets the session now works on, empty meaning all of them.
+newtype SwitchScopeRes = SwitchScopeRes
+  { fleetIds :: [Text]
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema)
+
+-- | Choose which of the caller's fleets this session works on. Only fleets the caller holds an
+-- active assignment on can be chosen. The choice lives with the session's token, so another session
+-- of the same person is not affected.
+switchScope ::
+  (BeamFlow m r, Redis.HedisFlow m r) =>
+  TokenInfo ->
+  SwitchScopeReq ->
+  m SwitchScopeRes
+switchScope tokenInfo req = do
+  -- The token names no merchant, so the fleets held on any merchant can be chosen.
+  assignments <- QPRA.findAllByPersonId tokenInfo.personId
+  let held = [a.scopeId | a <- assignments, a.status == DPRA.ACTIVE, a.scopeType == DPRA.FLEET]
+  unless (all (`elem` held) req.fleetIds) $ throwError AccessDenied
+  FleetScope.selectFleets tokenInfo.token req.fleetIds
+  pure SwitchScopeRes {fleetIds = req.fleetIds}
 
 switchMerchantAndCity ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     EncFlow m r
   ) =>
+  DLD.LoginDevice ->
   TokenInfo ->
   SwitchMerchantAndCityReq ->
   m LoginRes
-switchMerchantAndCity authToken req = do
+switchMerchantAndCity device authToken req = do
   merchant <- QMerchant.findByShortId req.merchantId >>= fromMaybeM (MerchantDoesNotExist req.merchantId.getShortId)
   merchantServerAccessCheck merchant
   person <- QP.findById authToken.personId >>= fromMaybeM (PersonDoesNotExist authToken.personId.getId)
-  generateLoginResWithoutOtp person merchant req.city
+  switchSession device authToken.token person merchant req.city
 
 -- | A person's primary merchant + operating city for a fresh session: their first enabled
 -- merchant (by shortId order) and that merchant's default city if granted, else the first granted
@@ -313,35 +371,33 @@ generateLoginRes ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
     HasRequestId r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]],
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasFlowEnv m r '["totpStepSize" ::: Maybe Int],
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
     HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
-    HasFlowEnv m r '["is2faMandatory" ::: Bool],
+    HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text],
     EncFlow m r
   ) =>
+  DLD.LoginMethod ->
+  DLD.LoginDevice ->
   DP.Person ->
   DMerchant.Merchant ->
   Maybe Text ->
   City.City ->
   m LoginRes
-generateLoginRes person merchant otp city = do
+generateLoginRes loginMethod device person merchant otp city = do
   _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
   mode <- resolve2FAMode person
   -- Master switch: when 2FA is not mandatory, skip the second factor and mint the token
   -- straight away. The resolved mode is still reported for client display.
-  is2faMandatory <- asks (.is2faMandatory)
-  (outcome, msg) <-
-    if is2faMandatory
-      then check2FA person mode otp merchant city
-      else pure (Authorized, "Logged in successfully")
-  token <-
+  (outcome, msg) <- check2FA person mode otp merchant city
+  (token, otherSessions) <-
     if outcome == Authorized
-      then generateToken (fromMaybe False person.allowMultiSession) person.id
-      else pure ""
+      then startSession (NewLogin loginMethod) device person merchant
+      else pure ("", [])
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
   pure
     LoginRes
@@ -356,22 +412,26 @@ generateLoginRes person merchant otp city = do
         firstName = Just person.firstName,
         lastName = Just person.lastName,
         entityName = listToMaybe personEntities <&> (.entityName),
-        entityShortIds = personEntities <&> (.entityShortId)
+        entityShortIds = personEntities <&> (.entityShortId),
+        otherSessions = otherSessions,
+        otherSessionsLoggedOut = not (null otherSessions) && not (allowsMultiSession person)
       }
 
 generateLoginResWithoutOtp ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
+    Auth.AuthFlow m r,
     EncFlow m r
   ) =>
+  SessionReason ->
+  DLD.LoginDevice ->
   DP.Person ->
   DMerchant.Merchant ->
   City.City ->
   m LoginRes
-generateLoginResWithoutOtp person merchant city = do
+generateLoginResWithoutOtp reason device person merchant city = do
   _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
-  token <- generateToken (fromMaybe False person.allowMultiSession) person.id
+  (token, otherSessions) <- startSession reason device person merchant
   mode <- resolve2FAMode person
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
   pure
@@ -387,8 +447,85 @@ generateLoginResWithoutOtp person merchant city = do
         firstName = Just person.firstName,
         lastName = Just person.lastName,
         entityName = listToMaybe personEntities <&> (.entityName),
-        entityShortIds = personEntities <&> (.entityShortId)
+        entityShortIds = personEntities <&> (.entityShortId),
+        otherSessions = otherSessions,
+        otherSessionsLoggedOut = not (null otherSessions) && not (allowsMultiSession person)
       }
+
+allowsMultiSession :: DP.Person -> Bool
+allowsMultiSession person = fromMaybe False person.allowMultiSession
+
+-- | Mint the session token. For a login, also audit it and return the person's sessions on other
+-- browsers, read before minting because that ends them for a single-session person. Call only once
+-- the person is fully authenticated: the list must not reach anyone else.
+startSession ::
+  ( Auth.AuthFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  SessionReason ->
+  DLD.LoginDevice ->
+  DP.Person ->
+  DMerchant.Merchant ->
+  m (Text, [OtherSession])
+startSession reason device person merchant =
+  case reason of
+    MerchantSwitch -> do
+      session <- mintSession
+      pure (session.token, [])
+    NewLogin loginMethod -> do
+      otherSessions <- mkOtherSessions device.deviceId <$> (Auth.filterActiveTokens =<< QR.findAllByPersonId person.id)
+      session <- mintSession
+      auditLogin loginMethod device person.id merchant.id session.id
+      pure (session.token, otherSessions)
+  where
+    mintSession = generateToken (allowsMultiSession person) device person.id
+
+-- | Newest first, one entry per browser. Grouped by device id and never by name, since two
+-- computers can both be "Chrome on Windows"; sessions without an id cannot be matched and are
+-- listed separately.
+mkOtherSessions :: Maybe UUID -> [DR.RegistrationToken] -> [OtherSession]
+mkOtherSessions currentDeviceId sessions =
+  toOtherSession <$> dedupe (sortOn (Down . (.createdAt)) $ filter (not . isCurrentDevice) sessions)
+  where
+    isCurrentDevice session = isJust session.deviceId && session.deviceId == currentDeviceId
+    dedupe = nubBy (\a b -> isJust a.deviceId && a.deviceId == b.deviceId)
+    toOtherSession session = OtherSession {registrationTokenId = session.id, deviceName = session.deviceName, userAgent = session.userAgent, loggedInAt = session.createdAt}
+
+auditLogin ::
+  BeamFlow m r =>
+  DLD.LoginMethod ->
+  DLD.LoginDevice ->
+  Id DP.Person ->
+  Id DMerchant.Merchant ->
+  Id DR.RegistrationToken ->
+  m ()
+auditLogin loginMethod device personId merchantId registrationTokenId =
+  auditAuthEvent DT.DashboardUserLogin personId (Just merchantId) . Just . encodeToText $
+    DLD.LoginAudit
+      { loginMethod = loginMethod,
+        registrationTokenId = registrationTokenId.getId,
+        deviceId = device.deviceId,
+        deviceName = device.deviceName,
+        userAgent = device.userAgent,
+        ipAddress = show <$> device.ipAddress
+      }
+
+-- | Writes a login or logout to the transaction log. Every one is written, whatever the merchant's
+-- trackLoginLogoutForRoles says: the log is the only lasting record of which browser a session
+-- came from and how it ended. Best-effort: it runs after the sessions have changed, so a failed
+-- write must not fail the request.
+auditAuthEvent ::
+  BeamFlow m r =>
+  DT.Endpoint DashAuth.DashboardActionType ->
+  Id DP.Person ->
+  Maybe (Id DMerchant.Merchant) ->
+  Maybe Text ->
+  m ()
+auditAuthEvent endpoint personId mbMerchantId request = do
+  result <- withTryCatch "auditAuthEvent" $ do
+    transaction <- STransaction.buildDashboardAuthTransaction endpoint personId mbMerchantId
+    QT.createDashboardTransaction transaction {DT.request = request}
+  either (\err -> logError $ "Could not write " <> show endpoint <> " for person " <> personId.getId <> ": " <> show err) pure result
 
 -- Best-effort: a missing Role or Entity does not fail the login.
 -- Merchant-scoped: a person may hold depots under several merchants, and a session for one
@@ -409,17 +546,34 @@ lookupRoleAndEntities person merchantId = do
 -- 2FA is always enforced. 'resolve2FAMode' picks the second factor: MOBILE_OTP (an SMS code) when
 -- either the person or their role is set to MOBILE_OTP; otherwise AUTHENTICATOR_APP (TOTP), the
 -- default. Both are changed through POST /user/twoFaMode, SUPER_ADMIN only.
+--
+-- Fleet scope: a role the person holds through an active assignment on a merchant in ENFORCE also
+-- counts, and only ever makes the factor stronger: if any such role is not MOBILE_OTP, the person uses
+-- AUTHENTICATOR_APP even where their own settings say MOBILE_OTP, so the weaker factor never opens a
+-- role that asks for the stronger one. On merchants not in ENFORCE assignments give no access, so
+-- nothing changes there.
+-- strongest-wins across assignment roles (not "MOBILE_OTP if any assignment role is
+-- MOBILE_OTP"), so an admin who also holds a fleet role is not downgraded to an SMS code.
 resolve2FAMode ::
   BeamFlow m r =>
   DP.Person ->
   m DRole.TwoFaMode
-resolve2FAMode person =
-  if person.twoFaMode == DRole.MOBILE_OTP
-    then pure DRole.MOBILE_OTP
+resolve2FAMode person = do
+  ownMode <-
+    if person.twoFaMode == DRole.MOBILE_OTP
+      then pure DRole.MOBILE_OTP
+      else do
+        mbRole <- QRole.findById person.roleId
+        pure $
+          if maybe False ((== DRole.MOBILE_OTP) . (.twoFaMode)) mbRole
+            then DRole.MOBILE_OTP
+            else DRole.AUTHENTICATOR_APP
+  if ownMode /= DRole.MOBILE_OTP
+    then pure ownMode
     else do
-      mbRole <- QRole.findById person.roleId
+      assignedRoles <- FleetScope.enforcedAssignmentRoles person
       pure $
-        if maybe False ((== DRole.MOBILE_OTP) . (.twoFaMode)) mbRole
+        if all ((== DRole.MOBILE_OTP) . (.twoFaMode)) assignedRoles
           then DRole.MOBILE_OTP
           else DRole.AUTHENTICATOR_APP
 
@@ -449,7 +603,8 @@ check2FA ::
     HasFlowEnv m r '["totpStepSize" ::: Maybe Int],
     HasFlowEnv m r '["totpClockSkew" ::: Maybe Int],
     HasFlowEnv m r '["twoFaOtpTTLInSecs" ::: Maybe Int],
-    HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int]
+    HasFlowEnv m r '["twoFaMaxOtpVerifyAttempts" ::: Maybe Int],
+    HasFlowEnv m r '["twoFaFixedCode" ::: Maybe Text]
   ) =>
   DP.Person ->
   DRole.TwoFaMode ->
@@ -457,16 +612,23 @@ check2FA ::
   DMerchant.Merchant ->
   City.City ->
   m (TwoFaOutcome, Text)
-check2FA person mode otp merchant city =
-  case mode of
-    DRole.AUTHENTICATOR_APP ->
+check2FA person mode otp merchant city = do
+  mbFixedCode <- asks (.twoFaFixedCode)
+  case (mbFixedCode, mode) of
+    -- a dev stack: the configured code is the second factor for everyone, whatever their mode; no enrolment, no SMS
+    (Just fixedCode, _) | mode /= DRole.PASSKEY ->
+      pure $ case otp of
+        Nothing -> (TwoFaRejected, "Enter the development code")
+        Just userOtp | userOtp == fixedCode -> (Authorized, "Logged in successfully")
+        Just _ -> (TwoFaRejected, "The development code does not match")
+    (_, DRole.AUTHENTICATOR_APP) ->
       case person.secretKey of
         Just _ -> do
           (ok, msg) <- handle2FA person.id person.secretKey otp
           pure (if ok then Authorized else TwoFaRejected, msg)
         Nothing ->
           pure (SetupRequired, "Two-factor authentication setup required. Please enrol your authenticator app before logging in.")
-    DRole.MOBILE_OTP ->
+    (_, DRole.MOBILE_OTP) ->
       case otp of
         Nothing -> do
           sendMobileLoginOtp person merchant city
@@ -474,7 +636,7 @@ check2FA person mode otp merchant city =
         Just userOtp -> do
           (ok, msg) <- verifyMobileLoginOtp person userOtp
           pure (if ok then Authorized else TwoFaRejected, msg)
-    DRole.PASSKEY ->
+    (_, DRole.PASSKEY) ->
       -- Password step satisfied; the client must complete the WebAuthn assertion through the
       -- dedicated passkey login endpoints (an assertion can't ride the single `otp` string). No
       -- token is minted here; see Domain.Action.Dashboard.Passkey.
@@ -563,7 +725,7 @@ verifyMobileLoginOtp person userOtp = do
     else do
       -- Atomic increment so concurrent attempts can't under-count against the per-OTP cap; set the
       -- expiry on the first increment so the counter still lapses with the OTP.
-      attempts <- Redis.incr (make2FALoginOtpAttemptsKey person.id)
+      attempts <- Redis.incr Redis.ApproxCounter (make2FALoginOtpAttemptsKey person.id)
       when (attempts == 1) $ do
         otpTTL <- fromMaybe 900 <$> asks (.twoFaOtpTTLInSecs)
         Redis.expire (make2FALoginOtpAttemptsKey person.id) otpTTL
@@ -684,6 +846,9 @@ initiate2FASetup Initiate2FASetupReq {..} = do
   person <- case token of
     Just authToken -> do
       personId <- Auth.verifyPerson authToken
+      -- The token names no merchant, so a session an OTP opened is checked against every merchant
+      -- the person has access to.
+      FleetScope.assertOtpSessionStillAllowedByIds authToken personId Nothing
       QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
     Nothing -> do
       email_ <- email & fromMaybeM (InvalidRequest "Email is required when token is not provided")
@@ -807,15 +972,114 @@ generateToken ::
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
   Bool ->
+  DLD.LoginDevice ->
   Id DP.Person ->
-  m Text
-generateToken allowMultiSession personId = do
-  regToken <- buildRegistrationToken personId
+  m DR.RegistrationToken
+generateToken allowMultiSession device personId = do
+  regToken <- buildRegistrationToken device personId
   unless allowMultiSession $ do
     Auth.cleanCachedTokens personId
     QR.deleteAllByPersonId personId
   QR.create regToken
-  pure $ regToken.token
+  pure regToken
+
+-- | 'generateToken' for the fleet OTP flows. The OTP only proves control of a phone number, so it is
+-- refused as soon as any role the person holds needs more than that ('FleetScope.mayOpenByOtp'): the
+-- weakest login would otherwise open the strongest role they hold. The session is marked as one an OTP
+-- opened, so it can be refused later if its holder gains such a role. A person flagged 'allowMultiSession'
+-- (fleet owners, by default) keeps their other sessions, as on a plain login.
+generateFleetOtpToken ::
+  ( Auth.AuthFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  DLD.LoginMethod ->
+  DLD.LoginDevice ->
+  DP.Person ->
+  DMerchant.Merchant ->
+  m Text
+generateFleetOtpToken loginMethod device person merchant = do
+  allowed <- FleetScope.mayOpenByOtp merchant person
+  unless allowed $
+    throwError $ InvalidRequest "This account must log in with email, password and a second factor"
+  -- 'startSession' records the device and the login, as on every login.
+  (token, _) <- startSession (NewLogin loginMethod) device person merchant
+  FleetScope.markOtpSession token
+  pure token
+
+-- | The one place a fleet OTP login becomes a session. The OTP has already been verified by the
+-- application server. The session goes to the person the OTP was issued to when that is known, and
+-- otherwise to the person the phone number matches in the dashboard; it is refused for a role an OTP
+-- must not open ('generateFleetOtpToken'), and clears the pending-verification flag when the merchant
+-- verifies fleets on login.
+mintFleetOtpSession ::
+  ( Auth.AuthFlow m r,
+    EncFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  DLD.LoginDevice ->
+  DMerchant.Merchant ->
+  City.City ->
+  Text ->
+  Text ->
+  Maybe Text ->
+  m Text
+mintFleetOtpSession device merchant city mobileNumber mobileCountryCode mbBoundPersonId = do
+  unless (city `elem` merchant.supportedOperatingCities) $
+    throwError (InvalidRequest "Invalid request city is not supported by Merchant")
+  -- An OTP bound to a person opens a session for that person only: if they are gone the login fails, and the
+  -- phone number is never used to pick someone else. The number is looked up only when the OTP names nobody.
+  person <- case mbBoundPersonId of
+    Just boundPersonId -> QP.findById (Id boundPersonId) >>= fromMaybeM (PersonDoesNotExist boundPersonId)
+    Nothing -> QP.findByMobileNumber mobileNumber mobileCountryCode >>= fromMaybeM (PersonDoesNotExist mobileNumber)
+  token <- generateFleetOtpToken DLD.FLEET_OTP device person merchant
+  when
+    ( person.verified /= Just True
+        && merchant.verifyFleetWhileLogin == Just True
+        && not (fromMaybe False merchant.requireAdminApprovalForFleetOnboarding)
+    )
+    $ QP.updatePersonVerifiedStatus person.id True
+  pure token
+
+-- | The session a newly registered fleet owner starts with: the same way a fleet OTP login becomes a session
+-- ('generateFleetOtpToken': the role check, and the session marked as one an OTP opened), for the person that was
+-- just created. Registration decides the person's verified flag itself, so unlike 'mintFleetOtpSession' this
+-- leaves it alone. The token names no city.
+mintFleetRegisterSession ::
+  ( Auth.AuthFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  DLD.LoginDevice ->
+  DMerchant.Merchant ->
+  Id DP.Person ->
+  m Text
+mintFleetRegisterSession device merchant personId = do
+  person <- QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  generateFleetOtpToken DLD.FLEET_REGISTRATION device person merchant
+
+-- | The session a switch of merchant or city hands out. A switch asks for no new proof of who the caller
+-- is, so a switch from a session an OTP opened gives another one: the merchant switched to has to allow an
+-- OTP session for this person, and the session handed out is marked.
+switchSession ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    Auth.AuthFlow m r,
+    EncFlow m r
+  ) =>
+  DLD.LoginDevice ->
+  RegToken ->
+  DP.Person ->
+  DMerchant.Merchant ->
+  City.City ->
+  m LoginRes
+switchSession device sessionToken person merchant city = do
+  fromOtp <- (.openedByOtp) <$> FleetScope.sessionState sessionToken
+  when fromOtp $ do
+    allowed <- FleetScope.mayOpenByOtp merchant person
+    unless allowed $
+      throwError $ InvalidRequest "This account must log in with email, password and a second factor"
+  res <- generateLoginResWithoutOtp MerchantSwitch device person merchant city
+  when fromOtp $ FleetScope.markOtpSession res.authToken
+  pure res
 
 logout ::
   ( BeamFlow m r,
@@ -823,26 +1087,27 @@ logout ::
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
   TokenInfo ->
+  Maybe Bool ->
   m LogoutRes
-logout tokenInfo = do
+logout tokenInfo mbLogoutFromAllDevices = do
   let personId = tokenInfo.personId
   person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   -- A person flagged allowMultiSession may hold several concurrent sessions, so logout ends
   -- only the token this request authenticated with. Everyone else is single-session, so wipe
-  -- all of their tokens (matching the login-time wipe). Use 'logoutAllMerchants' to end every
-  -- session regardless of the flag.
+  -- all of their tokens (matching the login-time wipe). logoutFromAllDevices = true wipes all
+  -- of them regardless of the flag.
   -- this function uses tokens from db, so should be called before transaction
-  let allowMultiSession = fromMaybe False person.allowMultiSession
-  case allowMultiSession of
-    True -> do
+  let logoutFromAllDevices = fromMaybe False mbLogoutFromAllDevices
+      allowMultiSession = fromMaybe False person.allowMultiSession
+  if allowMultiSession && not logoutFromAllDevices
+    then do
       Auth.cleanCachedToken tokenInfo.token
       QR.deleteByToken tokenInfo.token
-    _ -> do
+    else do
       Auth.cleanCachedTokens personId
       QR.deleteAllByPersonId personId
-  -- The token no longer names a merchant; audit the logout against the person's
-  -- home merchant when it is set and configured to track login/logout.
-  auditPersonHomeMerchant DT.DashboardUserLogout person
+  -- The token no longer names a merchant; audit the logout against the person's home merchant.
+  auditAuthEvent DT.DashboardUserLogout person.id person.merchantId Nothing
   pure $ LogoutRes "Logged out successfully"
 
 logoutAllMerchants ::
@@ -858,26 +1123,74 @@ logoutAllMerchants tokenInfo = do
   -- this function uses tokens from db, so should be called before transaction
   Auth.cleanCachedTokens personId
   QR.deleteAllByPersonId person.id
-  auditPersonHomeMerchant DT.DashboardUserLogout person
+  auditAuthEvent DT.DashboardUserLogout person.id person.merchantId Nothing
   pure $ LogoutRes "Logged out successfully from all servers"
 
--- | Write a login/logout audit transaction against the person's home merchant,
--- when it is set. One token per person means there is no session merchant to
--- attribute to; the home merchant (person.merchantId) is the stable stand-in,
--- and the per-merchant trackLoginLogoutForRoles gate still applies via
--- 'buildAndCreateAuthTransaction'.
-auditPersonHomeMerchant ::
-  BeamFlow m r =>
-  DT.Endpoint DashAuth.DashboardActionType ->
-  DP.Person ->
-  m ()
-auditPersonHomeMerchant endpoint person =
-  whenJust person.merchantId $ \mId -> do
-    mbMerchant <- QMerchant.findById mId
-    whenJust mbMerchant $ \merchant -> buildAndCreateAuthTransaction endpoint person merchant
+newtype OtherSessionsRes = OtherSessionsRes {otherSessions :: [OtherSession]}
+  deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
 
-buildRegistrationToken :: MonadFlow m => Id DP.Person -> m DR.RegistrationToken
-buildRegistrationToken personId = do
+-- | The person's other active sessions, for the profile's "Manage devices".
+listOtherSessions ::
+  ( BeamFlow m r,
+    Auth.AuthFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  TokenInfo ->
+  m OtherSessionsRes
+listOtherSessions tokenInfo = do
+  sessions <- Auth.filterActiveTokens =<< QR.findAllByPersonId tokenInfo.personId
+  pure . OtherSessionsRes $ otherSessionsOf tokenInfo.token sessions
+
+-- | Every session but this one and any other from this browser, one entry per device.
+otherSessionsOf :: Text -> [DR.RegistrationToken] -> [OtherSession]
+otherSessionsOf currentToken sessions =
+  mkOtherSessions (find ((== currentToken) . (.token)) sessions >>= (.deviceId)) $
+    filter ((/= currentToken) . (.token)) sessions
+
+-- | Nothing signs out every other session; an id signs out that device, as the login dialog lists it.
+newtype LogoutOtherSessionsReq = LogoutOtherSessionsReq {registrationTokenId :: Maybe (Id DR.RegistrationToken)}
+  deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+
+newtype LogoutSessionsRes = LogoutSessionsRes {loggedOutSessions :: Int}
+  deriving (Show, Generic, FromJSON, ToJSON, ToSchema)
+
+-- | Signs out the person's other sessions, or every session of one other device. Never the
+-- session making the request.
+logoutOtherSessions ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  TokenInfo ->
+  LogoutOtherSessionsReq ->
+  m LogoutSessionsRes
+logoutOtherSessions tokenInfo req = do
+  sessions <- QR.findAllByPersonId tokenInfo.personId
+  target <- forM req.registrationTokenId $ \tokenId ->
+    find ((== tokenId) . (.id)) sessions & fromMaybeM (InvalidRequest "Session not found")
+  let ended = sessionsToEnd tokenInfo.token target sessions
+  forM_ ended $ \session -> do
+    Auth.cleanCachedToken session.token
+    QR.deleteByToken session.token
+  unless (null ended) $ do
+    mbPerson <- QP.findById tokenInfo.personId
+    auditAuthEvent DT.DashboardUserLogout tokenInfo.personId (mbPerson >>= (.merchantId)) . Just . encodeToText $
+      DLD.SessionLogoutAudit
+        { registrationTokenId = (.id.getId) <$> find ((== tokenInfo.token) . (.token)) sessions,
+          endedRegistrationTokenIds = (.id.getId) <$> ended
+        }
+  pure $ LogoutSessionsRes (length ended)
+
+-- | The sessions a sign-out ends: every session of the target's device, or the target alone when
+-- its browser is unknown; every session when there is no target. Never the session making the
+-- request, which signs itself out through 'logout'.
+sessionsToEnd :: Text -> Maybe DR.RegistrationToken -> [DR.RegistrationToken] -> [DR.RegistrationToken]
+sessionsToEnd currentToken target = filter $ \session -> session.token /= currentToken && maybe True (onSameDevice session) target
+  where
+    onSameDevice session t = session.id == t.id || (isJust t.deviceId && session.deviceId == t.deviceId)
+
+buildRegistrationToken :: MonadFlow m => DLD.LoginDevice -> Id DP.Person -> m DR.RegistrationToken
+buildRegistrationToken device personId = do
   rtid <- generateGUID
   token <- generateGUID
   now <- getCurrentTime
@@ -887,20 +1200,13 @@ buildRegistrationToken personId = do
         token = token,
         personId = personId,
         createdAt = now,
-        enabled = True
+        enabled = True,
+        deviceId = device.deviceId,
+        deviceName = device.deviceName,
+        userAgent = device.userAgent,
+        isOtpSession = False,
+        selectedFleetIds = Nothing
       }
-
-buildAndCreateAuthTransaction ::
-  BeamFlow m r =>
-  DT.Endpoint DashAuth.DashboardActionType ->
-  DP.Person ->
-  DMerchant.Merchant ->
-  m ()
-buildAndCreateAuthTransaction endpoint person merchant =
-  whenJust person.dashboardAccessType $ \dashboardAccessType ->
-    when (dashboardAccessType `elem` merchant.trackLoginLogoutForRoles) $ do
-      transaction <- STransaction.buildDashboardAuthTransaction endpoint person.id (Just merchant.id)
-      QT.createDashboardTransaction transaction
 
 registerFleetOwner ::
   ( BeamFlow m r,
@@ -944,6 +1250,7 @@ validateFleetOwnerRegistration req = do
       Just BUSINESS_FLEET -> FLEET_OWNER
       Just BOAT_FLEET -> FLEET_OWNER
       Just NORMAL_PRIVATE_VEHICLE_FLEET -> FLEET_OWNER
+      Just DRIVER_PAID_FLEET -> FLEET_OWNER
       Nothing -> FLEET_OWNER
 
 buildFleetOwner :: (EncFlow m r) => FleetRegisterReq -> Id DP.Person -> Id DRole.Role -> DRole.DashboardAccessType -> Id DMerchant.Merchant -> m PT.Person
@@ -1019,6 +1326,7 @@ createFleetOwnerDashboardOnly fleetOwnerRole merchant req personId = do
       createdFleetOwner = fleetOwner {PT.verified = mbBoolVerified}
   QP.create createdFleetOwner
   QAccess.create merchantAccess
+  AssignSync.syncPersonAssignments fleetOwner.id
   -- Return the created row so callers can mint the session token from its
   -- allowMultiSession flag without a read-after-write round-trip.
   pure createdFleetOwner
@@ -1170,7 +1478,7 @@ setTwoFaMode tokenInfo req = do
       person <- QP.findByEmail email >>= fromMaybeM (PersonDoesNotExist email)
       QP.updatePersonTwoFaMode person.id req.mode
       recordModeChange TwoFaModeAudit {personId = Just person.id, roleId = Nothing, mode = req.mode}
-      pure [person]
+      pure [person.id]
     (Nothing, Just roleName) -> do
       role <- QRole.findByName roleName >>= fromMaybeM (RoleNotFound roleName)
       QRole.updateRoleTwoFaMode role.id req.mode
@@ -1180,11 +1488,14 @@ setTwoFaMode tokenInfo req = do
       -- under the old second factor until it lapses.
       defaultHolders <- QP.findAllByRoleWithType @'PT.DefaultDashboard role.id
       ticketHolders <- QP.findAllByRoleWithType @'PT.TicketDashboard role.id
-      pure (defaultHolders <> ticketHolders)
+      -- Fleet scope: someone holding the role through an assignment that counts
+      -- ('FleetScope.enforcedAssignmentHoldersOf') is under the new factor as well.
+      assignmentHolders <- FleetScope.enforcedAssignmentHoldersOf role.id
+      pure $ nub (map (.id) (defaultHolders <> ticketHolders) <> assignmentHolders)
     _ -> throwError $ InvalidRequest "Exactly one of email or roleName must be provided"
-  forM_ affected $ \person -> do
-    Auth.cleanCachedTokens person.id
-    QR.deleteAllByPersonId person.id
+  forM_ affected $ \affectedPersonId -> do
+    Auth.cleanCachedTokens affectedPersonId
+    QR.deleteAllByPersonId affectedPersonId
   pure Success
   where
     recordModeChange audit = do

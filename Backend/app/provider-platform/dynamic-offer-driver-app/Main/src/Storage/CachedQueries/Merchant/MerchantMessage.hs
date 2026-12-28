@@ -17,7 +17,6 @@ module Storage.CachedQueries.Merchant.MerchantMessage
   ( create,
     findAllByMerchantOpCityId,
     findAllByMerchantOpCityIdInRideFlow,
-    findByMerchantOpCityIdAndMessageKeyVehicleCategory,
     findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory,
     clearCache,
     clearCacheById,
@@ -51,10 +50,6 @@ makeMerchantOpCityIdAndMessageKey :: Id MerchantOperatingCity -> MessageKey -> M
 makeMerchantOpCityIdAndMessageKey id messageKey mbVehicleCategory = "CachedQueries:MerchantMessage:MerchantOperatingCityId-" <> id.getId <> ":MessageKey-" <> show messageKey <> maybe "" ((":VehCat-" <>) . show) mbVehicleCategory <> ":AllLanguages"
 
 -- | The English row: what every sender that does not know its recipient's language reads.
-findByMerchantOpCityIdAndMessageKeyVehicleCategory :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> MessageKey -> Maybe DVC.VehicleCategory -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantMessage)
-findByMerchantOpCityIdAndMessageKeyVehicleCategory id messageKey vehicleCategory mbConfigVersionMap =
-  findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory id messageKey Nothing vehicleCategory mbConfigVersionMap
-
 -- | The recipient's language, then English; the vehicle category's row, then the general one.
 -- The general rows are only read when the vehicle category has no row in the preferred language.
 -- Each cached list holds every language, so a language with no row is a cached answer too; a key

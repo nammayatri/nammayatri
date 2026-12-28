@@ -32,7 +32,8 @@ findAllByMerchantOpCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam
 findAllByMerchantOpCityIdAndIsEnabled ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Kernel.Prelude.Bool -> m [Domain.Types.ScheduledPayoutConfig.ScheduledPayoutConfig])
+  Kernel.Prelude.Bool ->
+  m [Domain.Types.ScheduledPayoutConfig.ScheduledPayoutConfig]
 findAllByMerchantOpCityIdAndIsEnabled merchantOperatingCityId isEnabled = do
   findAllWithKV
     [ Se.And
@@ -44,7 +45,8 @@ findAllByMerchantOpCityIdAndIsEnabled merchantOperatingCityId isEnabled = do
 findByMerchantOpCityIdAndCategory ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Lib.Payment.Domain.Types.Common.EntityName -> m (Maybe Domain.Types.ScheduledPayoutConfig.ScheduledPayoutConfig))
+  Lib.Payment.Domain.Types.Common.EntityName ->
+  m (Maybe Domain.Types.ScheduledPayoutConfig.ScheduledPayoutConfig)
 findByMerchantOpCityIdAndCategory merchantOperatingCityId payoutCategory = do
   findOneWithKV
     [ Se.And
@@ -56,7 +58,8 @@ findByMerchantOpCityIdAndCategory merchantOperatingCityId payoutCategory = do
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Lib.Payment.Domain.Types.Common.EntityName -> m (Maybe Domain.Types.ScheduledPayoutConfig.ScheduledPayoutConfig))
+  Lib.Payment.Domain.Types.Common.EntityName ->
+  m (Maybe Domain.Types.ScheduledPayoutConfig.ScheduledPayoutConfig)
 findByPrimaryKey merchantOperatingCityId payoutCategory = do
   findOneWithKV
     [ Se.And
@@ -85,6 +88,7 @@ updateByPrimaryKey (Domain.Types.ScheduledPayoutConfig.ScheduledPayoutConfig {..
       Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
       Se.Set Beam.minimumPayoutAmount minimumPayoutAmount,
       Se.Set Beam.orderType orderType,
+      Se.Set Beam.payoutRetryIntervalMinutes payoutRetryIntervalMinutes,
       Se.Set Beam.remark remark,
       Se.Set Beam.rescheduleBufferMinutes rescheduleBufferMinutes,
       Se.Set Beam.timeDiffFromUtc timeDiffFromUtc,
@@ -118,6 +122,7 @@ instance FromTType' Beam.ScheduledPayoutConfig Domain.Types.ScheduledPayoutConfi
             minimumPayoutAmount = minimumPayoutAmount,
             orderType = orderType,
             payoutCategory = payoutCategory,
+            payoutRetryIntervalMinutes = payoutRetryIntervalMinutes,
             remark = remark,
             rescheduleBufferMinutes = rescheduleBufferMinutes,
             timeDiffFromUtc = timeDiffFromUtc,
@@ -148,6 +153,7 @@ instance ToTType' Beam.ScheduledPayoutConfig Domain.Types.ScheduledPayoutConfig.
         Beam.minimumPayoutAmount = minimumPayoutAmount,
         Beam.orderType = orderType,
         Beam.payoutCategory = payoutCategory,
+        Beam.payoutRetryIntervalMinutes = payoutRetryIntervalMinutes,
         Beam.remark = remark,
         Beam.rescheduleBufferMinutes = rescheduleBufferMinutes,
         Beam.timeDiffFromUtc = timeDiffFromUtc,

@@ -45,7 +45,7 @@ myShardKey = "MyShard:Key"
 getMyShardKey :: Flow Text
 getMyShardKey = do
   maxShards <- asks (.maxShards)
-  myShardId <- (`mod` maxShards) . fromIntegral <$> Hedis.incr myShardKey
+  myShardId <- (`mod` maxShards) . fromIntegral <$> Hedis.incr Hedis.ApproxCounter myShardKey
   return $ show myShardId
 
 getShardedKey :: Text -> Text -> Text

@@ -5,7 +5,8 @@
 -- as 'DashboardUser'). The dashboard-database work is in
 -- 'Tools.Auth.DashboardRegistration.listMerchantScopedPersons', which resolves
 -- the requested merchant together with its logical pair and lists the persons
--- with access to either merchant in that city, all inside 'runInDashboardDb'.
+-- with access to either merchant in any city (the path city is not a filter),
+-- all inside 'runInDashboardDb'.
 --
 -- Marked @appServerHandler: custom@ in Person.yaml because the data is
 -- dashboard-local (atlas_dashboard), not a proxied driver-app call -- so the
@@ -27,5 +28,5 @@ import qualified Tools.Auth.DashboardRegistration
 import Tools.Auth.DashboardUserAuth
 
 getPersonList :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Environment.Flow API.Types.ProviderPlatform.Management.Person.ListPersonRes)
-getPersonList merchantShortId city _dashboardUser mbSearchString mbLimit mbOffset =
-  Tools.Auth.DashboardRegistration.listMerchantScopedPersons (Kernel.Types.Id.getShortId merchantShortId) city mbSearchString mbLimit mbOffset
+getPersonList merchantShortId _city _dashboardUser mbSearchString mbLimit mbOffset =
+  Tools.Auth.DashboardRegistration.listMerchantScopedPersons (Kernel.Types.Id.getShortId merchantShortId) mbSearchString mbLimit mbOffset

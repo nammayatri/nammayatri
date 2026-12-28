@@ -654,7 +654,7 @@ incrementFleetOwnerAnalyticsActiveDriverCount transporterConfig mbFleetOwnerId d
   where
     incrementActiveDriverCount fleetOwnerId = do
       let totalActiveDriverCountKey = makeFleetAnalyticsKey fleetOwnerId ACTIVE_DRIVER_COUNT
-      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveDriverCountKey Redis.incrby 1
+      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveDriverCountKey (Redis.incrby Redis.ApproxCounter) 1
 
 decrementFleetOwnerAnalyticsActiveDriverCount ::
   ( MonadFlow m,
@@ -678,7 +678,7 @@ decrementFleetOwnerAnalyticsActiveDriverCount transporterConfig mbFleetOwnerId d
   where
     decrementActiveDriverCount fleetOwnerId = do
       let totalActiveDriverCountKey = makeFleetAnalyticsKey fleetOwnerId ACTIVE_DRIVER_COUNT
-      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveDriverCountKey Redis.decrby 1
+      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveDriverCountKey (Redis.decrby Redis.ApproxCounter) 1
 
 incrementFleetOwnerAnalyticsActiveVehicleCount ::
   ( MonadFlow m,
@@ -698,7 +698,7 @@ incrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId 
   where
     incrementActiveVehicleCount fleetOwnerId = do
       let totalActiveVehicleCountKey = makeFleetAnalyticsKey fleetOwnerId ACTIVE_VEHICLE_COUNT
-      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveVehicleCountKey Redis.incrby 1
+      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveVehicleCountKey (Redis.incrby Redis.ApproxCounter) 1
 
 decrementFleetOwnerAnalyticsActiveVehicleCount ::
   ( MonadFlow m,
@@ -718,7 +718,7 @@ decrementFleetOwnerAnalyticsActiveVehicleCount transporterConfig mbFleetOwnerId 
   where
     decrementActiveVehicleCount fleetOwnerId = do
       let totalActiveVehicleCountKey = makeFleetAnalyticsKey fleetOwnerId ACTIVE_VEHICLE_COUNT
-      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveVehicleCountKey Redis.decrby 1
+      ensureRedisKeysExistForAllTimeCommon False transporterConfig DP.FLEET_OWNER fleetOwnerId totalActiveVehicleCountKey (Redis.decrby Redis.ApproxCounter) 1
 
 -- | Compute period dashboard analytics via ClickHouse for a given operator and time window
 computePeriodOperatorAnalytics ::

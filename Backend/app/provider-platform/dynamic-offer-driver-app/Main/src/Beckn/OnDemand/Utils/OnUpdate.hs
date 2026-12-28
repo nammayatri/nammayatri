@@ -23,7 +23,6 @@ import BecknV2.OnDemand.Tags ((~=), (~=?))
 import qualified BecknV2.OnDemand.Tags as Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import BecknV2.OnDemand.Utils.Payment
-import BecknV2.RSF.Utils (roundToPaise)
 import qualified Data.Text as T
 import Domain.Types
 import qualified Domain.Types.BecknConfig as DBC
@@ -54,7 +53,7 @@ showPaymentCollectedBy = show . maybe OnUpdate.BPP (Common.castDPaymentCollector
 mkRideCompletedQuote :: MonadFlow m => Utils.IsValueAddNP -> DRide.Ride -> DFParams.FareParameters -> m Spec.Quotation
 mkRideCompletedQuote isValueAddNP ride fareParams = do
   fare' <- ride.fare & fromMaybeM (InternalError "Ride fare is not present in RideCompletedReq ride.")
-  let fare = moneyToText fare'
+  let fare = highPrecMoneyToText fare'
   let currency = show ride.currency
       price =
         Spec.Price
@@ -79,14 +78,10 @@ mkRideCompletedQuote isValueAddNP ride fareParams = do
         quotationTtl = Nothing
       }
   where
-    -- Prices go on the wire rounded to paise: the fare can carry binary noise from a Double on its way here
-    -- (a KV read returns numbers through JSON as Double), and highPrecMoneyToText prints every digit it gets.
-    moneyToText = highPrecMoneyToText . roundToPaise
-
     mkPrice' currency val =
       Spec.Price
         { priceCurrency = Just currency,
-          priceValue = Just $ moneyToText val,
+          priceValue = Just $ highPrecMoneyToText val,
           priceComputedValue = Nothing,
           priceMaximumValue = Nothing,
           priceMinimumValue = Nothing,
@@ -111,7 +106,7 @@ mkRideCompletedQuote isValueAddNP ride fareParams = do
               Just $
                 Spec.Price
                   { priceCurrency = Just currency,
-                    priceValue = Just $ moneyToText tipAmt,
+                    priceValue = Just $ highPrecMoneyToText tipAmt,
                     priceComputedValue = Nothing,
                     priceMaximumValue = Nothing,
                     priceMinimumValue = Nothing,
@@ -176,6 +171,18 @@ mkSafetyAlertTags reason =
 
 mkUpdatedDistanceTags :: Maybe HighPrecMeters -> Maybe [Spec.TagGroup]
 mkUpdatedDistanceTags = Tags.mkSingleTagGroup Tags.UPDATED_ESTIMATED_DISTANCE
+
+-- | The edit's fare preview tags: its distance, and the offer discount on the new fare when there is one.
+mkSoftUpdateTags :: Maybe HighPrecMeters -> Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkSoftUpdateTags estimatedDistance discountAmount =
+  mkUpdatedDistanceTags estimatedDistance <> mkOfferDiscountTags discountAmount
+
+-- | The discount the ride keeps once an edit is accepted; sent as 0 when there is none, so the BAP can tell it from an older BPP that sends nothing.
+mkConfirmUpdateTags :: Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkConfirmUpdateTags discountAmount = mkOfferDiscountTags (Just (fromMaybe 0 discountAmount))
+
+mkOfferDiscountTags :: Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkOfferDiscountTags discountAmount = Tags.buildTagGroups [Tags.DISCOUNT_AMOUNT ~=? (highPrecMoneyToText <$> discountAmount)]
 
 tfItems :: DRide.Ride -> DBooking.Booking -> Utils.MerchantShortId -> Maybe Meters -> Maybe FarePolicyD.FarePolicy -> Maybe Text -> Maybe [Spec.Item]
 tfItems ride booking shortId estimatedDistance mbFarePolicy mbPaymentId =

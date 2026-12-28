@@ -48,13 +48,14 @@ ScheduledTransferRule:
     # --- bulk-rail pacing + submission dressing (Nothing = caller's legacy config) ---
     bulkStatusCheckIntervalMinutes: Maybe Int
     bulkStatusCheckBatchLimit: Maybe Int
+    payoutRetryIntervalMinutes: Maybe Int
     orderType: Maybe Text
     remark: Maybe Text
     createdAt: UTCTime
     updatedAt: UTCTime
 
   sqlType:
-    minimumAmount: numeric(30,2)
+    minimumAmount: numeric(30,2) # numeric
 
   default:
     isEnabled: "true"

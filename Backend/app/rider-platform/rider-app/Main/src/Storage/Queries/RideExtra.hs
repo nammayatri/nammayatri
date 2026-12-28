@@ -233,7 +233,9 @@ data RideItem = RideItem
     bookingStatus :: Common.BookingStatus,
     bookingDetails :: BookingDetails,
     rideScheduledAt :: UTCTime,
-    tripCategory :: Maybe TripCategory
+    tripCategory :: Maybe TripCategory,
+    isDashboardRequest :: Maybe Bool,
+    dashboardAgentId :: Maybe Text
   }
 
 instance BeamBackend.BeamSqlBackend be => B.HasSqlEqualityCheck be Common.BookingStatus
@@ -287,7 +289,7 @@ findAllRideItems merchantID limitVal offsetVal mbBookingStatus mbRideShortId mbC
       ride' <- findOneWithKV [Se.Is BeamR.shortId $ Se.Eq $ getShortId rideShortId] >>= fromMaybeM (RideNotFound $ "for ride shortId: " <> rideShortId.getShortId)
       booking <- findOneWithKV [Se.Is BeamB.id $ Se.Eq $ getId ride'.bookingId] >>= fromMaybeM (BookingNotFound $ "for ride id: " <> ride'.id.getId)
       person' <- findOneWithKV [Se.Is BeamP.id $ Se.Eq $ getId booking.riderId] >>= fromMaybeM (PersonNotFound $ "for booking id: " <> booking.id.getId)
-      pure $ mkRideItem <$> [(person', ride', booking)]
+      pure $ mkRideItem <$> [(person', ride', booking) | booking.merchantId == merchantID]
     Nothing -> do
       zippedRides <- case mbTo of
         Just toDate | roundToMidnightUTCToDate toDate >= now -> do
@@ -421,6 +423,8 @@ findAllRideItems merchantID limitVal offsetVal mbBookingStatus mbRideShortId mbC
           rideScheduledAt = booking.startTime,
           bookingDetails = booking.bookingDetails,
           tripCategory = booking.tripCategory,
+          isDashboardRequest = booking.isDashboardRequest,
+          dashboardAgentId = booking.dashboardAgentId,
           ..
         }
 
@@ -735,13 +739,16 @@ clearPlaintextDriverNumber rideId =
 findAllByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m [Ride]
 findAllByBPPRideId (Id bppRideId) = findAllWithKV [Se.Is BeamR.bppRideId $ Se.Eq bppRideId]
 
--- | The ride on this BPP ride. A shared-route run's seats all share the BPP ride, each with a ride of its own: the one
--- still live is given (the newest when several are), so a message about the run resolves to a seat that is on it.
+-- | The ride on this BPP ride. A shared-route run's seats all share the BPP ride, each with a ride of its own: one on
+-- board (in progress) is given, else one still live, the newest when several are, so a message about the run (a stop
+-- reached, the destination reached) resolves to a seat that is on it rather than one still waiting at a later stop.
 findByBPPRideId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id BPPRide -> m (Maybe Ride)
 findByBPPRideId bppRideId = do
   rides <- findAllByBPPRideId bppRideId
   let live = filter ((/= Ride.CANCELLED) . (.status)) rides
-  pure (listToMaybe (sortBy (\a b -> compare b.createdAt a.createdAt) (if null live then rides else live)))
+      onBoard = filter ((== Ride.INPROGRESS) . (.status)) live
+      newestFirst = sortBy (\a b -> compare b.createdAt a.createdAt)
+  pure . listToMaybe . newestFirst $ if not (null onBoard) then onBoard else if null live then rides else live
 
 -- | Stops are read only when hasStops is set, so a stop change on a ride booked without stops sets it.
 updateHasStops :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Ride -> Maybe Bool -> m ()

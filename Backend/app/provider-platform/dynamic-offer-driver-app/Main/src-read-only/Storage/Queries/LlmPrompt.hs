@@ -28,7 +28,10 @@ findAllByMerchantOpCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam
 findByMerchantOpCityIdAndServiceNameAndUseCaseAndPromptKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.Extra.MerchantServiceConfig.ServiceName -> (Domain.Types.LlmPrompt.UseCase -> (Domain.Types.LlmPrompt.PromptKey -> m (Maybe Domain.Types.LlmPrompt.LlmPrompt))))
+  Domain.Types.Extra.MerchantServiceConfig.ServiceName ->
+  Domain.Types.LlmPrompt.UseCase ->
+  Domain.Types.LlmPrompt.PromptKey ->
+  m (Maybe Domain.Types.LlmPrompt.LlmPrompt)
 findByMerchantOpCityIdAndServiceNameAndUseCaseAndPromptKey merchantOperatingCityId serviceName useCase promptKey = do
   findOneWithKV
     [ Se.And

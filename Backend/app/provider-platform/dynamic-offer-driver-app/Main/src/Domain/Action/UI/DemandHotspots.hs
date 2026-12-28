@@ -44,13 +44,11 @@ import Kernel.Utils.Logging (logDebug)
 import Kernel.Utils.Time (utcToMilliseconds)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.NudgeRide as NudgeRide
-import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.Overlay as CMP
 import qualified Storage.CachedQueries.SystemConfigs.LeanFlow as CQLF
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.Person as QPerson
-import qualified Storage.Queries.Vehicle as QVeh
 import qualified Tools.Maps as TMaps
 
 -- What it is:
@@ -386,12 +384,6 @@ data NudgeCellCache = NudgeCellCache
 instance Maps.HasCoordinates NudgeCellCache where
   getCoordinates cell = cell.centroid
 
-mkNudgeCacheKey :: Text -> Text
-mkNudgeCacheKey opCityId = "DH:NK:cityId:" <> opCityId
-
-mkNudgeLockKey :: Text -> Text
-mkNudgeLockKey opCityId = "DH:NudgeLock:cityId:" <> opCityId
-
 postDriverDemandHotspot ::
   ( Maybe (Id Person),
     Id Merchant,
@@ -399,7 +391,7 @@ postDriverDemandHotspot ::
   ) ->
   DemandNudgeReq ->
   Flow APISuccess
-postDriverDemandHotspot (mbDriverId, merchantId, merchantOpCityId) req = do
+postDriverDemandHotspot (mbDriverId, _, merchantOpCityId) req = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   now <- getCurrentTime
   demandHotspotsExcluded <- CQLF.isFeatureExcluded DEMAND_HOTSPOTS
@@ -413,23 +405,14 @@ postDriverDemandHotspot (mbDriverId, merchantId, merchantOpCityId) req = do
         driverInfoForNudge <- QDI.findById (cast driverId) >>= fromMaybeM (PersonNotFound driverId.getId)
         unless (driverInfoForNudge.onRide || fromMaybe False driverInfoForNudge.onNudgeRide) $
           fork "demandNudge" $ do
-            cells <- computeNudgeCache merchantOpCityId configs
             mbPayoutCfg <- NudgeRide.getPayoutConfigFromCohort driverId
+            cells <- computeNudgeCache merchantOpCityId configs (mbPayoutCfg >>= (.recentWindowMinutes)) driverLatLon (mbPayoutCfg >>= (.maxDeadKm))
             unless (null cells) $ do
               let total = length cells
                   avgRecent = fromIntegral (sum (map (.recentDemand) cells)) / fromIntegral total :: Double
                   aboveAvg = filter (\c -> fromIntegral c.recentDemand > avgRecent) cells
                   basePool = if null aboveAvg then cells else aboveAvg
-                  applyMaxDead pool = case mbPayoutCfg >>= (.maxDeadKm) of
-                    Nothing -> pool
-                    Just maxKm ->
-                      filter
-                        ( \c ->
-                            let distMeters = fromIntegral (highPrecMetersToMeters (distanceBetweenInMeters driverLatLon c.centroid)).getMeters :: Double
-                             in distMeters / 1000.0 <= maxKm
-                        )
-                        pool
-                  candidates = applyMaxDead basePool
+                  candidates = basePool
               unless (null candidates) $ do
                 let haversineScore c =
                       let distMeters = fromIntegral (highPrecMetersToMeters (distanceBetweenInMeters driverLatLon c.centroid)).getMeters :: Double
@@ -453,10 +436,15 @@ postDriverDemandHotspot (mbDriverId, merchantId, merchantOpCityId) req = do
                             }
                     pure $ case eitherDistances of
                       Right distances ->
-                        let finalScore dr =
+                        let pool = case mbPayoutCfg >>= (.maxDeadKm) of
+                              Nothing -> NE.toList distances
+                              Just maxKm ->
+                                let within = filter (\dr -> fromIntegral dr.distance.getMeters / 1000.0 <= maxKm) (NE.toList distances)
+                                 in if null within then NE.toList distances else within
+                            finalScore dr =
                               let travelMins = max 0.001 (fromIntegral dr.duration.getSeconds / 60.0 :: Double)
                                in dr.destination.freshnessRatio * fromIntegral dr.destination.recentDemand / travelMins
-                            winner = Kernel.Prelude.maximumBy (compare `on` finalScore) (NE.toList distances)
+                            winner = Kernel.Prelude.maximumBy (compare `on` finalScore) pool
                          in Just (winner.destination, Just winner.distance)
                       Left _ -> Just (NE.head top20NE, Nothing)
                 whenJust mbWinner $ \(winnerCell, mbRoadDist) -> do
@@ -478,41 +466,32 @@ postDriverDemandHotspot (mbDriverId, merchantId, merchantOpCityId) req = do
                           [] -> winnerCell.centroid
                       _ -> winnerCell.centroid
                   mbOverlay <- CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory merchantOpCityId "DEMAND_NUDGE" (fromMaybe ENGLISH driver.language) Nothing Nothing Nothing
-                  whenJust mbOverlay $ \overlay -> do
-                    merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-                    vehicle <- QVeh.findById driverId >>= fromMaybeM (VehicleNotFound driverId.getId)
-                    void $ NudgeRide.createNudgeBookingAndRide merchant driver vehicle merchantOpCityId driverLatLon snappedLoc overlay mbRoadDist
+                  whenJust mbOverlay $ \overlay ->
+                    NudgeRide.createNudgeBookingAndRide driver merchantOpCityId driverLatLon snappedLoc overlay mbRoadDist
     _ -> pure ()
   pure Success
 
-computeNudgeCache :: Id MerchantOperatingCity -> DemandHotspotsConfig -> Flow [NudgeCellCache]
-computeNudgeCache merchantOpCityId configs = do
-  let nudgeCacheKey = mkNudgeCacheKey merchantOpCityId.getId
-  cachedCells :: Maybe [NudgeCellCache] <- Redis.safeGet nudgeCacheKey
-  case cachedCells of
-    Just cells -> do
-      fork "nudgeCacheRefresh" $ do
-        expirySec <- Redis.ttl nudgeCacheKey
-        when (expirySec < 60) $
-          void $ buildNudgeCache nudgeCacheKey True
-      return cells
-    Nothing -> buildNudgeCache nudgeCacheKey False
+computeNudgeCache :: Id MerchantOperatingCity -> DemandHotspotsConfig -> Maybe Int -> LatLong -> Maybe Double -> Flow [NudgeCellCache]
+computeNudgeCache merchantOpCityId configs mbRecentWindowMinutes driverLatLon mbMaxDeadKm = do
+  now <- getCurrentTime
+  activeGeohashes <- Redis.sMembers (mkGeohashSetKey merchantOpCityId.getId)
+  let expiryTime = T.addUTCTime (- (60 * fromIntegral configs.analysisDurationMinutes)) now
+      recentStart = T.addUTCTime (negate $ fromIntegral (fromMaybe 10 mbRecentWindowMinutes) * 60) now
+      nearbyGeohashes = filterByDistance activeGeohashes
+  catMaybes <$> mapM (processOneGeohash expiryTime recentStart) nearbyGeohashes
   where
-    buildNudgeCache nudgeCacheKey forceRebuild =
-      Redis.withWaitAndLockRedis (mkNudgeLockKey merchantOpCityId.getId) 10 10000 $ do
-        recheckCells :: Maybe [NudgeCellCache] <- if forceRebuild then return Nothing else Redis.safeGet nudgeCacheKey
-        case recheckCells of
-          Just cells -> return cells
-          Nothing -> do
-            now <- getCurrentTime
-            activeGeohashes <- Redis.sMembers (mkGeohashSetKey merchantOpCityId.getId)
-            let expiryTime = T.addUTCTime (- (60 * fromIntegral configs.analysisDurationMinutes)) now
-                recentStart = T.addUTCTime (-300) now
-                cacheTtlSecs = 5 * 60
-            cells <- catMaybes <$> mapM (processOneGeohash expiryTime recentStart) activeGeohashes
-            unless (null cells) $
-              Redis.setExp nudgeCacheKey cells cacheTtlSecs
-            return cells
+    filterByDistance geohashes = case mbMaxDeadKm of
+      Nothing -> geohashes
+      Just maxKm ->
+        filter
+          ( \gh -> case Geohash.decode (T.unpack gh) of
+              Just (lat, lon) ->
+                let center = LatLong lat lon
+                    distKm = fromIntegral (highPrecMetersToMeters (distanceBetweenInMeters driverLatLon center)).getMeters / 1000.0 :: Double
+                 in distKm <= maxKm
+              Nothing -> False
+          )
+          geohashes
 
     processOneGeohash expiryTime recentStart geohash = do
       let sortedSetKey = mkDemandHotspotSortedSetKey merchantOpCityId.getId geohash

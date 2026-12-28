@@ -4,6 +4,7 @@
 module Domain.Types.FleetDriverAssociation where
 
 import Data.Aeson
+import qualified Domain.Types.Lockable
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
@@ -20,7 +21,7 @@ data FleetDriverAssociation = FleetDriverAssociation
     createdAt :: Kernel.Prelude.UTCTime,
     docsVerificationStatusUpdatedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     driverId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
-    enableCashRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enableCashRide :: Domain.Types.Lockable.Lockable (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     fleetOwnerId :: Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id Domain.Types.FleetDriverAssociation.FleetDriverAssociation,
     isActive :: Kernel.Prelude.Bool,

@@ -35,6 +35,7 @@ module Storage.Queries.OnboardingList.DriverList
 where
 
 import qualified Data.HashMap.Strict as HM
+import Data.Text (toLower)
 import qualified Database.Beam as B
 import Database.Beam.Postgres (Postgres)
 import Domain.Types.DriverInformation (DriverInformation)
@@ -68,6 +69,7 @@ data DriverListFilters = DriverListFilters
     dlfPhoneHash :: Maybe DbHash,
     dlfVehicleNumber :: Maybe Text,
     dlfNameSearch :: Maybe Text,
+    dlfEmailSearch :: Maybe Text,
     dlfApproval :: Maybe (Maybe Bool),
     dlfOnboardingAs :: Maybe DriverInfo.OnboardingAs,
     dlfFleetOwnerId :: Maybe Text,
@@ -88,6 +90,7 @@ emptyDriverListFilters =
       dlfPhoneHash = Nothing,
       dlfVehicleNumber = Nothing,
       dlfNameSearch = Nothing,
+      dlfEmailSearch = Nothing,
       dlfApproval = Nothing,
       dlfOnboardingAs = Nothing,
       dlfFleetOwnerId = Nothing,
@@ -116,7 +119,7 @@ hasDriverInfoFilter f =
     || isJust f.dlfTo
 
 hasPersonFilter :: DriverListFilters -> Bool
-hasPersonFilter f = isJust f.dlfPhoneHash || isJust f.dlfNameSearch
+hasPersonFilter f = isJust f.dlfPhoneHash || isJust f.dlfNameSearch || isJust f.dlfEmailSearch
 
 drivingTable :: DriverListFilters -> DrivingTable
 drivingTable f
@@ -141,6 +144,10 @@ personMatches merchant opCity f person =
                 B.||. B.like_ (B.coalesce_ [person.lastName] (B.val_ "")) pat
       )
       f.dlfNameSearch
+    B.&&. maybe
+      (B.val_ True)
+      (\email -> B.like_ (B.lower_ (B.coalesce_ [person.email] (B.val_ ""))) (B.val_ ("%" <> toLower email <> "%")))
+      f.dlfEmailSearch
   where
     cityMatches col =
       col B.==. B.val_ (Just $ getId opCity.id)

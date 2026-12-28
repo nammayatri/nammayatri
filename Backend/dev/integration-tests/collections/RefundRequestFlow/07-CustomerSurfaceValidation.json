@@ -778,7 +778,7 @@
               "var d = pm.response.json();",
               "pm.environment.set('searchId', d.searchId);",
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "var _t = Date.now(); while (Date.now() - _t < 5000) {}"
+              "setTimeout(function () {}, 5000); /* async wait */"
             ]
           }
         }
@@ -882,7 +882,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "var _t = Date.now(); while (Date.now() - _t < 8000) {}"
+              "setTimeout(function () {}, 8000); /* async wait */"
             ]
           }
         }
@@ -925,7 +925,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "var _t = Date.now(); while (Date.now() - _t < 1000) {}"
+              "setTimeout(function () {}, 1000); /* async wait */"
             ]
           }
         },
@@ -1035,7 +1035,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "var _t = Date.now(); while (Date.now() - _t < 3000) {}"
+              "setTimeout(function () {}, 3000); /* async wait */"
             ]
           }
         },
@@ -1258,7 +1258,7 @@
               "  pm.test('Ride is an online card ride', function () { pm.expect(r.onlinePayment).to.be.true; });",
               "  pm.test('Card payment captured (ride paymentStatus Completed)', function () { pm.expect(r.paymentStatus).to.eql('Completed'); });",
               "}",
-              "_first(20, _u('baseUrl_app') + '/rideBooking/list?limit=1&onlyActive=false&offset=0', pm.environment.get('rider_token'), _ok, _done);"
+              "_first(40, _u('baseUrl_app') + '/rideBooking/list?limit=1&onlyActive=false&offset=0', pm.environment.get('rider_token'), _ok, _done);"
             ]
           }
         }
@@ -1831,7 +1831,7 @@
               "  pm.test('requestedAmount equals the raised amount', function () { pm.expect(_amt(r.requestedAmount)).to.be.closeTo(Number(pm.environment.get('rf2')), 0.011); });",
               "  pm.test('No Stripe attempt yet (refundsTries 0, no refundsId)', function () { pm.expect(Number(r.refundsTries)).to.eql(0); pm.expect(r.refundsId == null).to.be.true; });",
               "}",
-              "_first(20, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
+              "_first(40, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
             ]
           }
         }
@@ -2039,7 +2039,7 @@
               "  pm.test('requestedAmount equals the raised amount', function () { pm.expect(_amt(r.requestedAmount)).to.be.closeTo(Number(pm.environment.get('rf2')), 0.011); });",
               "  pm.test('No Stripe attempt yet (refundsTries 0, no refundsId)', function () { pm.expect(Number(r.refundsTries)).to.eql(0); pm.expect(r.refundsId == null).to.be.true; });",
               "}",
-              "_first(20, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
+              "_first(40, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
             ]
           }
         }

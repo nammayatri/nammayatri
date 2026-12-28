@@ -72,8 +72,8 @@ updateGeohashCongestion congestionChargeCalculationTTLInSec dampingFactor (geoha
       key = mkCongestionKeyWithGeohash geohash
       key1 = mkCongestionKeyWithGeohashPast geohash
   (val :: Maybe Double) <- Hedis.withCrossAppRedis $ Hedis.get key
-  Hedis.withCrossAppRedis $ Hedis.setExp key1 val congestionChargeCalculationTTLInSec
-  whenJust congestionMultiplier (\cm -> Hedis.withCrossAppRedis $ Hedis.setExp key (applyDamping dampingFactor cm) congestionChargeCalculationTTLInSec)
+  Hedis.withCrossAppRedis $ Hedis.setExp key1 (finiteOnly val) congestionChargeCalculationTTLInSec
+  whenJust (finiteOnly congestionMultiplier) (\cm -> Hedis.withCrossAppRedis $ Hedis.setExp key (applyDamping dampingFactor cm) congestionChargeCalculationTTLInSec)
 
 calculateAndUpdateCityCongestion ::
   ( SchedulerFlow r,
@@ -109,8 +109,8 @@ updateCityCongestion congestionChargeCalculationTTLInSec dampingFactor (cityId, 
       key = mkCongestionKeyWithCity city
       key1 = mkCongestionKeyWithCityPast city
   (val :: Maybe Double) <- Hedis.withCrossAppRedis $ Hedis.get key
-  Hedis.withCrossAppRedis $ Hedis.setExp key1 val congestionChargeCalculationTTLInSec
-  whenJust congestionMultiplier (\cm -> Hedis.withCrossAppRedis $ Hedis.setExp key (applyDamping dampingFactor cm) congestionChargeCalculationTTLInSec)
+  Hedis.withCrossAppRedis $ Hedis.setExp key1 (finiteOnly val) congestionChargeCalculationTTLInSec
+  whenJust (finiteOnly congestionMultiplier) (\cm -> Hedis.withCrossAppRedis $ Hedis.setExp key (applyDamping dampingFactor cm) congestionChargeCalculationTTLInSec)
 
 calculateAndUpdateGeohashAndDistanceBinCongestion ::
   ( SchedulerFlow r,
@@ -146,8 +146,8 @@ updateGeohashAndDistanceBinCongestion congestionChargeCalculationTTLInSec dampin
       key = mkCongestionKeyWithGeohashAndDistanceBin geohash distanceBin
       key1 = mkCongestionKeyWithGeohashAndDistanceBinPast geohash distanceBin
   (val :: Maybe Double) <- Hedis.withCrossAppRedis $ Hedis.get key
-  Hedis.withCrossAppRedis $ Hedis.setExp key1 val congestionChargeCalculationTTLInSec
-  whenJust congestionMultiplier (\cm -> Hedis.withCrossAppRedis $ Hedis.setExp key (applyDamping dampingFactor cm) congestionChargeCalculationTTLInSec)
+  Hedis.withCrossAppRedis $ Hedis.setExp key1 (finiteOnly val) congestionChargeCalculationTTLInSec
+  whenJust (finiteOnly congestionMultiplier) (\cm -> Hedis.withCrossAppRedis $ Hedis.setExp key (applyDamping dampingFactor cm) congestionChargeCalculationTTLInSec)
 
 -- feedback-loop damping: the multiplier written here becomes next cycle's
 -- input, so an undamped average can self-reinforce a spike. factor 1.0 (or

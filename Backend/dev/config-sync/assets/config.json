@@ -32,6 +32,9 @@
     "merchant_service_config": {
       "dim": []
     },
+    "merchant_client_config": {
+      "dim": []
+    },
     "merchant_service_usage_config": {
       "dim": []
     },

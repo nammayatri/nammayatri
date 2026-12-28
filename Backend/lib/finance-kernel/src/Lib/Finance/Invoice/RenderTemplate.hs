@@ -29,12 +29,11 @@ import Data.Time.Format.ISO8601 (iso8601ParseM)
 import Domain.Types.Invoice (InvoiceType)
 import Kernel.External.Types (Language)
 import Kernel.Prelude
-import Kernel.Types.Common (Currency (..), HighPrecMoney)
+import Kernel.Types.Common (Currency (..), HighPrecMoney, highPrecMoneyToText, roundAmountByCurrency, roundHighPrecMoney)
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as FITxn
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.Finance.Invoice.Interface (InvoiceLineItem (..), ItemType (..), LineItemDescription)
 import Lib.Finance.Utils.GstBreakdown (mkComponentRateFromTxn)
-import Text.Printf (printf)
 
 data InvoiceContext = InvoiceContext
   { invoiceNumber :: Text,
@@ -181,19 +180,23 @@ buildTemplateChecked paramVars tmpl = stripResiduals (buildTemplate paramVars tm
                       let (tailCleaned, tailLeftovers) = stripResiduals (T.drop 2 closing)
                        in (before <> tailCleaned, key : tailLeftovers)
 
--- | Format every leaf for display: Number → @"%.2f"@; ISO8601 String →
+-- | Format every leaf for display: Number under a key ending in @Pct@ or @Rate@ → 2 decimals, any other
+-- Number → the currency's decimals (amounts are stored unrounded and rounded only here); ISO8601 String →
 -- @"%d.%m.%Y"@; other String → HTML-escaped; Null → @""@; Bool → @"true"@\/@"false"@.
-cleanJson :: DT.TimeZone -> A.Value -> A.Value
-cleanJson tz = go
+cleanJson :: Currency -> DT.TimeZone -> A.Value -> A.Value
+cleanJson currency tz = go False
   where
-    go (A.Number n) = A.String (T.pack (printf "%.2f" (realToFrac n :: Double)))
-    go (A.String s) = case iso8601ParseM (T.unpack s) :: Maybe UTCTime of
+    go isPercent (A.Number n) =
+      let amount = realToFrac n
+       in A.String (highPrecMoneyToText (if isPercent then roundHighPrecMoney 2 amount else roundAmountByCurrency currency amount))
+    go _ (A.String s) = case iso8601ParseM (T.unpack s) :: Maybe UTCTime of
       Just utc -> A.String (T.pack (DT.formatTime DT.defaultTimeLocale "%d.%m.%Y" (DT.utcToLocalTime tz utc)))
       Nothing -> A.String (escHtml s)
-    go A.Null = A.String ""
-    go (A.Bool b) = A.String (if b then "true" else "false")
-    go (A.Array xs) = A.Array (fmap go xs)
-    go (A.Object o) = A.Object (KM.map go o)
+    go _ A.Null = A.String ""
+    go _ (A.Bool b) = A.String (if b then "true" else "false")
+    go isPercent (A.Array xs) = A.Array (fmap (go isPercent) xs)
+    go _ (A.Object o) = A.Object (KM.mapWithKey (go . isPercentKey . AK.toText) o)
+    isPercentKey key = "Pct" `T.isSuffixOf` key || "Rate" `T.isSuffixOf` key
 
 escHtml :: Text -> Text
 escHtml = T.concatMap $ \case

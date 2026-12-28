@@ -1,5 +1,6 @@
 imports:
   Driver: Domain.Types.Person
+  Role: Domain.Types.Person
   WalletBalanceResponse: API.Types.UI.DriverWallet
   WalletSummaryResponse: API.Types.UI.DriverWallet
   WalletTransactionHistoryResponse: API.Types.UI.DriverWallet
@@ -116,8 +117,35 @@ apis:
         type: WalletLedgerEntriesResponse
       migrate:
         capability: city-operations.wallet.read
+  - GET:
+      endpoint: /bankAccounts
+      auth: ApiAuthV2
+      query:
+        - accountId: Text
+        - limit: Int
+        - offset: Int
+      response:
+        type: BankAccountListResponse
+      migrate:
+        capability: city-operations.wallet.read
 
 types:
+  BankAccountListResponse:
+    - items: "[BankAccountItem]"
+    - count: Int
+  BankAccountItem:
+    - accountId: "!Text"
+    - personId: Id Driver
+    - role: Role
+    - firstName: "!Text"
+    - lastName: "Maybe !Text"
+    - chargesEnabled: Bool
+    - payoutsEnabled: Maybe Bool
+    - detailsSubmitted: Bool
+    - bankName: "Maybe !Text"
+    - bankAccountLast4: "Maybe !Text"
+    - createdAt: UTCTime
+    - updatedAt: UTCTime
   AirportCashRechargeRequest:
     - amount: HighPrecMoney
     - referenceId: Text

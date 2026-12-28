@@ -53,9 +53,13 @@ postBbpsSession ::
     API.Types.UI.BBPS.BBPSSessionReq ->
     Environment.Flow Domain.Types.BBPS.BBPSSessionPayload
   )
-postBbpsSession (_, merchantId) req = do
+postBbpsSession (mbPersonId, merchantId) req = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  person <- QP.findById personId >>= fromMaybeM (InvalidRequest "Person not found")
+  mobileNumber <- person.mobileNumber & fromMaybeM BBPSMobileNumberRequired
+  decryptedMobileNumber <- decrypt mobileNumber
   bbpsConfig <- QBBPSC.findByMerchantId merchantId >>= fromMaybeM (InvalidRequest "BBPS config not found")
-  sessionToken <- createBBPSJWT bbpsConfig req.mobileNumber req.deviceId
+  sessionToken <- createBBPSJWT bbpsConfig decryptedMobileNumber req.deviceId
   case sessionToken of
     Left err -> throwError $ InternalError err
     Right tk -> pure $ BBPSSessionPayload tk
@@ -77,7 +81,9 @@ postBbpsCreateOrder (mbPersonId, merchantId) req = do
   now <- getCurrentTime
   isSplitEnabled <- Payment.getIsSplitEnabled merchantId person.merchantOperatingCityId Nothing Payment.BBPS
   splitSettlementDetails <- Payment.mkSplitSettlementDetails isSplitEnabled bbpsAmount [] False False
-  staticCustomerId <- SLUtils.getStaticCustomerId person req.mobileNumber
+  personMobileNumber <- person.mobileNumber & fromMaybeM BBPSMobileNumberRequired
+  decryptedPersonMobileNumber <- decrypt personMobileNumber
+  staticCustomerId <- SLUtils.getStaticCustomerId person decryptedPersonMobileNumber
   udf1 <- SLUtils.getPersonUdf1 person
   nwAddress <- asks (.nwAddress)
   offerBasket <- Payment.mkOfferBasket merchantId person.merchantOperatingCityId Nothing Payment.BBPS bbpsAmount 1
@@ -88,7 +94,7 @@ postBbpsCreateOrder (mbPersonId, merchantId) req = do
             amount = bbpsAmount,
             customerId = staticCustomerId,
             customerEmail = fromMaybe "growth@nammayatri.in" personEmail,
-            customerPhone = req.mobileNumber,
+            customerPhone = decryptedPersonMobileNumber,
             customerFirstName = person.firstName,
             customerLastName = person.lastName,
             createMandate = Nothing,
@@ -123,7 +129,7 @@ postBbpsCreateOrder (mbPersonId, merchantId) req = do
                 DBBPS.amount = bbpsAmount,
                 DBBPS.billerId = req.billDetails.billerId,
                 DBBPS.customerParams = req.billDetails.customerParams,
-                DBBPS.customerMobileNumber = req.mobileNumber,
+                DBBPS.customerMobileNumber = decryptedPersonMobileNumber,
                 DBBPS.customerId = personId,
                 DBBPS.merchantId = person.merchantId,
                 DBBPS.merchantOperatingCityId = person.merchantOperatingCityId,

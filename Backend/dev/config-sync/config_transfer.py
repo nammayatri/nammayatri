@@ -1176,13 +1176,16 @@ def generate_insert_sql(schema, table, rows, src_columns, target_cols, head_row,
     # Source may have extra columns (deprecated in local, still in prod).
     if target_cols is not None:
         tgt_set = set(target_cols)
-        src_set = set(src_columns) | set(head_row.keys())
-        # target-only columns we must supply a value for (NOT NULL, no DEFAULT)
+        src_set = set(src_columns)
+        # target-only columns we must supply a value for (NOT NULL, no DEFAULT). Every other
+        # target-only column is left out of the INSERT so Postgres applies its DEFAULT (or NULL):
+        # copying it from a sample target row would stamp one arbitrary row's value (e.g. an
+        # onboarding_type) onto every imported row.
         must_supply = [
             c for c in target_cols
             if c not in src_set and c in not_null_cols and c not in has_default_cols
         ]
-        insert_cols = [c for c in target_cols if c in src_columns or c in head_row or c in must_supply]
+        insert_cols = [c for c in target_cols if c in src_columns or c in must_supply]
         skipped = [c for c in src_columns if c not in tgt_set]
         if skipped:
             print(f"    [info] {schema}.{table}: dropping {len(skipped)} source-only columns: {skipped}", flush=True)
@@ -1210,10 +1213,9 @@ def generate_insert_sql(schema, table, rows, src_columns, target_cols, head_row,
                         vals.append(escape_sql_value(val, col_types.get(c)))
                 else:
                     vals.append(escape_sql_value(val, col_types.get(c)))
-            elif c in head_row:
-                vals.append(escape_sql_value(head_row[c], col_types.get(c)))
             elif c in must_supply_set:
-                vals.append(_zero_value_for_type(col_types.get(c)))
+                # a sample target row is the best guess for a NOT NULL column without a default
+                vals.append(escape_sql_value(head_row[c], col_types.get(c)) if c in head_row and head_row[c] is not None else _zero_value_for_type(col_types.get(c)))
             else:
                 vals.append("NULL")
         lines.append(f'INSERT INTO "{schema}"."{table}" ({col_list}) VALUES ({", ".join(vals)});')

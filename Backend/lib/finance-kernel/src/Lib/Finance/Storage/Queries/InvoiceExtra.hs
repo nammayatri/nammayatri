@@ -19,6 +19,15 @@ findByIds ::
 findByIds [] = pure []
 findByIds ids = findAllWithKV [Se.Is Beam.id $ Se.In (map getId ids)]
 
+-- | Batch lookup of invoices by invoice_number (one DB round-trip, used by
+-- readers that resolve active-vs-voided status from ITT rows' invoice numbers).
+findByNumbers ::
+  (BeamFlow.BeamFlow m r) =>
+  [Text] ->
+  m [DInvoice.Invoice]
+findByNumbers [] = pure []
+findByNumbers invoiceNumbers = findAllWithKV [Se.Is Beam.invoiceNumber $ Se.In invoiceNumbers]
+
 -- | Find the latest invoice created today (for sequence number fallback).
 -- Filters by createdAt >= start of today, ordered by createdAt DESC, limit 1.
 findLatestByCreatedAt ::

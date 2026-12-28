@@ -25,6 +25,6 @@ data LocationMapping = LocationMapping
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data LocationMappingTags = WALK_LEG | BOOKING | SEARCH_REQUEST | RIDE | BOOKING_UPDATE_REQUEST deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data LocationMappingTags = WALK_LEG | BOOKING | SEARCH_REQUEST | RIDE | BOOKING_UPDATE_REQUEST | SHUTTLE_INTEREST deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''LocationMappingTags)

@@ -25,6 +25,7 @@ import qualified Domain.Types.PersonStats as DPS
 import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SearchRequest as SSR
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.VehicleVariant as DV
 import qualified Domain.Types.Yudhishthira as Y
@@ -181,7 +182,7 @@ offerListCache merchantId personId merchantOperatingCityId paymentServiceType pr
   req <- mkOfferListReq person price
   let customerId = fromMaybe person.id.getId (req.customer <&> (.customerId))
       version = fromMaybe "N/A" riderConfig.offerListCacheVersion
-      rider = Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
+      rider = Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc, offerAlreadyChosen = False}
   useDomainOffers <- TPayment.useDomainOffers merchantId merchantOperatingCityId Nothing paymentServiceType
   autoApplyOfferCodes <- getAutoApplyOfferCodes person.customerNammaTags
   offerListResp <-
@@ -378,7 +379,7 @@ getSelectedOfferDetailsWithBasket merchantId personId merchantOperatingCityId pa
 bookedFixedPriceOffer :: (PaymentBeamFlow.BeamFlow m r) => Text -> [Text] -> Price -> OfferFareCtx -> m (Maybe Payment.OfferResp)
 bookedFixedPriceOffer offerId bookedCharges price mbFareCtx = do
   mbOffer <- mfilter ((== DOffer.FIXED_PRICE) . (.discountType)) <$> QOffer.findById (Id offerId)
-  pure $ mbOffer >>= \offer -> listToMaybe (DPayment.buildDomainOfferList price.amount (chargesOutsideOffer mbFareCtx) [(offer {DOffer.fixedPriceIncludedCharges = Just bookedCharges}, Nothing)]).offerResp
+  pure $ wholeDiscount price.currency <$> (mbOffer >>= \offer -> listToMaybe (DPayment.buildDomainOfferList price.amount (chargesOutsideOffer mbFareCtx) [(offer {DOffer.fixedPriceIncludedCharges = Just bookedCharges}, Nothing)]).offerResp)
 
 deriveComputedOfferAmount ::
   (MonadFlow m) =>
@@ -881,7 +882,7 @@ listUsedOffersForPerson person merchantOperatingCityId = do
   statsRows <- QOfferStats.findAllByEntityIdAndEntityType person.id.getId DOfferStats.Person
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
   when (isNothing mbRiderConfig) $ logWarning $ "No rider config for city " <> merchantOperatingCityId.getId <> ": applied offers fall back to lifetime counts"
-  let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = person.id.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
+  let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = person.id.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc, offerAlreadyChosen = False}
       language = fromMaybe ENGLISH person.language
   now <- getCurrentTime
   fmap catMaybes $
@@ -914,8 +915,8 @@ mergeStatsByOffer = foldr insertMerged []
 
 mkUsedOfferAPIEntity :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> DOfferStats.OfferStats -> DOffer.Offer -> Int -> m UsedOfferAPIEntity
 mkUsedOfferAPIEntity merchantOperatingCityId language stats offer uses = do
-  mbTitle <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Title offer.id.getId)
-  mbDescription <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Description offer.id.getId)
+  mbTitle <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Title offer.id.getId)
+  mbDescription <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Description offer.id.getId)
   pure
     UsedOfferAPIEntity
       { offerId = offer.id.getId,
@@ -982,9 +983,9 @@ translateOffer ::
   Payment.OfferResp ->
   m Payment.OfferResp
 translateOffer merchantOperatingCityId language Payment.OfferResp {..} = do
-  mbTitle <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Title offerId)
-  mbDescription <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Description offerId)
-  mbTnc <- CQTranslations.findTextByKey merchantOperatingCityId language (Offer_Tnc offerId)
+  mbTitle <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Title offerId)
+  mbDescription <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Description offerId)
+  mbTnc <- storedText <$> CQTranslations.findTextByKey merchantOperatingCityId (Just language) (Offer_Tnc offerId)
   let translatedDescription =
         Payment.OfferDescription
           { sponsoredBy = offerDescription.sponsoredBy,
@@ -1146,7 +1147,7 @@ loadOfferContext isQuoteFlow merchantId personId merchantOperatingCityId payment
       else fmap Just . timeQuoteOfferStep isQuoteFlow "quotesOfferDomainReads" $ do
         mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
         when (isNothing mbRiderConfig) $ logWarning $ "No rider config for city " <> merchantOperatingCityId.getId <> ": offers with a maxApplyCount are withheld"
-        let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc}
+        let mbRider = mbRiderConfig <&> \riderConfig -> Counters.OfferRiderContext {personId = personId.getId, deviceId = person.deviceId, timeDiffFromUtc = riderConfig.timeDiffFromUtc, offerAlreadyChosen = False}
         staticPersonOfferStats <- do
           personPhone <- mapM decrypt person.mobileNumber
           case personPhone of
@@ -1198,6 +1199,8 @@ offerListWithBasketCtx ctx mbLanguage merchantId merchantOperatingCityId payment
     case ctx.domainReads of
       Just OfferDomainReads {mbRider, staticPersonOfferStats, deviceOfferStats, mbPersonDailyOfferStats} -> do
         let productsWithAmount = map (\(pid, p, chargesOutside) -> (pid, p.amount, chargesOutside)) products
+            -- a booking means the rider already chose the offer, so a used-up budget does not take it away
+            mbRiderForBasket = mbRider <&> \rider -> rider {Counters.offerAlreadyChosen = isJust mbBooking}
         -- RideHailing product ids are service tiers (show vehicleServiceTierType), so each
         -- product's eligibility runs with its own serviceTierType for tier-specific offer rules.
         let domainContextFor productId =
@@ -1221,7 +1224,19 @@ offerListWithBasketCtx ctx mbLanguage merchantId merchantOperatingCityId payment
                           quote = mkQuoteData <$> mbQuote
                         }
             currency = maybe INR (\(_, p, _) -> p.currency) (listToMaybe products)
-        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRider mbFixedIncludedCharges
+            -- Only offers still being chosen are held to their minimum app version; a booked offer is never taken away.
+            -- The search's own headers come first: the person row is updated in a fork and can still hold the previous app.
+            mbRiderAppVersion =
+              if isNothing mbBooking && isNothing mbRide
+                then
+                  Just
+                    DPayment.RiderAppVersion
+                      { osType = (.deviceType) <$> ((mbSearchReq >>= (.clientDevice)) <|> person.clientDevice),
+                        sdkVersion = (mbSearchReq >>= (.clientSdkVersion)) <|> person.clientSdkVersion,
+                        bundleVersion = (mbSearchReq >>= (.clientBundleVersion)) <|> person.clientBundleVersion
+                      }
+                else Nothing
+        offersByProduct <- timeQuoteOfferStep isQuoteFlow "quotesOfferEligibility" $ DPayment.listDomainOffersWithBasket merchantId.getId merchantOperatingCityId.getId productsWithAmount currency domainContextFor mbRiderForBasket mbRiderAppVersion mbFixedIncludedCharges
         let mbRideData = mkRideData <$> mbRide
             mbBookingData = mkBookingData <$> mbBooking
             language = fromMaybe ENGLISH (mbLanguage <|> person.language)
@@ -1246,7 +1261,16 @@ offerListWithBasketCtx ctx mbLanguage merchantId merchantOperatingCityId payment
         forM offersByProduct $ \(productId, offersForProduct) -> do
           filteredOffers <- applyOffersFraudChecksWithLogics fraudLogics offersForProduct mbRide mbBooking mbSearchReq mbRideData mbBookingData mbSearchReqData isMultipleOrNoDeviceIdExist isDriverNumberSameAsCustomer personOfferStats mbPersonStats person.hasTakenValidRide person.totalRidesCount
           pure (productId, filteredOffers)
-  pure $ map (\(productId, resp) -> (productId, overrideOfferListRespAutoApply autoApplyOfferCodes resp)) productOffers
+  let rideCurrencies = guard (isJust mbSearchReq || isJust mbBooking) *> map (\(pid, p, _) -> (pid, p.currency)) products
+      roundDiscounts productId resp = maybe resp (\currency -> resp {Payment.offerResp = map (wholeDiscount currency) resp.offerResp}) (lookup productId rideCurrencies)
+  pure $ map (\(productId, resp) -> (productId, overrideOfferListRespAutoApply autoApplyOfferCodes (roundDiscounts productId resp))) productOffers
+
+wholeDiscount :: Currency -> Payment.OfferResp -> Payment.OfferResp
+wholeDiscount currency offer@Payment.OfferResp {..}
+  | getAccuracy currency == 0 = Payment.OfferResp {discountAmount = whole, finalOrderAmount = finalOrderAmount + discountAmount - whole, ..}
+  | otherwise = offer
+  where
+    whole = fromIntegral (floor (discountAmount + 0.005) :: Integer)
 
 -- | Records a step only for the ride search quote flow, so other offer callers don't skew it.
 --   Calls 'withTime' directly because 'withTimeAPI' would add its flag fields to the constraints

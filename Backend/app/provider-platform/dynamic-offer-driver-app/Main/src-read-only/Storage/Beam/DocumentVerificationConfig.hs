@@ -9,6 +9,7 @@ import Domain.Types.Common ()
 import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.FleetOwnership
+import qualified Domain.Types.Person
 import qualified Domain.Types.VehicleCategory
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -55,6 +56,7 @@ data DocumentVerificationConfigT f = DocumentVerificationConfigT
     order :: B.C f Kernel.Prelude.Int,
     permitType :: B.C f (Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentPermitType),
     rcNumberPrefixList :: B.C f [Kernel.Prelude.Text],
+    role :: B.C f Domain.Types.Person.Role,
     rolesAllowedToUploadDocumentText :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     supportedVehicleClassesJSON :: B.C f Data.Aeson.Value,
     title :: B.C f Kernel.Prelude.Text,
@@ -72,12 +74,13 @@ instance B.Table DocumentVerificationConfigT where
         (B.C f Kernel.Prelude.Text)
         (B.C f Domain.Types.FleetOwnership.OnboardingType)
         (B.C f (Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentPermitType))
+        (B.C f Domain.Types.Person.Role)
         (B.C f Domain.Types.VehicleCategory.VehicleCategory)
     deriving (Generic, B.Beamable)
-  primaryKey = DocumentVerificationConfigId <$> documentType <*> merchantOperatingCityId <*> onboardingType <*> permitType <*> vehicleCategory
+  primaryKey = DocumentVerificationConfigId <$> documentType <*> merchantOperatingCityId <*> onboardingType <*> permitType <*> role <*> vehicleCategory
 
 type DocumentVerificationConfig = DocumentVerificationConfigT Identity
 
-$(enableKVPG ''DocumentVerificationConfigT ['documentType, 'merchantOperatingCityId, 'onboardingType, 'permitType, 'vehicleCategory] [])
+$(enableKVPG ''DocumentVerificationConfigT ['documentType, 'merchantOperatingCityId, 'onboardingType, 'permitType, 'role, 'vehicleCategory] [])
 
 $(mkTableInstances ''DocumentVerificationConfigT "document_verification_config")

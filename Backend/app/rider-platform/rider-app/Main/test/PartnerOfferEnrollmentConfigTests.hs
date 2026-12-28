@@ -23,7 +23,7 @@ tests =
       testCase "an empty offer code is refused" $
         errorCount valid {allowedOfferCodes = ["TEST25", "  "]} @?= 1,
       testCase "a config without all cities needs at least one city" $
-        map errorCount [valid {allCities = Nothing}, valid {allCities = Just False, allowedCities = Just []}, valid {allCities = Nothing, allowedCities = Just [Context.Delhi]}]
+        map errorCount [valid {allCities = Nothing}, valid {allCities = Just False, allowedCities = Just []}, valid {allCities = Nothing, allowedCities = Just [Context.City "Bangalore"]}]
           @?= [1, 1, 0],
       testCase "country codes must be a plus sign and digits" $
         map errorCount [valid {allowedCountryCodes = Just ["91"]}, valid {allowedCountryCodes = Just ["+91a"]}, valid {allowedCountryCodes = Just []}, valid {allowedCountryCodes = Just ["+91", "+1"]}]

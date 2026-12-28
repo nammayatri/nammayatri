@@ -45,6 +45,8 @@ tests =
           testCase "00:30 IST belongs to the new local day" $
             R.localDay ist (utc 2026 11 24 19 0) @?= day0,
           testCase "23:59 IST still belongs to the old local day" $
-            R.localDay ist (utc 2026 11 24 18 29) @?= dayPrev
+            R.localDay ist (utc 2026 11 24 18 29) @?= dayPrev,
+          testCase "a session can be finalised late, until its day ends" $
+            [R.sessionOver ist now day0 dep | now <- [localAt day0 7 0, localAt day0 9 0, localAt day0 23 59, localAt day0 24 1]] @?= [False, False, False, True]
         ]
     ]

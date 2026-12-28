@@ -70,10 +70,10 @@ tfItemPrice :: Beckn.OnDemand.Utils.Common.Pricing -> Maybe BecknV2.OnDemand.Typ
 tfItemPrice pricing = do
   let priceComputedValue_ = Nothing
       priceCurrency_ = Just $ show pricing.currency
-      priceMaximumValue_ = Just $ Kernel.Types.Price.showPriceWithRoundingWithoutCurrency $ Kernel.Types.Price.mkPrice (Just pricing.currency) pricing.pricingMaxFare
-      priceMinimumValue_ = Just $ Kernel.Types.Price.showPriceWithRoundingWithoutCurrency $ Kernel.Types.Price.mkPrice (Just pricing.currency) pricing.pricingMinFare
-      priceOfferedValue_ = Just $ Kernel.Types.Price.showPriceWithRoundingWithoutCurrency $ Kernel.Types.Price.mkPrice (Just pricing.currency) pricing.pricingMinFare
-      priceValue_ = Just $ Kernel.Types.Price.showPriceWithRoundingWithoutCurrency $ Kernel.Types.Price.mkPrice (Just pricing.currency) pricing.pricingMinFare
+      priceMaximumValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText pricing.pricingMaxFare
+      priceMinimumValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText pricing.pricingMinFare
+      priceOfferedValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText pricing.pricingMinFare
+      priceValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText pricing.pricingMinFare
       returnData = BecknV2.OnDemand.Types.Price {priceComputedValue = priceComputedValue_, priceCurrency = priceCurrency_, priceMaximumValue = priceMaximumValue_, priceMinimumValue = priceMinimumValue_, priceOfferedValue = priceOfferedValue_, priceValue = priceValue_}
       allNothing = BecknV2.OnDemand.Utils.Common.allNothing returnData
   if allNothing

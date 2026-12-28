@@ -17,7 +17,6 @@ module Storage.CachedQueries.Merchant.MerchantMessage
   ( create,
     findAllByMerchantOpCityId,
     findAllByMerchantOpCityIdInRideFlow,
-    findByMerchantOperatingCityIdAndMessageKey,
     findByMerchantOperatingCityIdAndMessageKeyLanguage,
     clearCache,
     clearCacheById,
@@ -43,9 +42,6 @@ findAllByMerchantOpCityId id mbConfigVersionMap =
   DynamicLogic.findAllConfigs (cast id) (LYT.RIDER_CONFIG LYT.MerchantMessage) mbConfigVersionMap Nothing (Queries.findAllByMerchantOpCityId id)
 
 -- | The English row: what every sender that does not know its recipient's language reads.
-findByMerchantOperatingCityIdAndMessageKey :: (CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> MessageKey -> Maybe [LYT.ConfigVersionMap] -> m (Maybe MerchantMessage)
-findByMerchantOperatingCityIdAndMessageKey id messageKey = findByMerchantOperatingCityIdAndMessageKeyLanguage id messageKey Nothing
-
 -- | The recipient's language, then English. The cached list holds every language of the key, so
 -- a language with no row is a cached answer too; a key with no row at all is not kept, so a row
 -- added outside the dashboard is read on the next call.

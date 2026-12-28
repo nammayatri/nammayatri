@@ -236,6 +236,55 @@ finance assertions (Phase C). Per-collection details live in each directory's
 
 ---
 
+### Corporate shuttle suite (`./run-tests.sh shuttle NY_Bangalore`)
+
+`collections/CorporateShuttleFlow/01-RecurringTripLifecycle.json` covers a rider's recurring trip end to end without GIMS:
+request → ops review → change, withdrawal, pause and resume → ops lists, subscriptions and map → a plan of the
+programme in the pass catalogue (`passOrganizationId`) offered under `/shuttle/plans`. The runner logs a fresh rider in,
+sets their work email on the profile and marks it verified in the database (the real verification is an email OTP only
+AWS SES delivers), and the suite rolls the city's `corporateShuttleConfig` out through Config Pilot and restores the
+rollouts it found (`cleanup/SnapshotShuttleRollouts.json`, `RestoreShuttleRollouts.json`). Enum query parameters of
+the dashboard (`status`, `session`) are JSON-encoded: `status=%22REQUESTED%22`.
+
+The suites use no shuttle-specific rider endpoint but `/recurringTrip/*`: the programme comes with GET `/recurringTrip`,
+stops from `GET /frfs/stations?vehicleType=BUS&platformType=CORPORATE&routeCode=…` (the corporate feed's
+`integrated_bpp_config` row is in the Bangalore fixture), plans from `multimodal/pass/availablePasses`. The rider's rides in these suites go through the ride-hailing booking APIs (`rideBooking/list`, `rideBooking/{id}`,
+`rideBooking/{id}/cancel`), picking the seat booking by its `sharedRun`; only the reschedule is a `/recurringTrip`
+endpoint. `, run-generator` may leave generated files staged: check `git diff --cached` before committing.
+
+A session has one step: it is finalised at `finaliseBeforeSec` (the only timing key of `corporateShuttleConfig`; the
+suites roll out 3600) before its first departure by the `FinaliseShuttleSessions` job, or earlier by ops with
+`POST …/corporateShuttle/session/finalise?serviceDate=…&session=%22MORNING%22`. Before that a rider has no booking for
+the date; the finalisation writes every enrolled rider's seat (a CONFIRMED scheduled booking with `sharedRun`) on their
+base leg of the GIMS routes and sends the runs to the driver platform. The runner prepares two riders for the GIMS-backed
+group (`shuttle_rider_*` and `shuttle_rider2_*` env vars): both ask for a trip at the same home in `02a`, so the planner
+puts them at one stop and they share one run. `02b` picks the next weekday (its morning departure is in the future, so it
+can be finalised), checks `sessionStatus` before (`finalised` false, `departsAt` and `finaliseAt` set, `routes` empty) and
+after the ops finalise (`finalised` true, `confirmed` 2, `routes` carrying the route), that a second finalise is refused,
+and polls `runsPending` down to 0 once the driver platform acknowledges the run. Then rider 2 cancels their seat through
+`rideBooking/{id}/cancel`: their booking goes CANCELLED, `sessionStatus` shows one confirmed and one cancelled seat with
+the route still there, and rider 1 stays CONFIRMED, because only a run's last seat cancels the run; the runner then
+checks the driver platform still holds that live run. `session/reset` (test mode) drops the runs and the seats so the
+same date can be finalised again on a rerun.
+
+The GIMS-backed suites (`02a`, `02b`) need a local GIMS: `shuttle-gims.sh` expects it at `GIMS_URL` (default
+`http://localhost:8090`, the port the shared-route fixture points the rider app at) with its editor database at
+`GIMS_EDITOR_DB` and the `gtfs_feed` CLI of the GIMS checkout; the runner skips them with a message otherwise. GIMS is
+started from its own checkout with a dhall config that sets `internal_database_url` (the editor schema from
+`db/gtfs_editor/*.sql`), `gtfs_editor_enabled` and a `gtfs_editor_totp_key`; the published feed is seeded with
+`gtfs_feed import --seed` and served once `gtfs_feed.data_source` is `db`. GIMS reloads a feed when its
+`gtfs_feed.version` differs from the one it loaded, so `gims_seed_feed` sets the version past any earlier one (the wipe
+deletes the row and the import makes it anew at its first version, the one GIMS already holds), then waits until GIMS
+serves every route and trip of the zip at the zip's stops: a trip both feeds hold is served before the reload too. When
+that wait times out, GIMS's version poll has died (`gtfs_feed poll failed … pool timed out` in its log): restart GIMS.
+The Bangalore driver-side rows the runs need are `dev/local-testing-data/corporate-shuttle-bangalore-setup.sql`.
+
+### Stale read-only migrations after a `git pull`
+
+The apps refuse to start when a `dev/migrations-read-only/<app>/*.sql` file changed since the local database recorded
+its checksum (`Fail: <file>.sql`). `./refresh-readonly-migrations.sh` applies the statements git added since the
+database was created and records the current checksums, so the database need not be recreated.
+
 ## 3. Mock Servers (`dev/mock-servers/`)
 
 Unified Python HTTP server that mocks all external service integrations.

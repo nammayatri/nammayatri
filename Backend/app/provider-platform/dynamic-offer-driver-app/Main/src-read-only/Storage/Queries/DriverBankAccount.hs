@@ -35,7 +35,9 @@ findByAccountId accountId = do findOneWithKV [Se.Is Beam.accountId $ Se.Eq accou
 updateAccountLink ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Servant.Client.Core.BaseUrl ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
 updateAccountLink currentAccountLink currentAccountLinkExpiry driverId = do
   _now <- getCurrentTime
   updateOneWithKV

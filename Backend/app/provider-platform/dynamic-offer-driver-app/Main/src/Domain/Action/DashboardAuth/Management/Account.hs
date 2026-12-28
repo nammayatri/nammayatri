@@ -23,6 +23,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
+import qualified SharedLogic.FleetScope
 import qualified Tools.Auth.DashboardRegistration
 import Tools.Auth.DashboardUserAuth
 
@@ -34,9 +35,13 @@ putAccountUpdateRole _a5 _a4 _a3 a2 a1 = do
 getAccountFetchUnverifiedAccounts :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> Kernel.Prelude.Maybe (Kernel.Prelude.UTCTime) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (API.Types.ProviderPlatform.Management.Account.FleetOwnerStatus) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Environment.Flow API.Types.ProviderPlatform.Management.Account.UnverifiedAccountsResp)
 getAccountFetchUnverifiedAccounts _a9 _a8 _a7 a6 a5 a4 a3 a2 a1 = Tools.Auth.DashboardRegistration.listUnverifiedDashboardAccounts a6 a5 a4 a3 a2 a1
 
+-- | Approve or reject a fleet. The caller's scope and the account's merchant are checked before anything
+-- changes; the application server records the decision; the dashboard's own rows (verified flag, sessions,
+-- role assignments) are updated after it accepted.
 postAccountVerifyAccount :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.Account.VerifyAccountReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 postAccountVerifyAccount a4 a3 a2 a1 = do
-  dashboardVerification <- Tools.Auth.DashboardUserAuth.validateDashboardAccountVerification (Kernel.Types.Id.getId a1.fleetOwnerId) (a1.status Kernel.Prelude.== API.Types.ProviderPlatform.Management.Account.Approved) a1.reason
+  SharedLogic.FleetScope.assertFleetInScope a2 (Kernel.Types.Id.getId a1.fleetOwnerId)
+  dashboardVerification <- Tools.Auth.DashboardUserAuth.validateDashboardAccountVerification a2 (Kernel.Types.Id.getId a1.fleetOwnerId) (a1.status Kernel.Prelude.== API.Types.ProviderPlatform.Management.Account.Approved) a1.reason
   res <- Domain.Action.Dashboard.Management.Account.postAccountVerifyAccount a4 a3 a1
   Tools.Auth.DashboardUserAuth.applyDashboardAccountVerification a2 dashboardVerification
   Kernel.Prelude.pure res

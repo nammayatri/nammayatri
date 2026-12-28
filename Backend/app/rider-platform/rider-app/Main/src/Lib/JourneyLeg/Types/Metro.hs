@@ -55,7 +55,8 @@ data MetroLegRequestConfirmData = MetroLegRequestConfirmData
 
 data MetroLegRequestCancelData = MetroLegRequestCancelData
   { searchId :: Id FRFSSearch.FRFSSearch,
-    cancellationType :: Spec.CancellationType
+    cancellationType :: Spec.CancellationType,
+    isDashboard :: Bool
   }
 
 data MetroLegRequestGetStateData = MetroLegRequestGetStateData

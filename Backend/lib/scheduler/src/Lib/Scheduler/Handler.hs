@@ -349,7 +349,7 @@ reAddToStream payload = do
 incrStreamRetryCounter :: Id AnyJob -> SchedulerM Integer
 incrStreamRetryCounter jobId = Hedis.withNonCriticalCrossAppRedis $ do
   let key = mkStreamRetryCounterKey jobId
-  n <- Hedis.incr key
+  n <- Hedis.incr Hedis.ApproxCounter key
   when (n == 1) $ Hedis.expire key streamRetryCounterTtlSec
   pure n
 

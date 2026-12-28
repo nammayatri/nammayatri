@@ -17,137 +17,25 @@ module Beckn.ACL.OnConfirm (buildOnConfirmMessageV2, BPPInvoiceInfo (..), emptyB
 import qualified Beckn.OnDemand.Utils.Common as Utils
 import BecknV2.OnDemand.Enums
 import qualified BecknV2.OnDemand.Enums as Enum
-import qualified BecknV2.OnDemand.Tags as Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as UtilsV2
 import BecknV2.OnDemand.Utils.Constructors
 import BecknV2.OnDemand.Utils.Payment
-import Control.Applicative ((<|>))
 import qualified Data.List as L
-import qualified Data.Text as T
 import qualified Domain.Action.Beckn.Confirm as DConfirm
 import Domain.Types
 import Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.FarePolicy as FarePolicyD
-import qualified Domain.Types.FleetOwnership as DFO
 import Environment (Flow)
 import qualified Environment as Fields
-import qualified Kernel.External.Payment.Stripe.Types as Stripe
 import Kernel.Prelude
-import Kernel.Types.Id (Id (..))
 import Kernel.Utils.Common
-import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.FleetDriverAssociation as QFDA
-import qualified Storage.Queries.FleetOwnerInformation as QFOI
-import Tools.Encryption (decryptWithDefault)
+import SharedLogic.Beckn.InvoiceInfo
 import qualified Tools.Fields as Fields
 
-data BPPInvoiceInfo = BPPInvoiceInfo
-  { issuedById :: Maybe Text,
-    issuedByName :: Maybe Text,
-    issuedByAddress :: Maybe Text,
-    supplierName :: Maybe Text,
-    supplierAddress :: Maybe Text,
-    supplierGSTIN :: Maybe Text,
-    supplierTaxNo :: Maybe Text,
-    supplierId :: Maybe Text,
-    issuedByGstin :: Maybe Text,
-    issuedByTaxNo :: Maybe Text,
-    issuedByLogoUrl :: Maybe Text
-  }
-
-emptyBPPInvoiceInfo :: BPPInvoiceInfo
-emptyBPPInvoiceInfo = BPPInvoiceInfo Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
-
-formatStripeAddress :: Stripe.Address -> Text
-formatStripeAddress addr =
-  T.intercalate ", " $ catMaybes [addr.line1, addr.line2, addr.city, addr.state, addr.postal_code, addr.country]
-
--- | Resolve the BPP invoice/provider details propagated to BAP at on_confirm.
---   If the booking has an assigned driver associated with a fleet, supplier
---   fields come from FleetOwnerInformation; otherwise they fall back to the
---   transporter merchant.  issuedBy* always reflects the merchant.
 resolveBPPInvoiceInfo :: DConfirm.DConfirmResp -> Flow BPPInvoiceInfo
-resolveBPPInvoiceInfo res = do
-  let merchant = res.transporter
-      mid = merchant.id.getId
-      mName = merchant.name
-  mbMerchantOpCity <- CQMOC.findById res.booking.merchantOperatingCityId
-  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = res.booking.merchantOperatingCityId.getId}) Nothing
-  let logoUrl = mbTransporterConfig >>= (.invoiceConfig) >>= (.logoUrl) <&> showBaseUrl
-  let merchantAddress =
-        mbMerchantOpCity <&> \city ->
-          fromMaybe (show city.city <> ", " <> show city.state <> ", " <> show city.country) city.address
-      merchantGstin = (mbMerchantOpCity >>= (.gstin)) <|> merchant.gstin
-  mbFleetInfo <- case res.rideInfo of
-    Just rideInfo -> do
-      mbFleetOwnerInfo <- maybe (pure Nothing) (QFOI.findByPrimaryKey . Id . (.fleetOwnerId)) =<< QFDA.findByDriverId rideInfo.driver.id True
-      pure $ mfilter (\fleetInfo -> QFDA.companyOwnershipOfFleet (Just fleetInfo) /= DFO.DriverOwned) mbFleetOwnerInfo
-    Nothing -> pure Nothing
-  mbFleetGstin <- decryptWithDefault (mbFleetInfo >>= (.gstNumber)) (mbFleetInfo >>= (.gstNumberDec))
-  pure $ case mbFleetInfo of
-    Just fleetInfo ->
-      BPPInvoiceInfo
-        { issuedById = Just mid,
-          issuedByName = Just mName,
-          issuedByAddress = merchantAddress,
-          supplierName = fleetInfo.fleetName,
-          supplierAddress = fleetInfo.stripeAddress <&> formatStripeAddress,
-          supplierGSTIN = mbFleetGstin,
-          supplierTaxNo = fleetInfo.vatNumber,
-          supplierId = Just fleetInfo.fleetOwnerPersonId.getId,
-          issuedByGstin = merchantGstin,
-          issuedByTaxNo = merchant.vatNumber,
-          issuedByLogoUrl = logoUrl
-        }
-    Nothing -> case res.rideInfo of
-      Just rideInfo ->
-        BPPInvoiceInfo
-          { issuedById = Just mid,
-            issuedByName = Just mName,
-            issuedByAddress = merchantAddress,
-            supplierName = Just (rideInfo.driver.firstName <> maybe "" (" " <>) rideInfo.driver.lastName),
-            supplierAddress = Nothing,
-            supplierGSTIN = Nothing,
-            supplierTaxNo = Nothing,
-            supplierId = Just rideInfo.driver.id.getId,
-            issuedByGstin = merchantGstin,
-            issuedByTaxNo = merchant.vatNumber,
-            issuedByLogoUrl = logoUrl
-          }
-      Nothing ->
-        BPPInvoiceInfo
-          { issuedById = Just mid,
-            issuedByName = Just mName,
-            issuedByAddress = merchantAddress,
-            supplierName = Just mName,
-            supplierAddress = merchantAddress,
-            supplierGSTIN = merchantGstin,
-            supplierTaxNo = merchant.vatNumber <|> merchantGstin,
-            supplierId = Just mid,
-            issuedByGstin = merchantGstin,
-            issuedByTaxNo = merchant.vatNumber,
-            issuedByLogoUrl = logoUrl
-          }
-
-mkBPPInvoiceInfoTagGroup :: BPPInvoiceInfo -> Maybe [Spec.TagGroup]
-mkBPPInvoiceInfoTagGroup info =
-  Tags.convertToTagGroup
-    [ (Tags.ISSUED_BY_ID, info.issuedById),
-      (Tags.ISSUED_BY_NAME, info.issuedByName),
-      (Tags.ISSUED_BY_ADDRESS, info.issuedByAddress),
-      (Tags.SUPPLIER_NAME, info.supplierName),
-      (Tags.SUPPLIER_ADDRESS, info.supplierAddress),
-      (Tags.SUPPLIER_GSTIN, info.supplierGSTIN),
-      (Tags.SUPPLIER_TAX_NO, info.supplierTaxNo),
-      (Tags.SUPPLIER_ID, info.supplierId),
-      (Tags.ISSUED_BY_GSTIN, info.issuedByGstin),
-      (Tags.ISSUED_BY_TAX_NO, info.issuedByTaxNo),
-      (Tags.ISSUED_BY_LOGO_URL, info.issuedByLogoUrl)
-    ]
+resolveBPPInvoiceInfo res = resolveBPPInvoiceInfoFor res.transporter res.booking (res.rideInfo <&> (.driver))
 
 bookingStatusCode :: DConfirm.ValidatedQuote -> Maybe Enum.FulfillmentState
 bookingStatusCode (DConfirm.DriverQuote _ _) = Just Enum.RIDE_ASSIGNED -- ONDC v2.1.0: phased confirmation, driver details sent via on_update RIDE_ASSIGNED

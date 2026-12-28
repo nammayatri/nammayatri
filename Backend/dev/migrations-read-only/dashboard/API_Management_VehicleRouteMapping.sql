@@ -1,0 +1,2 @@
+-- {"api":"PostVehicleRouteMappingAssign","migration":"capability","param":"city-operations.scheduled-bookings.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'city-operations.scheduled-bookings.write', 'DASHBOARD', 'PROVIDER_MANAGEMENT/VEHICLE_ROUTE_MAPPING/POST_VEHICLE_ROUTE_MAPPING_ASSIGN' ) ON CONFLICT DO NOTHING;

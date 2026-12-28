@@ -19,6 +19,7 @@ module Tools.Payout
     getCreatePayoutServiceFlow,
     getPayoutStatusServiceFlow,
     getPayoutServiceConfig,
+    getConnectedAccountAvailableBalance,
     PayoutServiceNameOption (..),
   )
 where
@@ -33,6 +34,7 @@ import qualified Domain.Types.MerchantServiceUsageConfig as DMSUC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.SubscriptionConfig as Fields
 import qualified Kernel.External.Payout.Interface as Payout
+import qualified Kernel.External.Payout.Interface.Stripe as PayoutStripe
 import qualified Kernel.External.Payout.Types as PT
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
@@ -157,6 +159,18 @@ getPayoutServiceConfig payoutServiceName merchantOperatingCityId = do
     DMSC.RentalPayoutServiceConfig vsc -> pure vsc
     DMSC.RidePayoutServiceConfig vsc -> pure vsc
     _ -> throwError $ InternalError "Unknown Service Config"
+
+getConnectedAccountAvailableBalance ::
+  ServiceFlow m r =>
+  DMSC.ServiceName ->
+  Id DMOC.MerchantOperatingCity ->
+  Text ->
+  Currency ->
+  m HighPrecMoney
+getConnectedAccountAvailableBalance payoutServiceName merchantOperatingCityId connectedAccountId currency =
+  getPayoutServiceConfig payoutServiceName merchantOperatingCityId >>= \case
+    Payout.StripeConfig cfg -> PayoutStripe.getAvailableForCurrency currency <$> PayoutStripe.getBalance cfg (Just connectedAccountId)
+    _ -> throwError $ InternalError "Connected account balance is only available for Stripe payouts"
 
 showPayoutServiceType :: DMSC.ServiceName -> (Text, Text)
 showPayoutServiceType serviceName = do

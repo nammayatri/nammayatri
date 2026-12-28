@@ -73,6 +73,8 @@ Invoice:
   sqlType:
     lineItems: jsonb
     renderedInvoiceJson: jsonb
+    subtotal: double precision # numeric
+    totalAmount: double precision # numeric
 
   constraints:
     id: PrimaryKey

@@ -1415,3 +1415,8 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN low_rating_thre
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ALTER COLUMN analytics_config SET DEFAULT '{"weekStartMode": 3, "earningsWindowSize": 7, "allowCacheDriverFlowStatus": false, "enableFleetOperatorDashboardAnalytics": false, "maxOnlineDurationDays": 10, "onlineDurationCalculateFrom": null, "onlineDurationClickhouseFrom": null, "useDbForEarningAndMetrics": false, "financialYearStartMonth": 4, "lowSubscriptionBalanceThreshold": 400, "inactiveAvgLoginHoursPerDayThreshold": 6.0}' :: json;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN show_gross_fares boolean ;

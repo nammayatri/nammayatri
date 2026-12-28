@@ -94,7 +94,6 @@ buildOnCancelMessageV2 merchant mbBapCity mbBapCountry cancelStatus (OC.BookingC
       city = fromMaybe merchant.city mbBapCity
       country = fromMaybe merchant.country mbBapCountry
   bppUri <- BUtils.mkBppUri merchant.id.getId
-  riderId <- booking.riderId & fromMaybeM (BookingFieldNotPresent "rider_id")
   mbRide' <- case mbRide of
     Just _ -> pure mbRide
     Nothing -> QRide.findOneByBookingId booking.id
@@ -114,8 +113,10 @@ buildOnCancelMessageV2 merchant mbBapCity mbBapCountry cancelStatus (OC.BookingC
   -- says nothing about this cancel.
   let mbFaultParty = guard (cancellationSource == SBCR.ByDriver) *> mfilter (== show CancellationFault.CustomerAtFault) (mbRide' >>= (.cancellationFaultVerdict))
   let mbCollectionMode = (mbCancellationDuesDetails >>= (.cancellationCollectionMode)) <|> (show <$> (mbSoftCancelRow >>= (.collectionMode)))
-  riderDetails <- runInReplica $ QRiderDetails.findById riderId >>= fromMaybeM (RiderDetailsNotFound riderId.getId)
-  customerPhoneNo <- decrypt riderDetails.mobileNumber
+  -- a shared-route run's booking has no rider (its seats are the rider platform's), so its cancel carries no customer phone
+  customerPhoneNo <- forM booking.riderId $ \riderId -> do
+    riderDetails <- runInReplica $ QRiderDetails.findById riderId >>= fromMaybeM (RiderDetailsNotFound riderId.getId)
+    decrypt riderDetails.mobileNumber
   let vehicleCategory = Utils.mapServiceTierToCategory booking.vehicleServiceTier
   mbVehicle <- maybe (pure Nothing) (runInReplica . QVeh.findById . (.driverId)) mbRide'
   mbPerson <- maybe (pure Nothing) (runInReplica . QPerson.findById . (.driverId)) mbRide'
@@ -147,7 +148,7 @@ buildOnCancelReq ::
   DM.Merchant ->
   Maybe Text ->
   Maybe Text -> -- driverGender
-  Text ->
+  Maybe Text -> -- customerPhoneNo
   OC.OnCancelBuildReq ->
   Maybe RideStatus ->
   DBC.BecknConfig ->
@@ -172,14 +173,14 @@ buildOnCancelReq action domain messageId bppSubscriberId bppUri city country can
         onCancelReqMessage = buildOnCancelMessageReqV2 booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl
       }
 
-buildOnCancelMessageReqV2 :: DRB.Booking -> Text -> SBCR.CancellationSource -> Maybe PriceAPIEntity -> Maybe Text -> DM.Merchant -> Maybe Text -> Maybe Text -> Text -> DBC.BecknConfig -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe FarePolicyD.FullFarePolicy -> Maybe Text -> Maybe DCDD.CancellationDuesDetails -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe Spec.ConfirmReqMessage
+buildOnCancelMessageReqV2 :: DRB.Booking -> Text -> SBCR.CancellationSource -> Maybe PriceAPIEntity -> Maybe Text -> DM.Merchant -> Maybe Text -> Maybe Text -> Maybe Text -> DBC.BecknConfig -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe FarePolicyD.FullFarePolicy -> Maybe Text -> Maybe DCDD.CancellationDuesDetails -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe Spec.ConfirmReqMessage
 buildOnCancelMessageReqV2 booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl = do
   Just $
     Spec.ConfirmReqMessage
       { confirmReqMessageOrder = tfOrder booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl
       }
 
-tfOrder :: DRB.Booking -> Text -> SBCR.CancellationSource -> Maybe PriceAPIEntity -> Maybe Text -> DM.Merchant -> Maybe Text -> Maybe Text -> Text -> DBC.BecknConfig -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe FarePolicyD.FullFarePolicy -> Maybe Text -> Maybe DCDD.CancellationDuesDetails -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Spec.Order
+tfOrder :: DRB.Booking -> Text -> SBCR.CancellationSource -> Maybe PriceAPIEntity -> Maybe Text -> DM.Merchant -> Maybe Text -> Maybe Text -> Maybe Text -> DBC.BecknConfig -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe FarePolicyD.FullFarePolicy -> Maybe Text -> Maybe DCDD.CancellationDuesDetails -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Spec.Order
 tfOrder booking cancelStatus cancellationSource cancellationFee cancellationReasonCode merchant driverName driverGender customerPhoneNo becknConfig rideStatus mbVehicle mbFarePolicy driverPhone mbCancellationDuesDetails' mbCollectionMode mbCustomerNotificationKey mbFaultParty driverRating mbPaymentMethodInfo mbInvoiceDocumentUrl = do
   Spec.Order
     { orderId = Just booking.id.getId,
@@ -216,7 +217,7 @@ tfOrder booking cancelStatus cancellationSource cancellationFee cancellationReas
             paymentChargeDetails = booking.paymentChargeDetails
           }
 
-tfFulfillments :: DRB.Booking -> Maybe Text -> Maybe Text -> Text -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe Text -> Maybe Text -> Maybe [Spec.Fulfillment]
+tfFulfillments :: DRB.Booking -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe RideStatus -> Maybe DVeh.Vehicle -> Maybe Text -> Maybe Text -> Maybe [Spec.Fulfillment]
 tfFulfillments booking driverName driverGender customerPhoneNo rideStatus mbVehicle driverPhone driverRating = do
   let stops = BUtils.mkStops' booking.fromLocation booking.toLocation booking.stops booking.specialZoneOtpCode Nothing (Just booking.startTime) (BUtils.mkScheduledPickupDuration booking.isScheduled)
   Just
@@ -339,12 +340,12 @@ tfAgent _booking driverName driverGender driverPhone driverRating = do
         agentRating = driverRating
       }
 
-tfCustomer :: DRB.Booking -> Text -> Maybe Spec.Customer
+tfCustomer :: DRB.Booking -> Maybe Text -> Maybe Spec.Customer
 tfCustomer booking customerPhoneNo = do
   Just $
     Spec.Customer
       { customerContact =
-          Just Spec.Contact {contactPhone = Just customerPhoneNo},
+          Just Spec.Contact {contactPhone = customerPhoneNo},
         customerPerson =
           Just $ emptyPerson {Spec.personName = booking.riderName}
       }

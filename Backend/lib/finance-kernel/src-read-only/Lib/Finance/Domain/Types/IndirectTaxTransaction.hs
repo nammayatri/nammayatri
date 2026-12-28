@@ -29,6 +29,7 @@ data IndirectTaxTransaction = IndirectTaxTransaction
     merchantId :: Kernel.Prelude.Text,
     merchantOperatingCityId :: Kernel.Prelude.Text,
     referenceId :: Kernel.Prelude.Text,
+    referenceType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     sacCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     saleType :: Kernel.Prelude.Maybe Lib.Finance.Domain.Types.IndirectTaxTransaction.SaleType,
     sgstAmount :: Kernel.Types.Common.HighPrecMoney,

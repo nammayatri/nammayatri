@@ -52,7 +52,6 @@ data TransporterConfig = TransporterConfig
     allowDuplicatePan :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowDuplicateUdyam :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowFarePolicyUpdateBelowMinBaseFare :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
-    allowFleetToLinkIndividualDriver :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowGstReupload :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowInvalidRcDeletionOnReplacement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     allowMultiFleetOperatorLink :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
@@ -361,6 +360,7 @@ data TransporterConfig = TransporterConfig
     sendMembershipIdInProfile :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     sendSmsOnEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     separateDriverVehicleEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    showGrossFares :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     showRoutePerRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     smsOtpAllowedCountryCodes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     snapToRoadConfidenceThreshold :: Kernel.Prelude.Double,
@@ -551,7 +551,8 @@ data DriverWalletConfig = DriverWalletConfig
     minimumWalletPayoutAmount :: Kernel.Types.Common.HighPrecMoney,
     payoutCutOffDays :: Kernel.Prelude.Int,
     payoutFee :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.PayoutFeeConfig,
-    requireBapSettlementConfirmation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+    requireBapSettlementConfirmation :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    showWithdrawOption :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 

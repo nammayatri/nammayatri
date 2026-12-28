@@ -16,23 +16,25 @@ import qualified Lib.Finance.Storage.Beam.JournalEntryTransaction as Beam
 import Lib.Finance.Storage.Queries.JournalEntryTransactionExtra as ReExport
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction] -> m ()
 createMany = traverse_ create
 
 findById ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction -> m (Maybe Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction ->
+  m (Maybe Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction -> m (Maybe Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction ->
+  m (Maybe Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.JournalEntryTransaction.JournalEntryTransaction {..}) = do
   _now <- getCurrentTime
   updateWithKV

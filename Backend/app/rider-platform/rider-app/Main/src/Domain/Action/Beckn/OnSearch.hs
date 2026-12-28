@@ -407,7 +407,7 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
 
       when (searchRequest.isMeterRideSearch == Just True && not isShadowSearch) $ do
         quoteForMeterRide <- listToMaybe quotes & fromMaybeM (InvalidRequest "Quote for meter ride doesn't exist")
-        void $ DConfirm.confirm searchRequest.riderId quoteForMeterRide.id Nothing Nothing Nothing Nothing False Nothing Nothing Nothing Nothing Nothing
+        void $ DConfirm.confirm searchRequest.riderId quoteForMeterRide.id Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
 
       unless isShadowSearch $
         whenJust mbRequiredEstimate $ \requiredEstimate -> do

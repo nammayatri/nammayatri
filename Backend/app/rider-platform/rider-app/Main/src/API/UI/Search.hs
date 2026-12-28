@@ -1163,8 +1163,8 @@ multiModalSearch searchRequest riderConfig initiateJourney forkInitiateFirstJour
                     then do
                       mbGetSdkDataReq <- mkGetSDKDataReq personId
                       case mbGetSdkDataReq of
-                        Just getSDKDataReq -> do
-                          getSdkDataResp <- getSDKData config getSDKDataReq
+                        Just (mobileNo, deviceID) -> do
+                          getSdkDataResp <- getSDKData config mobileNo deviceID
                           return $ Just getSdkDataResp.sdkData
                         Nothing -> return Nothing
                     else findValidSdkToken integratedBPPConfig merchantOperatingCityId subwayRoutes

@@ -47,6 +47,7 @@ import qualified Lib.Finance.Invoice.RenderTemplate as FRT
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTaxExtra
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
+import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
@@ -92,7 +93,11 @@ renderInvoicePdfBase64 inv = do
   let items = parseLineItems inv.lineItems
 
   taxTxns <- QIndirectTaxExtra.findByInvoiceNumber (Just inv.invoiceNumber)
-  let mbTaxTxn = listToMaybe taxTxns
+  -- Synthesize an invoice-level view: pick the first row's categorical fields
+  -- (sacCode/gstinOfParty/issuedToTaxNo/issuedByTaxNo are same across rows
+  -- for one invoice) and SUM the numeric amounts (each row now carries only a
+  -- scaled slice). Downstream PDF rendering reads fields off this one Maybe.
+  let mbTaxTxn = summariseInvoiceTaxTxns taxTxns
 
   (mbPayType, mbBrand, mbLast4) <- case inv.entityReferenceId of
     Just orderId -> do

@@ -147,6 +147,16 @@ updateStatus personId rbId rbStatus = do
         -- TODO :: Handle other status race conditions if observed
         _ -> Nothing
 
+-- | The deposit the city's policy planned for the booking (SharedLogic.RiderPayment.BeforeConfirm).
+updateBookingDepositAmount :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Maybe HighPrecMoney -> m ()
+updateBookingDepositAmount rbId amount = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.bookingDepositAmount amount,
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId rbId)]
+
 updateRequiresPaymentBeforeConfirm :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Bool -> m ()
 updateRequiresPaymentBeforeConfirm rbId flag = do
   now <- getCurrentTime
@@ -158,12 +168,13 @@ updateRequiresPaymentBeforeConfirm rbId flag = do
 
 -- | A seat on a shared-route run re-planned before the BPP knew it: its run (fulfillmentId, the run's key), its trip
 -- (bppEstimateId, the item), when it boards and for how long, at what fare.
-updateRunSeat :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Text -> Text -> UTCTime -> Maybe Seconds -> Price -> m ()
-updateRunSeat (Id bookingId) runKey tripId startTime estimatedDuration fare = do
+updateRunSeat :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Text -> Text -> UTCTime -> Maybe Seconds -> Price -> ServiceTierType -> m ()
+updateRunSeat (Id bookingId) runKey tripId startTime estimatedDuration fare vehicleServiceTier = do
   now <- getCurrentTime
   updateOneWithKV
     [ Se.Set BeamB.fulfillmentId (Just runKey),
       Se.Set BeamB.itemId tripId,
+      Se.Set BeamB.vehicleVariant vehicleServiceTier,
       Se.Set BeamB.startTime startTime,
       Se.Set BeamB.estimatedDuration estimatedDuration,
       Se.Set BeamB.estimatedFare fare.amount,

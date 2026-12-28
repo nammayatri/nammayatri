@@ -10,12 +10,15 @@ module Lib.IncentiveJourney.Window
     mkPeakWindowKey,
     isJourneyWindowActive,
     isWithinTimeBound,
-    onlineMinuteCreditSegments,
+    nextPeakStart,
+    currentPeak,
     onlineMinutesInsideOutsideIntervals,
+    mergeTouchingIntervals,
+    timeBoundsHourAligned,
   )
 where
 
-import Data.List (sortOn)
+import Data.List (nub, sort, sortOn)
 import qualified Data.Text as T
 import Data.Time (Day, DiffTime, TimeOfDay (..), UTCTime (UTCTime), addDays, addUTCTime, diffUTCTime, timeOfDayToTime, utctDay, utctDayTime)
 import Data.Time.Calendar.WeekDate (toWeekDate)
@@ -51,7 +54,24 @@ isWithinTimeBound localTime (Just tb) =
     TimeBoundWindow _ -> True
     DayWindow -> False
 
--- | Split a closed online session [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
+-- | The next peak start after @localTime@; one merely continuing a window (after midnight) counts too, a harmless rerun.
+nextPeakStart :: UTCTime -> TB.TimeBound -> Maybe UTCTime
+nextPeakStart localTime tb =
+  listToMaybe [t | day <- days, t <- sort [UTCTime day (timeOfDayToTime start) | (start, _) <- peaksOnLocalDay tb day], t > localTime]
+  where
+    today = utctDay localTime
+    days = case tb of
+      TB.BoundedByDay listed -> sort (nub (filter (>= today) (map fst listed)))
+      _ -> [today .. addDays 7 today]
+
+-- | Start and end of the peak @localTime@ is in. A peak that crosses midnight counts as two, one on each side.
+currentPeak :: UTCTime -> TB.TimeBound -> Maybe (UTCTime, UTCTime)
+currentPeak localTime tb = do
+  (startTod, endTod) <- findActivePeak tb localTime
+  let onLocalDay = UTCTime (utctDay localTime) . timeOfDayToTime
+  pure (onLocalDay startTod, onLocalDay endTod)
+
+-- | Split a credited online window [startLocal, endLocal] into (sampleLocalTime, minutes) credits.
 -- Unbounded / missing bounds: one segment per local calendar day (fixes midnight attribution).
 -- Bounded peaks: peak overlaps (InsideTimebound sample) + gaps outside peaks (OutsideTimebound sample).
 -- sampleLocalTime is the segment midpoint so isWithinTimeBound / periodKey match the credited slice.
@@ -78,6 +98,8 @@ onlineMinutesInsideOutside mbTb startLocal endLocal =
     (onlineMinuteCreditSegments mbTb startLocal endLocal)
 
 -- | Sum inside/outside over many credited local intervals (ping gap stream).
+-- Ping gaps are seconds long: touching gaps are merged first so minutes are floored per
+-- continuous stretch, not per gap.
 onlineMinutesInsideOutsideIntervals :: Maybe TB.TimeBound -> [(UTCTime, UTCTime)] -> (Int, Int)
 onlineMinutesInsideOutsideIntervals mbTb =
   foldl'
@@ -86,6 +108,42 @@ onlineMinutesInsideOutsideIntervals mbTb =
          in (ins + i, out + o)
     )
     (0, 0)
+    . mergeTouchingIntervals
+
+-- | Sort and merge overlapping / touching [start, end) intervals.
+mergeTouchingIntervals :: [(UTCTime, UTCTime)] -> [(UTCTime, UTCTime)]
+mergeTouchingIntervals ivals =
+  let go acc [] = reverse acc
+      go [] (x : xs) = go [x] xs
+      go ((cs, ce) : acc) ((s, e) : xs)
+        | s <= ce = go ((cs, max ce e) : acc) xs
+        | otherwise = go ((s, e) : (cs, ce) : acc) xs
+   in go [] (sortOn fst (filter (uncurry (<)) ivals))
+
+-- | LTS online hours are stored per local hour, then placed at the top of that hour.
+-- A peak that does not start and end on an hour boundary would count the wrong minutes
+-- as inside. Missing / Unbounded windows are fine. End of 23:00-00:00 is hour-aligned.
+timeBoundsHourAligned :: Maybe TB.TimeBound -> Bool
+timeBoundsHourAligned Nothing = True
+timeBoundsHourAligned (Just TB.Unbounded) = True
+timeBoundsHourAligned (Just (TB.BoundedByDay days)) =
+  all (all peakHourAligned . snd) days
+timeBoundsHourAligned (Just (TB.BoundedByWeekday peaks)) =
+  all
+    (all peakHourAligned)
+    [ peaks.monday,
+      peaks.tuesday,
+      peaks.wednesday,
+      peaks.thursday,
+      peaks.friday,
+      peaks.saturday,
+      peaks.sunday
+    ]
+
+peakHourAligned :: (TimeOfDay, TimeOfDay) -> Bool
+peakHourAligned (startTod, endTod) = hourAligned startTod && hourAligned endTod
+  where
+    hourAligned tod = todMin tod == 0 && todSec tod == 0
 
 segmentsForLocalDay :: Maybe TB.TimeBound -> UTCTime -> UTCTime -> Day -> [(UTCTime, Int)]
 segmentsForLocalDay mbTb startLocal endLocal day =

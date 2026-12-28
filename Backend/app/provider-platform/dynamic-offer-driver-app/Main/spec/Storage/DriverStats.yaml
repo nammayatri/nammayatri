@@ -18,6 +18,7 @@ DriverStats:
     numDriversOnboarded: Int
     numFleetsOnboarded: Int
     totalEarnings : HighPrecMoney
+    totalGrossEarnings: HighPrecMoney
     bonusEarned : HighPrecMoney
     lateNightTrips : Int
     earningsMissed : HighPrecMoney
@@ -37,6 +38,7 @@ DriverStats:
     totalPayoutEarnings: HighPrecMoney
     # Lifetime ₹ from Incentive Journey rewards (Cash/NetOff/Coins→cash rate/SWO estimated fee saved). Not referral.
     totalIncentiveJourneyEarnings: HighPrecMoney
+    totalTipAmount: HighPrecMoney
     totalValidActivatedRides: Int
     totalReferralCounts: Int
     totalPayoutAmountPaid: Maybe HighPrecMoney
@@ -71,6 +73,7 @@ DriverStats:
 
   beamType:
     totalDistance: Double
+    totalGrossEarnings: Maybe HighPrecMoney
     numDriversOnboarded: Maybe Int
     numFleetsOnboarded: Maybe Int
     coinCovertedToCashLeft: Maybe HighPrecMoney
@@ -80,6 +83,7 @@ DriverStats:
     totalReferralCounts: Maybe Int
     totalPayoutEarnings: Maybe HighPrecMoney
     totalIncentiveJourneyEarnings: Maybe HighPrecMoney
+    totalTipAmount: Maybe HighPrecMoney
     validDriverCancellationTagCount: Maybe Int
     validCustomerCancellationTagCount: Maybe Int
     safetyPlusRideCount: Maybe Int
@@ -90,6 +94,7 @@ DriverStats:
     d2cReferralCount: Maybe Int
   fromTType:
     totalEarnings: Kernel.Types.Common.mkAmountWithDefault totalEarningsAmount totalEarnings|E
+    totalGrossEarnings: Kernel.Prelude.fromMaybe (Kernel.Types.Common.mkAmountWithDefault totalEarningsAmount totalEarnings) totalGrossEarnings|E
     bonusEarned: Kernel.Types.Common.mkAmountWithDefault bonusEarnedAmount bonusEarned|E
     earningsMissed: Kernel.Types.Common.mkAmountWithDefault earningsMissedAmount earningsMissed|E
     coinCovertedToCashLeft: Kernel.Prelude.fromMaybe 0|I
@@ -100,6 +105,7 @@ DriverStats:
     rating: Storage.Queries.Transformers.DriverStats.getRating totalRatings totalRatingScore|EM
     totalPayoutEarnings: Storage.Queries.Transformers.DailyStats.getHighPrecMoney|I
     totalIncentiveJourneyEarnings: Storage.Queries.Transformers.DailyStats.getHighPrecMoney|I
+    totalTipAmount: Kernel.Prelude.fromMaybe 0|I
     totalValidActivatedRides: Kernel.Prelude.fromMaybe 0|I
     totalReferralCounts: Kernel.Prelude.fromMaybe 0|I
     validDriverCancellationTagCount: Kernel.Prelude.fromMaybe 0|I
@@ -118,6 +124,7 @@ DriverStats:
     currency: Kernel.Prelude.Just|I
     bonusEarned: Kernel.Prelude.roundToIntegral bonusEarned|E
     totalEarningsAmount: Kernel.Prelude.Just|I
+    totalGrossEarnings: Kernel.Prelude.Just|I
     bonusEarnedAmount: Kernel.Prelude.Just|I
     earningsMissed: Kernel.Prelude.roundToIntegral earningsMissed|E
     earningsMissedAmount: Kernel.Prelude.Just|I
@@ -127,6 +134,7 @@ DriverStats:
     totalPayoutEarnings: Kernel.Prelude.Just|I
     totalPayoutEarningsAmount:  Kernel.Prelude.Just|I
     totalIncentiveJourneyEarnings: Kernel.Prelude.Just|I
+    totalTipAmount: Kernel.Prelude.Just|I
     totalValidActivatedRides: Kernel.Prelude.Just|I
     totalReferralCounts: Kernel.Prelude.Just|I
     validDriverCancellationTagCount: Kernel.Prelude.Just|I

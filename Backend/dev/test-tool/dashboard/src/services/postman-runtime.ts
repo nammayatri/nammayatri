@@ -283,6 +283,19 @@ function buildPmObject(
 
 // ── Chai-like expect chain ──
 
+/** Deep equality as chai's eql checks it: same type, same keys, same values all the way down. */
+function deepEqual(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Number.isNaN(a) && Number.isNaN(b);
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => deepEqual(x, b[i]));
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+}
+
 function createExpectChain(val: any): any {
   let currentVal = val;
   let neg = false;
@@ -303,7 +316,12 @@ function createExpectChain(val: any): any {
     if (neg ? pass : !pass) throw new Error(`expected ${JSON.stringify(currentVal)} ${neg ? 'not ' : ''}to equal ${JSON.stringify(expected)}`);
     return c;
   };
-  c.eql = c.equal;
+  // chai's eql: same contents, compared deeply (two arrays or objects are never ===).
+  c.eql = (expected: any) => {
+    const pass = deepEqual(currentVal, expected);
+    if (neg ? pass : !pass) throw new Error(`expected ${JSON.stringify(currentVal)} ${neg ? 'not ' : ''}to deeply equal ${JSON.stringify(expected)}`);
+    return c;
+  };
 
   c.status = (code: number) => {
     if (currentVal !== code) throw new Error(`expected response to have status code ${code} but got ${currentVal}`);

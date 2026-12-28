@@ -31,7 +31,8 @@ findAllByMerchantOpCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam
 findByMerchantOpCityIdAndIsPayoutEnabled ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Kernel.Prelude.Bool -> m [Domain.Types.PayoutConfig.PayoutConfig])
+  Kernel.Prelude.Bool ->
+  m [Domain.Types.PayoutConfig.PayoutConfig]
 findByMerchantOpCityIdAndIsPayoutEnabled merchantOperatingCityId isPayoutEnabled = do
   findAllWithKV
     [ Se.And
@@ -43,7 +44,8 @@ findByMerchantOpCityIdAndIsPayoutEnabled merchantOperatingCityId isPayoutEnabled
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.VehicleCategory.VehicleCategory -> m (Maybe Domain.Types.PayoutConfig.PayoutConfig))
+  Domain.Types.VehicleCategory.VehicleCategory ->
+  m (Maybe Domain.Types.PayoutConfig.PayoutConfig)
 findByPrimaryKey merchantOperatingCityId vehicleCategory = do
   findOneWithKV
     [ Se.And

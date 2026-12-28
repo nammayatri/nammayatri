@@ -14,7 +14,7 @@ import qualified Domain.Action.Dashboard.AppManagement.DriverSubscription
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortBy, sortOn)
+import EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
@@ -28,7 +28,7 @@ import Tools.Auth.DashboardUserAuth
 type API = "driver" :> (PostDriverSubscriptionSendSms :<|> PostDriverSubscriptionUpdateDriverFeeAndInvoiceInfo)
 
 type PostDriverSubscriptionSendSms =
-  DashboardUserAuth
+  DashboardUserAuthS2S
     'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_APP_MANAGEMENT/DRIVER_SUBSCRIPTION/POST_DRIVER_SUBSCRIPTION_SEND_SMS"
     :> API.Types.Dashboard.AppManagement.DriverSubscription.PostDriverSubscriptionSendSms

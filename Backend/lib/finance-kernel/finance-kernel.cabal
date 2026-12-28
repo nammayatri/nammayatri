@@ -33,6 +33,7 @@ library
       Lib.Finance.Audit.Interface
       Lib.Finance.Audit.Service
       Lib.Finance.Balance
+      Lib.Finance.Charge
       Lib.Finance.Core.Money
       Lib.Finance.Core.Types
       Lib.Finance.Domain.Types.Extra.FinanceAccountConfig

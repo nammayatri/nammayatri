@@ -4,6 +4,7 @@ import Data.Aeson
 import Data.Text
 import Domain.Types.Alert.AlertEntityType (AlertEntityType)
 import Domain.Types.Alert.OnboardingAlertAction (OnboardingAlertAction)
+import Domain.Types.Alert.VehicleViolation (VehicleViolationType, ViolationSource)
 import Kernel.Beam.Lib.UtilsTH (mkBeamInstancesForEnumAndList)
 import Kernel.External.Maps.Types
 import Kernel.Prelude
@@ -25,6 +26,7 @@ data AlertRequestData
   | FareConfigUpdated ConfigAlertData
   | OperatingCityCreated ConfigAlertData
   | Onboarding OnboardingAlertData
+  | VehicleViolation VehicleViolationData
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data EndRideData = EndRideData
@@ -126,6 +128,20 @@ data OnboardingAlertData = OnboardingAlertData
     action :: OnboardingAlertAction,
     title :: Text,
     body :: Text
+  }
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data VehicleViolationData = VehicleViolationData
+  { ticketServiceId :: Maybe Text,
+    violationType :: VehicleViolationType,
+    fineAmount :: HighPrecMoney,
+    currency :: Currency,
+    location :: Maybe LatLong,
+    mediaFileIds :: [Text],
+    source :: ViolationSource,
+    ticketBookingServiceId :: Maybe Text,
+    stayPaid :: Bool,
+    vehicleType :: Maybe Text
   }
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 

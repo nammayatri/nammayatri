@@ -12,6 +12,11 @@ imports:
   DataSource: Lib.Finance.Reconciliation.Types
 
 ReconciliationSummary:
+  sqlType:
+    disputeAmountTotal: double precision # numeric
+    sourceTotal: double precision # numeric
+    targetTotal: double precision # numeric
+    varianceAmount: double precision # numeric
   tableName: finance_reconciliation_summary
   derives: "Generic"
 

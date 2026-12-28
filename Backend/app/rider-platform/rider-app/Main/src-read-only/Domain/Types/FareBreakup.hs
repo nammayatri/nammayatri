@@ -18,7 +18,7 @@ data FareBreakup = FareBreakup
   }
   deriving (Show)
 
-data FareBreakupAPIEntity = FareBreakupAPIEntity {amount :: Kernel.Types.Common.Money, amountWithCurrency :: Kernel.Types.Common.PriceAPIEntity, description :: Kernel.Prelude.Text}
+data FareBreakupAPIEntity = FareBreakupAPIEntity {amount :: Kernel.Types.Common.Money, amountWithCurrency :: Kernel.Types.Common.PriceItemAPIEntity, description :: Kernel.Prelude.Text}
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
 data FareBreakupEntityType

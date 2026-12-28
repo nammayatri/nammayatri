@@ -79,8 +79,8 @@ import SharedLogic.Allocator.Jobs.Payout.DriverReferralPayout (sendDriverReferra
 import SharedLogic.Allocator.Jobs.Payout.PayoutStatusCheck (payoutStatusCheckJob)
 import SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout (sendScheduledBatchPayout)
 import SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout (sendSpecialZonePayout)
+import SharedLogic.Allocator.Jobs.Payout.WalletPayoutRetry (runWalletPayoutRetry)
 import SharedLogic.Allocator.Jobs.PickupProgress.CheckDriverPickupProgress (checkDriverPickupProgress)
-import SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy (applyPreferencePolicyJob)
 import SharedLogic.Allocator.Jobs.Reconciliation.Reconciliation (runReconciliationJob)
 import SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationScheduler (runReconciliationSchedulerJob)
 import SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationSweep (runReconciliationSweepJob)
@@ -91,8 +91,7 @@ import SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideNotificationsToDri
 import SharedLogic.Allocator.Jobs.SendFeedbackPN (sendFeedbackPN)
 import SharedLogic.Allocator.Jobs.SendLegalPolicyNotification (handleSendLegalPolicyNotification)
 import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (cancelUnassignedScheduledBooking, sendScheduledSearchRequestToDrivers, sendScheduledSearchRequestToTopDrivers, sendSearchRequestToDrivers)
-import SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch (runSAPPGSettlementDispatchJob, runSAPSubscriptionPurchaseDispatchJob)
-import SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch (runSAPRideRevenueDispatchJob)
+import SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch (runSAPJournalDispatchJob)
 import SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion (runPgSettlementIngestionJob, runSettlementReportIngestionJob)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival (checkPickupZoneArrival)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.TriggerSpecialZoneNotify (triggerSpecialZoneNotify)
@@ -192,14 +191,13 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env sendScheduledBatchPayout
           & putJobHandlerInListWrapper flowRt env payoutStatusCheckJob
           & putJobHandlerInListWrapper flowRt env runBulkPayoutStatusCheck
+          & putJobHandlerInListWrapper flowRt env runWalletPayoutRetry
           & putJobHandlerInListWrapper flowRt env runReconciliationJob
           & putJobHandlerInListWrapper flowRt env runReconciliationSchedulerJob
           & putJobHandlerInListWrapper flowRt env runReconciliationSweepJob
           & putJobHandlerInListWrapper flowRt env runSettlementReportIngestionJob
           & putJobHandlerInListWrapper flowRt env runPgSettlementIngestionJob
-          & putJobHandlerInListWrapper flowRt env runSAPSubscriptionPurchaseDispatchJob
-          & putJobHandlerInListWrapper flowRt env runSAPPGSettlementDispatchJob
-          & putJobHandlerInListWrapper flowRt env runSAPRideRevenueDispatchJob
+          & putJobHandlerInListWrapper flowRt env runSAPJournalDispatchJob
           & putJobHandlerInListWrapper flowRt env checkPickupZoneArrival
           & putJobHandlerInListWrapper flowRt env triggerSpecialZoneNotify
           & putJobHandlerInListWrapper flowRt env scheduledTDSDistribution
@@ -217,7 +215,6 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env chargeWalletPenaltyJob
           & putJobHandlerInListWrapper flowRt env judgeBehaviour
           & putJobHandlerInListWrapper flowRt env completeStaleNudgeRideJob
-          & putJobHandlerInListWrapper flowRt env applyPreferencePolicyJob
     }
 
 runDriverOfferAllocator ::

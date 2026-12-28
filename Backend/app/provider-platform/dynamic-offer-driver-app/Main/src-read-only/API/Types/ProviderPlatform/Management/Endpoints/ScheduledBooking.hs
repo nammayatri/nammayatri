@@ -9,6 +9,7 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types
 import qualified Domain.Types.RideStatus
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.External.Maps.Types
 import qualified Kernel.Prelude
@@ -104,7 +105,13 @@ data NearbyDriversRes = NearbyDriversRes {radiusKm :: Kernel.Prelude.Double, sea
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data OpsNote = OpsNote {id :: Kernel.Prelude.Text, authorId :: Kernel.Prelude.Text, authorName :: Kernel.Prelude.Maybe Kernel.Prelude.Text, content :: Kernel.Prelude.Text, createdAt :: Kernel.Prelude.UTCTime}
+data OpsNote = OpsNote
+  { id :: Kernel.Prelude.Text,
+    authorId :: Kernel.Prelude.Text,
+    authorName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    content :: Domain.Types.TranslationKey.TranslatedText,
+    createdAt :: Kernel.Prelude.UTCTime
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -126,7 +133,7 @@ data ReallocationEventItem = ReallocationEventItem
     cancelledAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     cancellationSource :: Kernel.Prelude.Maybe CancellationSource,
     cancellationReasonCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    cancellationAdditionalInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cancellationAdditionalInfo :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     driverDistToPickupAtCancel :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters
   }
   deriving stock (Generic)
@@ -152,6 +159,7 @@ data ScheduledBookingInfoRes = ScheduledBookingInfoRes
     roundTrip :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     returnTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     fromLocation :: LocationAPIEntity,
+    stops :: [LocationAPIEntity],
     toLocation :: Kernel.Prelude.Maybe LocationAPIEntity,
     riderName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     riderPhoneNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -201,7 +209,7 @@ data ScheduledBookingListItem = ScheduledBookingListItem
     vehicleServiceTierName :: Kernel.Prelude.Text,
     cancellationSource :: Kernel.Prelude.Maybe CancellationSource,
     cancellationReasonCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    cancellationAdditionalInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    cancellationAdditionalInfo :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     pickupArea :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     dropArea :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     numberOfPassengers :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

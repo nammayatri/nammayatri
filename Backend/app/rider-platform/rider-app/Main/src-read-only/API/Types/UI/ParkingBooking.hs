@@ -11,6 +11,8 @@ import qualified Domain.Types.TicketBookingService
 import qualified Domain.Types.TicketPlace
 import qualified Domain.Types.TicketService
 import EulerHS.Prelude hiding (id)
+import qualified IssueManagement.Domain.Types.MediaFile
+import qualified Kernel.External.Maps.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
@@ -85,5 +87,19 @@ data ParkingStayStatus
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ParkingStopResp = ParkingStopResp {durationMinutes :: Kernel.Prelude.Int, finalAmount :: Kernel.Types.Common.HighPrecMoney}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingViolationReportReq = ParkingViolationReportReq
+  { location :: Kernel.External.Maps.Types.LatLong,
+    mediaFileIds :: [Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile],
+    serviceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService),
+    vehicleNumber :: Data.Text.Text,
+    vehicleType :: Kernel.Prelude.Maybe Data.Text.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ParkingViolationReportResp = ParkingViolationReportResp {violationId :: Data.Text.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

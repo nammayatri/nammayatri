@@ -378,6 +378,7 @@ applyReclassification e s totalTgt mbTgt result isOpen now =
       DRE.variance = s.srcAmount - totalTgt,
       DRE.reconStatus = result.reconStatus,
       DRE.mismatchReason = result.mismatchReason,
+      DRE.partyId = s.srcPartyId,
       DRE.targetRecordId = tgtId <$> mbTgt,
       DRE.entityMeta = entryMeta s mbTgt,
       DRE.settlementId = mbTgt >>= (.tgtSettlementId),

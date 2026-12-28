@@ -76,6 +76,7 @@ module Domain.Action.Dashboard.Management.Driver
     postDriverAirportPreference,
     getDriverSearchRequestStats,
     getDriverIdentityInfo,
+    getDriverCourtRecordReport,
     postDriverIdentityInfoUpdate,
     postDriverAssociationChange,
     postDriverBulkBlock,
@@ -110,6 +111,7 @@ import qualified Domain.Action.Dashboard.Driver.Notification as DDN
 import qualified Domain.Action.Internal.DriverMode as DDriverMode
 import qualified Domain.Action.UI.Driver as DDriver
 import qualified Domain.Action.UI.DriverOnboarding.AadhaarVerification as AVD
+import qualified Domain.Action.UI.DriverOnboarding.CourtRecordCheck as CourtRecordCheck
 import qualified Domain.Action.UI.DriverOnboarding.Referral as DOR
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DomainRC
 import qualified Domain.Action.UI.Plan as DTPlan
@@ -122,6 +124,7 @@ import qualified Domain.Types.DriverBlockReason as DBR
 import qualified Domain.Types.DriverBlockTransactions as DTDBT
 import Domain.Types.DriverFee as DDF
 import qualified Domain.Types.DriverFyEarnings as Fields
+import qualified Domain.Types.DriverIdentityInfo as Fields
 import qualified Domain.Types.DriverInformation as DrInfo
 import Domain.Types.DriverLicense
 import qualified Domain.Types.DriverLocation as Fields
@@ -134,6 +137,7 @@ import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.HyperVergeSdkLogs as DomainHVSdkLogs
 import qualified Domain.Types.IdfyVerification as IV
 import qualified Domain.Types.Image as DImage
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantMessage (MediaChannel (..), MessageKey (..))
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -141,7 +145,8 @@ import qualified Domain.Types.Person as DP
 import Domain.Types.Plan
 import qualified Domain.Types.RegistrationToken as Fields
 import qualified Domain.Types.Ride as SRide
-import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKey (textAsReceived, translatedTextWithFallback)
+import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as DVeh
 import qualified Domain.Types.Vehicle as DVehicle (Vehicle (..))
@@ -185,6 +190,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.Status (ResponseStatus (..))
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import SharedLogic.DriverOnboardingDocumentVersion (saveRCVersionMetadata)
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.EventTracking as SEVT
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
@@ -395,8 +401,8 @@ approvalStatusToFilter Common.ApprovedOnly = Just True
 approvalStatusToFilter Common.RejectedOnly = Just False
 approvalStatusToFilter Common.PendingOnly = Nothing
 
-getDriverList :: ShortId DM.Merchant -> Context.City -> Maybe Int -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Common.ApprovalStatusFilter -> Maybe Common.OnboardingAs -> Maybe Text -> Maybe UTCTime -> Maybe UTCTime -> Maybe Bool -> Maybe Bool -> Flow Common.DriverListRes
-getDriverList merchantShortId opCity mbLimit mbOffset mbVerified mbEnabled mbBlocked mbSubscribed mbSearchPhone mbVehicleNumberSearchString mbNameSearchString mbApprovalStatus mbOnboardingAs mbFleetOwnerId mbFrom mbTo mbFleetSeeker mbConsentPending = do
+getDriverList :: ShortId DM.Merchant -> Context.City -> Maybe Int -> Maybe Int -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe Bool -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Common.ApprovalStatusFilter -> Maybe Common.OnboardingAs -> Maybe Text -> Maybe UTCTime -> Maybe UTCTime -> Maybe Bool -> Maybe Bool -> Flow Common.DriverListRes
+getDriverList merchantShortId opCity mbLimit mbOffset mbVerified mbEnabled mbBlocked mbSubscribed mbSearchPhone mbVehicleNumberSearchString mbNameSearchString mbEmailSearchString mbApprovalStatus mbOnboardingAs mbFleetOwnerId mbFrom mbTo mbFleetSeeker mbConsentPending = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
   let limit = min maxLimit . fromMaybe defaultLimit $ mbLimit
@@ -413,6 +419,7 @@ getDriverList merchantShortId opCity mbLimit mbOffset mbVerified mbEnabled mbBlo
             QDriverList.dlfPhoneHash = mbSearchPhoneDBHash,
             QDriverList.dlfVehicleNumber = mbVehicleNumberSearchString,
             QDriverList.dlfNameSearch = mbNameSearchString,
+            QDriverList.dlfEmailSearch = mbEmailSearchString,
             QDriverList.dlfApproval = mbApprovalFilter,
             QDriverList.dlfOnboardingAs = mbOnboardingAsDom,
             QDriverList.dlfFleetOwnerId = mbFleetOwnerId,
@@ -459,7 +466,8 @@ buildDriverListItem ::
 buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver rcById fleetOwnerById fleetOwnerInfoById now (person, driverInformation, mbVehicle) = do
   phoneNo <- mapM decrypt person.mobileNumber
   let mbFda = HM.lookup person.id fleetAssocByDriver
-      mbActiveFda = mfilter (QFDA.isActiveFleetAssociation now) mbFda
+  mbLockedFda <- DPLocks.lockCashRide driverInformation mbFda
+  let mbActiveFda = mfilter (QFDA.isActiveFleetAssociation now) mbFda
       mbFleetOwnerCashRide = mbFda >>= \fda -> HM.lookup fda.fleetOwnerId fleetOwnerInfoById >>= (.enableCashRide)
       mbOnboardingFda
         | driverInformation.onboardingAs == Just DrInfo.INDIVIDUAL = Nothing
@@ -471,14 +479,22 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
     Just fda -> case HM.lookup fda.fleetOwnerId fleetOwnerById of
       Nothing -> pure Nothing
       Just fleetOwner -> do
-        fleetOwnerMobile <- mapM decrypt fleetOwner.mobileNumber
         let mbFoi = HM.lookup fda.fleetOwnerId fleetOwnerInfoById
+            mbContactMobile = mbFoi >>= (.contactMobileNumber)
+        -- The fleet is reached on its own contact (see SharedLogic.FleetContact); the owner's own phone is the fallback.
+        -- The fleet rows are already in hand here, so this does not ask for them again for every driver.
+        fleetOwnerMobile <- case mbContactMobile of
+          Just contactMobile -> Just <$> decrypt contactMobile
+          Nothing -> mapM decrypt fleetOwner.mobileNumber
+        let fleetOwnerMobileCountryCode = case (mbContactMobile, mbFoi >>= (.contactMobileCountryCode)) of
+              (Just _, Just contactCountryCode) -> Just contactCountryCode
+              _ -> fleetOwner.mobileCountryCode
         pure $
           Just
             Common.DriverAssociationInfo
               { personId = cast @DP.Person @Common.Person fleetOwner.id,
                 name = Just $ fleetOwner.firstName <> maybe "" (" " <>) fleetOwner.lastName,
-                mobileCountryCode = fleetOwner.mobileCountryCode,
+                mobileCountryCode = fleetOwnerMobileCountryCode,
                 mobileNumber = fleetOwnerMobile,
                 fleetName = mbFoi >>= (.fleetName),
                 verified = (.verified) <$> mbFoi,
@@ -517,7 +533,7 @@ buildDriverListItem fleetAssocByDriver driversWithActiveRc linkedAssocsByDriver 
         recentFleetInfo = mbRecentFleetInfo,
         hasActiveRc = HS.member person.id driversWithActiveRc,
         disabledReasonFlag = castDisabledReasonFlag <$> driverInformation.disabledReasonFlag,
-        enableCashRide = Just $ QFDA.effectiveEnableCashRide now driverInformation.enableCashRide mbFda mbFleetOwnerCashRide,
+        enableCashRide = Just $ QFDA.effectiveEnableCashRide now (ownValue driverInformation.enableCashRide) mbLockedFda mbFleetOwnerCashRide,
         linkedVehicleInfo
       }
   where
@@ -723,10 +739,10 @@ getDriverBlockReasonList _ _ = do
   DBR.findAll >>= mapM convertToCommon
 
 -- | Block reasons are ops-configured rows: their text is looked up by the row's reasonCode
---   as the ops key, with the stored text as the fallback.
+--   as an untyped key ('Untyped_Key'), with the stored text as the fallback.
 convertToCommon :: DBR.DriverBlockReason -> Flow Common.BlockReason
 convertToCommon res = do
-  blockReason <- traverse (CQTranslations.findTranslatedTextByOpsKey Nothing ENGLISH res.reasonCode.getId) res.blockReason
+  blockReason <- traverse (\fallback -> translatedTextWithFallback fallback <$> CQTranslations.findTextByKey Nothing ENGLISH (Untyped_Key res.reasonCode.getId)) res.blockReason
   pure
     Common.BlockReason
       { reasonCode = cast res.reasonCode,
@@ -1966,7 +1982,7 @@ postDriverVehicleAppendSelectedServiceTiers merchantShortId opCity driverId req 
   forM_ req.selected_service_tiers $ \serviceTier ->
     CQVST.findByServiceTierTypeAndCityId serviceTier merchantOpCityId Nothing >>= fromMaybeM (VehicleServiceTierNotFound $ show serviceTier)
   vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleDoesNotExist personId.getId)
-  let currentTiers = vehicle.selectedServiceTiers
+  let currentTiers = ownValue vehicle.selectedServiceTiers
       newTiers = nub $ currentTiers ++ req.selected_service_tiers
   QVehicle.updateSelectedServiceTiers newTiers personId
   logTagInfo "dashboard -> appendSelectedServiceTiers : " (show personId <> " added tiers: " <> show req.selected_service_tiers)
@@ -1981,7 +1997,7 @@ postDriverVehicleRemoveSelectedServiceTiers merchantShortId opCity driverId req 
   driver <- B.runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   unless (merchant.id == driver.merchantId && merchantOpCityId == driver.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
   vehicle <- QVehicle.findById personId >>= fromMaybeM (VehicleDoesNotExist personId.getId)
-  let newTiers = filter (`notElem` req.selected_service_tiers) vehicle.selectedServiceTiers
+  let newTiers = filter (`notElem` req.selected_service_tiers) (ownValue vehicle.selectedServiceTiers)
   QVehicle.updateSelectedServiceTiers newTiers personId
   logTagInfo "dashboard -> removeSelectedServiceTiers : " (show personId <> " removed tiers: " <> show req.selected_service_tiers)
   pure Success
@@ -2239,6 +2255,26 @@ getDriverIdentityInfo merchantShortId _opCity driverId requestorId = do
         addressDocumentType = castToCommon <$> info.addressDocumentType,
         addressState = info.addressState
       }
+
+getDriverCourtRecordReport ::
+  ShortId DM.Merchant ->
+  Context.City ->
+  Id Dashboard.Common.Driver ->
+  Text ->
+  Flow Common.CourtRecordReportRes
+getDriverCourtRecordReport merchantShortId opCity driverId requestorId = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  let personId = cast driverId
+  driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  unless (merchant.id == driver.merchantId && merchantOpCityId == driver.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
+  mbRequestor <- QPerson.findById (Id requestorId)
+  whenJust mbRequestor $ \requestor -> do
+    isValid <- isAssociationBetweenTwoPerson requestor driver
+    unless isValid $ throwError AccessDenied
+  mbCourtRecord <- (>>= (.courtRecord)) <$> QDII.findByDriverId personId
+  reportLink <- maybe (pure Nothing) CourtRecordCheck.reportUrl mbCourtRecord >>= fromMaybeM (InvalidRequest "No court record report for this driver")
+  pure Common.CourtRecordReportRes {url = reportLink}
 
 postDriverIdentityInfoUpdate ::
   ShortId DM.Merchant ->

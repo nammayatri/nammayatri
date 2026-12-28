@@ -130,7 +130,7 @@ getPayoutRequestByEntity entityName entityId = QPR.findByEntity entityId entityN
 -- | Check if a PayoutRequest is in a state that allows execution.
 --   Only INITIATED payouts can be executed.
 isPayoutExecutable :: PayoutRequest -> Bool
-isPayoutExecutable pr = pr.status == INITIATED
+isPayoutExecutable pr = pr.status `elem` [INITIATED, RETRYING]
 
 -- | Ensure a PayoutRequest is executable, returning an error message if not.
 --   This encodes the status idempotency logic that every payout caller needs.

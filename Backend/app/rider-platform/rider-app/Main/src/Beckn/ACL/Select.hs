@@ -32,7 +32,6 @@ import Domain.Types.BecknConfig
 import qualified Domain.Types.Estimate as Fields
 import qualified Domain.Types.Location as Location
 import qualified Domain.Types.ParcelDetails as Fields
-import Domain.Types.RiderConfig
 import qualified Domain.Types.SearchRequest as Fields
 import Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context as Context
@@ -41,9 +40,9 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified SharedLogic.MerchantPaymentMethod as SLMPM
+import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.BecknConfig (BecknConfigDimensions (..))
-import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
 import Tools.Error
 import qualified Tools.Fields as Fields
@@ -55,26 +54,26 @@ buildSelectReqV2 ::
 buildSelectReqV2 dSelectRes = do
   endLoc <- dSelectRes.searchRequest.toLocation & fromMaybeM (InternalError "To location address not found")
   moc <- CQMOC.findByMerchantIdAndCity dSelectRes.merchant.id dSelectRes.city >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> dSelectRes.merchant.id.getId <> "-city-" <> show dSelectRes.city)
-  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = moc.id.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist moc.id.getId)
+  instrumentDecidesFunding <- ChargePolicy.instrumentDecidesFunding moc.id
   bapConfig <- (listToMaybe <$> getConfig (BecknConfigDimensions {merchantOperatingCityId = moc.id.getId, merchantId = dSelectRes.merchant.id.getId, domain = Just "MOBILITY", vehicleCategory = Nothing, becknProtocol = Nothing}) (Just (SQBC.findByMerchantIdDomainandMerchantOperatingCityId (Just dSelectRes.merchant.id) "MOBILITY" (Just moc.id)))) >>= fromMaybeM (InvalidRequest $ "BecknConfig not found for merchantId " <> show dSelectRes.merchant.id.getId <> " merchantOperatingCityId " <> show moc.id.getId)
   -- stops <- dSelectRes.searchRequest.stops
   messageId <- generateGUID
-  let message = buildSelectReqMessage dSelectRes endLoc dSelectRes.isValueAddNP bapConfig riderConfig
+  let message = buildSelectReqMessage dSelectRes endLoc dSelectRes.isValueAddNP bapConfig instrumentDecidesFunding
       transactionId = dSelectRes.searchRequest.id.getId
   bapUrl <- asks (.nwAddress) <&> #baseUrlPath %~ (<> "/" <> T.unpack dSelectRes.merchant.id.getId)
   ttl <- bapConfig.selectTTLSec & fromMaybeM (InternalError "Invalid ttl") <&> Utils.computeTtlISO8601
   context <- ContextV2.buildContextV2 Context.SELECT Context.MOBILITY messageId (Just transactionId) dSelectRes.merchant.bapId bapUrl (Just dSelectRes.providerId) (Just dSelectRes.providerUrl) dSelectRes.city dSelectRes.merchant.country (Just ttl)
   pure $ Spec.SelectReq {selectReqContext = context, selectReqMessage = message}
 
-buildSelectReqMessage :: DSelect.DSelectRes -> Location.Location -> Bool -> BecknConfig -> RiderConfig -> Spec.ConfirmReqMessage
-buildSelectReqMessage res endLoc isValueAddNP bapConfig riderConfig =
+buildSelectReqMessage :: DSelect.DSelectRes -> Location.Location -> Bool -> BecknConfig -> Bool -> Spec.ConfirmReqMessage
+buildSelectReqMessage res endLoc isValueAddNP bapConfig instrumentDecidesFunding =
   Spec.ConfirmReqMessage
-    { confirmReqMessageOrder = tfOrder res endLoc isValueAddNP bapConfig riderConfig
+    { confirmReqMessageOrder = tfOrder res endLoc isValueAddNP bapConfig instrumentDecidesFunding
     }
 
-tfOrder :: DSelect.DSelectRes -> Location.Location -> Bool -> BecknConfig -> RiderConfig -> Spec.Order
-tfOrder res endLoc isValueAddNP bapConfig riderConfig =
-  let orderPayments = tfPayments res bapConfig riderConfig
+tfOrder :: DSelect.DSelectRes -> Location.Location -> Bool -> BecknConfig -> Bool -> Spec.Order
+tfOrder res endLoc isValueAddNP bapConfig instrumentDecidesFunding =
+  let orderPayments = tfPayments res bapConfig instrumentDecidesFunding
       orderQuote = tfQuote res
       startLoc = res.searchRequest.fromLocation
       orderItem = tfOrderItem res isValueAddNP
@@ -242,10 +241,11 @@ tfQuote res =
                 quotationTtl = Nothing
               }
 
-tfPayments :: DSelect.DSelectRes -> BecknConfig -> RiderConfig -> Maybe [Spec.Payment]
-tfPayments res bapConfig riderConfig = do
+-- | 'instrumentDecidesFunding': SharedLogic.RiderPayment.Policy.instrumentDecidesFunding for the city.
+tfPayments :: DSelect.DSelectRes -> BecknConfig -> Bool -> Maybe [Spec.Payment]
+tfPayments res bapConfig instrumentDecidesFunding = do
   let mPrice = Just res.estimate.estimatedFare
-  let mkParams = SLMPM.mkBknPaymentParams res.paymentMethodInfo bapConfig riderConfig
+  let mkParams = SLMPM.mkBknPaymentParams res.paymentMethodInfo bapConfig instrumentDecidesFunding
   Just $ L.singleton $ mkPayment (show res.city) (show bapConfig.collectedBy) Enums.NOT_PAID mPrice Nothing mkParams bapConfig.settlementType bapConfig.settlementWindow bapConfig.staticTermsUrl bapConfig.buyerFinderFee False res.paymentMode (show <$> res.paymentInstrument)
 
 tfProvider :: DSelect.DSelectRes -> Spec.Provider

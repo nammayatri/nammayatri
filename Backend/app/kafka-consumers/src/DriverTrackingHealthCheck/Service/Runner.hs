@@ -82,7 +82,7 @@ driverDevicePingService driverId fcmNofificationSendCount = do
           Redis.del (redisKey driverId)
           pure $ Just $ T.decodeUtf8 $ BSL.toStrict $ A.encode driverId
         _ -> do
-          count <- Redis.incr (redisKey driverId)
+          count <- Redis.incr Redis.ApproxCounter (redisKey driverId)
           Redis.expire (redisKey driverId) 86400
           pingDriver driver count
           pure Nothing
@@ -144,7 +144,7 @@ getDriversBatchFromKey key locationDelay now = do
 incrementCounterAndReturnShard :: Flow Text
 incrementCounterAndReturnShard = do
   numberOfShards <- fromMaybe 10 . fmap (.numberOfShards) <$> asks (.healthCheckAppCfg)
-  getKeyWithShard . (`mod` numberOfShards) <$> Redis.incr incrementCountKey
+  getKeyWithShard . (`mod` numberOfShards) <$> Redis.incr Redis.ApproxCounter incrementCountKey
 
 incrementCountKey :: Text
 incrementCountKey = "driver-location-consume-batch-count"

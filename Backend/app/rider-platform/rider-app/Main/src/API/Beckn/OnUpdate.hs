@@ -56,54 +56,55 @@ onUpdate authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscr
     messageId <- Utils.getMessageIdText reqV2.onUpdateReqContext
 
     whenJust mbDOnUpdateReq $ \onUpdateReq ->
-      Redis.whenWithLockRedis (onUpdateLockKey messageId) 60 $ do
-        validatedOnUpdateReq <- DOnUpdate.validateRequest onUpdateReq
-        let onUpdateProcessAction =
-              Redis.whenWithLockRedis (onUpdateProcessngLockKey messageId) 60 $
-                DOnUpdate.onUpdate validatedOnUpdateReq
-        case validatedOnUpdateReq of
-          DOnUpdate.OUValidatedRideAssignedReq req -> do
-            -- Have made Ride assigned as Synchronous as for Ride OTP Flow for On Us,
-            -- the Ride Assigned and Ride Started is triggered together, it assumes that Ride Assigned should be synchronous.
-            if req.isSynchronousOnUpdateProcessing
-              then onUpdateProcessAction
-              else fork "on update processing" $ onUpdateProcessAction
-          DOnUpdate.OUValidatedEstimateRepetitionReq _ -> onUpdateProcessAction
-          DOnUpdate.OUValidatedQuoteRepetitionReq _ -> onUpdateProcessAction
-          DOnUpdate.OUValidatedDestinationReachedReq _ -> onUpdateProcessAction
-          DOnUpdate.OUValidatedReturnTripStartedReq _ -> onUpdateProcessAction
-          _ -> fork "on update processing" $ onUpdateProcessAction
-        fork "on update received pushing ondc logs" do
-          booking <- case validatedOnUpdateReq of
-            DOnUpdate.OUValidatedScheduledRideAssignedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-            DOnUpdate.OUValidatedRideAssignedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-            DOnUpdate.OUValidatedRideStartedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-            DOnUpdate.OUValidatedRideCompletedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-            DOnUpdate.OUValidatedBookingCancelledReq req -> QRB.findByBPPBookingId req.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bppBookingId.getId)
-            DOnUpdate.OUValidatedBookingReallocationReq req -> return req.booking
-            DOnUpdate.OUValidatedDriverArrivedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-            DOnUpdate.OUValidatedEstimateRepetitionReq req -> return req.booking
-            DOnUpdate.OUValidatedQuoteRepetitionReq req -> return req.booking
-            DOnUpdate.OUValidatedNewMessageReq req -> return req.booking
-            DOnUpdate.OUValidatedSafetyAlertReq req -> return req.booking
-            DOnUpdate.OUValidatedPhoneCallRequestEventReq req -> return req.booking
-            DOnUpdate.OUValidatedPhoneCallCompletedEventReq req -> return req.booking
-            DOnUpdate.OUValidatedStopArrivedReq req -> return req.booking
-            DOnUpdate.OUValidatedStopsUpdatedReq req -> return req.booking
-            DOnUpdate.OUValidatedFarePaidReq req -> return req.booking
-            DOnUpdate.OUValidatedEditDestSoftUpdateReq req -> return req.booking
-            DOnUpdate.OUValidatedEditDestConfirmUpdateReq req -> return req.booking
-            DOnUpdate.OUValidatedTollCrossedEventReq req -> return req.booking
-            DOnUpdate.OUValidatedDestinationReachedReq req -> return req.booking
-            DOnUpdate.OUValidatedDriverNearPickupReq req -> return req.booking
-            DOnUpdate.OUValidatedRideFareUpdatedReq req -> return req.booking
-            DOnUpdate.OUValidatedReturnTripStartedReq req -> return req.booking
-            DOnUpdate.OUValidatedEstimatedEndTimeRangeReq req -> return req.booking
-            DOnUpdate.OUValidatedParcelImageFileUploadReq req -> return req.booking
-            DOnUpdate.OUValidatedChangeServiceTierReq req -> return req.booking
-            DOnUpdate.OUValidatedAddBaggageReq req -> return req.booking
-            DOnUpdate.OUValidatedEditDestError _ -> throwError $ InternalError "Error request is not supported for network observability"
-          void $ pushLogs "on_update" (toJSON reqV2) booking.merchantId.getId "MOBILITY"
+      unlessM (DOnUpdate.isAlreadyApplied onUpdateReq) $
+        Redis.whenWithLockRedis (onUpdateLockKey messageId) 60 $ do
+          validatedOnUpdateReq <- DOnUpdate.validateRequest onUpdateReq
+          let onUpdateProcessAction =
+                Redis.whenWithLockRedis (onUpdateProcessngLockKey messageId) 60 $
+                  DOnUpdate.onUpdate validatedOnUpdateReq
+          case validatedOnUpdateReq of
+            DOnUpdate.OUValidatedRideAssignedReq req -> do
+              -- Have made Ride assigned as Synchronous as for Ride OTP Flow for On Us,
+              -- the Ride Assigned and Ride Started is triggered together, it assumes that Ride Assigned should be synchronous.
+              if req.isSynchronousOnUpdateProcessing
+                then onUpdateProcessAction
+                else fork "on update processing" $ onUpdateProcessAction
+            DOnUpdate.OUValidatedEstimateRepetitionReq _ -> onUpdateProcessAction
+            DOnUpdate.OUValidatedQuoteRepetitionReq _ -> onUpdateProcessAction
+            DOnUpdate.OUValidatedDestinationReachedReq _ -> onUpdateProcessAction
+            DOnUpdate.OUValidatedReturnTripStartedReq _ -> onUpdateProcessAction
+            _ -> fork "on update processing" $ onUpdateProcessAction
+          fork "on update received pushing ondc logs" do
+            booking <- case validatedOnUpdateReq of
+              DOnUpdate.OUValidatedScheduledRideAssignedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
+              DOnUpdate.OUValidatedRideAssignedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
+              DOnUpdate.OUValidatedRideStartedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
+              DOnUpdate.OUValidatedRideCompletedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
+              DOnUpdate.OUValidatedBookingCancelledReq req -> QRB.findByBPPBookingId req.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bppBookingId.getId)
+              DOnUpdate.OUValidatedBookingReallocationReq req -> return req.booking
+              DOnUpdate.OUValidatedDriverArrivedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
+              DOnUpdate.OUValidatedEstimateRepetitionReq req -> return req.booking
+              DOnUpdate.OUValidatedQuoteRepetitionReq req -> return req.booking
+              DOnUpdate.OUValidatedNewMessageReq req -> return req.booking
+              DOnUpdate.OUValidatedSafetyAlertReq req -> return req.booking
+              DOnUpdate.OUValidatedPhoneCallRequestEventReq req -> return req.booking
+              DOnUpdate.OUValidatedPhoneCallCompletedEventReq req -> return req.booking
+              DOnUpdate.OUValidatedStopArrivedReq req -> return req.booking
+              DOnUpdate.OUValidatedStopsUpdatedReq req -> return req.booking
+              DOnUpdate.OUValidatedFarePaidReq req -> return req.booking
+              DOnUpdate.OUValidatedEditDestSoftUpdateReq req -> return req.booking
+              DOnUpdate.OUValidatedEditDestConfirmUpdateReq req -> return req.booking
+              DOnUpdate.OUValidatedTollCrossedEventReq req -> return req.booking
+              DOnUpdate.OUValidatedDestinationReachedReq req -> return req.booking
+              DOnUpdate.OUValidatedDriverNearPickupReq req -> return req.booking
+              DOnUpdate.OUValidatedRideFareUpdatedReq req -> return req.booking
+              DOnUpdate.OUValidatedReturnTripStartedReq req -> return req.booking
+              DOnUpdate.OUValidatedEstimatedEndTimeRangeReq req -> return req.booking
+              DOnUpdate.OUValidatedParcelImageFileUploadReq req -> return req.booking
+              DOnUpdate.OUValidatedChangeServiceTierReq req -> return req.booking
+              DOnUpdate.OUValidatedAddBaggageReq req -> return req.booking
+              DOnUpdate.OUValidatedEditDestError _ -> throwError $ InternalError "Error request is not supported for network observability"
+            void $ pushLogs "on_update" (toJSON reqV2) booking.merchantId.getId "MOBILITY"
   pure Ack
 
 onUpdateLockKey :: Text -> Text

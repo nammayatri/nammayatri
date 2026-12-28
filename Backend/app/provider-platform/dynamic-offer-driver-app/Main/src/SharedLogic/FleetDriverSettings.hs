@@ -13,6 +13,7 @@ module SharedLogic.FleetDriverSettings
     reconcileAutoAssignAfterMgSync,
     onCampaignMembershipCleared,
     getDriverFleetAutoAssignConfig,
+    autoAssignConfigInHours,
   )
 where
 
@@ -23,6 +24,7 @@ import qualified Data.Vector as V
 import Domain.Types.Common (ServiceTierType)
 import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.FleetConfig as DFC
+import Domain.Types.Lockable (ownValue)
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
 import qualified Domain.Types.Vehicle as DV
@@ -39,6 +41,7 @@ import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaign
 import Storage.Beam.IncentiveJourney ()
@@ -59,7 +62,7 @@ vehicleAutoAcceptTiers cityTiers vehicle =
   [ tier.serviceTierType
     | tier <- cityTiers,
       maybe False (.enabled) tier.autoAcceptanceConfig,
-      tier.serviceTierType `elem` vehicle.selectedServiceTiers
+      tier.serviceTierType `elem` ownValue vehicle.selectedServiceTiers
   ]
 
 -- | Tiers on the driver's AutoAssign tag.
@@ -87,6 +90,20 @@ getDriverFleetAutoAssignConfig driverId merchantOpCityId = do
     MgCampaign.UseNoCampaign ->
       QFDA.findByDriverId driverId True >>= maybe (pure Nothing) (\assoc -> QFDA.getFleetAutoAssignConfig assoc.fleetOwnerId merchantOpCityId)
 
+-- | 'getDriverFleetAutoAssignConfig' for locking the driver's auto-accept switch, from a driver already read: a
+-- campaign's config holds only inside its auto-assign hours, as its CampaignAutoAssign row does.
+autoAssignConfigInHours ::
+  (DPLocks.LockFlow m r, BeamFlow m r, EsqDBReplicaFlow m r) =>
+  Id MerchantOperatingCity ->
+  Person ->
+  m (Maybe DFC.AutoAssignConfig)
+autoAssignConfigInHours merchantOpCityId driver =
+  MgCampaign.resolveMgPerkSourceForPerson merchantOpCityId (Just driver) >>= \case
+    -- Not the merged perk source: it can carry the config of a campaign outside its auto-assign hours.
+    MgCampaign.CampaignMember {} -> DPLocks.campaignAutoAssignConfig merchantOpCityId driver
+    MgCampaign.UseNoCampaign ->
+      QFDA.findByDriverId driver.id True >>= maybe (pure Nothing) (\assoc -> QFDA.getFleetAutoAssignConfig assoc.fleetOwnerId merchantOpCityId)
+
 -- | Applies the driver's fleet settings to the driver and this vehicle, one after another on the same tags: auto-assign
 -- on the vehicle's auto-accept tiers when the fleet has it on by default (or 'forceAutoAssign', the fleet's per-driver
 -- switch), then area preference off and trip-distance preference off when the fleet ignores them. No-op for a driver
@@ -109,9 +126,9 @@ applyFleetSettingsAndPolicy ::
   DV.Vehicle ->
   m ()
 applyFleetSettingsAndPolicy onJoin forceAutoAssign cityTiers driver vehicle = do
-  fleetPolicy <- DPP.getFleetPolicyForDriver driver.id driver.merchantOperatingCityId
+  fleetPolicy <- DPP.getDriverPreferenceLocks driver driver.merchantOperatingCityId
   let givesAutoAssign r = r.preference == DDPP.ServiceTier && r.value == Just DDPP.AutoAssignTiers
-      policyOwnsAutoAssign = any (\r -> givesAutoAssign r && (r.mode == DDPP.Locked || onJoin)) fleetPolicy.policy.rules
+      policyOwnsAutoAssign = onJoin && any (\r -> givesAutoAssign r && r.mode == DDPP.DefaultOnJoin) fleetPolicy.policy.rules
   mgSource <- MgCampaign.resolveMgPerkSource driver.merchantOperatingCityId fleetPolicy.driverInfo
   mbFleetAutoAssign <- getDriverFleetAutoAssignConfig driver.id driver.merchantOperatingCityId
   -- Active IJ membership (incl. behaviour-only) owns the perk slot: do not force-install fleet AA.
@@ -131,11 +148,10 @@ applyFleetSettingsAndPolicy onJoin forceAutoAssign cityTiers driver vehicle = do
             & disablePreferenceIf ignorePreferences AreaPref.distancePreferenceEnabledTagName
     when (newTags /= oldTags) $ QPerson.updateDriverTag (Just newTags) driver.id
     unless policyOwnsAutoAssign $
-      updateAutoAcceptTiers vehicle (DL.nub (fromMaybe [] vehicle.selectedAutoAcceptTiers <> tiers))
+      updateAutoAcceptTiers vehicle (DL.nub (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers) <> tiers))
   -- forceAutoAssign comes only from postDriverFleetDriverAutoAssign, which already holds the tier lock.
-  let applyPolicy = do
-        driverNow <- fromMaybe driver <$> QPerson.findById driver.id
-        void $ DPP.applyFleetPolicy onJoin fleetPolicy driverNow
+  -- applyFleetPolicy reads the driver's tags itself, under the tier lock.
+  let applyPolicy = void $ DPP.applyFleetPolicy onJoin fleetPolicy driver
   if forceAutoAssign then applyPolicy else DPP.withDriverTierLock driver.id applyPolicy
   where
     addAutoAssign [] tags = tags
@@ -159,7 +175,7 @@ applyFleetSettingsAndPolicyToDriver onJoin driverId merchantOpCityId = do
       cityTiers <- CQVST.findAllByMerchantOpCityId merchantOpCityId Nothing
       applyFleetSettingsAndPolicy onJoin False cityTiers driver vehicle
     Nothing -> do
-      fleetPolicy <- DPP.getFleetPolicyForDriver driverId merchantOpCityId
+      fleetPolicy <- DPP.getDriverPreferenceLocks driver merchantOpCityId
       DPP.withDriverTierLock driverId $ void $ DPP.applyFleetPolicy onJoin fleetPolicy driver
 
 -- | Strip AutoAssign tag + selectedAutoAcceptTiers so leftover fleet/MG tiers cannot silent-assign.
@@ -171,7 +187,7 @@ clearAllAutoAssign driverId = do
   mbVehicle <- QVehicle.findById driverId
   mbDriver <- QPerson.findById driverId
   case (mbVehicle, mbDriver) of
-    (Just vehicle, Just driver) -> removeAutoAssign (fromMaybe [] vehicle.selectedAutoAcceptTiers) driver vehicle
+    (Just vehicle, Just driver) -> removeAutoAssign (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)) driver vehicle
     _ -> pure ()
 
 -- | After IJCampaign tag sync.
@@ -192,7 +208,8 @@ reconcileAutoAssignAfterMgSync personId mbSnap = do
   case mbSnap of
     Just snap
       | snap.optedIn -> rewriteAutoAssignFromCurrentConfig driverId
-      | otherwise -> pure () -- invite only: keep driver-owned selections
+      -- Invite only: keep driver-owned selections. The campaign's locks are applied when read.
+      | otherwise -> pure ()
     Nothing -> restoreFleetAutoAssignOrKeep driverId
 
 -- | After one CJM membership is removed from tags: strip leftover AA, then re-apply
@@ -228,11 +245,7 @@ restoreFleetAutoAssignOrKeep driverId =
     mbFleetAA <-
       QFDA.findByDriverId driverId True
         >>= maybe (pure Nothing) (\assoc -> QFDA.getFleetAutoAssignConfig assoc.fleetOwnerId driver.merchantOperatingCityId)
-    fleetPolicy <- DPP.getFleetPolicyForDriver driverId driver.merchantOperatingCityId
-    let givesAutoAssign r =
-          r.preference == DDPP.ServiceTier && r.mode == DDPP.Locked && r.value == Just DDPP.AutoAssignTiers
-        policyGivesAutoAssign = any givesAutoAssign fleetPolicy.policy.rules
-    when (isJust mbFleetAA || policyGivesAutoAssign) $ rewriteAutoAssignFromCurrentConfig driverId
+    when (isJust mbFleetAA) $ rewriteAutoAssignFromCurrentConfig driverId
 
 -- | The fleet's per-driver switch turned off: these tiers come off the AutoAssign tag and the vehicle's auto-accept tiers.
 removeAutoAssign ::
@@ -249,7 +262,7 @@ removeAutoAssign tiers driver vehicle = do
           then Yudhishthira.removeTagName (Just oldTags) (LYT.TagNameValue autoAssignTagName)
           else setTag autoAssignTagName (LYT.ArrayValue remaining) oldTags
   when (newTags /= oldTags) $ QPerson.updateDriverTag (Just newTags) driver.id
-  updateAutoAcceptTiers vehicle (filter (`notElem` tiers) (fromMaybe [] vehicle.selectedAutoAcceptTiers))
+  updateAutoAcceptTiers vehicle (filter (`notElem` tiers) (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)))
 
 setTag :: Text -> LYT.TagValue -> [LYT.TagNameValueExpiry] -> [LYT.TagNameValueExpiry]
 setTag name value tags =
@@ -262,5 +275,5 @@ updateAutoAcceptTiers ::
   m ()
 updateAutoAcceptTiers vehicle autoAcceptTiers =
   -- Only this column: the vehicle may be an older read than a concurrent service-tier update.
-  when (autoAcceptTiers /= fromMaybe [] vehicle.selectedAutoAcceptTiers) $
+  when (autoAcceptTiers /= fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers)) $
     QVehicle.updateSelectedAutoAcceptTiers autoAcceptTiers vehicle.driverId

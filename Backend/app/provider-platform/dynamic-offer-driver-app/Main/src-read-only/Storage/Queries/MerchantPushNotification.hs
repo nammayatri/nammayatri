@@ -32,7 +32,8 @@ findAllByMerchantOpCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam
 findAllByMerchantOpCityIdAndMessageKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Kernel.Prelude.Text -> m [Domain.Types.MerchantPushNotification.MerchantPushNotification])
+  Kernel.Prelude.Text ->
+  m [Domain.Types.MerchantPushNotification.MerchantPushNotification]
 findAllByMerchantOpCityIdAndMessageKey merchantOperatingCityId key = do
   findAllWithKV
     [ Se.And
@@ -44,7 +45,9 @@ findAllByMerchantOpCityIdAndMessageKey merchantOperatingCityId key = do
 findAllByMerchantOpCityIdAndMessageKeyAndTripCategory ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Domain.Types.Common.TripCategory -> m [Domain.Types.MerchantPushNotification.MerchantPushNotification]))
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Domain.Types.Common.TripCategory ->
+  m [Domain.Types.MerchantPushNotification.MerchantPushNotification]
 findAllByMerchantOpCityIdAndMessageKeyAndTripCategory merchantOperatingCityId key tripCategory = do
   findAllWithKV
     [ Se.And

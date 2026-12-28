@@ -71,6 +71,16 @@ updateMerchantOperatingCityIdByIds rtIds (Id merchantOperatingCityId) = do
     ]
     [Se.Is BeamRT.id (Se.In $ getId <$> rtIds)]
 
+backfillMerchantOperatingCityId :: (MonadFlow m, EsqDBFlow m r) => Id RegistrationToken -> Id DMOC.MerchantOperatingCity -> m ()
+backfillMerchantOperatingCityId (Id rtId) (Id merchantOperatingCityId) =
+  updateWithKV
+    [Se.Set BeamRT.merchantOperatingCityId (Just merchantOperatingCityId)]
+    [ Se.And
+        [ Se.Is BeamRT.id (Se.Eq rtId),
+          Se.Is BeamRT.merchantOperatingCityId (Se.Eq Nothing)
+        ]
+    ]
+
 updateOtpAndToken :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id RegistrationToken -> Text -> RegToken -> Int -> UTCTime -> m ()
 updateOtpAndToken (Id rtId) newOtp newToken newAttempts now = do
   updateOneWithKV
