@@ -492,7 +492,6 @@ library
       Domain.Types.HotSpot
       Domain.Types.LocationAddress
       Domain.Types.MerchantOnboarding.Handler
-      Domain.Types.OnePassJourney
       Domain.Types.PassOverrideConfig
       Domain.Types.RentalsIntercityCache
       Domain.Types.RewardContext

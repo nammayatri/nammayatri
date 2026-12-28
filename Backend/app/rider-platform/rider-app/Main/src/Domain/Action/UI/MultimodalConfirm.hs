@@ -92,10 +92,7 @@ import qualified Domain.Types.DeviceVehicleMapping as Fields
 import qualified Domain.Types.Estimate as DEstimate
 import qualified Domain.Types.EstimateStatus as DEst
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
-import qualified Domain.Types.FRFSQuoteCategory as Fields
-import Domain.Types.FRFSQuoteCategoryType (FRFSQuoteCategoryType (..))
 import qualified Domain.Types.FRFSRouteDetails
-import qualified Domain.Types.FRFSSearch as DFRFSSearch
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingFeedback as Fields
 import qualified Domain.Types.FRFSTicketBookingPayment as DFRFSTicketBookingPayment
@@ -112,7 +109,6 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.MultimodalPreferences as DMP
 import qualified Domain.Types.Person
 import qualified Domain.Types.PersonPTStats as DPUS
-import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.RouteDetails as RD
 import qualified Domain.Types.RouteStopMapping as DRSM
@@ -162,11 +158,8 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import qualified SharedLogic.Cancel as SharedCancel
 import qualified SharedLogic.External.Nandi.Types as NandiTypes
-import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSUtils as FRFSUtils
-import qualified SharedLogic.Finance.PassPoints as PassPoints
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
-import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.PersonPTStats as SPUS
 import qualified SharedLogic.Utils as SLUtils
@@ -197,7 +190,6 @@ import qualified Storage.Queries.JourneyLegExtra as QJourneyLegExtra
 import qualified Storage.Queries.JourneyLegMapping as QJourneyLegMapping
 import Storage.Queries.MultimodalPreferences as QMP
 import qualified Storage.Queries.Person as QP
-import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSearchRequestLite
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RouteDetails as QRouteDetails
@@ -303,7 +295,7 @@ postMultimodalConfirm ::
     API.Types.UI.MultimodalConfirm.JourneyConfirmReq ->
     Environment.Flow API.Types.UI.MultimodalConfirm.JourneyConfirmResp
   )
-postMultimodalConfirm (mbPersonId, merchantId) journeyId forcedBookLegOrder mbIsMockPayment mbSkipCreateOrderCall journeyConfirmReq =
+postMultimodalConfirm (mbPersonId, _merchantId) journeyId forcedBookLegOrder mbIsMockPayment mbSkipCreateOrderCall journeyConfirmReq =
   withTimeAPI "multimodalConfirm" "total" $ do
     -- Only to size the lock below (each leg can run its own up-to-60s BPP confirm); the confirm
     -- logic re-reads journey/legs inside the lock rather than acting on a pre-lock snapshot.
@@ -318,11 +310,7 @@ postMultimodalConfirm (mbPersonId, merchantId) journeyId forcedBookLegOrder mbIs
       when (journey.skipCreateOrderCall /= Just skipCreateOrderCall) $
         QJourney.updateSkipCreateOrderCall (Just skipCreateOrderCall) journeyId
 
-      reservedOnePassLegs <- reserveOnePassLegs legs confirmElements
-      void (JM.startJourney journey.riderId confirmElements forcedBookLegOrder journey journeyConfirmReq.enableOffer (Just isMockPayment))
-        `catch` \(e :: SomeException) -> do
-          releaseUnbookedHolds reservedOnePassLegs
-          throwM e
+      void $ JM.startJourney journey.riderId confirmElements forcedBookLegOrder journey journeyConfirmReq.enableOffer (Just isMockPayment)
       -- If all FRFS legs are skipped, update journey status to INPROGRESS. Otherwise, update journey status to CONFIRMED and it would be marked as INPROGRESS on Payment Success in `markJourneyPaymentSuccess`, unless the trip departs later, in which case it stays CONFIRMED until the rider checks in.
       -- Note: INPROGRESS journey status indicates that the tracking has started.
       if isAllFRFSLegSkipped legs confirmElements
@@ -359,67 +347,6 @@ postMultimodalConfirm (mbPersonId, merchantId) journeyId forcedBookLegOrder mbIs
           Nothing -> return (Nothing, Nothing)
       pure ApiTypes.JourneyConfirmResp {ApiTypes.orderSdkPayload = sdkPayload, ApiTypes.gatewayReferenceId = paymentGateWayId, ApiTypes.orderCreationReq = orderCreationReq, result = "Success"}
   where
-    -- Returns what it reserved -- (term, searchId) per leg -- so a caller whose later step fails can
-    -- release exactly these holds instead of leaving them stranded with no booking behind them.
-    reserveOnePassLegs ::
-      [DJourneyLeg.JourneyLeg] ->
-      [ApiTypes.JourneyConfirmReqElement] ->
-      Environment.Flow [(DPurchasedPassPayment.PurchasedPassPayment, Id DFRFSSearch.FRFSSearch)]
-    reserveOnePassLegs legs confirmElements = do
-      let bookable = filter (\el -> not el.skipBooking && isJust el.purchasedPassPaymentId) confirmElements
-      costs <- forM bookable $ \el -> do
-        let mbLeg = find (\leg -> leg.sequenceNumber == el.journeyLegOrder && DTrip.isFrfsTransitMode leg.mode) legs
-        case (el.purchasedPassPaymentId, mbLeg >>= (.legSearchId), mbLeg >>= (.legPricingId)) of
-          (Just termId, Just searchId, Just pricingId) -> do
-            quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId (Id pricingId)
-            let requestedSelection = fromMaybe [] el.categorySelectionReq
-                selection
-                  | null requestedSelection =
-                    [ FRFSTicketServiceAPI.FRFSCategorySelectionReq {quoteCategoryId = category.id, quantity, seatIds = category.seatIds}
-                      | category <- quoteCategories,
-                        let quantity = fromMaybe category.selectedQuantity $ case category.category of
-                              ADULT -> el.ticketQuantity
-                              CHILD -> el.childTicketQuantity
-                              _ -> Just category.selectedQuantity
-                    ]
-                  | otherwise = requestedSelection
-                cost = FRFSPassOverride.categorySelectionCost selection quoteCategories
-            pure (Just (termId, Id searchId, cost))
-          _ -> pure Nothing
-      fmap concat . forM (groupByTerm (catMaybes costs)) $ \(termId, legCosts) ->
-        QPurchasedPassPayment.findByPrimaryKey termId >>= \case
-          Nothing -> pure []
-          Just term -> do
-            unless (Just term.personId == mbPersonId && term.merchantId == merchantId) $ throwError AccessDenied
-            FRFSPassOverride.pointsConfigForPayment term >>= \case
-              Nothing -> pure []
-              Just _ ->
-                OnePass.reserveForSearches term legCosts >>= \case
-                  Right () -> pure [(term, searchId) | (searchId, _) <- legCosts]
-                  Left (OnePass.HoldShortOfPoints available required) ->
-                    throwError (InvalidRequest $ "This pass has " <> show available <> " points left and this journey needs " <> show required <> ".")
-                  Left err -> do
-                    logError $ "MultimodalConfirm: could not reserve One Pass points termId=" <> termId.getId <> " err=" <> show err
-                    throwError (InvalidRequest "This pass could not be used for this journey.")
-
-    -- Only legs with no booking yet: one that does have a booking may still get a ticket, and voiding
-    -- its hold now would let the purse spend those points again while a ticket is still in flight.
-    releaseUnbookedHolds :: [(DPurchasedPassPayment.PurchasedPassPayment, Id DFRFSSearch.FRFSSearch)] -> Environment.Flow ()
-    releaseUnbookedHolds reservedLegs =
-      forM_ reservedLegs $ \(term, searchId) -> do
-        mbBooking <- QFRFSTicketBooking.findBySearchId searchId
-        when (isNothing mbBooking) $
-          void . withTryCatch "MultimodalConfirm:releaseStrandedHold" $
-            PassPoints.voidHold term searchId "startJourney failed before a booking existed"
-
-    groupByTerm ::
-      [(Kernel.Types.Id.Id DPurchasedPassPayment.PurchasedPassPayment, Kernel.Types.Id.Id DFRFSSearch.FRFSSearch, HighPrecMoney)] ->
-      [(Kernel.Types.Id.Id DPurchasedPassPayment.PurchasedPassPayment, [(Kernel.Types.Id.Id DFRFSSearch.FRFSSearch, HighPrecMoney)])]
-    groupByTerm entries =
-      [ (termId, [(searchId, cost) | (t, searchId, cost) <- entries, t == termId])
-        | termId <- nub [t | (t, _, _) <- entries]
-      ]
-
     isAllFRFSLegSkipped legs journeyConfirmReqElements =
       all
         ( \leg -> maybe True (.skipBooking) (find (\r -> r.journeyLegOrder == leg.sequenceNumber && DTrip.isFrfsTransitMode leg.mode) journeyConfirmReqElements)

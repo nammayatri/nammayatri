@@ -81,8 +81,3 @@ ALTER TABLE atlas_app.purchased_pass ADD COLUMN vehicle_type text ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.purchased_pass ADD COLUMN activated_at timestamp with time zone ;
-
-
-------- SQL updates -------
-
-ALTER TABLE atlas_app.purchased_pass ADD COLUMN saved_journeys jsonb ;

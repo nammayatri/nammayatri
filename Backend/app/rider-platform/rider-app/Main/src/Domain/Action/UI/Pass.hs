@@ -2,7 +2,6 @@
 
 module Domain.Action.UI.Pass
   ( getMultimodalPassAvailablePasses,
-    postOnePassSavedJourneys,
     postMultimodalPassSelect,
     postMultimodalPassV2Select,
     getMultimodalPassList,
@@ -60,7 +59,6 @@ import qualified Domain.Types.FRFSPassTicketStatistics as Fields
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
-import qualified Domain.Types.OnePassJourney as DOnePassJourney
 import qualified Domain.Types.Pass as DPass
 import qualified Domain.Types.PassCategory as DPassCategory
 import qualified Domain.Types.PassDetails as DPassDetails
@@ -76,7 +74,7 @@ import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
 import Domain.Types.TranslationKey (storedText, textAsReceived)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
-import Domain.Utils (mapConcurrently, mapConcurrentlyInChunks)
+import Domain.Utils (mapConcurrently)
 import qualified Environment
 import qualified EulerHS.Prelude as EHS
 import qualified IssueManagement.Common.UI.Issue as IssueCommon
@@ -421,7 +419,6 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
                   preferredSource = Nothing,
                   currentPaymentOrderId = Nothing,
                   activatedAt = Nothing,
-                  savedJourneys = Nothing,
                   createdAt = now,
                   updatedAt = now
                 }
@@ -2605,18 +2602,17 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
       }
 
 -- ---------------------------------------------------------------------------
--- One Pass: the purse view and the rider's saved journeys
+-- One Pass: the purse view
 -- ---------------------------------------------------------------------------
 
 -- ---------------------------------------------------------------------------
 -- The purse view
 -- ---------------------------------------------------------------------------
 
--- | What a One Pass purse holds, its saved journeys, and the limits the client's journey editor
--- needs. 'Nothing' for any other kind of pass. Rides along on 'PurchasedPassAPIEntity.onePass'
+-- | What a One Pass purse holds and its per-booking limits. 'Nothing' for any other kind of pass. Rides along on 'PurchasedPassAPIEntity.onePass'
 -- rather than a separate endpoint.
 buildOnePassAPIEntity ::
-  (MonadFlow m, Forkable m, EsqDBFlow m r, CacheFlow m r, CoreMetrics m, HasShortDurationRetryCfg r c, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r) =>
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r) =>
   DPurchasedPass.PurchasedPass ->
   m (Maybe PassAPI.OnePassAPIEntity)
 buildOnePassAPIEntity purchasedPass = do
@@ -2626,7 +2622,6 @@ buildOnePassAPIEntity purchasedPass = do
     Just config -> do
       availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable purchasedPass.merchantId.getId purchasedPass.personId purchasedPass.merchantOperatingCityId purchasedPass.id
       allTerms <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
-      savedJourneys <- buildSavedJourneyAPIEntities purchasedPass
       -- Off the ledger's own posted grants, not recomputed from today's bonus config: a term's
       -- config can change after it was granted (a backfill, an edited bonus, ...), and only the
       -- ledger still knows what actually landed. Bounded by the term count, unlike the purse's
@@ -2644,146 +2639,29 @@ buildOnePassAPIEntity purchasedPass = do
         PassAPI.OnePassAPIEntity
           { availablePoints = availablePoints,
             grantedPoints = grantedPoints,
-            savedJourneys = savedJourneys,
-            maxSavedJourneys = DOnePassJourney.maxSavedJourneys,
-            maxLegsPerJourney = DOnePassJourney.maxLegsPerJourney,
             maxFarePerTicket = config.maxFarePerTicket,
             maxTicketsPerBooking = config.maxTicketsPerBooking,
             applicableVehicleTypes = config.applicableVehicleTypes
           }
 
 -- ---------------------------------------------------------------------------
--- Saved journeys
--- ---------------------------------------------------------------------------
-
--- | Replace a rider's saved journeys.
---
--- Whole-list replacement, not per-journey CRUD: add, rename, reorder and delete are all one write,
--- so the client never has to reconcile a partial list against the server's, and two devices editing
--- cannot interleave into a list neither of them meant.
-postOnePassSavedJourneys ::
-  ( Maybe (Id.Id DP.Person),
-    Id.Id DM.Merchant
-  ) ->
-  Id.Id DPurchasedPass.PurchasedPass ->
-  PassAPI.SetSavedJourneysReq ->
-  Environment.Flow APISuccess.APISuccess
-postOnePassSavedJourneys (mbCallerPersonId, merchantId) purchasedPassId req = do
-  purchasedPass <- authorisedPass mbCallerPersonId merchantId purchasedPassId
-  -- Only a purse has journeys to book; on any other pass this list would never be read.
-  onePassConfigForPass purchasedPass
-    >>= flip unless (throwError (InvalidRequest "This pass does not support saved journeys")) . isJust
-  journeys <- either (throwError . InvalidRequest) pure (DOnePassJourney.validateSavedJourneys (map toSavedJourney req.journeys))
-  QPurchasedPass.updateSavedJourneysById (Just journeys) purchasedPassId
-  pure APISuccess.Success
-  where
-    -- The request is camelCase like the rest of this API; the stored jsonb keeps its own encoding,
-    -- so rows written before this mapping existed stay readable.
-    toSavedJourney :: PassAPI.SavedJourneyReq -> DOnePassJourney.SavedJourney
-    toSavedJourney journey =
-      DOnePassJourney.SavedJourney
-        { id = journey.id,
-          label = journey.label,
-          legs = map toSavedJourneyLeg journey.legs
-        }
-
-    toSavedJourneyLeg :: PassAPI.SavedJourneyLegReq -> DOnePassJourney.SavedJourneyLeg
-    toSavedJourneyLeg leg =
-      DOnePassJourney.SavedJourneyLeg
-        { sequenceNumber = leg.sequenceNumber,
-          fromStopCode = leg.fromStopCode,
-          toStopCode = leg.toStopCode,
-          vehicleType = leg.vehicleType
-        }
-
--- | A pass's saved journeys, with every distinct stop named once.
---
--- Stop names come from GIMS and are decoration: a lookup that fails leaves the name empty rather
--- than failing the list, which would hide the rider's own journeys behind a transit-data outage.
-buildSavedJourneyAPIEntities ::
-  (EsqDBFlow m r, MonadFlow m, Forkable m, CacheFlow m r, CoreMetrics m, HasShortDurationRetryCfg r c) =>
-  DPurchasedPass.PurchasedPass ->
-  m [PassAPI.SavedJourneyAPIEntity]
-buildSavedJourneyAPIEntities purchasedPass = do
-  let journeys = fromMaybe [] purchasedPass.savedJourneys
-  if null journeys
-    then pure []
-    else do
-      stopNames <- resolveStopNames purchasedPass (concatMap legStopCodes journeys)
-      pure (map (mkJourney stopNames) journeys)
-  where
-    -- Each leg's own vehicle type, not the purse's: a multimodal purse's saved journeys can mix bus
-    -- and metro legs, each resolved against a different BPP config and stop-code namespace.
-    legStopCodes journey = concatMap (\leg -> [(leg.fromStopCode, leg.vehicleType), (leg.toStopCode, leg.vehicleType)]) journey.legs
-
-    mkJourney stopNames journey =
-      PassAPI.SavedJourneyAPIEntity
-        { id = journey.id,
-          label = journey.label,
-          legs = map (mkLeg stopNames) (DOnePassJourney.sortedLegs journey)
-        }
-
-    mkLeg stopNames leg =
-      PassAPI.SavedJourneyLegAPIEntity
-        { sequenceNumber = leg.sequenceNumber,
-          fromStopCode = leg.fromStopCode,
-          fromStopName = join (Map.lookup (leg.fromStopCode, leg.vehicleType) stopNames),
-          toStopCode = leg.toStopCode,
-          toStopName = join (Map.lookup (leg.toStopCode, leg.vehicleType) stopNames),
-          vehicleType = leg.vehicleType
-        }
-
--- | Chunked rather than one unbounded 'mapConcurrently': a purse at the saved-journeys cap can name
--- up to 320 distinct (stop, mode) pairs, which would otherwise all fire at once.
-stopNameResolveChunkSize :: Int
-stopNameResolveChunkSize = 10
-
-resolveStopNames ::
-  (EsqDBFlow m r, MonadFlow m, Forkable m, CacheFlow m r, CoreMetrics m, HasShortDurationRetryCfg r c) =>
-  DPurchasedPass.PurchasedPass ->
-  [(Text, FRFSEnums.VehicleCategory)] ->
-  m (Map.Map (Text, FRFSEnums.VehicleCategory) (Maybe Text))
-resolveStopNames purchasedPass stopCodesWithType =
-  Map.fromList <$> mapConcurrentlyInChunks stopNameResolveChunkSize "resolveStopNames" resolveOne (nub stopCodesWithType)
-  where
-    resolveOne pair@(stopCode, vehicleType) = do
-      mbIntegratedBPPConfig <-
-        SIBC.findMaybeIntegratedBPPConfig
-          Nothing
-          purchasedPass.merchantOperatingCityId
-          (frfsVehicleCategoryToBecknVehicleCategory vehicleType)
-          DIBC.MULTIMODAL
-      name <- case mbIntegratedBPPConfig of
-        Nothing -> pure Nothing
-        Just integratedBPPConfig ->
-          either (const Nothing) (fmap (.name))
-            <$> withTryCatch "resolveStopNames" (OTPRest.getStationByGtfsIdAndStopCode stopCode integratedBPPConfig)
-      pure (pair, name)
-
--- ---------------------------------------------------------------------------
 -- Shared
 -- ---------------------------------------------------------------------------
-
--- | The caller's own pass, or 'AccessDenied'. Same check every other pass handler makes.
-authorisedPass ::
-  Maybe (Id.Id DP.Person) ->
-  Id.Id DM.Merchant ->
-  Id.Id DPurchasedPass.PurchasedPass ->
-  Environment.Flow DPurchasedPass.PurchasedPass
-authorisedPass mbCallerPersonId merchantId purchasedPassId = do
-  personId <- mbCallerPersonId & fromMaybeM (PersonNotFound "personId")
-  purchasedPass <- QPurchasedPass.findById purchasedPassId >>= fromMaybeM (PurchasedPassNotFound purchasedPassId.getId)
-  unless (purchasedPass.personId == personId) $ throwError AccessDenied
-  unless (purchasedPass.merchantId == merchantId) $ throwError AccessDenied
-  pure purchasedPass
 
 -- | The One Pass config of a pass, if it is one.
 onePassConfigForPass ::
   (CacheFlow m r, EsqDBFlow m r) =>
   DPurchasedPass.PurchasedPass ->
   m (Maybe FRFSPassOverride.PointsBenefitConfig)
-onePassConfigForPass purchasedPass = do
-  payments <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+onePassConfigForPass purchasedPass =
+  QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id >>= onePassConfigFromPayments
+
+-- | 'onePassConfigForPass' for a caller that already holds the pass's payments.
+onePassConfigFromPayments ::
+  (CacheFlow m r, EsqDBFlow m r) =>
+  [DPurchasedPassPayment.PurchasedPassPayment] ->
+  m (Maybe FRFSPassOverride.PointsBenefitConfig)
+onePassConfigFromPayments payments =
   -- The same canonical ordering the booking/quote path resolves a purse's config through, so the
   -- two can't disagree when several terms (a renewal, a top-up) carry different config snapshots.
   -- Every status stays eligible here, because this also answers "is this a One Pass" for an
