@@ -133,7 +133,7 @@ drivingTable f
 personMatches :: Merchant -> DMOC.MerchantOperatingCity -> DriverListFilters -> BeamP.PersonT (B.QGenExpr B.QValueContext Postgres s) -> B.QGenExpr B.QValueContext Postgres s Bool
 personMatches merchant opCity f person =
   person.merchantId B.==. B.val_ (getId merchant.id)
-    B.&&. cityMatches person.merchantOperatingCityId
+    B.&&. person.merchantOperatingCityId B.==. B.val_ (Just $ getId opCity.id)
     B.&&. maybe (B.val_ True) (\phoneHash -> person.mobileNumberHash B.==. B.val_ (Just phoneHash)) f.dlfPhoneHash
     B.&&. maybe
       (B.val_ True)
@@ -148,10 +148,6 @@ personMatches merchant opCity f person =
       (B.val_ True)
       (\email -> B.like_ (B.lower_ (B.coalesce_ [person.email] (B.val_ ""))) (B.val_ ("%" <> toLower email <> "%")))
       f.dlfEmailSearch
-  where
-    cityMatches col =
-      col B.==. B.val_ (Just $ getId opCity.id)
-        B.||. (B.isNothing_ col B.&&. B.val_ (merchant.city == opCity.city))
 
 driverInfoMatches :: DriverListFilters -> BeamDI.DriverInformationT (B.QGenExpr B.QValueContext Postgres s) -> B.QGenExpr B.QValueContext Postgres s Bool
 driverInfoMatches f driverInfo =
@@ -170,13 +166,13 @@ driverInfoMatches f driverInfo =
     B.&&. maybe (B.val_ True) (\toTime -> B.coalesce_ [driverInfo.docsVerificationStatusUpdatedAt] driverInfo.createdAt B.<=. B.val_ toTime) f.dlfTo
 
 -- | Scope applied when driver_information drives, so the (city, verified, approved, enabled) index
---   is usable without reaching into person.
+--   is usable without reaching into person. Rows with no city are not taken as the merchant's default
+--   city: that made the list read every merchant's NULL-city rows, and the old rows have their city
+--   filled from person.
 driverInfoScoped :: Merchant -> DMOC.MerchantOperatingCity -> BeamDI.DriverInformationT (B.QGenExpr B.QValueContext Postgres s) -> B.QGenExpr B.QValueContext Postgres s Bool
 driverInfoScoped merchant opCity driverInfo =
   driverInfo.merchantId B.==. B.val_ (Just $ getId merchant.id)
-    B.&&. ( driverInfo.merchantOperatingCityId B.==. B.val_ (Just $ getId opCity.id)
-              B.||. (B.isNothing_ driverInfo.merchantOperatingCityId B.&&. B.val_ (merchant.city == opCity.city))
-          )
+    B.&&. driverInfo.merchantOperatingCityId B.==. B.val_ (Just $ getId opCity.id)
 
 -- | An association is only current if it has not lapsed: a NULL or past associatedTill compares as
 --   NULL / False, so a lapsed row cannot satisfy a fleetOwnerId filter. Links are scoped to the
