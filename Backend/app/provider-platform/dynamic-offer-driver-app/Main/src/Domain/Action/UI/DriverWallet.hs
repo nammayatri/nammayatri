@@ -875,6 +875,19 @@ referenceTypeToItemName isVat storedRef
   | ref `elem` [walletReferencePGPaymentChargesTax Tax.VAT, walletReferencePGPaymentChargesTax Tax.GST] = "Payment Charge " <> taxLabel
   | ref == walletReferencePGPayoutCharges = "Payout Charge"
   | ref == walletReferenceConnectAccountCharges = "Connect Account Charge"
+  | ref == walletReferenceRideFareRefund = "Fare Refund"
+  | ref `elem` [walletReferenceRideFareRefundTax Tax.VAT, walletReferenceRideFareRefundTax Tax.GST] = "Fare Refund " <> taxLabel
+  | ref == walletReferenceTollRefund = "Toll Refund"
+  | ref `elem` [walletReferenceTollRefundTax Tax.VAT, walletReferenceTollRefundTax Tax.GST] = "Toll Refund " <> taxLabel
+  | ref == walletReferenceParkingRefund = "Parking Refund"
+  | ref `elem` [walletReferenceParkingRefundTax Tax.VAT, walletReferenceParkingRefundTax Tax.GST] = "Parking Refund " <> taxLabel
+  | ref == walletReferenceCancellationFeeRefund = "Cancellation Fee Refund"
+  | ref `elem` [walletReferenceCancellationFeeRefundTax Tax.VAT, walletReferenceCancellationFeeRefundTax Tax.GST] = "Cancellation Fee Refund " <> taxLabel
+  | ref == walletReferenceDiscountsRefund = "Discount Refund"
+  | ref == walletReferenceRideFareRefundCommission = "Commission Refund"
+  | ref `elem` [walletReferenceRideFareRefundCommissionTax Tax.VAT, walletReferenceRideFareRefundCommissionTax Tax.GST] = "Commission Refund " <> taxLabel
+  | ref == walletReferenceCancellationRefundCommission = "Cancellation Commission Refund"
+  | ref `elem` [walletReferenceCancellationRefundCommissionTax Tax.VAT, walletReferenceCancellationRefundCommissionTax Tax.GST] = "Cancellation Commission Refund " <> taxLabel
   | ref == WalletSubscription.walletReferenceSubscriptionFee = "Subscription Fee"
   | ref `elem` [WalletSubscription.walletReferenceSubscriptionTax Tax.VAT, WalletSubscription.walletReferenceSubscriptionTax Tax.GST] = "Subscription Fee " <> taxLabel
   | ref == WalletSubscription.walletReferenceSubscriptionPenalty = "Cancellation Penalty"
