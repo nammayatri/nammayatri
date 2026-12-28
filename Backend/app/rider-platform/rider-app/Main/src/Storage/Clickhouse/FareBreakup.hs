@@ -20,7 +20,6 @@ import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
 import Kernel.Types.Common
 import Kernel.Types.Id
-import Kernel.Utils.Common
 
 data FareBreakupT f = FareBreakupT
   { bookingId :: C f (Id DB.Booking),
@@ -46,39 +45,25 @@ type FareBreakup = FareBreakupT Identity
 
 $(TH.mkClickhouseInstances ''FareBreakupT 'SELECT_FINAL_MODIFIER)
 
-findFareBreakupByBookingIdAndDescription ::
-  CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
-  Id DB.Booking ->
-  Text ->
-  UTCTime ->
-  m (Maybe FareBreakup)
-findFareBreakupByBookingIdAndDescription bookingId description createdAt = do
-  fareBreakup <-
-    CH.findAll $
-      CH.select $
-        CH.filter_
-          ( \fareBreakup ->
-              fareBreakup.bookingId CH.==. bookingId
-                CH.&&. fareBreakup.description CH.==. description
-                CH.&&. fareBreakup.date >=. addUTCTime (-120) createdAt
-          )
-          (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fareBreakupTTable)
-  return $ listToMaybe fareBreakup
-
--- | Every breakup row for a booking. Used where the caller cannot enumerate the
---   descriptions up front -- a gate fee item's title carries an operator-configured
---   name, so it can only be recognised by its prefix after the fact.
+-- | Gets all fare rows of a booking in one query. The caller selects the items.
+--   The app now writes fares to fare_breakup_info (SharedLogic.FareBreakupInfo).
+--   Read fare_breakup_info first. Use this table only if fare_breakup_info has no row.
+--   It reads only rows dated between the two times. A confirmed destination edit writes the fare
+--   rows of the booking again during the ride (Domain.Action.Beckn.OnUpdate, OUValidatedEditDestConfirmUpdateReq),
+--   so the window must reach the end of the ride.
 findFareBreakupsByBookingId ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Id DB.Booking ->
   UTCTime ->
+  UTCTime ->
   m [FareBreakup]
-findFareBreakupsByBookingId bookingId createdAt =
+findFareBreakupsByBookingId bookingId fromTime upTo =
   CH.findAll $
     CH.select $
       CH.filter_
         ( \fareBreakup ->
             fareBreakup.bookingId CH.==. bookingId
-              CH.&&. fareBreakup.date >=. addUTCTime (-120) createdAt
+              CH.&&. fareBreakup.date >=. fromTime
+              CH.&&. fareBreakup.date <=. upTo
         )
         (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fareBreakupTTable)

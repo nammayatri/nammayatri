@@ -287,7 +287,8 @@ data QueueDriverPositionResp = QueueDriverPositionResp
 
 data QueueDriverEntry = QueueDriverEntry
   { driverId :: Id DP.Person,
-    queuePosition :: Int
+    queuePosition :: Int,
+    queueEntryTime :: Maybe UTCTime
   }
   deriving (Generic, FromJSON, ToJSON, ToSchema, Show)
 

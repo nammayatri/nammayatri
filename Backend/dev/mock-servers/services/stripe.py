@@ -632,6 +632,8 @@ def handle(handler, path, body):
 
     # ── Payouts ──
     if resource == "payouts" and method == "POST":
+        # Shape of Stripe's Payout object as the driver app decodes it (PayoutObject): "type" and
+        # "method" are required fields there, the rest may be null.
         return handler._json({
             "id": _gen_id("po"),
             "object": "payout",
@@ -639,6 +641,14 @@ def handle(handler, path, body):
             "currency": params.get("currency", "eur"),
             "arrival_date": _now() + 86400,
             "status": "paid",
+            "type": "bank_account",
+            "method": params.get("method", "standard"),
+            "description": params.get("description"),
+            "destination": params.get("destination"),
+            "statement_descriptor": params.get("statement_descriptor"),
+            "metadata": None,
+            "failure_code": None,
+            "failure_message": None,
             "created": _now(),
         })
 

@@ -1,0 +1,55 @@
+# How a city approves support refunds (refund_request rows of type SUPPORT). One row per city, managed
+# through Config Pilot (ConfigType SupportRefundConfig); a city with no row has no support refunds.
+# SharedLogic.SupportRefund.Policy.supportRefundConfigErrors holds the rules every row must keep.
+
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  SupportRefundBand: Domain.Types.RefundRequest
+  SupportRefundPool: Domain.Types.RefundRequest
+  Value: Data.Aeson
+
+SupportRefundConfig:
+  tableName: support_refund_config
+
+  types:
+    SupportRefundBandRule:
+      derive: "Eq"
+      band: SupportRefundBand
+      upTo: HighPrecMoney # the highest total refunded on the ride or ticket that the band covers
+      steps: "[SupportRefundPool]" # who approves, in order
+      proofRequired: Bool
+      raisedByOpsManager: Bool
+
+  fields:
+    id: Id SupportRefundConfig
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    enabled: Bool # off: nothing new can be raised; open refunds can still be approved and paid
+    bands: "[SupportRefundBandRule]" # in order; the last one's upTo is the most the tool refunds
+    stepTimerHours: Int # an approval step waiting longer than this is overdue; nothing acts on it, the dashboard shows it
+    holdThreshold: HighPrecMoney # a driver-caused refund above this is held after approval
+    heldMaxDays: Int # a refund held longer than this is flagged in the list
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  beamType:
+    bands: Value
+
+  toTType:
+    bands: Data.Aeson.toJSON bands|E
+
+  fromTType:
+    bands: fromMaybe [] (Kernel.Utils.JSON.valueToMaybe bands)|E
+
+  sqlType:
+    bands: json
+    holdThreshold: numeric
+
+  constraints:
+    id: PrimaryKey
+
+  queries:
+    findAllByMerchantOperatingCityId:
+      kvFunction: findAllWithKV
+      where: merchantOperatingCityId

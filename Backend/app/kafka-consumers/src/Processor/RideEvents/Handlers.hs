@@ -504,6 +504,7 @@ handleDriverCityMigration ev = withRideAndBooking ev $ \ride booking -> do
                     | c <- allConfigs,
                       fromMaybe c.isMandatory c.isMandatoryForEnabling,
                       not c.isDisabled,
+                      c.role == driverPerson.role,
                       c.vehicleCategory == vehicleCategory
                   ]
             missingDocTypes <- filterM (fmap not . isDocumentHeld ride.driverId booking.providerId) requiredDocTypes

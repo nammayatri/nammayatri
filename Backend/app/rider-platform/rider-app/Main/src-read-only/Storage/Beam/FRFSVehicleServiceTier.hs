@@ -16,6 +16,8 @@ data FRFSVehicleServiceTierT f = FRFSVehicleServiceTierT
   { _type :: B.C f BecknV2.FRFS.Enums.ServiceTierType,
     cancellationDelayThresholdSeconds :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Time.Seconds),
     cancellationWindowSeconds :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    dashboardCancellationGraceDays :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    dashboardRescheduleGraceDays :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     description :: B.C f Kernel.Prelude.Text,
     id :: B.C f Kernel.Prelude.Text,
     integratedBppConfigId :: B.C f Kernel.Prelude.Text,

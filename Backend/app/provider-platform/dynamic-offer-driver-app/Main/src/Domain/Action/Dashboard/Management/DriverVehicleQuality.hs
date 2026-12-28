@@ -23,6 +23,7 @@ import qualified Kernel.Types.APISuccess as APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import SharedLogic.Merchant (findMerchantByShortId)
 import SharedLogic.VehicleServiceTier (recomputeSelectedServiceTiers)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -146,6 +147,7 @@ buildQualityResp today vehicles driverStatsList feedbackBadgesList person = do
       badges = filter (\fb -> fb.driverId == person.id) feedbackBadgesList
       vehicleAgeInMonths = mbVehicle >>= (.mYManufacturing) >>= \mfgDate -> Just $ fromIntegral (diffDays today mfgDate) `div` 30
   phoneNo <- mapM decrypt person.mobileNumber
+  mbLocked <- DPLocks.findWithPreferenceLocks person.id
   let driverName = person.firstName <> maybe "" (" " <>) person.lastName
   pure
     Common.DriverVehicleQualityResp
@@ -163,7 +165,7 @@ buildQualityResp today vehicles driverStatsList feedbackBadgesList person = do
         fuelType = mbVehicle >>= (.energyType),
         vehicleColor = maybe "" (.color) mbVehicle,
         registrationNo = maybe "" (.registrationNo) mbVehicle,
-        airConditioned = mbVehicle >>= (.airConditioned),
+        airConditioned = mbLocked >>= (.airConditioned),
         vehicleName = mbVehicle >>= (.vehicleName),
         vehicleCapacity = mbVehicle >>= (.capacity),
         vehicleRating = mbVehicle >>= (.vehicleRating),

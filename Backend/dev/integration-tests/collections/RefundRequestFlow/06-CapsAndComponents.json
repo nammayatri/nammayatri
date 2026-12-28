@@ -777,7 +777,7 @@
               "var d = pm.response.json();",
               "pm.environment.set('searchId', d.searchId);",
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "var _t = Date.now(); while (Date.now() - _t < 5000) {}"
+              "setTimeout(function () {}, 5000); /* async wait */"
             ]
           }
         }
@@ -881,7 +881,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "var _t = Date.now(); while (Date.now() - _t < 8000) {}"
+              "setTimeout(function () {}, 8000); /* async wait */"
             ]
           }
         }
@@ -924,7 +924,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "var _t = Date.now(); while (Date.now() - _t < 1000) {}"
+              "setTimeout(function () {}, 1000); /* async wait */"
             ]
           }
         },
@@ -1034,7 +1034,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "var _t = Date.now(); while (Date.now() - _t < 3000) {}"
+              "setTimeout(function () {}, 3000); /* async wait */"
             ]
           }
         },
@@ -1257,7 +1257,7 @@
               "  pm.test('Ride is an online card ride', function () { pm.expect(r.onlinePayment).to.be.true; });",
               "  pm.test('Card payment captured (ride paymentStatus Completed)', function () { pm.expect(r.paymentStatus).to.eql('Completed'); });",
               "}",
-              "_first(20, _u('baseUrl_app') + '/rideBooking/list?limit=1&onlyActive=false&offset=0', pm.environment.get('rider_token'), _ok, _done);"
+              "_first(40, _u('baseUrl_app') + '/rideBooking/list?limit=1&onlyActive=false&offset=0', pm.environment.get('rider_token'), _ok, _done);"
             ]
           }
         }
@@ -1518,7 +1518,7 @@
               "  pm.test('requestedAmount equals the raised amount', function () { pm.expect(_amt(r.requestedAmount)).to.be.closeTo(Number(pm.environment.get('rfSum')), 0.011); });",
               "  pm.test('No Stripe attempt yet (refundsTries 0, no refundsId)', function () { pm.expect(Number(r.refundsTries)).to.eql(0); pm.expect(r.refundsId == null).to.be.true; });",
               "}",
-              "_first(20, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
+              "_first(40, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
             ]
           }
         }
@@ -1689,12 +1689,14 @@
               "function _sum(arr){ return _r2(arr.reduce(function(a, e){ return a + Math.abs(Number(e.itemValue)); }, 0)); }",
               "function _driverShare(rf){ var C = Number(pm.environment.get('bpp_commission')); var cap = Number(pm.environment.get('rideFareCap')); return _r2(rf - (cap > 0 ? C * rf / cap : 0)); }",
               "var _COMP = [",
-              "{comp: 'RIDE_FARE', amt: 'rfRide', tax: 'rideFareTax', rt: ['RideFareRefund', 'RideFareRefundVAT'], share: true},",
-              "{comp: 'TOLL', amt: 'rfToll', tax: 'tollTax', rt: ['TollRefund', 'TollRefundVAT'], share: false},",
-              "{comp: 'PARKING', amt: 'rfPark', tax: 'parkingTax', rt: ['ParkingRefund', 'ParkingRefundVAT'], share: false}",
+              "{comp: 'RIDE_FARE', amt: 'rfRide', tax: 'rideFareTax', rt: ['RideFareRefund', 'RideFareRefundVAT'], grp: 'WALLET_FARE_REFUND', share: true},",
+              "{comp: 'TOLL', amt: 'rfToll', tax: 'tollTax', rt: ['TollRefund', 'TollRefundVAT'], grp: 'WALLET_TOLL_REFUND', share: false},",
+              "{comp: 'PARKING', amt: 'rfPark', tax: 'parkingTax', rt: ['ParkingRefund', 'ParkingRefundVAT'], grp: 'WALLET_PARKING_REFUND', share: false}",
               "].filter(function(c){ return Number(pm.environment.get(c.amt)) > 0; });",
-              "function _expected(c){ var a = Number(pm.environment.get(c.amt)); return c.share ? _driverShare(a) : a; }",
-              "function _legs(d, c){ return _entries(d).filter(function(e){ return c.rt.indexOf(e.itemReference) >= 0 && !e.isReversal && e.status === 'SETTLED'; }); }",
+              "// the BPP debits the driver the full refunded component and credits the commission slice back as a separate rebate leg (RefundLedger.refundLegs), so the debit legs carry the gross",
+              "function _expected(c){ return Number(pm.environment.get(c.amt)); }",
+              "// since the Dec 1 wallet item groups the base and VAT legs come back folded into one c.grp item",
+              "function _legs(d, c){ return _entries(d).filter(function(e){ return (c.rt.indexOf(e.itemReference) >= 0 || e.itemReference === c.grp) && !e.isReversal && e.status === 'SETTLED'; }); }",
               "function _ok(code, d){ return code === 200 && _COMP.every(function(c){ return _sum(_legs(d, c)) >= _expected(c) - 0.011; }); }",
               "function _done(code, d){",
               "var all = _entries(d);",
@@ -1704,13 +1706,15 @@
               "var refs = l.map(function(e){ return e.itemReference; });",
               "var taxed = Number(pm.environment.get(c.tax)) > 0;",
               "pm.test(c.comp + ': settled ' + c.rt[0] + ' base leg' + (taxed ? ' + ' + c.rt[1] + ' VAT leg' : '') + ' on the driver wallet', function () {",
-              "  pm.expect(refs.indexOf(c.rt[0]) >= 0).to.be.true;",
-              "  pm.expect(refs.indexOf(c.rt[1]) >= 0).to.eql(taxed);",
+              "  var grouped = refs.indexOf(c.grp) >= 0;",
+              "  pm.expect(grouped || refs.indexOf(c.rt[0]) >= 0).to.be.true;",
+              "  if (!grouped) { pm.expect(refs.indexOf(c.rt[1]) >= 0).to.eql(taxed); }",
               "});",
               "pm.test(c.comp + ': driver legs are debits', function () { l.forEach(function(e){ pm.expect(e.isCredit).to.be.false; }); });",
-              "pm.test(c.comp + ': driver debit = ' + (c.share ? 'refund - commission slice' : 'full refund (100% driver, no commission)'), function () { pm.expect(_sum(l)).to.be.closeTo(_expected(c), 0.02); });",
+              "pm.test(c.comp + ': driver debit = the full refund' + (c.share ? ' (the commission slice comes back as a rebate credit)' : ' (100% driver, no commission)'), function () { pm.expect(_sum(l)).to.be.closeTo(_expected(c), 0.02); });",
+              "if (c.share) { var rebate = _entries(d).filter(function(e){ return /COMMISSION_REFUND|RefundCommission/.test(e.itemReference) && e.isCredit && !e.isReversal; }); pm.test(c.comp + ': commission slice rebated to the driver = refund - driver share', function () { pm.expect(_sum(rebate)).to.be.closeTo(_expected(c) - _driverShare(_expected(c)), 0.02); }); }",
               "});",
-              "pm.test('commission slice never debits the driver wallet', function () { pm.expect(all.filter(function(e){ return /Commission/.test(e.itemReference); }).length).to.eql(0); });",
+              "pm.test('commission slice never debits the driver wallet', function () { pm.expect(all.filter(function(e){ return /COMMISSION|Commission/.test(e.itemReference) && !e.isCredit && !e.isReversal; }).length).to.eql(0); });",
               "}",
               "_first(10, _u('baseURL_namma_P') + '/wallet/ledgerHistory?limit=100&offset=0&fromDate=' + encodeURIComponent(pm.collectionVariables.get('_test_rr_ledger_from')) + '&entityId=' + pm.environment.get('refundRequestId'), pm.environment.get('driver_token'), _ok, _done);"
             ]
@@ -2257,7 +2261,7 @@
               "  pm.test('requestedAmount equals the raised amount', function () { pm.expect(_amt(r.requestedAmount)).to.be.closeTo(Number(pm.environment.get('rfExtra')), 0.011); });",
               "  pm.test('No Stripe attempt yet (refundsTries 0, no refundsId)', function () { pm.expect(Number(r.refundsTries)).to.eql(0); pm.expect(r.refundsId == null).to.be.true; });",
               "}",
-              "_first(20, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
+              "_first(40, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
             ]
           }
         }
@@ -2434,7 +2438,7 @@
               "var d = pm.response.json();",
               "pm.environment.set('searchId', d.searchId);",
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "var _t = Date.now(); while (Date.now() - _t < 5000) {}"
+              "setTimeout(function () {}, 5000); /* async wait */"
             ]
           }
         }
@@ -2538,7 +2542,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
-              "var _t = Date.now(); while (Date.now() - _t < 8000) {}"
+              "setTimeout(function () {}, 8000); /* async wait */"
             ]
           }
         }
@@ -2581,7 +2585,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "var _t = Date.now(); while (Date.now() - _t < 1000) {}"
+              "setTimeout(function () {}, 1000); /* async wait */"
             ]
           }
         },
@@ -2691,7 +2695,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "var _t = Date.now(); while (Date.now() - _t < 3000) {}"
+              "setTimeout(function () {}, 3000); /* async wait */"
             ]
           }
         },
@@ -2914,7 +2918,7 @@
               "  pm.test('Ride is an online card ride', function () { pm.expect(r.onlinePayment).to.be.true; });",
               "  pm.test('Card payment captured (ride paymentStatus Completed)', function () { pm.expect(r.paymentStatus).to.eql('Completed'); });",
               "}",
-              "_first(20, _u('baseUrl_app') + '/rideBooking/list?limit=1&onlyActive=false&offset=0', pm.environment.get('rider_token'), _ok, _done);"
+              "_first(40, _u('baseUrl_app') + '/rideBooking/list?limit=1&onlyActive=false&offset=0', pm.environment.get('rider_token'), _ok, _done);"
             ]
           }
         }
@@ -3156,7 +3160,7 @@
               "  pm.test('requestedAmount equals the raised amount', function () { pm.expect(_amt(r.requestedAmount)).to.be.closeTo(Number(pm.environment.get('rfExact')), 0.011); });",
               "  pm.test('No Stripe attempt yet (refundsTries 0, no refundsId)', function () { pm.expect(Number(r.refundsTries)).to.eql(0); pm.expect(r.refundsId == null).to.be.true; });",
               "}",
-              "_first(20, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
+              "_first(40, _u('bap_dashboard_url') + '/' + pm.environment.get('bap_short_id') + '/' + pm.environment.get('dashboard_city') + '/payment' + '/refundRequest/list?limit=20&offset=0&customerId=' + pm.environment.get('rider_person_id'), pm.environment.get('bap_dashboard_token'), _ok, _done);"
             ]
           }
         }

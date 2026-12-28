@@ -122,6 +122,7 @@ apis:
         capability: city-operations.pii.read
   - GET: # DriverListAPI
       endpoint: /list
+      s2sAccessible: true
       auth: ApiAuthV2
       query:
         - limit: Int
@@ -133,6 +134,7 @@ apis:
         - phone: Text
         - vehicleNumberSearchString: Text
         - mbNameSearchString: Text
+        - emailSearchString: Text
         - approvalStatus: ApprovalStatusFilter
         - onboardingAs: OnboardingAs
         - fleetOwnerId: Text
@@ -227,6 +229,7 @@ apis:
         capability: city-operations.driver_block.read
   - POST: # UnblockDriverAPI
       endpoint: /{driverId}/unblock
+      s2sAccessible: true
       auth: ApiAuthV2
       params:
         driverId: Id Driver
@@ -331,6 +334,7 @@ apis:
         type: ClearOnRideStuckDriversRes
   - POST: # SendDummyRideRequestToDriverViaDashboardAPI
       endpoint: /{driverId}/sendDummyNotification # TODO: refactor to sendDummyRideRequestToDriver
+      s2sAccessible: true
       auth: ApiAuthV2
       params:
         driverId: Id Driver
@@ -434,6 +438,7 @@ apis:
         type: APISuccess
   - POST:
       endpoint: /clearFee
+      appServerHandler: custom
       auth: ApiAuthV2
       mandatoryQuery:
         driverId: Id Driver
@@ -504,6 +509,7 @@ apis:
 
   - POST:
       endpoint: /{driverId}/refundByPayout
+      appServerHandler: custom
       params:
         driverId: Id Driver
       request:
@@ -562,6 +568,7 @@ apis:
 
   - GET: # DriverStatsAPI
       endpoint: /stats
+      appServerHandler: custom
       auth: ApiAuthV2
       query:
         - entityId: Id Driver
@@ -575,6 +582,7 @@ apis:
 
   - GET: # DriverEarningsArrayAPI
       endpoint: /earnings
+      appServerHandler: custom
       auth: ApiAuthV2
       mandatoryQuery:
         - from: Day
@@ -593,6 +601,7 @@ apis:
   # dashboard calls through Client.callManagementAPI, carrying requestorId.
   - GET: # DriverFyEarningsAPI
       endpoint: /fyEarnings
+      appServerHandler: custom
       auth: ApiAuthV2
       mandatoryQuery:
         - financialYear: Int
@@ -609,6 +618,7 @@ apis:
 
   - POST: # UpdateTdsRateAPI
       endpoint: /tdsRate/update
+      appServerHandler: custom
       auth: ApiAuthV2
       request:
         type: UpdateTdsRateReq
@@ -678,6 +688,7 @@ apis:
 
   - GET: # GetDriverIdentityInfoAPI
       endpoint: /{driverId}/identityInfo
+      appServerHandler: custom
       auth: ApiAuthV2
       params:
         driverId: Id Driver
@@ -695,6 +706,7 @@ apis:
 
   - POST: # UpdateDriverIdentityInfoAPI
       endpoint: /{driverId}/identityInfo/update
+      appServerHandler: custom
       auth: ApiAuthV2
       params:
         driverId: Id Driver
@@ -714,8 +726,28 @@ apis:
             response:
               type: APISuccess
 
+  - GET: # GetDriverCourtRecordReportAPI
+      endpoint: /{driverId}/courtRecord/report
+      auth: ApiAuthV2
+      params:
+        driverId: Id Driver
+      response:
+        type: CourtRecordReportRes
+      migrate:
+        capability: city-operations.driver.read
+      helperApi:
+        - GET:
+            endpoint: /{driverId}/courtRecord/report/{requestorId}
+            auth: ApiAuthV2
+            params:
+              driverId: Id Driver
+              requestorId: Text
+            response:
+              type: CourtRecordReportRes
+
   - POST: # postDriverAssociationChange
       endpoint: /{subjectId}/association/change
+      appServerHandler: custom
       auth: ApiAuthV2
       params:
         subjectId: Text
@@ -755,6 +787,8 @@ types:
     - addressDocumentType: Maybe AddressDocumentType
     - addressState: Maybe IndianState
     - derive: "'HideSecrets"
+  CourtRecordReportRes:
+    - url: "!Text"
   UpdateDriverIdentityInfoReq:
     - nomineeName: Maybe Text
     - nomineeRelationship: Maybe Text

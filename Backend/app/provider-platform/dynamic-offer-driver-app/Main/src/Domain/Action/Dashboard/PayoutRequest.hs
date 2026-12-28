@@ -180,7 +180,8 @@ data UpdateScheduledPayoutConfigReq = UpdateScheduledPayoutConfigReq
     itemsPerBatchLimit :: Maybe Int,
     defaultPayoutRail :: Maybe DPayoutBatch.PayoutBatchRail,
     bulkStatusCheckIntervalMinutes :: Maybe Int,
-    bulkStatusCheckBatchLimit :: Maybe Int
+    bulkStatusCheckBatchLimit :: Maybe Int,
+    payoutRetryIntervalMinutes :: Maybe Int
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -243,6 +244,7 @@ upsertScheduledPayoutConfig merchantShortId opCity req = do
                 DSPC.bufferCheckEnabled = req.bufferCheckEnabled,
                 DSPC.bulkStatusCheckIntervalMinutes = req.bulkStatusCheckIntervalMinutes,
                 DSPC.bulkStatusCheckBatchLimit = req.bulkStatusCheckBatchLimit,
+                DSPC.payoutRetryIntervalMinutes = req.payoutRetryIntervalMinutes,
                 DSPC.createdAt = now,
                 DSPC.updatedAt = now
               }
@@ -286,6 +288,7 @@ mirrorKernelSweepRule merchant merchantOpCity cfg =
               STR.rescheduleBufferMinutes = cfg.rescheduleBufferMinutes,
               STR.bulkStatusCheckIntervalMinutes = cfg.bulkStatusCheckIntervalMinutes,
               STR.bulkStatusCheckBatchLimit = cfg.bulkStatusCheckBatchLimit,
+              STR.payoutRetryIntervalMinutes = cfg.payoutRetryIntervalMinutes,
               STR.orderType = Just cfg.orderType,
               STR.remark = cfg.remark,
               STR.updatedAt = now
@@ -319,6 +322,7 @@ mirrorKernelSweepRule merchant merchantOpCity cfg =
                 STR.defaultRailKey = Nothing,
                 STR.bulkStatusCheckIntervalMinutes = cfg.bulkStatusCheckIntervalMinutes,
                 STR.bulkStatusCheckBatchLimit = cfg.bulkStatusCheckBatchLimit,
+                STR.payoutRetryIntervalMinutes = cfg.payoutRetryIntervalMinutes,
                 STR.orderType = Just cfg.orderType,
                 STR.remark = cfg.remark,
                 STR.createdAt = now,
@@ -363,6 +367,7 @@ applyConfigUpdate req now existing =
       DSPC.defaultPayoutRail = req.defaultPayoutRail <|> existing.defaultPayoutRail,
       DSPC.bulkStatusCheckIntervalMinutes = req.bulkStatusCheckIntervalMinutes <|> existing.bulkStatusCheckIntervalMinutes,
       DSPC.bulkStatusCheckBatchLimit = req.bulkStatusCheckBatchLimit <|> existing.bulkStatusCheckBatchLimit,
+      DSPC.payoutRetryIntervalMinutes = req.payoutRetryIntervalMinutes <|> existing.payoutRetryIntervalMinutes,
       DSPC.updatedAt = now
     }
   where
@@ -473,7 +478,8 @@ configDiff old new =
       cmp "itemsPerBatchLimit" (showMb . (.itemsPerBatchLimit)),
       cmp "defaultPayoutRail" (showMb . (.defaultPayoutRail)),
       cmp "bulkStatusCheckIntervalMinutes" (showMb . (.bulkStatusCheckIntervalMinutes)),
-      cmp "bulkStatusCheckBatchLimit" (showMb . (.bulkStatusCheckBatchLimit))
+      cmp "bulkStatusCheckBatchLimit" (showMb . (.bulkStatusCheckBatchLimit)),
+      cmp "payoutRetryIntervalMinutes" (showMb . (.payoutRetryIntervalMinutes))
     ]
   where
     showMb :: Show a => Maybe a -> Text
@@ -525,6 +531,8 @@ validateScheduledPayoutConfig cfg = do
   -- A run stops starting calls after 30 s, so rows beyond a few hundred would never be reached.
   when (maybe False (\n -> n < 1 || n > 500) cfg.bulkStatusCheckBatchLimit) $
     throwError $ InvalidRequest "bulkStatusCheckBatchLimit must be in 1..500"
+  when (maybe False (< 1) cfg.payoutRetryIntervalMinutes) $
+    throwError $ InvalidRequest "payoutRetryIntervalMinutes must be at least 1"
   where
     validTimeOfDay t = case T.splitOn ":" t of
       [hh, mm] | T.length hh == 2 && T.length mm == 2 ->

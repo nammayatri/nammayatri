@@ -26,7 +26,15 @@ createMany = traverse_ create
 updateAfterStatusCall ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Lib.Payment.Domain.Types.PayoutBatch.PayoutBatchStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Int -> (Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Int -> (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutBatch.PayoutBatch -> m ()))))))))
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Int ->
+  Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutBatch.PayoutBatch ->
+  m ()
 updateAfterStatusCall status resolvedAt failureReason failureCode statusCheckRound statusCheckCalls nextStatusCallAt statusNoDataReplies id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -45,7 +53,15 @@ updateAfterStatusCall status resolvedAt failureReason failureCode statusCheckRou
 updateAfterSubmit ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Lib.Payment.Domain.Types.PayoutBatch.PayoutBatchStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Int -> (Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutBatch.PayoutBatch -> m ()))))))))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Int ->
+  Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutBatch.PayoutBatch ->
+  m ()
 updateAfterSubmit status partnerBatchRef submittedAt statusCheckRound statusCheckCalls nextStatusCallAt failureReason failureCode id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -64,7 +80,12 @@ updateAfterSubmit status partnerBatchRef submittedAt statusCheckRound statusChec
 updateFailure ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Lib.Payment.Domain.Types.PayoutBatch.PayoutBatchStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutBatch.PayoutBatch -> m ())))))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutBatch.PayoutBatch ->
+  m ()
 updateFailure status failureReason failureCode resolvedAt nextStatusCallAt id = do
   _now <- getCurrentTime
   updateOneWithKV

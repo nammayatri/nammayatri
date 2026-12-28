@@ -1056,8 +1056,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 1000) { }"
+              "setTimeout(function () {}, 1000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1171,7 +1170,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 3000) {}"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1383,8 +1382,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 2000) { }"
+              "setTimeout(function () {}, 2000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1450,8 +1448,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now();",
-              "while (Date.now() - start < 3000) { }"
+              "setTimeout(function () {}, 3000); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }
@@ -1540,6 +1537,7 @@
               "  pm.test('BAP rideId captured and distinct from the booking id', function(){ pm.expect(ride && ride.id).to.be.a('string').and.not.empty; pm.expect(ride.id).to.not.eql(b.id); });",
               "  if (b) { pm.environment.set('customer_bookingId', b.id); }",
               "  if (ride) { pm.environment.set('rideId', ride.id); }",
+              "  var _ct = ride && ((ride.computedPriceWithCurrency && ride.computedPriceWithCurrency.amount) || (ride.totalFareWithCurrency && ride.totalFareWithCurrency.amount) || ride.computedPrice || ride.totalFare); if (_ct == null && b && b.fareBreakup && b.fareBreakup[0] && b.fareBreakup[0].price) { _ct = b.fareBreakup[0].price.amount; } if (_ct != null) { pm.environment.set('chargedTotal', String(_ct)); } console.log('charged total (ride computed price):', _ct); // the ride's final price is what the card was charged: fare plus the customer-borne payment charge",
               "  pm.test('no refunds on a fresh ride', function(){ pm.expect((b && b.refunds) || []).to.have.length(0); });",
               "  console.log('Booking', b && b.id, 'status', b && b.status, 'rideId', ride && ride.id, 'card', JSON.stringify(b && b.cardInfo));",
               "}",
@@ -1695,7 +1693,7 @@
           "listen": "prerequest",
           "script": {
             "exec": [
-              "const start = Date.now(); while (Date.now() - start < 1500) { }"
+              "setTimeout(function () {}, 1500); // async wait: a pending timer holds the script open without burning CPU (a busy loop trips the sandbox's synchronous-execution limit under load)"
             ],
             "type": "text/javascript"
           }

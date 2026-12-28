@@ -39,6 +39,7 @@ library
       Lib.Payment.Payment.History
       Lib.Payment.Payout.Bulk.Batch
       Lib.Payment.Payout.Bulk.Cycle
+      Lib.Payment.Payout.Bulk.Journal
       Lib.Payment.Payout.Bulk.Resolve
       Lib.Payment.Payout.Bulk.Schedule
       Lib.Payment.Payout.Bulk.StatusCheck
@@ -52,6 +53,7 @@ library
       Lib.Payment.Payout.Registration
       Lib.Payment.Payout.Request
       Lib.Payment.Payout.RequestStatus
+      Lib.Payment.Payout.Retry
       Lib.Payment.Payout.Status
       Lib.Payment.Payout.StatusCheck
       Lib.Payment.PGFee
@@ -197,6 +199,7 @@ test-suite payment-tests
       BulkPayoutTests
       OfferCountersTests
       OfferFrequencyTests
+      OfferMinAppVersionTests
       PayoutItemsTests
       PayoutRejectionTests
       Paths_payment

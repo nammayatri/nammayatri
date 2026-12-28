@@ -11,6 +11,7 @@ import qualified API.Types.ProviderPlatform.Management.FinanceManagement
 import qualified Control.Lens
 import qualified Dashboard.Common
 import qualified Domain.Action.Dashboard.Management.FinanceManagement
+import qualified Domain.Action.DashboardAuth.Management.FinanceManagement
 import qualified "beckn-spec" Domain.Types.Invoice
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
@@ -37,139 +38,139 @@ type API = "financeManagement" :> (GetFinanceManagementSubscriptionPurchaseList 
 
 type GetFinanceManagementSubscriptionPurchaseList =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_SUBSCRIPTION_PURCHASE_LIST"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementSubscriptionPurchaseList
 
 type GetFinanceManagementFinanceInvoicePdf =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_INVOICE_PDF"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceInvoicePdf
 
 type GetFinanceManagementFinanceInvoicePdfUrl =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_INVOICE_PDF_URL"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceInvoicePdfUrl
 
 type GetFinanceManagementFinanceInvoiceList =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_INVOICE_LIST"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceInvoiceList
 
 type GetFinanceManagementFinanceAuditList =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_AUDIT_LIST"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceAuditList
 
 type GetFinanceManagementFinanceReconciliation =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_RECONCILIATION"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceReconciliation
 
 type GetFinanceManagementFinancePaymentSettlementList =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_PAYMENT_SETTLEMENT_LIST"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinancePaymentSettlementList
 
 type GetFinanceManagementFinancePaymentGatewayTransactionList =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_PAYMENT_GATEWAY_TRANSACTION_LIST"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinancePaymentGatewayTransactionList
 
 type GetFinanceManagementFinanceWalletLedger =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_WALLET_LEDGER"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceWalletLedger
 
 type PostFinanceManagementReconciliationTrigger =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/POST_FINANCE_MANAGEMENT_RECONCILIATION_TRIGGER"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.PostFinanceManagementReconciliationTrigger
 
 type PostFinanceManagementFinanceAdjustmentSubmit =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/POST_FINANCE_MANAGEMENT_FINANCE_ADJUSTMENT_SUBMIT"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.PostFinanceManagementFinanceAdjustmentSubmit
 
 type GetFinanceManagementFinanceAdjustmentList =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_ADJUSTMENT_LIST"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceAdjustmentList
 
 type PostFinanceManagementFinanceAdjustmentApprove =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/POST_FINANCE_MANAGEMENT_FINANCE_ADJUSTMENT_APPROVE"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.PostFinanceManagementFinanceAdjustmentApprove
 
 type PostFinanceManagementFinanceAdjustmentReject =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/POST_FINANCE_MANAGEMENT_FINANCE_ADJUSTMENT_REJECT"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.PostFinanceManagementFinanceAdjustmentReject
 
 type GetFinanceManagementFinanceSapJournals =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_SAP_JOURNALS"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceSapJournals
 
 type GetFinanceManagementFinanceSapJournalsTransactions =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_FINANCE_SAP_JOURNALS_TRANSACTIONS"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementFinanceSapJournalsTransactions
 
 type PostFinanceManagementTdsReimbursementRequestSubmit =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/POST_FINANCE_MANAGEMENT_TDS_REIMBURSEMENT_REQUEST_SUBMIT"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.PostFinanceManagementTdsReimbursementRequestSubmit
 
 type PostFinanceManagementTdsReimbursementRequestPreview =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/POST_FINANCE_MANAGEMENT_TDS_REIMBURSEMENT_REQUEST_PREVIEW"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.PostFinanceManagementTdsReimbursementRequestPreview
 
 type GetFinanceManagementTdsReimbursementStatus =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_TDS_REIMBURSEMENT_STATUS"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementTdsReimbursementStatus
 
 type GetFinanceManagementTdsReimbursementHistory =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_TDS_REIMBURSEMENT_HISTORY"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementTdsReimbursementHistory
 
 type GetFinanceManagementTdsReimbursementList =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_TDS_REIMBURSEMENT_LIST"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementTdsReimbursementList
 
 type GetFinanceManagementTdsReimbursement =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/GET_FINANCE_MANAGEMENT_TDS_REIMBURSEMENT"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.GetFinanceManagementTdsReimbursement
 
 type PostFinanceManagementTdsReimbursementReject =
   DashboardUserAuth
-    'DRIVER_OFFER_BPP_MANAGEMENT
+    ('DRIVER_OFFER_BPP_MANAGEMENT)
     "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/POST_FINANCE_MANAGEMENT_TDS_REIMBURSEMENT_REJECT"
     :> API.Types.ProviderPlatform.Management.FinanceManagement.PostFinanceManagementTdsReimbursementReject
 
@@ -189,7 +190,7 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity dashboardUser fleet
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.FinanceManagement.getFinanceManagementFinanceInvoicePdf merchantShortId opCity fleetOwnerOrDriverId from invoiceId invoiceNumber invoiceType issuedToType issuedToTypes language limit offset rideId status to
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.FinanceManagement.getFinanceManagementFinanceInvoicePdf merchantShortId opCity dashboardUser fleetOwnerOrDriverId from invoiceId invoiceNumber invoiceType issuedToType issuedToTypes language limit offset rideId status to
     )
 
 getFinanceManagementFinanceInvoicePdfUrl :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.FinanceManagement.FinanceInvoicePdfUrlResp
@@ -205,7 +206,7 @@ getFinanceManagementFinanceInvoiceList merchantShortId opCity dashboardUser flee
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.FinanceManagement.getFinanceManagementFinanceInvoiceList merchantShortId opCity fleetOwnerOrDriverId from invoiceId invoiceNumber invoiceType issuedToType issuedToTypes limit offset referenceId status to
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.FinanceManagement.getFinanceManagementFinanceInvoiceList merchantShortId opCity dashboardUser fleetOwnerOrDriverId from invoiceId invoiceNumber invoiceType issuedToType issuedToTypes limit offset referenceId status to
     )
 
 getFinanceManagementFinanceAuditList :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Lib.Finance.Domain.Types.AuditEntry.AuditEntityType -> Kernel.Prelude.Maybe Lib.Finance.Domain.Types.AuditEntry.AuditAction -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Management.FinanceManagement.AuditListRes
@@ -314,7 +315,7 @@ postFinanceManagementTdsReimbursementRequestSubmit merchantShortId opCity dashbo
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
         Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/FINANCE_MANAGEMENT/POST_FINANCE_MANAGEMENT_TDS_REIMBURSEMENT_REQUEST_SUBMIT" dashboardUser (Kernel.Prelude.Just req)
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.FinanceManagement.postFinanceManagementTdsReimbursementRequestSubmit merchantShortId opCity (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser) req
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.FinanceManagement.postFinanceManagementTdsReimbursementRequestSubmit merchantShortId opCity dashboardUser req
     )
 
 postFinanceManagementTdsReimbursementRequestPreview :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Management.FinanceManagement.TdsReimbursementRequestSubmitReq -> Environment.FlowHandler API.Types.ProviderPlatform.Management.FinanceManagement.TdsReimbursementRequestPreviewRes
@@ -331,7 +332,7 @@ getFinanceManagementTdsReimbursementStatus merchantShortId opCity dashboardUser 
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Management.FinanceManagement.getFinanceManagementTdsReimbursementStatus merchantShortId opCity quarter assessmentYear (Tools.Auth.DashboardUserAuth.dashboardRequestorId dashboardUser)
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Management.FinanceManagement.getFinanceManagementTdsReimbursementStatus merchantShortId opCity dashboardUser quarter assessmentYear
     )
 
 getFinanceManagementTdsReimbursementHistory :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Environment.FlowHandler API.Types.ProviderPlatform.Management.FinanceManagement.TdsReimbursementHistoryRes

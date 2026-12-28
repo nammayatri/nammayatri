@@ -104,7 +104,7 @@ data NightShiftRateAPIEntity = NightShiftRateAPIEntity
 data EstimateBreakupAPIEntity = EstimateBreakupAPIEntity
   { title :: Text,
     price :: Money,
-    priceWithCurrency :: PriceAPIEntity
+    priceWithCurrency :: PriceItemAPIEntity
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -113,47 +113,48 @@ data EstimateBreakupAPIEntity = EstimateBreakupAPIEntity
 -- Redis hits (CQBppDetails.findBySubscriberIdAndDomain + QNP.isValueAddNP)
 -- can be skipped.
 mkEstimateAPIEntity :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Bool -> Maybe SOffer.CumulativeOfferResp -> Maybe PaymentCharge.PaymentChargeDetails -> BppDetails -> Bool -> Estimate -> m EstimateAPIEntity
-mkEstimateAPIEntity isReferredRide mbOffer mbPaymentCharge bppDetails valueAddNPRes (Estimate {..}) = do
-  let mbBaseFareEB = find (\x -> x.title == show Enums.BASE_FARE) estimateBreakupList
-      mbBaseDistanceFareEB = maybeToList $ addBaseDisatanceFareEB mbBaseFareEB -- TODO::Remove it after UI stops consuming it,
-      gross fare = mkPrice (Just fare.currency) (roundAmountByCurrency' fare.currency (Settlement.grossTotalTaxInclusive mbPaymentCharge fare.amount))
-      grossComponent component charge = mkPrice (Just charge.currency) (roundAmountByCurrency' charge.currency (Settlement.grossTaxExclusive component mbPaymentCharge riderTaxRates charge.amount))
-      grossOffer o = let g = Settlement.grossTotalTaxInclusive mbPaymentCharge o.postOfferAmount in o {SOffer.postOfferAmount = g, SOffer.estimatedPostOfferAmount = g}
-      offer = (\offers -> offers {CumulativeOfferResp.offerListResp = map grossOffer offers.offerListResp}) <$> mbOffer
-  return
-    EstimateAPIEntity
-      { agencyName = bppDetails.name,
-        agencyNumber = providerMobileNumber,
-        agencyCompletedRidesCount = providerCompletedRidesCount,
-        tripTerms = [],
-        estimateFareBreakup = (mkEstimateBreakupAPIEntity <$> (FB.withoutHiddenLines (.title) estimateBreakupList <> mbBaseDistanceFareEB)),
-        driversLatLong = [],
-        nightShiftRate = mkNightShiftRateAPIEntity <$> nightShiftInfo,
-        providerId = providerId,
-        providerName = bppDetails.name,
-        providerLogoUrl = bppDetails.logoUrl,
-        providerDescription = bppDetails.description,
-        isValueAddNP = valueAddNPRes,
-        estimatedFare = (gross estimatedFare).amountInt,
-        estimatedTotalFare = (gross estimatedTotalFare).amountInt,
-        discount = discount <&> (.amountInt),
-        estimatedFareWithCurrency = mkPriceAPIEntity (gross estimatedFare),
-        estimatedTotalFareWithCurrency = mkPriceAPIEntity (gross estimatedTotalFare),
-        discountWithCurrency = mkRoundedPriceAPIEntity <$> discount,
-        nightShiftInfo = mkNightShiftInfoAPIEntity <$> nightShiftInfo,
-        businessDiscountInfo = mkBusinessDiscountInfoAPIEntity <$> businessDiscountInfo,
-        personalDiscountInfo = mkPersonalDiscountInfoAPIEntity <$> personalDiscountInfo,
-        tollChargesInfo = (\info -> mkTollChargesInfoAPIEntity TollChargesInfo {tollCharges = grossComponent (.toll) info.tollCharges, tollNames = info.tollNames}) <$> tollChargesInfo,
-        waitingCharges = mkWaitingChargesAPIEntity WaitingCharges {waitingChargePerMin = grossComponent (.rideFare) <$> waitingCharges.waitingChargePerMin},
-        totalFareRange = mkFareRangeAPIEntity FareRange {minFare = gross totalFareRange.minFare, maxFare = gross totalFareRange.maxFare},
-        vehicleVariant = Vehicle.castServiceTierToVariant vehicleServiceTierType,
-        serviceTierType = vehicleServiceTierType,
-        vehicleIconUrl = showBaseUrl <$> vehicleIconUrl,
-        isInsured = Just isInsured,
-        componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> riderTaxRates,
-        taxRates = riderTaxRates,
-        ..
-      }
+mkEstimateAPIEntity isReferredRide mbOffer mbPaymentCharge bppDetails valueAddNPRes (Estimate {..}) =
+  roundPriceByCurrency estimatedFare.currency <$> do
+    let mbBaseFareEB = find (\x -> x.title == show Enums.BASE_FARE) estimateBreakupList
+        mbBaseDistanceFareEB = maybeToList $ addBaseDisatanceFareEB mbBaseFareEB -- TODO::Remove it after UI stops consuming it,
+        gross fare = mkPrice (Just fare.currency) (roundAmountByCurrency fare.currency (Settlement.grossTotalTaxInclusive mbPaymentCharge fare.amount))
+        grossComponent component charge = mkPrice (Just charge.currency) (roundAmountByCurrency charge.currency (Settlement.grossTaxExclusive component mbPaymentCharge riderTaxRates charge.amount))
+        grossOffer o = let g = Settlement.grossTotalTaxInclusive mbPaymentCharge o.postOfferAmount in o {SOffer.postOfferAmount = g, SOffer.estimatedPostOfferAmount = g}
+        offer = (\offers -> offers {CumulativeOfferResp.offerListResp = map grossOffer offers.offerListResp}) <$> mbOffer
+    return
+      EstimateAPIEntity
+        { agencyName = bppDetails.name,
+          agencyNumber = providerMobileNumber,
+          agencyCompletedRidesCount = providerCompletedRidesCount,
+          tripTerms = [],
+          estimateFareBreakup = (mkEstimateBreakupAPIEntity <$> (FB.withoutHiddenLines (.title) estimateBreakupList <> mbBaseDistanceFareEB)),
+          driversLatLong = [],
+          nightShiftRate = mkNightShiftRateAPIEntity <$> nightShiftInfo,
+          providerId = providerId,
+          providerName = bppDetails.name,
+          providerLogoUrl = bppDetails.logoUrl,
+          providerDescription = bppDetails.description,
+          isValueAddNP = valueAddNPRes,
+          estimatedFare = (gross estimatedFare).amountInt,
+          estimatedTotalFare = (gross estimatedTotalFare).amountInt,
+          discount = discount <&> (.amountInt),
+          estimatedFareWithCurrency = mkPriceAPIEntity (gross estimatedFare),
+          estimatedTotalFareWithCurrency = mkPriceAPIEntity (gross estimatedTotalFare),
+          discountWithCurrency = mkRoundedPriceAPIEntity <$> discount,
+          nightShiftInfo = mkNightShiftInfoAPIEntity <$> nightShiftInfo,
+          businessDiscountInfo = mkBusinessDiscountInfoAPIEntity <$> businessDiscountInfo,
+          personalDiscountInfo = mkPersonalDiscountInfoAPIEntity <$> personalDiscountInfo,
+          tollChargesInfo = (\info -> mkTollChargesInfoAPIEntity TollChargesInfo {tollCharges = grossComponent (.toll) info.tollCharges, tollNames = info.tollNames}) <$> tollChargesInfo,
+          waitingCharges = mkWaitingChargesAPIEntity WaitingCharges {waitingChargePerMin = grossComponent (.rideFare) <$> waitingCharges.waitingChargePerMin},
+          totalFareRange = mkFareRangeAPIEntity FareRange {minFare = gross totalFareRange.minFare, maxFare = gross totalFareRange.maxFare},
+          vehicleVariant = Vehicle.castServiceTierToVariant vehicleServiceTierType,
+          serviceTierType = vehicleServiceTierType,
+          vehicleIconUrl = showBaseUrl <$> vehicleIconUrl,
+          isInsured = Just isInsured,
+          componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> riderTaxRates,
+          taxRates = riderTaxRates,
+          ..
+        }
   where
     addBaseDisatanceFareEB :: Maybe EstimateBreakup -> Maybe EstimateBreakup
     addBaseDisatanceFareEB = fmap (\baseFareEB -> EstimateBreakup {id = baseFareEB.id, estimateId = baseFareEB.estimateId, title = "BASE_DISTANCE_FARE", price = baseFareEB.price})
@@ -170,7 +171,7 @@ mkEstimateBreakupAPIEntity EstimateBreakup {..} = do
   EstimateBreakupAPIEntity
     { title = title,
       price = price.value.amountInt,
-      priceWithCurrency = mkRoundedPriceAPIEntity price.value
+      priceWithCurrency = mkPriceItemAPIEntity price.value
     }
 
 data TollChargesInfoAPIEntity = TollChargesInfoAPIEntity

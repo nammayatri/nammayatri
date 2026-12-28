@@ -12,6 +12,7 @@ import Tools.Auth
 data SharedRunPassenger = SharedRunPassenger
   { boardStopCode :: Kernel.Prelude.Text,
     boarded :: Kernel.Prelude.Bool,
+    consentToShareMobileNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     dropStopCode :: Kernel.Prelude.Text,
     dropped :: Kernel.Prelude.Bool,
     fare :: Kernel.Types.Common.HighPrecMoney,

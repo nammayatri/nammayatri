@@ -79,6 +79,7 @@ update' farePolicy = do
       Se.Set BeamFP.description $ farePolicy.description,
       Se.Set BeamFP.negotiationFareMinTolerancePct $ farePolicy.negotiationFareMinTolerancePct,
       Se.Set BeamFP.negotiationFareMaxTolerancePct $ farePolicy.negotiationFareMaxTolerancePct,
+      Se.Set BeamFP.minimumFare $ farePolicy.minimumFare,
       Se.Set BeamFP.updatedAt now
     ]
     [Se.Is BeamFP.id (Se.Eq $ getId farePolicy.id)]

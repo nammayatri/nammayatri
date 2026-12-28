@@ -33,10 +33,13 @@ import Servant
 import Storage.Beam.SystemConfigs ()
 import Tools.Auth
 import Tools.FlowHandling (withFlowHandlerAPIPersonId)
+import Tools.NoOwnershipCheck (NoOwnershipCheck)
 
 type API =
   "frontend"
     :> ( "flowStatus"
+           -- a shared-route seat's booking lists its fellow riders, whose bookings belong to other riders
+           :> NoOwnershipCheck
            :> TokenAuth
            :> QueryParam "isPolling" Bool
            :> QueryParam "checkForActiveBooking" Bool

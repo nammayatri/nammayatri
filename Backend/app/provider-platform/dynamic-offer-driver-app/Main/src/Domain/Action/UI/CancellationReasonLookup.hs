@@ -7,6 +7,8 @@ import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MessageDictionary as DMD
 import qualified Domain.Types.Person
 import qualified Domain.Types.Ride
+import Domain.Types.TranslationKey (translatedTextWithFallback)
+import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Environment
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.External.Types as Language
@@ -50,7 +52,13 @@ getRideGetCancellationReasons (mbDriverId, _merchantId, _merchantOpCityId) rideI
 
   -- Keep rows whose JsonLogic eligibilityLogic passes for this ride's stage; no eligibilityLogic = always shown.
   -- Fail-open: a malformed rule must not hide a reason (runLogics collects errors instead of throwing).
-  let logicContext = A.object ["driverArrived" A..= isJust ride.driverArrivalTime]
+  now <- getCurrentTime
+  let driverWaitingTime = ride.driverArrivalTime <&> \arrivalTime -> (round (diffUTCTime now arrivalTime) :: Int)
+      logicContext =
+        A.object
+          [ "driverArrived" A..= isJust ride.driverArrivalTime,
+            "driverWaitingTime" A..= driverWaitingTime
+          ]
   visibleEntries <- flip filterM messageEntries $ \entry ->
     case entry.eligibilityLogic of
       Nothing -> pure True
@@ -62,7 +70,7 @@ getRideGetCancellationReasons (mbDriverId, _merchantId, _merchantOpCityId) rideI
 
   -- For each message key, look up the translation in driver's language (falls back to ENGLISH)
   forM visibleEntries $ \entry -> do
-    reasonMessage <- CQTranslations.findTranslatedTextByOpsKey (Just merchantOpCityId) driverLanguage entry.messageKey entry.messageKey
+    reasonMessage <- translatedTextWithFallback entry.messageKey <$> CQTranslations.findTextByKey (Just merchantOpCityId) driverLanguage (Untyped_Key entry.messageKey)
     pure $
       API.Types.UI.CancellationReasonLookup.CancellationReasonResp
         { reasonCode = entry.messageKey,

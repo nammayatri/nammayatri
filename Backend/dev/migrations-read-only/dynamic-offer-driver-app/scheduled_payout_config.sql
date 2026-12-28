@@ -39,3 +39,8 @@ ALTER TABLE atlas_driver_offer_bpp.scheduled_payout_config ADD COLUMN bulk_statu
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.scheduled_payout_config ADD COLUMN bulk_status_check_batch_limit integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.scheduled_payout_config ADD COLUMN payout_retry_interval_minutes integer ;

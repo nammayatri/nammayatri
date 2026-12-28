@@ -31,7 +31,11 @@ deleteById id = do deleteWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id
 findAllByMerchantOpCityIdAndRcIdAndType ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> (Domain.Types.Common.MediaFileDocumentType -> m [Domain.Types.MediaFileDocument.MediaFileDocument]))))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate ->
+  Domain.Types.Common.MediaFileDocumentType ->
+  m [Domain.Types.MediaFileDocument.MediaFileDocument]
 findAllByMerchantOpCityIdAndRcIdAndType limit offset merchantOperatingCityId rcId mediaFileDocumentType = do
   findAllWithOptionsKV
     [ Se.And
@@ -47,7 +51,10 @@ findAllByMerchantOpCityIdAndRcIdAndType limit offset merchantOperatingCityId rcI
 findOneByCityRcTypeAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate -> (Domain.Types.Common.MediaFileDocumentType -> ([Domain.Types.MediaFileDocument.MediaFileDocumentStatus] -> m (Maybe Domain.Types.MediaFileDocument.MediaFileDocument))))
+  Kernel.Types.Id.Id Domain.Types.VehicleRegistrationCertificate.VehicleRegistrationCertificate ->
+  Domain.Types.Common.MediaFileDocumentType ->
+  [Domain.Types.MediaFileDocument.MediaFileDocumentStatus] ->
+  m (Maybe Domain.Types.MediaFileDocument.MediaFileDocument)
 findOneByCityRcTypeAndStatus merchantOperatingCityId rcId mediaFileDocumentType status = do
   findOneWithKV
     [ Se.And
@@ -61,7 +68,9 @@ findOneByCityRcTypeAndStatus merchantOperatingCityId rcId mediaFileDocumentType 
 updateStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.MediaFileDocument.MediaFileDocumentStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.MediaFileDocument.MediaFileDocument -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.MediaFileDocument.MediaFileDocument ->
+  m ()
 updateStatus status fileHash id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.fileHash fileHash, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]

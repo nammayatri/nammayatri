@@ -13,6 +13,7 @@ import qualified API.Types.ProviderPlatform.Management.Driver
 import qualified API.Types.ProviderPlatform.Management.DriverAppAttestation
 import qualified API.Types.ProviderPlatform.Management.DriverCoins
 import qualified API.Types.ProviderPlatform.Management.DriverGoHome
+import qualified API.Types.ProviderPlatform.Management.DriverLocation
 import qualified API.Types.ProviderPlatform.Management.DriverOnlineTime
 import qualified API.Types.ProviderPlatform.Management.DriverReferral
 import qualified API.Types.ProviderPlatform.Management.DriverRegistration
@@ -50,6 +51,7 @@ import qualified API.Types.ProviderPlatform.Management.Translation
 import qualified API.Types.ProviderPlatform.Management.Vehicle
 import qualified API.Types.ProviderPlatform.Management.VehicleDetails
 import qualified API.Types.ProviderPlatform.Management.VehicleInfo
+import qualified API.Types.ProviderPlatform.Management.VehicleRouteMapping
 import qualified API.Types.ProviderPlatform.Management.Volunteer
 import qualified API.Types.ProviderPlatform.Management.ZoneLiveBookings
 import qualified Data.List
@@ -70,6 +72,7 @@ data ManagementUserActionType
   | DRIVER_APP_ATTESTATION API.Types.ProviderPlatform.Management.DriverAppAttestation.DriverAppAttestationUserActionType
   | DRIVER_COINS API.Types.ProviderPlatform.Management.DriverCoins.DriverCoinsUserActionType
   | DRIVER_GO_HOME API.Types.ProviderPlatform.Management.DriverGoHome.DriverGoHomeUserActionType
+  | DRIVER_LOCATION API.Types.ProviderPlatform.Management.DriverLocation.DriverLocationUserActionType
   | DRIVER_ONLINE_TIME API.Types.ProviderPlatform.Management.DriverOnlineTime.DriverOnlineTimeUserActionType
   | DRIVER_REFERRAL API.Types.ProviderPlatform.Management.DriverReferral.DriverReferralUserActionType
   | DRIVER_REGISTRATION API.Types.ProviderPlatform.Management.DriverRegistration.DriverRegistrationUserActionType
@@ -107,6 +110,7 @@ data ManagementUserActionType
   | VEHICLE API.Types.ProviderPlatform.Management.Vehicle.VehicleUserActionType
   | VEHICLE_DETAILS API.Types.ProviderPlatform.Management.VehicleDetails.VehicleDetailsUserActionType
   | VEHICLE_INFO API.Types.ProviderPlatform.Management.VehicleInfo.VehicleInfoUserActionType
+  | VEHICLE_ROUTE_MAPPING API.Types.ProviderPlatform.Management.VehicleRouteMapping.VehicleRouteMappingUserActionType
   | VOLUNTEER API.Types.ProviderPlatform.Management.Volunteer.VolunteerUserActionType
   | ZONE_LIVE_BOOKINGS API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneLiveBookingsUserActionType
   deriving stock (Generic, Eq, Ord)
@@ -124,6 +128,7 @@ instance Text.Show.Show ManagementUserActionType where
     DRIVER_APP_ATTESTATION e -> "DRIVER_APP_ATTESTATION/" <> show e
     DRIVER_COINS e -> "DRIVER_COINS/" <> show e
     DRIVER_GO_HOME e -> "DRIVER_GO_HOME/" <> show e
+    DRIVER_LOCATION e -> "DRIVER_LOCATION/" <> show e
     DRIVER_ONLINE_TIME e -> "DRIVER_ONLINE_TIME/" <> show e
     DRIVER_REFERRAL e -> "DRIVER_REFERRAL/" <> show e
     DRIVER_REGISTRATION e -> "DRIVER_REGISTRATION/" <> show e
@@ -161,6 +166,7 @@ instance Text.Show.Show ManagementUserActionType where
     VEHICLE e -> "VEHICLE/" <> show e
     VEHICLE_DETAILS e -> "VEHICLE_DETAILS/" <> show e
     VEHICLE_INFO e -> "VEHICLE_INFO/" <> show e
+    VEHICLE_ROUTE_MAPPING e -> "VEHICLE_ROUTE_MAPPING/" <> show e
     VOLUNTEER e -> "VOLUNTEER/" <> show e
     ZONE_LIVE_BOOKINGS e -> "ZONE_LIVE_BOOKINGS/" <> show e
 
@@ -243,6 +249,15 @@ instance Text.Read.Read ManagementUserActionType where
                    r2
                  )
                  | r1 <- stripPrefix "DRIVER_GO_HOME/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
+            ++ [ ( DRIVER_LOCATION v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "DRIVER_LOCATION/" r,
                    ( v1,
                      r2
                      ) <-
@@ -581,6 +596,15 @@ instance Text.Read.Read ManagementUserActionType where
                      ) <-
                      Text.Read.readsPrec (app_prec + 1) r1
                ]
+            ++ [ ( VEHICLE_ROUTE_MAPPING v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "VEHICLE_ROUTE_MAPPING/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
             ++ [ ( VOLUNTEER v1,
                    r2
                  )
@@ -603,4 +627,4 @@ instance Text.Read.Read ManagementUserActionType where
     where
       app_prec = 10; stripPrefix pref r = bool [] [Data.List.drop (length pref) r] $ Data.List.isPrefixOf pref r
 
-$(Data.Singletons.TH.genSingletons [''ManagementUserActionType])
+$(Data.Singletons.TH.genSingletons [(''ManagementUserActionType)])

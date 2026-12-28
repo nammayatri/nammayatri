@@ -194,7 +194,7 @@ getReadyTasks mbMaxShards = do
   now <- getCurrentTime
   shardId <-
     case mbMaxShards of
-      Just maxShards -> (`mod` maxShards) . fromIntegral <$> Hedis.incr getShardIdKey
+      Just maxShards -> (`mod` maxShards) . fromIntegral <$> Hedis.incr Hedis.ApproxCounter getShardIdKey
       Nothing -> pure 0 -- wouldn't be used to fetch jobs in case of nothing
   res <- findAllWithOptionsKVScheduler [Se.And ([Se.Is BeamST.status $ Se.Eq Pending, Se.Is BeamST.scheduledAt $ Se.LessThanOrEq (T.utcToLocalTime T.utc now)] <> [Se.Is BeamST.shardId $ Se.Eq shardId | isJust mbMaxShards])] (Se.Asc BeamST.scheduledAt) Nothing Nothing
   return $ zip res (map (const "rndm") [1 .. length res])

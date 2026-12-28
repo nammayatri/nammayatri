@@ -70,6 +70,7 @@ import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as SBCR
 import qualified Domain.Types.CancellationConsequenceMatrix as DCCM
 import qualified Domain.Types.CancellationReason as DTCR
+import qualified Domain.Types.ConsequenceCollectionMode as CollectionMode
 import Domain.Types.DriverLocation
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Merchant as DMerc
@@ -685,7 +686,7 @@ chargesOutcomeFromRow booking = \case
 cancellationPaymentChargeOf :: SRB.Booking -> Maybe Text -> HighPrecMoney -> Maybe (HighPrecMoney, Maybe TaxBreakup)
 cancellationPaymentChargeOf booking mbCollectionMode totalCharges = do
   details <- booking.paymentChargeDetails
-  guard (mbCollectionMode `elem` (Just . show <$> [DCCM.ImmediateCapture, DCCM.PayBeforeNextRide]) && maybe False (`notElem` [DMPM.Cash, DMPM.BoothOnline]) booking.paymentInstrument)
+  guard (mbCollectionMode `elem` (Just . show <$> [CollectionMode.ImmediateCapture, CollectionMode.PayBeforeNextRide]) && maybe False (`notElem` [DMPM.Cash, DMPM.BoothOnline]) booking.paymentInstrument)
   let charge = Settlement.chargeOn details totalCharges
   pure (charge.taxExclusive, Tax.taxOn (maybe Tax.VAT Tax.chargeRegime details.chargeTax) details.chargeTax (Tax.Exclusive charge.taxExclusive))
 

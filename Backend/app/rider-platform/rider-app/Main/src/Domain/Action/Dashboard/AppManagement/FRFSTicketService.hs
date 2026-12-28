@@ -181,4 +181,4 @@ postFRFSTicketServiceCustomerFrfsBookingCancel merchantShortId _opCity customerI
 postFRFSTicketServiceCustomerFrfsBookingReschedule :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> API.Types.UI.FRFSTicketService.FRFSRescheduleReq -> Environment.Flow API.Types.UI.FRFSTicketService.FRFSTicketBookingStatusAPIRes)
 postFRFSTicketServiceCustomerFrfsBookingReschedule merchantShortId _opCity customerId bookingId req = do
   merchant <- QM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
-  DFrfs.postFrfsBookingReschedule (Just customerId, merchant.id) bookingId req
+  DFrfs.postFrfsBookingReschedule' (Just customerId, merchant.id) True bookingId req

@@ -1,0 +1,65 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  RefundRequest: Domain.Types.RefundRequest
+  SupportRefundPool: Domain.Types.RefundRequest
+  SupportRefundBand: Domain.Types.RefundRequest
+
+# The history of a support refund (a refund_request of type SUPPORT): every decision and change, by whom.
+SupportRefundEvent:
+  tableName: support_refund_event
+  derives: "Generic"
+
+  types:
+    SupportRefundEventType:
+      enum: "DRAFT_SAVED, SUBMITTED, EDITED, CANCELLED, STEP_APPROVED, REJECTED, HELD, HOLD_OVERRIDDEN, HOLD_RELEASED, PAYOUT_PENDING, PAID, PAYOUT_FAILED, RERAISED, PII_REVEALED"
+      derive: "HttpInstance"
+
+  fields:
+    id: Id SupportRefundEvent
+    requestId: Id RefundRequest
+    eventType: SupportRefundEventType
+    actorId: Maybe Text
+    actorName: Maybe Text
+    # The approval step the event is about (STEP_APPROVED, REJECTED, CANCELLED): its number,
+    # pool and deadline.
+    stepNo: Maybe Int
+    pool: Maybe SupportRefundPool
+    deadline: Maybe UTCTime
+    # Reject, hold override, hold release, payout failure, cancel.
+    decisionReason: Maybe Text
+    # What the event recorded, kept as data (the timeline text is built from it when read):
+    # the band and cumulative amount on SUBMITTED and EDITED, the hold a HOLD_OVERRIDDEN set,
+    # the UTR on PAID, and the other request of a re-raise.
+    band: Maybe SupportRefundBand
+    cumulativeAmount: Maybe HighPrecMoney
+    holdOn: Maybe Bool
+    utr: Maybe Text
+    linkedRequestId: Maybe (Id RefundRequest)
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+
+  sqlType:
+    cumulativeAmount: numeric
+
+  constraints:
+    id: PrimaryKey
+    requestId: SecondaryKey
+
+  queries:
+    findAllByRequestId:
+      kvFunction: findAllWithKV
+      where: requestId
+    # What one person did on the given requests (the approval queue).
+    findAllByActorIdAndRequestIds:
+      kvFunction: findAllWithKV
+      where:
+        and:
+          - actorId
+          - in:
+            - requestId
+
+  excludedDefaultQueries:
+    - createMany
+    - findByPrimaryKey
+    - updateByPrimaryKey

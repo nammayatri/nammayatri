@@ -16,6 +16,8 @@ module SharedLogic.FavouriteBusSchedule
   ( mkScheduleKey,
     nextStartTime,
     isDayChosen,
+    isInWindow,
+    windowSecondsFrom,
   )
 where
 
@@ -36,6 +38,26 @@ nextStartTime offset now reminderTime days = do
   listToMaybe [utc | candidate <- localCandidates, let utc = Time.addUTCTime (negate offset) candidate, utc > now]
   where
     weekday = fromEnum . Time.dayOfWeek
+
+isInWindow :: Time.NominalDiffTime -> UTCTime -> Text -> Int -> Bool -> [Int] -> Bool
+isInWindow offset now reminderTime windowMins once days = maybe False inWindow (parseSecondsOfDay reminderTime)
+  where
+    today = Time.utctDay (Time.addUTCTime offset now)
+    inWindow secondsOfDay = any (openOn secondsOfDay) [today, Time.addDays (-1) today]
+    openOn secondsOfDay day =
+      let start = Time.addUTCTime (negate offset) (Time.UTCTime day secondsOfDay)
+       in start <= now && now < Time.addUTCTime (fromIntegral (60 * windowMins)) start && ((once && null days) || weekday day `elem` days)
+    weekday = fromEnum . Time.dayOfWeek
+
+windowSecondsFrom :: Time.NominalDiffTime -> Text -> Int -> UTCTime -> Int
+windowSecondsFrom offset reminderTime windowMins startedAt = fromMaybe full $ do
+  secondsOfDay <- parseSecondsOfDay reminderTime
+  let today = Time.utctDay (Time.addUTCTime offset startedAt)
+      starts = [Time.addUTCTime (negate offset) (Time.UTCTime day secondsOfDay) | day <- [today, Time.addDays (-1) today]]
+  start <- find (<= startedAt) starts
+  pure $ max 0 (full - floor (Time.diffUTCTime startedAt start))
+  where
+    full = 60 * windowMins
 
 isDayChosen :: Time.NominalDiffTime -> UTCTime -> [Int] -> Bool
 isDayChosen offset now days = (fromEnum . Time.dayOfWeek . Time.utctDay $ Time.addUTCTime offset now) `elem` days

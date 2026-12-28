@@ -42,7 +42,7 @@ Account:
     counterpartyId: "!SecondaryKey"
 
   sqlType:
-    balance: numeric(30,2)
+    balance: numeric(30,2) # numeric
 
   queries:
     findById:

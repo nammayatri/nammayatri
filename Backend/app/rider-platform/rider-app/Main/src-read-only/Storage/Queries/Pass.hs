@@ -6,6 +6,7 @@ module Storage.Queries.Pass (module Storage.Queries.Pass, module ReExport) where
 
 import qualified Data.Aeson
 import qualified Domain.Types.Pass
+import qualified Domain.Types.PassOrganization
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -22,6 +23,9 @@ create = createWithKV
 
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.Pass.Pass] -> m ()
 createMany = traverse_ create
+
+findAllByPassOrganizationId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) -> m [Domain.Types.Pass.Pass]
+findAllByPassOrganizationId passOrganizationId = do findAllWithKV [Se.Is Beam.passOrganizationId $ Se.Eq (Kernel.Types.Id.getId <$> passOrganizationId)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Pass.Pass -> m (Maybe Domain.Types.Pass.Pass)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
@@ -56,6 +60,7 @@ updateByPrimaryKey (Domain.Types.Pass.Pass {..}) = do
       Se.Set Beam.order order,
       Se.Set Beam.overrideBenefitConfigJson (Data.Aeson.toJSON <$> overrideBenefitConfigJson),
       Se.Set Beam.maxSwitchCount (Domain.Types.Pass.maxSwitchCount <$> passConfig),
+      Se.Set Beam.passOrganizationId (Kernel.Types.Id.getId <$> passOrganizationId),
       Se.Set Beam.passTypeId (Kernel.Types.Id.getId passTypeId),
       Se.Set Beam.pricingTiers pricingTiers,
       Se.Set Beam.purchaseEligibilityJsonLogic purchaseEligibilityJsonLogic,

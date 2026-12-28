@@ -273,16 +273,16 @@ Estimate:
     riderTaxRates: Kernel.Prelude.toJSON <$> riderTaxRates|E
 
   sqlType:
-    estimatedFare: numeric(30,10)
+    estimatedFare: numeric(30,10) # numeric
     vehicleIconUrl: character varying(255)
-    estimatedTotalFare: numeric(30,2)
+    estimatedTotalFare: numeric(30,2) # numeric
     providerId: character varying(255)
     providerUrl: character varying(255)
     providerName: character varying(255)
     providerMobileNumber: character varying(255)
     vehicleVariant: character varying(255)
-    minTotalFare: numeric(30,2)
-    maxTotalFare: numeric(30,2)
+    minTotalFare: numeric(30,2) # numeric
+    maxTotalFare: numeric(30,2) # numeric
     driversLocation: "text[]"
     waitingChargePerMin: double precision
     status: character varying(255)
@@ -293,6 +293,15 @@ Estimate:
     boostSearchPreSelectionServiceTierConfig: text[]
     estimateBreakupListJson: "json"
     riderTaxRates: "json"
+    businessDiscount: double precision # numeric
+    discount: double precision # numeric
+    negativeFareSuggestion: double precision # numeric
+    nightShiftChargeAmount: double precision # numeric
+    personalDiscount: double precision # numeric
+    selectedOfferDiscountAmount: double precision # numeric
+    smartTipSuggestion: double precision # numeric
+    tollCharges: double precision # numeric
+    waitingChargePerMinAmount: double precision # numeric
 
   queries:
     findById:

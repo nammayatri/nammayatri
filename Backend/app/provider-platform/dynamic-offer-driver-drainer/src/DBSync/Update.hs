@@ -59,7 +59,7 @@ runUpdateQuery updateDataEntries dbUpdateObject = do
       let updateQuery = getUpdateQueryForTable dbUpdateObject
       case updateQuery of
         Just query -> do
-          result <- EL.runIO $ try $ executeQueryUsingConnectionPool _connectionPool (Query $ TE.encodeUtf8 query)
+          result <- runWithUniqueViolationRetry entryId $ executeQueryUsingConnectionPool _connectionPool (Query $ TE.encodeUtf8 query)
           case result of
             Left (QueryError errorMsg) -> do
               EL.logError ("QUERY UPDATE FAILED" :: Text) ("(ENTRY ID :: " <> show entryId <> ") => " <> errorMsg <> " for query :: " <> query)
@@ -74,6 +74,29 @@ runUpdateQuery updateDataEntries dbUpdateObject = do
         Nothing -> do
           EL.logError ("No query generated for streamData: " :: Text) (TE.decodeUtf8 byteString)
           return $ Left entryId
+
+runWithUniqueViolationRetry :: EL.KVDBStreamEntryID -> IO () -> ReaderT Env EL.Flow (Either QueryError ())
+runWithUniqueViolationRetry entryId action = go 0
+  where
+    go :: Int -> ReaderT Env EL.Flow (Either QueryError ())
+    go attempt = do
+      result <- EL.runIO $ try action
+      case result of
+        Left (QueryError errorMsg)
+          | isUniqueViolation errorMsg -> do
+            retryDelay <- EL.runIO getUniqueViolationRetryDelay
+            maxRetries <- EL.runIO getMaxUniqueViolationRetries
+            if attempt < maxRetries
+              then do
+                EL.logWarning ("QUERY UPDATE UNIQUE VIOLATION, RETRYING" :: Text) ("(ENTRY ID :: " <> show entryId <> ") => attempt " <> show (attempt + 1) <> " of " <> show maxRetries <> " after " <> show (retryDelay `div` 1000000) <> " seconds => " <> errorMsg)
+                EL.runIO $ threadDelay retryDelay
+                go (attempt + 1)
+              else pure result
+        Right _
+          | attempt > 0 -> do
+            EL.logInfo ("QUERY UPDATE UNIQUE VIOLATION RESOLVED" :: Text) ("(ENTRY ID :: " <> show entryId <> ") => succeeded after " <> show attempt <> " retries")
+            pure result
+        _ -> pure result
 
 getUpdateQueryForTable :: DBUpdateObject -> Maybe Text
 getUpdateQueryForTable DBUpdateObject {dbModel, contents, mappings} = do

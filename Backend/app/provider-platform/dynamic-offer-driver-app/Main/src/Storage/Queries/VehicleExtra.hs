@@ -5,6 +5,7 @@ import Data.Either (fromRight)
 import qualified Data.Text as T
 import qualified Data.Time.Calendar as Days
 import qualified Database.Beam as B
+import Domain.Types.Lockable (ownValue)
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
@@ -34,11 +35,11 @@ create vehicle = do
   LTSSync.syncDriverPoolDataToLTS (cast vehicle.driverId) $
     LTSSync.emptyUpdate
       { LTSSync.variant = LTSSync.Set vehicle.variant,
-        LTSSync.selectedServiceTiers = LTSSync.Set vehicle.selectedServiceTiers,
-        LTSSync.selectedAutoAcceptTiers = LTSSync.Set vehicle.selectedAutoAcceptTiers,
+        LTSSync.selectedServiceTiers = LTSSync.Set (ownValue vehicle.selectedServiceTiers),
+        LTSSync.selectedAutoAcceptTiers = LTSSync.Set (ownValue vehicle.selectedAutoAcceptTiers),
         LTSSync.vehicleTags = LTSSync.Set vehicle.vehicleTags,
         LTSSync.mYManufacturing = LTSSync.Set vehicle.mYManufacturing,
-        LTSSync.airConditioned = LTSSync.Set vehicle.airConditioned,
+        LTSSync.airConditioned = LTSSync.Set (ownValue vehicle.airConditioned),
         LTSSync.luggageCapacity = LTSSync.Set vehicle.luggageCapacity,
         LTSSync.vehicleRating = LTSSync.Set vehicle.vehicleRating
       }
@@ -66,10 +67,10 @@ upsert a@Vehicle {..} = do
           Se.Set BeamV.registrationCategory registrationCategory,
           Se.Set BeamV.vehicleClass vehicleClass,
           Se.Set BeamV.luggageCapacity effectiveLuggageCapacity,
-          Se.Set BeamV.airConditioned airConditioned,
+          Se.Set BeamV.airConditioned (ownValue airConditioned),
           Se.Set BeamV.vehicleRating vehicleRating,
-          Se.Set BeamV.selectedServiceTiers selectedServiceTiers,
-          Se.Set BeamV.selectedAutoAcceptTiers selectedAutoAcceptTiers,
+          Se.Set BeamV.selectedServiceTiers (ownValue selectedServiceTiers),
+          Se.Set BeamV.selectedAutoAcceptTiers (ownValue selectedAutoAcceptTiers),
           Se.Set BeamV.mYManufacturing mYManufacturing,
           Se.Set BeamV.updatedAt updatedAt
         ]
@@ -80,11 +81,11 @@ upsert a@Vehicle {..} = do
   LTSSync.syncDriverPoolDataToLTS (cast driverId) $
     LTSSync.emptyUpdate
       { LTSSync.variant = LTSSync.Set variant,
-        LTSSync.selectedServiceTiers = LTSSync.Set selectedServiceTiers,
-        LTSSync.selectedAutoAcceptTiers = LTSSync.Set selectedAutoAcceptTiers,
+        LTSSync.selectedServiceTiers = LTSSync.Set (ownValue selectedServiceTiers),
+        LTSSync.selectedAutoAcceptTiers = LTSSync.Set (ownValue selectedAutoAcceptTiers),
         LTSSync.mYManufacturing = LTSSync.Set mYManufacturing,
         LTSSync.vehicleTags = LTSSync.Set vehicleTags,
-        LTSSync.airConditioned = LTSSync.Set airConditioned,
+        LTSSync.airConditioned = LTSSync.Set (ownValue airConditioned),
         LTSSync.luggageCapacity = LTSSync.Set effectiveLuggageCapacity,
         LTSSync.vehicleRating = LTSSync.Set vehicleRating
       }

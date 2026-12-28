@@ -60,6 +60,11 @@ findByPersonIdAndMerchantIdAndCity personId merchantId city =
         ]
     ]
 
+-- | Every access row of a merchant: one per person and city. 'findAllUserAccountForMerchant' keeps one row a person.
+findAllByMerchantId :: BeamFlow m r => Id DMerchant.Merchant -> m [DAccess.MerchantAccess]
+findAllByMerchantId merchantId =
+  findAllWithKV [Se.Is BeamMA.merchantId $ Se.Eq $ getId merchantId]
+
 findAllMerchantAccessByPersonId ::
   BeamFlow m r =>
   Id DP.Person ->

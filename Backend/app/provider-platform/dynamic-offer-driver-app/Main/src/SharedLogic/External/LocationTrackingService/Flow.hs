@@ -138,7 +138,7 @@ nearBy lat lon onRide vt radius merchantId groupId groupId2 searchTryId = do
   logDebug $ "lts nearBy: " <> show combinedLocations
   return combinedLocations
 
--- | Counts drivers within a radius of a cohort tag's dedicated GEO bucket
+-- | Drivers within a radius of a cohort tag's dedicated GEO bucket
 -- (e.g. "MS" for Mahila Shakti), used to decide whether that tier's estimate
 -- should be visible for this search — independent of, and not a substitute
 -- for, the general driver pool used for actual dispatch.
@@ -149,8 +149,8 @@ nearBy lat lon onRide vt radius merchantId groupId groupId2 searchTryId = do
 -- failure here does not throw: the whole point of this check is to fail
 -- open (return 'Nothing') so a transient issue never takes down an
 -- otherwise-correct estimate. Peer failures are always non-fatal.
-nearByTagCount :: (CoreMetrics m, MonadFlow m, HasFlowEnv m r '["ltsCfg" ::: LocationTrackingeServiceConfig], HasShortDurationRetryCfg r c, HasRequestId r, MonadReader r m) => Double -> Double -> Text -> Int -> Id DM.Merchant -> m (Maybe Int)
-nearByTagCount lat lon tag radius merchantId = do
+nearByTagDriverIds :: (CoreMetrics m, MonadFlow m, HasFlowEnv m r '["ltsCfg" ::: LocationTrackingeServiceConfig], HasShortDurationRetryCfg r c, HasRequestId r, MonadReader r m) => Double -> Double -> Text -> Int -> Id DM.Merchant -> m (Maybe [Id DP.Person])
+nearByTagDriverIds lat lon tag radius merchantId = do
   ltsCfg <- asks (.ltsCfg)
   let req = NearByTagReq {lat, lon, tag, radius, merchantId}
   let callNearByTagAPI url =
@@ -165,18 +165,18 @@ nearByTagCount lat lon tag radius merchantId = do
       pure Nothing
     Right localLocations -> do
       logDebug $ "lts nearByTag (local): " <> show localLocations
-      peerCounts <- forM peerAwaitables $ \(cloud, awaitable) ->
+      peerDriverIds <- forM peerAwaitables $ \(cloud, awaitable) ->
         L.await Nothing awaitable >>= \case
           Right (Right locations) -> do
             logDebug $ "lts nearByTag (" <> show cloud <> "): " <> show locations
-            pure (length locations)
+            pure (map (.driverId) locations)
           Right (Left err) -> do
             logError $ "Failed to call nearByTag API for tag " <> tag <> ", cloud: " <> show cloud <> ", error: " <> show err
-            pure 0
+            pure []
           Left err -> do
             logError $ "Failed to call nearByTag API for tag " <> tag <> ", cloud: " <> show cloud <> ", error: " <> show err
-            pure 0
-      pure $ Just (length localLocations + sum peerCounts)
+            pure []
+      pure $ Just (map (.driverId) localLocations <> concat peerDriverIds)
 
 rideDetails :: (CoreMetrics m, MonadFlow m, HasFlowEnv m r '["ltsCfg" ::: LocationTrackingeServiceConfig], HasShortDurationRetryCfg r c, HasRequestId r, MonadReader r m) => Id DR.Ride -> DR.RideStatus -> Id DM.Merchant -> Id DP.Person -> Double -> Double -> Maybe Bool -> Maybe RideInfo -> m APISuccess
 rideDetails rideId rideStatus merchantId driverId lat lon isFutureRide rideInfo = do

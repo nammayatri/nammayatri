@@ -122,7 +122,9 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
           promoteEditFarePolicyToQuote booking bookingUpdateReq
           recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq ((\dropLocation -> LatLong {lat = dropLocation.lat, lon = dropLocation.lon}) <$> mbDropLocation)
           updatedBooking <- QB.findById bookingUpdateReq.bookingId >>= fromMaybeM (BookingDoesNotExist bookingUpdateReq.bookingId.getId)
-          CallBAP.sendUpdateEditDestToBAP updatedBooking (Just ride) bookingUpdateReq Nothing Nothing OU.CONFIRM_UPDATE
+          -- The ride as recomputed above, so the callback carries the discount it now keeps.
+          updatedRide <- QR.findById ride.id >>= fromMaybeM (InternalError $ "Ride not found: " <> ride.id.getId)
+          CallBAP.sendUpdateEditDestToBAP updatedBooking (Just updatedRide) bookingUpdateReq Nothing Nothing OU.CONFIRM_UPDATE
           void $ Redis.unlockRedis (editDestinationLockKey driverId)
           driver <- SQP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
           mbUpdatedloc <- QL.findById rideDropLocationId
@@ -186,6 +188,7 @@ postEditResultNoRide booking bookingUpdateReq dropLocation = do
     searchReq <- QSRLite.findByTransactionIdAndMerchantIdLite booking.transactionId booking.providerId >>= fromMaybeM (SearchRequestNotFound $ "transactionId-" <> booking.transactionId <> ",merchantId-" <> booking.providerId.getId)
     QSR.updateIsReallocationEnabled (Just False) searchReq.id
   let estimatedDistance = highPrecMetersToMeters <$> bookingUpdateReq.estimatedDistance
+  recomputeBookingDiscountForFareUpdate booking bookingUpdateReq (Just LatLong {lat = dropLocation.lat, lon = dropLocation.lon})
   QB.updateMultipleById bookingUpdateReq.estimatedFare bookingUpdateReq.maxEstimatedDistance estimatedDistance bookingUpdateReq.estimatedDuration bookingUpdateReq.estimatedStaticDuration bookingUpdateReq.fareParamsId.getId bookingUpdateReq.bookingId
   promoteEditFarePolicyToQuote booking bookingUpdateReq
   updatedBooking <- QB.findById bookingUpdateReq.bookingId >>= fromMaybeM (BookingDoesNotExist bookingUpdateReq.bookingId.getId)

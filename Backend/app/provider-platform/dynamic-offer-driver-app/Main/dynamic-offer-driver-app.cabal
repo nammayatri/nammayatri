@@ -73,6 +73,7 @@ library
       API.Internal.FavouriteDrivers
       API.Internal.FeedbackForm
       API.Internal.FleetBookingInformation
+      API.Internal.FleetScopeBackfill
       API.Internal.FleetVehiclesAssociation
       API.Internal.GeometryList
       API.Internal.GeometryUpdate
@@ -212,6 +213,7 @@ library
       Dashboard.ProviderPlatform.Management.Message
       Dashboard.ProviderPlatform.Management.Ride
       Dashboard.ProviderPlatform.Management.RSFReconciliation
+      Dashboard.ProviderPlatform.Management.ZoneLiveBookings
       Dashboard.ProviderPlatform.Operator.Driver
       Dashboard.ProviderPlatform.Operator.Registration
       Domain.Action.Beckn.Cancel
@@ -261,6 +263,7 @@ library
       Domain.Action.Dashboard.Management.DriverAppAttestation
       Domain.Action.Dashboard.Management.DriverCoins
       Domain.Action.Dashboard.Management.DriverGoHome
+      Domain.Action.Dashboard.Management.DriverLocation
       Domain.Action.Dashboard.Management.DriverOnlineTime
       Domain.Action.Dashboard.Management.DriverReferral
       Domain.Action.Dashboard.Management.DriverRegistration
@@ -298,6 +301,7 @@ library
       Domain.Action.Dashboard.Management.Vehicle
       Domain.Action.Dashboard.Management.VehicleDetails
       Domain.Action.Dashboard.Management.VehicleInfo
+      Domain.Action.Dashboard.Management.VehicleRouteMapping
       Domain.Action.Dashboard.Management.Volunteer
       Domain.Action.Dashboard.Management.ZoneLiveBookings
       Domain.Action.Dashboard.Operator.Driver
@@ -318,17 +322,21 @@ library
       Domain.Action.Dashboard.RideEstimatedRoute
       Domain.Action.Dashboard.RideFlowDebug
       Domain.Action.Dashboard.RideSnappedRoute
+      Domain.Action.DashboardAuth.AppManagement.Driver
       Domain.Action.DashboardAuth.AppManagement.DriverWallet
+      Domain.Action.DashboardAuth.AppManagement.Subscription
       Domain.Action.DashboardAuth.AppManagement.SubscriptionTransaction
       Domain.Action.DashboardAuth.Fleet.Driver
       Domain.Action.DashboardAuth.Fleet.LiveMap
       Domain.Action.DashboardAuth.Fleet.Onboarding
+      Domain.Action.DashboardAuth.Fleet.PayoutAccount
       Domain.Action.DashboardAuth.Fleet.RegistrationV2
       Domain.Action.DashboardAuth.IssueManagement.Issue
       Domain.Action.DashboardAuth.Management.Account
       Domain.Action.DashboardAuth.Management.Driver
       Domain.Action.DashboardAuth.Management.DriverRegistration
       Domain.Action.DashboardAuth.Management.FarePolicyV2
+      Domain.Action.DashboardAuth.Management.FinanceManagement
       Domain.Action.DashboardAuth.Management.Merchant
       Domain.Action.DashboardAuth.Management.NammaTag
       Domain.Action.DashboardAuth.Management.Notification
@@ -361,6 +369,7 @@ library
       Domain.Action.Internal.FavouriteDrivers
       Domain.Action.Internal.FeedbackForm
       Domain.Action.Internal.FleetBookingInformation
+      Domain.Action.Internal.FleetScopeBackfill
       Domain.Action.Internal.FleetVehiclesAssociation
       Domain.Action.Internal.KnowYourDriver
       Domain.Action.Internal.NotificationWebhook
@@ -394,6 +403,7 @@ library
       Domain.Action.UI.CallFeedback
       Domain.Action.UI.CallFeedbackFCM
       Domain.Action.UI.CallStatus
+      Domain.Action.UI.CancellationDetails
       Domain.Action.UI.CancellationReason
       Domain.Action.UI.CancellationReasonLookup
       Domain.Action.UI.City
@@ -413,6 +423,7 @@ library
       Domain.Action.UI.DriverOnboarding.BankAccountVerification
       Domain.Action.UI.DriverOnboarding.CourtRecordCheck
       Domain.Action.UI.DriverOnboarding.DigiLockerCallback
+      Domain.Action.UI.DriverOnboarding.DLTakeover
       Domain.Action.UI.DriverOnboarding.DocumentRegistration
       Domain.Action.UI.DriverOnboarding.DriverLicense
       Domain.Action.UI.DriverOnboarding.GstVerification
@@ -462,6 +473,7 @@ library
       Domain.Action.UI.Message
       Domain.Action.UI.MeterRide
       Domain.Action.UI.NudgeRide
+      Domain.Action.UI.OnlineHours
       Domain.Action.UI.OnlineTime
       Domain.Action.UI.OnMessage
       Domain.Action.UI.OperationHub
@@ -564,6 +576,7 @@ library
       Domain.Types.Extra.SurgeConfig
       Domain.Types.Extra.TransporterConfig
       Domain.Types.FareParameters
+      Domain.Types.FareParametersAPIEntity
       Domain.Types.FarePolicy
       Domain.Types.FarePolicy.Common
       Domain.Types.FarePolicy.DriverExtraFeeBounds
@@ -589,6 +602,7 @@ library
       Domain.Types.Geometry
       Domain.Types.InterCityTravelCities
       Domain.Types.LmsEnumTypes
+      Domain.Types.Lockable
       Domain.Types.OnCancel
       Domain.Types.OnUpdate
       Domain.Types.Quote
@@ -640,8 +654,8 @@ library
       SharedLogic.Allocator.Jobs.Payout.PayoutStatusCheck
       SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout
       SharedLogic.Allocator.Jobs.Payout.SpecialZonePayout
+      SharedLogic.Allocator.Jobs.Payout.WalletPayoutRetry
       SharedLogic.Allocator.Jobs.PickupProgress.CheckDriverPickupProgress
-      SharedLogic.Allocator.Jobs.PreferencePolicy.ApplyPreferencePolicy
       SharedLogic.Allocator.Jobs.Reconciliation.Reconciliation
       SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationScheduler
       SharedLogic.Allocator.Jobs.Reconciliation.ReconciliationSweep
@@ -660,9 +674,9 @@ library
       SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.SendSearchRequestToDrivers
       SharedLogic.Allocator.Jobs.Settlement.Lua
       SharedLogic.Allocator.Jobs.Settlement.RideRevenueTotals
+      SharedLogic.Allocator.Jobs.Settlement.SAPDispatchBuilders
       SharedLogic.Allocator.Jobs.Settlement.SAPDispatchCommon
       SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch
-      SharedLogic.Allocator.Jobs.Settlement.SAPRideRevenueDispatch
       SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion
       SharedLogic.Allocator.Jobs.Settlement.SubscriptionTotals
       SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival
@@ -681,6 +695,7 @@ library
       SharedLogic.AppAttestation
       SharedLogic.Association.Change
       SharedLogic.Beckn.Common
+      SharedLogic.Beckn.InvoiceInfo
       SharedLogic.BehaviourManagement.AutoAcceptCancellation
       SharedLogic.BehaviourManagement.CancellationRate
       SharedLogic.BehaviourManagement.ConsequenceDispatcher
@@ -714,6 +729,7 @@ library
       SharedLogic.ClientFeatures
       SharedLogic.DashboardAlert
       SharedLogic.DeleteDriver
+      SharedLogic.DLTransferNotice
       SharedLogic.DriverCancellationPenalty
       SharedLogic.DriverFee
       SharedLogic.DriverFleetOperatorAssociation
@@ -733,11 +749,13 @@ library
       SharedLogic.DriverOnboarding.OnboardingFlags.Flow
       SharedLogic.DriverOnboarding.OnboardingFlags.Guard
       SharedLogic.DriverOnboarding.OnboardingFlags.Types
+      SharedLogic.DriverOnboarding.ProfilePhoto
       SharedLogic.DriverOnboarding.Status
       SharedLogic.DriverOnboarding.UniqueFields
       SharedLogic.DriverOnboarding.VehicleDocs
       SharedLogic.DriverOnboarding.VehicleImageGridVerification
       SharedLogic.DriverOnboardingDocumentVersion
+      SharedLogic.DriverOnlineHours
       SharedLogic.DriverOnlineHoursCache
       SharedLogic.DriverOnlineTime
       SharedLogic.DriverPool
@@ -749,6 +767,7 @@ library
       SharedLogic.DriverPool.DriverPoolMigrations
       SharedLogic.DriverPool.LTSDataSync
       SharedLogic.DriverPool.Types
+      SharedLogic.DriverPreferenceLocks
       SharedLogic.DriverPreferencePolicy
       SharedLogic.DriverSupplyCounter
       SharedLogic.DriverSupplyMetrics
@@ -776,6 +795,7 @@ library
       SharedLogic.FareCalculator
       SharedLogic.FarePolicy
       SharedLogic.FareProduct
+      SharedLogic.Finance.AccountConfigRules
       SharedLogic.Finance.B2CQRCode
       SharedLogic.Finance.EInvoice
       SharedLogic.Finance.GstBreakdown
@@ -783,6 +803,7 @@ library
       SharedLogic.Finance.InvoiceRegeneration
       SharedLogic.Finance.LedgerAdjustment
       SharedLogic.Finance.LedgerAdjustmentCast
+      SharedLogic.Finance.OfferPayout
       SharedLogic.Finance.PostActions
       SharedLogic.Finance.PostpaidFeeInvoice
       SharedLogic.Finance.Prepaid
@@ -813,9 +834,11 @@ library
       SharedLogic.FindAnotherDriver
       SharedLogic.Fleet
       SharedLogic.FleetAnalytics.Realtime
+      SharedLogic.FleetContact
       SharedLogic.FleetDriverSettings
       SharedLogic.FleetEngine
       SharedLogic.FleetOperatorStats
+      SharedLogic.FleetScope
       SharedLogic.FleetVehicleStats
       SharedLogic.GatewayDispatch
       SharedLogic.GeohashAreaUpsert
@@ -1070,6 +1093,7 @@ library
       Storage.ConfigPilot.Config.DocumentVerificationStagesConfig
       Storage.ConfigPilot.Config.DriverPoolConfig
       Storage.ConfigPilot.Config.Exophone
+      Storage.ConfigPilot.Config.FinanceAccountConfig
       Storage.ConfigPilot.Config.FleetConfig
       Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig
       Storage.ConfigPilot.Config.GoHomeConfig
@@ -1366,6 +1390,7 @@ library
       API.Action.DashboardAuth.Management.DriverAppAttestation
       API.Action.DashboardAuth.Management.DriverCoins
       API.Action.DashboardAuth.Management.DriverGoHome
+      API.Action.DashboardAuth.Management.DriverLocation
       API.Action.DashboardAuth.Management.DriverOnlineTime
       API.Action.DashboardAuth.Management.DriverReferral
       API.Action.DashboardAuth.Management.DriverRegistration
@@ -1403,6 +1428,7 @@ library
       API.Action.DashboardAuth.Management.Vehicle
       API.Action.DashboardAuth.Management.VehicleDetails
       API.Action.DashboardAuth.Management.VehicleInfo
+      API.Action.DashboardAuth.Management.VehicleRouteMapping
       API.Action.DashboardAuth.Management.Volunteer
       API.Action.DashboardAuth.Management.ZoneLiveBookings
       API.Action.DashboardAuth.Operator
@@ -1422,6 +1448,7 @@ library
       API.Action.UI.AvailableForRides
       API.Action.UI.Cac
       API.Action.UI.CallFeedback
+      API.Action.UI.CancellationDetails
       API.Action.UI.CancellationReasonLookup
       API.Action.UI.DemandHotspots
       API.Action.UI.Dispatcher
@@ -1452,6 +1479,7 @@ library
       API.Action.UI.MerchantDocument
       API.Action.UI.MeterRide
       API.Action.UI.NudgeRide
+      API.Action.UI.OnlineHours
       API.Action.UI.OnlineTime
       API.Action.UI.OperationHub
       API.Action.UI.Operator
@@ -1536,6 +1564,7 @@ library
       API.Types.ProviderPlatform.Management.DriverAppAttestation
       API.Types.ProviderPlatform.Management.DriverCoins
       API.Types.ProviderPlatform.Management.DriverGoHome
+      API.Types.ProviderPlatform.Management.DriverLocation
       API.Types.ProviderPlatform.Management.DriverOnlineTime
       API.Types.ProviderPlatform.Management.DriverReferral
       API.Types.ProviderPlatform.Management.DriverRegistration
@@ -1550,6 +1579,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.DriverAppAttestation
       API.Types.ProviderPlatform.Management.Endpoints.DriverCoins
       API.Types.ProviderPlatform.Management.Endpoints.DriverGoHome
+      API.Types.ProviderPlatform.Management.Endpoints.DriverLocation
       API.Types.ProviderPlatform.Management.Endpoints.DriverOnlineTime
       API.Types.ProviderPlatform.Management.Endpoints.DriverReferral
       API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration
@@ -1587,6 +1617,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.Vehicle
       API.Types.ProviderPlatform.Management.Endpoints.VehicleDetails
       API.Types.ProviderPlatform.Management.Endpoints.VehicleInfo
+      API.Types.ProviderPlatform.Management.Endpoints.VehicleRouteMapping
       API.Types.ProviderPlatform.Management.Endpoints.Volunteer
       API.Types.ProviderPlatform.Management.Endpoints.ZoneLiveBookings
       API.Types.ProviderPlatform.Management.EntityInfo
@@ -1622,6 +1653,7 @@ library
       API.Types.ProviderPlatform.Management.Vehicle
       API.Types.ProviderPlatform.Management.VehicleDetails
       API.Types.ProviderPlatform.Management.VehicleInfo
+      API.Types.ProviderPlatform.Management.VehicleRouteMapping
       API.Types.ProviderPlatform.Management.Volunteer
       API.Types.ProviderPlatform.Management.ZoneLiveBookings
       API.Types.ProviderPlatform.Operator
@@ -1636,6 +1668,7 @@ library
       API.Types.ProviderPlatform.Permit.Permit
       API.Types.UI.AvailableForRides
       API.Types.UI.CallFeedback
+      API.Types.UI.CancellationDetails
       API.Types.UI.CancellationReasonLookup
       API.Types.UI.DemandHotspots
       API.Types.UI.Dispatcher
@@ -1664,6 +1697,7 @@ library
       API.Types.UI.MerchantDocument
       API.Types.UI.MeterRide
       API.Types.UI.NudgeRide
+      API.Types.UI.OnlineHours
       API.Types.UI.OnlineTime
       API.Types.UI.OperationHub
       API.Types.UI.PaymentCustomer
@@ -1748,6 +1782,7 @@ library
       Domain.Types.DriverPanCard
       Domain.Types.DriverPlan
       Domain.Types.DriverPoolConfig
+      Domain.Types.DriverPreferenceLock
       Domain.Types.DriverProfileQuestions
       Domain.Types.DriverQuote
       Domain.Types.DriverRCAssociation
@@ -1970,6 +2005,7 @@ library
       Storage.Beam.DriverPanCard
       Storage.Beam.DriverPlan
       Storage.Beam.DriverPoolConfig
+      Storage.Beam.DriverPreferenceLock
       Storage.Beam.DriverProfileQuestions
       Storage.Beam.DriverQuote
       Storage.Beam.DriverRCAssociation
@@ -2198,6 +2234,7 @@ library
       Storage.Queries.DriverPanCard
       Storage.Queries.DriverPlan
       Storage.Queries.DriverPoolConfig
+      Storage.Queries.DriverPreferenceLock
       Storage.Queries.DriverProfileQuestions
       Storage.Queries.DriverQuote
       Storage.Queries.DriverRCAssociation
@@ -2764,14 +2801,21 @@ test-suite driver-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      CampaignAutoAssignHoursTests
       ClientFeaturesTests
       CollectPaymentTests
+      EmergencyContactAddedTests
+      FinanceAccountConfigRulesTests
+      GstBreakdownTests
       MgMetricsTimeWindowTests
       NavigationRouteChecksTests
       NavigationTilesTests
+      OnlineHoursTests
       RideEditChargeTests
+      ServedTiersLockTests
       StopChangeTests
       UniqueFieldsTests
+      WalletLedgerGroupingTests
       Paths_dynamic_offer_driver_app
   hs-source-dirs:
       test

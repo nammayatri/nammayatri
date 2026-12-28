@@ -23,6 +23,7 @@ module Domain.Types.TranslationKeys
 where
 
 import qualified BecknV2.OnDemand.Enums as Enums
+import qualified Data.Text as T
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.ServiceTierType as DST
 import Domain.Types.TranslationKey
@@ -74,10 +75,14 @@ data RiderTranslationKey
   | Offer_Tnc Text
   | -- The title a fare line has on the rider's invoice
     FareBreakup_Title_RideEditCharge
+  | FareBreakup_Title_FareRoundOff
   | -- The error a rider sees when a stop can't be changed
     StopChange_Error_StopAlreadyReached
   | StopChange_Error_StopTooClose
   | StopChange_Error_StopNotPending
+  | -- Untyped: a name held or built by a config row (a cancellation reason, a pass text), or sent
+    -- by another service. Stored and read under the name as given.
+    Untyped_Key Text
   deriving stock (Eq, Generic)
 
 instance Show RiderTranslationKey where
@@ -87,6 +92,7 @@ instance Show RiderTranslationKey where
     Offer_Title offerId -> dotted ["Offer", "Title", offerId]
     Offer_Description offerId -> dotted ["Offer", "Description", offerId]
     Offer_Tnc offerId -> dotted ["Offer", "Tnc", offerId]
+    Untyped_Key name -> T.unpack name
     k -> dottedConstructorName k
 
 instance IsTranslationKey RiderTranslationKey where
@@ -106,6 +112,7 @@ instance IsTranslationKey RiderTranslationKey where
           Frfs_UpdatedField_BusNumber,
           Frfs_UpdatedField_Driver,
           FareBreakup_Title_RideEditCharge,
+          FareBreakup_Title_FareRoundOff,
           FareUpdate_Sentence_Increased,
           FareUpdate_Sentence_IncreasedDistanceLonger,
           FareUpdate_Sentence_IncreasedTimeLonger,
@@ -144,6 +151,7 @@ instance IsTranslationKey RiderTranslationKey where
     Frfs_UpdatedField_BusNumber -> Nothing
     Frfs_UpdatedField_Driver -> Nothing
     FareBreakup_Title_RideEditCharge -> Nothing
+    FareBreakup_Title_FareRoundOff -> Nothing
     FareUpdate_Sentence_Increased -> Nothing
     FareUpdate_Sentence_IncreasedDistanceLonger -> Nothing
     FareUpdate_Sentence_IncreasedTimeLonger -> Nothing
@@ -166,6 +174,7 @@ instance IsTranslationKey RiderTranslationKey where
     Offer_Title offerId -> Just ("OFFER_" <> offerId <> "_title")
     Offer_Description offerId -> Just ("OFFER_" <> offerId <> "_description")
     Offer_Tnc offerId -> Just ("OFFER_" <> offerId <> "_tnc")
+    Untyped_Key _ -> Nothing
 
 -- | Text stored in the rider @merchant_push_notification@ table.
 data RiderPushKey
@@ -205,6 +214,7 @@ data RiderPushKey
   | RiderPush_Ride_StopReached
   | RiderPush_Ride_TollCrossed
   | RiderPush_Ride_TollChargeApprovalRequired
+  | RiderPush_Ride_FareUpdated
   | RiderPush_Ride_MissedCall
   | RiderPush_RideChat_Title
   | RiderPush_Ride_EditDestError Enums.EditDestinationError
@@ -249,6 +259,11 @@ data RiderPushKey
   | RiderPush_Bus_ApproachingRelaxed
   | RiderPush_Bus_PrevStopCrossed
   | RiderPush_Frfs_TripDetailsUpdated
+  | RiderPush_Frfs_CancelledByOps
+  | RiderPush_Frfs_RescheduledByOps
+  | RiderPush_Frfs_TripCancelledByOperatorOnline
+  | RiderPush_Frfs_TripCancelledByOperatorPass
+  | RiderPush_Frfs_TripCancelledByOperatorPassPartial
   | RiderPush_Shuttle_TrackingOnStart
   | RiderPush_Shuttle_TripPlanned
   | RiderPush_Shuttle_StopApproved
@@ -258,8 +273,12 @@ data RiderPushKey
   | RiderPush_FavBus_Live
   | RiderPush_FavBus_Scheduled
   | RiderPush_FavBus_NoBus
+  | RiderPush_FavBus_Arriving
   | -- Payment order status, one key per service type and outcome
     RiderPush_Payment DOrder.PaymentServiceType Notification.Category
+  | -- Untyped: a push name held by a config row (a scheduled notification, a feedback rule) or
+    -- sent by another service. Read under the name as given.
+    RiderPush_Untyped Text
   deriving stock (Eq, Generic)
 
 instance Show RiderPushKey where
@@ -267,6 +286,7 @@ instance Show RiderPushKey where
     RiderPush_IssueStatus status -> dotted ["RiderPush", "IssueStatus", keyName status]
     RiderPush_Ride_EditDestError code -> dotted ["RiderPush", "Ride", "EditDestError", keyName code]
     RiderPush_Payment serviceType category -> dotted ["RiderPush", "Payment", keyName serviceType, keyName category]
+    RiderPush_Untyped name -> T.unpack name
     k -> dottedConstructorName k
 
 instance IsTranslationKey RiderPushKey where
@@ -306,6 +326,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Ride_StopReached,
            RiderPush_Ride_TollCrossed,
            RiderPush_Ride_TollChargeApprovalRequired,
+           RiderPush_Ride_FareUpdated,
            RiderPush_Ride_MissedCall,
            RiderPush_RideChat_Title,
            RiderPush_Ride_EndOffer,
@@ -345,6 +366,11 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Bus_ApproachingRelaxed,
            RiderPush_Bus_PrevStopCrossed,
            RiderPush_Frfs_TripDetailsUpdated,
+           RiderPush_Frfs_CancelledByOps,
+           RiderPush_Frfs_RescheduledByOps,
+           RiderPush_Frfs_TripCancelledByOperatorOnline,
+           RiderPush_Frfs_TripCancelledByOperatorPass,
+           RiderPush_Frfs_TripCancelledByOperatorPassPartial,
            RiderPush_Shuttle_TrackingOnStart,
            RiderPush_Shuttle_TripPlanned,
            RiderPush_Shuttle_StopApproved,
@@ -353,7 +379,8 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Pass_ExpiryReminder,
            RiderPush_FavBus_Live,
            RiderPush_FavBus_Scheduled,
-           RiderPush_FavBus_NoBus
+           RiderPush_FavBus_NoBus,
+           RiderPush_FavBus_Arriving
          ]
       <> map RiderPush_Ride_EditDestError [minBound .. maxBound]
       <> [ RiderPush_Payment serviceType category
@@ -404,6 +431,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Ride_StopReached -> Just "STOP_REACHED"
     RiderPush_Ride_TollCrossed -> Just "TOLL_CROSSED"
     RiderPush_Ride_TollChargeApprovalRequired -> Just "TOLL_CHARGE_APPROVAL_REQUIRED"
+    RiderPush_Ride_FareUpdated -> Just "RIDE_FARE_UPDATED"
     RiderPush_Ride_MissedCall -> Just "FCM_CHAT_MESSAGE"
     RiderPush_RideChat_Title -> Nothing
     RiderPush_Ride_EditDestError _ -> Nothing
@@ -444,6 +472,11 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Bus_ApproachingRelaxed -> Just "BUS_APPROACHING_RELAXED"
     RiderPush_Bus_PrevStopCrossed -> Just "BUS_PREV_STOP_CROSSED"
     RiderPush_Frfs_TripDetailsUpdated -> Just "FRFS_TRIP_DETAILS_UPDATED"
+    RiderPush_Frfs_CancelledByOps -> Just "FRFS_CANCELLED_BY_OPS"
+    RiderPush_Frfs_RescheduledByOps -> Just "FRFS_RESCHEDULED_BY_OPS"
+    RiderPush_Frfs_TripCancelledByOperatorOnline -> Just "FRFS_TRIP_CANCELLED_BY_OPERATOR_ONLINE"
+    RiderPush_Frfs_TripCancelledByOperatorPass -> Just "FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS"
+    RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just "FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS_PARTIAL"
     RiderPush_Shuttle_TrackingOnStart -> Just "SHUTTLE_TRACKING_ON_START"
     RiderPush_Shuttle_TripPlanned -> Nothing
     RiderPush_Shuttle_StopApproved -> Nothing
@@ -453,7 +486,9 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_FavBus_Live -> Just "FAV_BUS_REMINDER_LIVE"
     RiderPush_FavBus_Scheduled -> Just "FAV_BUS_REMINDER_SCHEDULED"
     RiderPush_FavBus_NoBus -> Just "FAV_BUS_REMINDER_NO_BUS"
+    RiderPush_FavBus_Arriving -> Just "FAV_BUS_REMINDER_ARRIVING"
     RiderPush_Payment serviceType category -> Just (keyName serviceType <> "_" <> keyName category)
+    RiderPush_Untyped _ -> Nothing
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
 -- sender passes in code, so the row only carries the texts. Nothing for keys whose sender takes
@@ -482,6 +517,10 @@ pushNotificationType = \case
   RiderPush_FavBus_Live -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_Scheduled -> Just Notification.BUS_REMINDER
   RiderPush_FavBus_NoBus -> Just Notification.BUS_REMINDER
+  RiderPush_FavBus_Arriving -> Just Notification.FAV_BUS_ARRIVING
+  RiderPush_Frfs_TripCancelledByOperatorOnline -> Just Notification.TRIGGER_FCM
+  RiderPush_Frfs_TripCancelledByOperatorPass -> Just Notification.TRIGGER_FCM
+  RiderPush_Frfs_TripCancelledByOperatorPassPartial -> Just Notification.TRIGGER_FCM
   RiderPush_Payment _ category -> Just category
   RiderPush_Shuttle_TripPlanned -> Just Notification.PASS_RELATED
   RiderPush_Shuttle_StopApproved -> Just Notification.PASS_RELATED

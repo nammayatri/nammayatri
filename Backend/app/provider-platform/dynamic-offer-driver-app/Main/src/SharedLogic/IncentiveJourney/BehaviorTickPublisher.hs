@@ -12,7 +12,6 @@
 module SharedLogic.IncentiveJourney.BehaviorTickPublisher
   ( publishBehaviorMetricTick,
     publishBehaviorMetricTickDetailed,
-    publishBehaviorMetricTickDetailedAt,
   )
 where
 
@@ -72,27 +71,7 @@ publishBehaviorMetricTickDetailed ::
   Maybe Text ->
   Maybe Int ->
   m ()
-publishBehaviorMetricTickDetailed personId merchantId merchantOpCityId actionType mbCjmIds mbMetric mbDelta =
-  publishBehaviorMetricTickDetailedAt personId merchantId merchantOpCityId actionType mbCjmIds mbMetric mbDelta Nothing
-
--- | Same as publishBehaviorMetricTickDetailed but allows a fixed occurredAt (e.g. online-minute
--- segment midpoint) so stats sync attributes inside/outside + periodKey to the credited slice.
-publishBehaviorMetricTickDetailedAt ::
-  ( HedisFlow m r,
-    HasKafkaProducer r,
-    HasField "ijBehaviorTickPublisherCfg" r (Maybe RideEventsPublisherCfg),
-    Metrics.CoreMetrics m
-  ) =>
-  Id DP.Person ->
-  Id DM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  Text ->
-  Maybe [Text] ->
-  Maybe Text ->
-  Maybe Int ->
-  Maybe UTCTime ->
-  m ()
-publishBehaviorMetricTickDetailedAt personId merchantId merchantOpCityId actionType mbCjmIds mbMetric mbDelta mbOccurredAt = do
+publishBehaviorMetricTickDetailed personId merchantId merchantOpCityId actionType mbCjmIds mbMetric mbDelta = do
   mbCfg <- asks (.ijBehaviorTickPublisherCfg)
   whenJust mbCfg $ \cfg -> do
     now <- getCurrentTime
@@ -102,7 +81,7 @@ publishBehaviorMetricTickDetailedAt personId merchantId merchantOpCityId actionT
               merchantId = merchantId.getId,
               merchantOperatingCityId = merchantOpCityId.getId,
               actionType = actionType,
-              occurredAt = fromMaybe now mbOccurredAt,
+              occurredAt = now,
               cjmIds = mbCjmIds,
               metricName = mbMetric,
               delta = mbDelta

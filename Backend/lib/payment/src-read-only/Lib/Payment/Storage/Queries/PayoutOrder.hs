@@ -42,7 +42,13 @@ findByOrderId orderId = do findOneWithKV [Se.Is Beam.orderId $ Se.Eq orderId]
 updateBulkSettled ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.External.Payout.Juspay.Types.Payout.PayoutOrderStatus ->
-  (Kernel.Prelude.Maybe Kernel.External.Payout.Interface.Types.TransferStatus -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.External.Payout.Interface.Types.SettlementRefType -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutOrder.PayoutOrder -> m ()))))))
+  Kernel.Prelude.Maybe Kernel.External.Payout.Interface.Types.TransferStatus ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.External.Payout.Interface.Types.SettlementRefType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PayoutOrder.PayoutOrder ->
+  m ()
 updateBulkSettled status transferStatus settlementRef settlementRefType responseCode responseMessage id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -56,13 +62,15 @@ updateBulkSettled status transferStatus settlementRef settlementRefType response
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updatePayoutOrderStatus :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.External.Payout.Juspay.Types.Payout.PayoutOrderStatus -> (Kernel.Prelude.Text -> m ())
+updatePayoutOrderStatus :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.External.Payout.Juspay.Types.Payout.PayoutOrderStatus -> Kernel.Prelude.Text -> m ()
 updatePayoutOrderStatus status orderId = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.orderId $ Se.Eq orderId]
 
 updatePayoutOrderStatusAndTransferStatus ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.External.Payout.Juspay.Types.Payout.PayoutOrderStatus ->
-  (Kernel.Prelude.Maybe Kernel.External.Payout.Interface.Types.TransferStatus -> (Kernel.Prelude.Text -> m ()))
+  Kernel.Prelude.Maybe Kernel.External.Payout.Interface.Types.TransferStatus ->
+  Kernel.Prelude.Text ->
+  m ()
 updatePayoutOrderStatusAndTransferStatus status transferStatus orderId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.transferStatus transferStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.orderId $ Se.Eq orderId]
@@ -70,12 +78,14 @@ updatePayoutOrderStatusAndTransferStatus status transferStatus orderId = do
 updatePayoutOrderTxnRespInfo ::
   (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Text -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Text ->
+  m ()
 updatePayoutOrderTxnRespInfo responseCode responseMessage orderId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.responseCode responseCode, Se.Set Beam.responseMessage responseMessage, Se.Set Beam.updatedAt _now] [Se.Is Beam.orderId $ Se.Eq orderId]
 
-updateRetriedOrderId :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Text -> m ())
+updateRetriedOrderId :: (Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Text -> m ()
 updateRetriedOrderId retriedOrderId orderId = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.retriedOrderId retriedOrderId, Se.Set Beam.updatedAt _now] [Se.Is Beam.orderId $ Se.Eq orderId]
 
 findByPrimaryKey ::

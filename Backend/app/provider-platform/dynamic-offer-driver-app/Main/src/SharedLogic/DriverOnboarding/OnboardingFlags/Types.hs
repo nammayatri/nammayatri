@@ -32,9 +32,8 @@ import Kernel.Utils.Common
 import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import Storage.DocumentVault (DocumentVault)
 
--- | Includes IJ BeamFlow + behavior-tick publisher because RC/vehicle force-offline must call
--- 'processingChangeOnline' so a closed ONLINE session still bumps campaign OnlineMinutes
--- (same path as DriverMode). Also covers MG auto-assign (applyFleetSettings).
+-- | Includes IJ BeamFlow + behavior-tick publisher because RC/vehicle force-offline calls
+-- 'processingChangeOnline' (same path as DriverMode). Also covers MG auto-assign (applyFleetSettings).
 -- Call sites need `import Storage.Beam.IncentiveJourney ()` for HasSchemaName orphans.
 type OnboardingFlow m r =
   ( MonadFlow m,

@@ -62,3 +62,9 @@ ALTER TABLE atlas_app.offer ADD COLUMN fixed_price_included_charges text[] ;
 
 ALTER TABLE atlas_app.offer ADD COLUMN driver_redemption_method text ;
 ALTER TABLE atlas_app.offer ADD COLUMN driver_messages json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.offer ADD COLUMN min_app_versions json ;
+ALTER TABLE atlas_app.offer ADD COLUMN budget_amount double precision ;

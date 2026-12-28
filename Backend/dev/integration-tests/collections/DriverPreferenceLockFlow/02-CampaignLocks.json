@@ -1,0 +1,877 @@
+{
+  "info": {
+    "name": "DriverPreferenceLock - campaign locks",
+    "description": "A campaign (MG) locks driver booking preferences (PR #17843): campaign policy save + validation, the member's tier screen preferenceControls, a driver write the campaign lock blocks, the fleet auto-assign switch for a member, and the lock lifting on unassign.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Auto-skip mock-server requests when envType is not Local.",
+          "(function () {",
+          "  var envType = pm.environment.get('envType') || 'Local';",
+          "  if (envType === 'Local') return;",
+          "  var raw = (pm.request && pm.request.url && pm.request.url.toString()) || '';",
+          "  if (raw.indexOf('mockServerUrl') !== -1 || raw.indexOf('mock_fcm_url') !== -1) {",
+          "    if (pm.execution && typeof pm.execution.skipRequest === 'function') pm.execution.skipRequest();",
+          "  }",
+          "})();",
+          "// One-time per run: random fleet owner + driver mobiles, a random car plate, a name suffix and the campaign dates.",
+          "var cv = function (k) { return pm.collectionVariables.get(k); };",
+          "var digits = function (n) { var s = ''; for (var i = 0; i < n; i++) { s += Math.floor(Math.random() * 10); } return s; };",
+          "var letters = function (n) { var a = 'BCDFGHJKLNPRSTVXZ', s = ''; for (var i = 0; i < n; i++) { s += a[Math.floor(Math.random() * a.length)]; } return s; };",
+          "if (!cv('_test_fleet_mobile')) {",
+          "  pm.collectionVariables.set('_test_fleet_mobile', '6' + digits(9));",
+          "  pm.collectionVariables.set('_test_driver_mobile', '7' + digits(9));",
+          "  pm.collectionVariables.set('_test_vehicle_reg', 'KA' + digits(2) + letters(2) + digits(4));",
+          "  pm.collectionVariables.set('_test_suffix', digits(6));",
+          "  // Starts yesterday (UTC midnight) so the membership is live now; the invite stays valid two more days.",
+          "  var day = function (offset) { var d = new Date(); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString(); };",
+          "  pm.collectionVariables.set('_test_start_date', day(-1));",
+          "  pm.collectionVariables.set('_test_valid_till', day(2));",
+          "}",
+          ""
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Fleet Owner Login OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/fleet/v2/login/otp?enabled=true",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_fleet_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "02 - Fleet Owner Verify OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('fleet_token', pm.response.json().authToken);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/fleet/v2/verify/otp",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_fleet_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\",\n  \"otp\": \"{{login_otp}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "03 - Resolve fleet_owner_id",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.environment.set('fleet_owner_id', d.id);",
+              "pm.test('fleet owner id returned', function () { pm.expect(d.id).to.be.a('string').and.not.empty; });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleetOperatorInfo?mobileNumber={{_test_fleet_mobile}}&mobileCountryCode={{country_code_encoded}}"
+      }
+    },
+    {
+      "name": "03b - Enable Fleet Owner",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/account/verifyAccount",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{fleet_owner_id}}\",\n  \"status\": \"Approved\"\n}"
+        }
+      }
+    },
+    {
+      "name": "04 - Driver Auth",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('driver_auth_id', pm.response.json().authId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/auth",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobileNumber\": \"{{_test_driver_mobile}}\",\n  \"mobileCountryCode\": \"{{country_code}}\",\n  \"merchantId\": \"{{driver_merchant_id}}\",\n  \"merchantOperatingCity\": \"{{city}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "05 - Driver Verify OTP",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var d = pm.response.json();",
+              "pm.environment.set('driver_token', d.token);",
+              "pm.environment.set('driver_id', d.person.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/auth/{{driver_auth_id}}/verify",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"otp\": \"{{login_otp}}\",\n  \"deviceToken\": \"campaign-preference-policy-flow\"\n}"
+        }
+      }
+    },
+    {
+      "name": "06 - Add Car (Sedan)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/addVehicle",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"registrationNo\": \"{{_test_vehicle_reg}}\",\n  \"vehicleClass\": \"lmv\",\n  \"colour\": \"White\",\n  \"model\": \"MARUTI DZIRE\",\n  \"make\": \"Maruti\",\n  \"vehicleCategory\": \"CAR\",\n  \"vehicleVariant\": \"SEDAN\"\n}"
+        }
+      }
+    },
+    {
+      "name": "08 - Driver Asks to Join Fleet",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/linkToFleet",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fleetOwnerId\": \"{{fleet_owner_id}}\",\n  \"onboardingVehicleCategory\": \"CAR\"\n}"
+        }
+      }
+    },
+    {
+      "name": "09 - Fleet Approves Driver",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{fleet_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/approveDriver",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"approve\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "09b - Enable Driver",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/{{driver_id}}/enable"
+      }
+    },
+    {
+      "name": "10 - Create Cohort",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('cohort_id', pm.response.json().cohortId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/cohort/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"INT_TEST_CAMPAIGN_PREF_{{_test_suffix}}\",\n  \"category\": \"integration-test-campaign-pref\",\n  \"description\": \"Campaign preference locks\"\n}"
+        }
+      }
+    },
+    {
+      "name": "11 - Create Journey",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('journey_id', pm.response.json().journeyId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"INT_TEST_CAMPAIGN_PREF_J_{{_test_suffix}}\",\n  \"description\": \"Campaign preference locks\",\n  \"journeyType\": \"Daily\"\n}"
+        }
+      }
+    },
+    {
+      "name": "12 - Create Milestone",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/milestone/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"journeyId\": \"{{journey_id}}\",\n  \"order\": 1,\n  \"name\": \"rides\",\n  \"description\": \"Not reached in this flow\",\n  \"conditionType\": \"RideCompleted\",\n  \"conditionOperator\": \"GTE\",\n  \"conditionValue\": 100,\n  \"rewardType\": \"Coins\",\n  \"rewardValue\": 1\n}"
+        }
+      }
+    },
+    {
+      "name": "13 - Save Campaign: locking CashRide is rejected (the fleet owns it)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is INVALID_PREFERENCE_POLICY', function () { pm.expect(pm.response.json().errorCode).to.eql('INVALID_PREFERENCE_POLICY'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/cohortJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{cohort_id}}\",\n  \"journeyId\": \"{{journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 3,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"streakEndRewardType\": \"NoReward\",\n  \"streakEndRewardValue\": null,\n  \"streakEndRewardExpirationAt\": null,\n  \"streakEndSubscriptionWaiveOff\": null,\n  \"campaignUserLinkType\": \"OptIn\",\n  \"periodDays\": 1,\n  \"controlFeatures\": [\n    {\n      \"feature\": \"AutoAssign\",\n      \"enableIn\": \"AllDay\",\n      \"config\": {\n        \"defaultOn\": true,\n        \"allowDriverToToggle\": true,\n        \"disableDriverAreaAndDistancePreference\": false\n      }\n    },\n    {\n      \"feature\": \"PreferencePolicy\",\n      \"enableIn\": \"AllDay\",\n      \"config\": {\n        \"hidden\": [],\n        \"rules\": [\n          {\n            \"preference\": \"CashRide\",\n            \"mode\": \"Locked\",\n            \"value\": {\n              \"tag\": \"ToggleValue\",\n              \"contents\": false\n            }\n          }\n        ]\n      }\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "14 - Save Campaign: a non-Locked rule is rejected",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is INVALID_PREFERENCE_POLICY', function () { pm.expect(pm.response.json().errorCode).to.eql('INVALID_PREFERENCE_POLICY'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/cohortJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{cohort_id}}\",\n  \"journeyId\": \"{{journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 3,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"streakEndRewardType\": \"NoReward\",\n  \"streakEndRewardValue\": null,\n  \"streakEndRewardExpirationAt\": null,\n  \"streakEndSubscriptionWaiveOff\": null,\n  \"campaignUserLinkType\": \"OptIn\",\n  \"periodDays\": 1,\n  \"controlFeatures\": [\n    {\n      \"feature\": \"AutoAssign\",\n      \"enableIn\": \"AllDay\",\n      \"config\": {\n        \"defaultOn\": true,\n        \"allowDriverToToggle\": true,\n        \"disableDriverAreaAndDistancePreference\": false\n      }\n    },\n    {\n      \"feature\": \"PreferencePolicy\",\n      \"enableIn\": \"AllDay\",\n      \"config\": {\n        \"hidden\": [],\n        \"rules\": [\n          {\n            \"preference\": \"Rental\",\n            \"mode\": \"DefaultOnJoin\",\n            \"value\": {\n              \"tag\": \"ToggleValue\",\n              \"contents\": true\n            }\n          }\n        ]\n      }\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "15 - Save Campaign: ShowAssuredLabel without AutoAssign or PoolingPriority is rejected",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/cohortJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{cohort_id}}\",\n  \"journeyId\": \"{{journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 3,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"streakEndRewardType\": \"NoReward\",\n  \"streakEndRewardValue\": null,\n  \"streakEndRewardExpirationAt\": null,\n  \"streakEndSubscriptionWaiveOff\": null,\n  \"campaignUserLinkType\": \"OptIn\",\n  \"periodDays\": 1,\n  \"controlFeatures\": [\n    {\n      \"feature\": \"ShowAssuredLabel\",\n      \"config\": true\n    },\n    {\n      \"feature\": \"PreferencePolicy\",\n      \"enableIn\": \"AllDay\",\n      \"config\": {\n        \"hidden\": [],\n        \"rules\": [\n          {\n            \"preference\": \"AirConditioned\",\n            \"mode\": \"Locked\",\n            \"value\": {\n              \"tag\": \"ToggleValue\",\n              \"contents\": true\n            }\n          }\n        ]\n      }\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "16 - Create Campaign: lock AC on and auto-assign tiers",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.environment.set('cjm_id', pm.response.json().cohortJourneyMappingId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/cohortJourney/create",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortId\": \"{{cohort_id}}\",\n  \"journeyId\": \"{{journey_id}}\",\n  \"startDate\": \"{{_test_start_date}}\",\n  \"streakRange\": 3,\n  \"enabled\": true,\n  \"maxWaiveOffCount\": 0,\n  \"streakEndRewardType\": \"NoReward\",\n  \"streakEndRewardValue\": null,\n  \"streakEndRewardExpirationAt\": null,\n  \"streakEndSubscriptionWaiveOff\": null,\n  \"campaignUserLinkType\": \"OptIn\",\n  \"periodDays\": 1,\n  \"controlFeatures\": [\n    {\n      \"feature\": \"AutoAssign\",\n      \"enableIn\": \"AllDay\",\n      \"config\": {\n        \"defaultOn\": true,\n        \"allowDriverToToggle\": true,\n        \"disableDriverAreaAndDistancePreference\": false\n      }\n    },\n    {\n      \"feature\": \"ShowAssuredLabel\",\n      \"config\": true\n    },\n    {\n      \"feature\": \"PreferencePolicy\",\n      \"enableIn\": \"AllDay\",\n      \"config\": {\n        \"hidden\": [],\n        \"rules\": [\n          {\n            \"preference\": \"AirConditioned\",\n            \"mode\": \"Locked\",\n            \"value\": {\n              \"tag\": \"ToggleValue\",\n              \"contents\": true\n            }\n          },\n          {\n            \"preference\": \"ServiceTier\",\n            \"mode\": \"Locked\",\n            \"value\": {\n              \"tag\": \"AutoAssignTiers\"\n            }\n          }\n        ]\n      }\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "17 - Assign Driver (invite)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/assign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{cjm_id}}\",\n  \"enabled\": true,\n  \"validTill\": \"{{_test_valid_till}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "18 - Driver Opts In",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/incentive/journey/optIn",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{cjm_id}}\",\n  \"validTill\": \"{{_test_valid_till}}\",\n  \"optInPeriod\": \"Daily\"\n}"
+        }
+      }
+    },
+    {
+      "name": "19 - Tier Screen: campaign locks shown",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "var c = {}; (pm.response.json().preferenceControls || []).forEach(function (x) { c[x.preference] = x; });",
+              "var tries = Number(pm.collectionVariables.get('_poll_tries') || 0);",
+              "if (!(c.AirConditioned && c.AirConditioned.locked) && tries < 30) {",
+              "  pm.collectionVariables.set('_poll_tries', tries + 1);",
+              "  var t0 = Date.now(); while (Date.now() - t0 < 2000) {}  // newman has no async sleep",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "  pm.collectionVariables.set('_poll_tries', 0);",
+              "  pm.test('AirConditioned locked on', function () { pm.expect(c.AirConditioned.locked).to.eql(true); pm.expect(c.AirConditioned.lockedValue.contents).to.eql(true); });",
+              "  pm.test('ServiceTier locked', function () { pm.expect(c.ServiceTier.locked).to.eql(true); });",
+              "  pm.test('CashRide stays the fleet lock', function () { pm.expect(c.CashRide.locked).to.eql(true); });",
+              "  pm.test('IntraCity not locked', function () { pm.expect(c.IntraCity.locked).to.eql(false); });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/vehicleServiceTiers"
+      }
+    },
+    {
+      "name": "20 - AC Off: blocked by the campaign's AC-on lock",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rejected with 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('errorCode is DRIVER_PREFERENCE_LOCKED', function () { pm.expect(pm.response.json().errorCode).to.eql('DRIVER_PREFERENCE_LOCKED'); });",
+              "pm.test('message names the campaign', function () { pm.expect(pm.response.json().errorMessage).to.eql('Your campaign manages this setting'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/updateAirCondition",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"isAirConditioned\": false\n}"
+        }
+      }
+    },
+    {
+      "name": "21 - Fleet Auto-Assign On: allowed for a campaign member",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/driver/fleet/driver/{{driver_id}}/autoAssign?fleetOwnerId={{fleet_owner_id}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"enable\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "22 - Unassign Driver",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/unassign",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"driverId\": \"{{driver_id}}\",\n  \"cohortJourneyMappingId\": \"{{cjm_id}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "23 - AC Off: allowed once the campaign is gone",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var tries = Number(pm.collectionVariables.get('_poll_tries') || 0);",
+              "if (pm.response.code !== 200 && tries < 30) {  // the unassign clears the campaign tag asynchronously",
+              "  pm.collectionVariables.set('_poll_tries', tries + 1);",
+              "  var t0 = Date.now(); while (Date.now() - t0 < 2000) {}  // newman has no async sleep",
+              "  pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "  pm.collectionVariables.set('_poll_tries', 0);",
+              "  pm.test('returns 200', function () { pm.response.to.have.status(200); });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": "{{baseURL_namma_P}}/driver/updateAirCondition",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"isAirConditioned\": false\n}"
+        }
+      }
+    },
+    {
+      "name": "24 - Disable Campaign",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{dashboard_city}}/incentiveJourney/cohortJourney/update",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cohortJourneyMappingId\": \"{{cjm_id}}\",\n  \"enabled\": false\n}"
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "_test_fleet_mobile",
+      "value": ""
+    },
+    {
+      "key": "_test_driver_mobile",
+      "value": ""
+    },
+    {
+      "key": "_test_vehicle_reg",
+      "value": ""
+    },
+    {
+      "key": "_test_suffix",
+      "value": ""
+    },
+    {
+      "key": "_test_start_date",
+      "value": ""
+    },
+    {
+      "key": "_test_valid_till",
+      "value": ""
+    },
+    {
+      "key": "_poll_tries",
+      "value": ""
+    }
+  ]
+}

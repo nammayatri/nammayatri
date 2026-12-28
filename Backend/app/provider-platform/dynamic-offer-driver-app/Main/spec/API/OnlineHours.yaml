@@ -1,0 +1,28 @@
+imports:
+  Day: Data.Time
+  CohortJourneyMapping: Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping
+
+module: OnlineHours
+
+apis:
+  # Driver-app endpoint: read THIS driver's online time for the merchant-local today from the
+  # LTS per-day hash (online seconds split into local-hour buckets) and write it into campaign
+  # (incentive journey) stats. With cjmId, only that campaign is updated and the response also
+  # carries the online minutes inside its timeBounds; without, every tracking campaign is updated.
+  - POST:
+      endpoint: /driver/onlineHours
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: DriverOnlineHoursReq
+      response:
+        type: DriverOnlineHoursResp
+
+types:
+  DriverOnlineHoursReq:
+    - cjmId: Maybe (Id CohortJourneyMapping)
+  DriverOnlineHoursResp:
+    - date: Day
+    - onlineSeconds: Int
+    - onlineHours: Double
+    - timeBoundedOnlineMinutes: Maybe Int
+    - lastUpdatedAt: Maybe UTCTime

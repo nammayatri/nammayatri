@@ -62,6 +62,7 @@ data PayoutRequestStatus
   | CASH_PAID
   | CASH_PENDING
   | EXCLUDED
+  | APPROVAL_PENDING
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data PayoutType

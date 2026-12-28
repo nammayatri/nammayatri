@@ -57,7 +57,8 @@ updateMerchantServiceUsageConfig (Domain.Types.MerchantServiceUsageConfig.Mercha
 updateSmsProvidersPriorityList ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.External.SMS.Types.SmsService] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateSmsProvidersPriorityList smsProvidersPriorityList merchantOperatingCityId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.smsProvidersPriorityList smsProvidersPriorityList, Se.Set Beam.updatedAt _now] [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
@@ -65,7 +66,8 @@ updateSmsProvidersPriorityList smsProvidersPriorityList merchantOperatingCityId 
 updateSnapToRoadProvidersPriorityList ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.External.Maps.Types.MapsService] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateSnapToRoadProvidersPriorityList snapToRoadProvidersList merchantOperatingCityId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.snapToRoadProvidersList snapToRoadProvidersList, Se.Set Beam.updatedAt _now] [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
@@ -73,7 +75,8 @@ updateSnapToRoadProvidersPriorityList snapToRoadProvidersList merchantOperatingC
 updateWhatsappProvidersPriorityList ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.External.Whatsapp.Types.WhatsappService] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateWhatsappProvidersPriorityList whatsappProvidersPriorityList merchantOperatingCityId = do
   _now <- getCurrentTime
   updateWithKV
@@ -149,7 +152,7 @@ instance FromTType' Beam.MerchantServiceUsageConfig Domain.Types.MerchantService
             categoryBasedVerificationPriorityList = Kernel.Utils.JSON.valueToMaybe =<< categoryBasedVerificationPriorityList,
             challanProvidersPriorityList = challanProvidersPriorityList,
             createBankAccount = createBankAccount,
-            createPayoutOrder = fromMaybe (Kernel.External.Payout.Types.Juspay) createPayoutOrder,
+            createPayoutOrder = fromMaybe Kernel.External.Payout.Types.Juspay createPayoutOrder,
             createdAt = createdAt,
             dashboardGstVerificationService = dashboardGstVerificationService,
             dashboardPanVerificationService = dashboardPanVerificationService,
@@ -180,7 +183,7 @@ instance FromTType' Beam.MerchantServiceUsageConfig Domain.Types.MerchantService
             merchantId = Kernel.Types.Id.Id merchantId,
             merchantOperatingCityId = Kernel.Types.Id.Id merchantOperatingCityId,
             panVerificationService = panVerificationService,
-            payoutOrderStatus = fromMaybe (Kernel.External.Payout.Types.Juspay) payoutOrderStatus,
+            payoutOrderStatus = fromMaybe Kernel.External.Payout.Types.Juspay payoutOrderStatus,
             rectifyDistantPointsFailure = rectifyDistantPointsFailure,
             retryBankAccountLink = retryBankAccountLink,
             sdkVerificationService = sdkVerificationService,

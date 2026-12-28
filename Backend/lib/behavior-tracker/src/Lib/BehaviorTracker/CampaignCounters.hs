@@ -88,7 +88,7 @@ incrCampaignBehaviorCounter metric driverId cjmId periodKey timeBoundKey delta s
             Hedis.withCrossAppRedis $
               Hedis.setExp key (fromIntegral seed :: Integer) campaignBehaviorTtlSeconds
     Just (_ :: Integer) -> pure ()
-  newVal <- Hedis.withCrossAppRedis $ Hedis.incrby key (fromIntegral d)
+  newVal <- Hedis.withCrossAppRedis $ Hedis.incrby Hedis.ApproxCounter key (fromIntegral d)
   void $ Hedis.withCrossAppRedis $ Hedis.expire key campaignBehaviorTtlSeconds
   pure $ fromIntegral newVal
 

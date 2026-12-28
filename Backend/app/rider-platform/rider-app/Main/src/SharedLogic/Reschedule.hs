@@ -23,7 +23,7 @@
 --                    through the active-booking check as a replacement and takes the old booking's
 --                    deposit amount ('forReplacementOf')
 --   * on_confirm  -> 'completeRescheduleOnConfirm': the old booking is retired the way a reallocation
---                    retires one ('SharedLogic.BookingDeposit.retireReplacedBooking'), ending RESCHEDULED. No cancel goes
+--                    retires one ('SharedLogic.RiderPayment.BeforeConfirm.retireReplacedBooking'), ending RESCHEDULED. No cancel goes
 --                    to the BPP: it closes its copy of the old booking itself at its confirm.
 --
 -- Until the replacement is confirmed the old booking is untouched, so backing out at any point
@@ -59,8 +59,7 @@ import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import qualified SharedLogic.BookingDeposit as BookingDeposit
-import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import SharedLogic.Search (InterCitySearchReq (..), OneWaySearchReq (..), RentalSearchReq (..), SearchReq (..), SearchReqLocation (..))
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.Queries.Booking as QRB
@@ -255,10 +254,7 @@ completeRescheduleOnConfirm newBooking = do
       unless (oldBooking.status `elem` DRB.terminalBookingStatus) $ do
         mbRide <- QRide.findActiveByRBId oldBooking.id
         QBPL.makeAllInactiveByBookingId oldBooking.id
-        BookingDeposit.retireReplacedBooking BookingDeposit.DepositMustMove DBS.RESCHEDULED oldBooking newBooking ((.id) <$> mbRide)
-        whenJust mbRide $ \ride ->
-          fork "reschedule: cancel old ride's payment intent" $
-            void $ SPayment.cancelPaymentIntent oldBooking.merchantId oldBooking.merchantOperatingCityId oldBooking.paymentMode ride.id
+        BeforeConfirm.retireReplacedBooking BeforeConfirm.MustMove DBS.RESCHEDULED oldBooking newBooking mbRide
         logInfo $ "Reschedule: booking " <> oldBooking.id.getId <> " replaced by " <> newBooking.id.getId
     case res of
       Right () -> releaseRescheduleLock searchRequestId

@@ -9,6 +9,7 @@ where
 import Kernel.Prelude
 import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
+import qualified Storage.Clickhouse.ZoneLiveBooking as CHZoneBooking
 
 data LocationT f = LocationT
   { id :: C f Text,
@@ -69,7 +70,7 @@ findAllByIds ::
   m [ZoneLocation]
 findAllByIds _ [] = pure []
 findAllByIds since locationIds =
-  fmap (mapMaybe toZoneLocation) . CH.findAll $
+  fmap (mapMaybe toZoneLocation) . (CHZoneBooking.orThrow "locations" =<<) . CH.findAllEither $
     CH.select $
       CH.filter_
         ( \location ->

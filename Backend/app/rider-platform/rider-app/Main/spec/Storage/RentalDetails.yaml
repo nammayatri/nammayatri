@@ -37,8 +37,14 @@ RentalDetails:
     includedKmPerHr: int
     plannedPerKmRate: numeric(30, 2)
     nightShiftCharge: numeric(30, 2)
-    deadKmFare: numeric(30,2)
+    deadKmFare: numeric(30,2) # numeric
     currency: character varying(255)
+    baseFareAmount: double precision # numeric
+    nightShiftChargeAmount: double precision # numeric
+    perExtraKmRateAmount: double precision # numeric
+    perExtraMinRateAmount: double precision # numeric
+    perHourChargeAmount: double precision # numeric
+    plannedPerKmRateAmount: double precision # numeric
 
   default:
     deadKmFare: "0"

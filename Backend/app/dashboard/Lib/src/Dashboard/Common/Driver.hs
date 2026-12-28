@@ -48,6 +48,9 @@ newtype DriverIds = EnableDriversRequest
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance HideSecrets DriverIds where
+  hideSecrets = identity
+
 ---------------------------------------------------------
 -- documents info ---------------------------------------
 

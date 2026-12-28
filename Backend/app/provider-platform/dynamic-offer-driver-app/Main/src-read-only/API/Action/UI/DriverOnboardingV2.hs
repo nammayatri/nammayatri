@@ -116,6 +116,16 @@ type API =
          API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoResp
     :<|> TokenAuth
     :> "driver"
+    :> "dl"
+    :> "takeover"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.DriverOnboardingV2.DLTakeoverReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
+    :<|> TokenAuth
+    :> "driver"
     :> "updateAirCondition"
     :> ReqBody
          '[JSON]
@@ -328,7 +338,7 @@ type API =
          Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
-handler = getOnboardingConfigs :<|> getOnboardingFlows :<|> getDriverRateCard :<|> getDriverVehiclePhotos :<|> getDriverVehiclePhotosB64 :<|> postDriverRcTakeoverVerifyPhoto :<|> postDriverUpdateAirCondition :<|> getDriverVehicleServiceTiers :<|> postDriverUpdateServiceTiers :<|> postDriverRegisterSsn :<|> postDriverVerifyBankAccount :<|> getInfoBankAccount :<|> postDriverDeleteBankAccount :<|> postDriverBackgroundVerification :<|> postDriverRegisterPancard :<|> getDriverRegisterBankAccountLink :<|> getDriverRegisterBankAccountStatus :<|> getDriverRegisterGetLiveSelfie :<|> postDriverRegisterAadhaarCard :<|> postDriverRegisterLogHvSdkCall :<|> postDriverRegisterCommonDocument :<|> getDriverFleetRcs :<|> postDriverLinkToFleet :<|> postDriverOnboardingShareLink :<|> getDriverRegisterVehicleStatus :<|> postDriverDigilockerInitiate :<|> postDriverDigilockerPullDocuments
+handler = getOnboardingConfigs :<|> getOnboardingFlows :<|> getDriverRateCard :<|> getDriverVehiclePhotos :<|> getDriverVehiclePhotosB64 :<|> postDriverRcTakeoverVerifyPhoto :<|> postDriverDlTakeover :<|> postDriverUpdateAirCondition :<|> getDriverVehicleServiceTiers :<|> postDriverUpdateServiceTiers :<|> postDriverRegisterSsn :<|> postDriverVerifyBankAccount :<|> getInfoBankAccount :<|> postDriverDeleteBankAccount :<|> postDriverBackgroundVerification :<|> postDriverRegisterPancard :<|> getDriverRegisterBankAccountLink :<|> getDriverRegisterBankAccountStatus :<|> getDriverRegisterGetLiveSelfie :<|> postDriverRegisterAadhaarCard :<|> postDriverRegisterLogHvSdkCall :<|> postDriverRegisterCommonDocument :<|> getDriverFleetRcs :<|> postDriverLinkToFleet :<|> postDriverOnboardingShareLink :<|> getDriverRegisterVehicleStatus :<|> postDriverDigilockerInitiate :<|> postDriverDigilockerPullDocuments
 
 getOnboardingConfigs ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -394,6 +404,15 @@ postDriverRcTakeoverVerifyPhoto ::
   API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoReq ->
   Environment.FlowHandler API.Types.UI.DriverOnboardingV2.RCTakeoverPhotoResp
 postDriverRcTakeoverVerifyPhoto auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverRcTakeoverVerifyPhoto (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
+
+postDriverDlTakeover ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  API.Types.UI.DriverOnboardingV2.DLTakeoverReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postDriverDlTakeover auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverOnboardingV2.postDriverDlTakeover (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
 
 postDriverUpdateAirCondition ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

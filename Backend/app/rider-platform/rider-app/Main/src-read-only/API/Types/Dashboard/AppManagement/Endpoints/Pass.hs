@@ -11,10 +11,12 @@ import qualified Data.Singletons.TH
 import qualified Data.Time
 import qualified "this" Domain.Types.Pass
 import qualified "this" Domain.Types.PassCategory
+import qualified Domain.Types.PassOrganization
 import qualified "this" Domain.Types.PassType
 import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.PurchasedPass
 import qualified "this" Domain.Types.PurchasedPassPayment
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified "shared-services" IssueManagement.Common.UI.Issue
 import qualified "shared-services" IssueManagement.Domain.Types.MediaFile
@@ -50,10 +52,10 @@ data PassCatalogItem = PassCatalogItem
     applicableVehicleServiceTiers :: [BecknV2.FRFS.Enums.ServiceTierType],
     autoApply :: Kernel.Prelude.Bool,
     benefit :: Kernel.Prelude.Maybe Domain.Types.Pass.Benefit,
-    benefitDescription :: Kernel.Prelude.Text,
+    benefitDescription :: Domain.Types.TranslationKey.TranslatedText,
     code :: Kernel.Prelude.Text,
     dayCountRecommendations :: Kernel.Prelude.Maybe [Kernel.Prelude.Int],
-    description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    description :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     documentsRequired :: [Domain.Types.Pass.PassDocumentType],
     dynamicDayCount :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enable :: Kernel.Prelude.Bool,
@@ -68,12 +70,13 @@ data PassCatalogItem = PassCatalogItem
     minDaysToSuggestRenewal :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minFare :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     minTripsAllowingOverlap :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    name :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     order :: Kernel.Prelude.Int,
     overrideBenefitConfigJson :: Kernel.Prelude.Maybe Data.Aeson.Value,
-    passCategoryName :: Kernel.Prelude.Text,
+    passCategoryName :: Domain.Types.TranslationKey.TranslatedText,
+    passOrganizationId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization),
     passTypeId :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
-    passTypeTitle :: Kernel.Prelude.Text,
+    passTypeTitle :: Domain.Types.TranslationKey.TranslatedText,
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     vehicleType :: BecknV2.FRFS.Enums.VehicleCategory,
@@ -94,10 +97,10 @@ data PassCategoryCreateResp = PassCategoryCreateResp {passCategoryId :: Kernel.T
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassCategoryItem = PassCategoryItem
-  { description :: Kernel.Prelude.Text,
+  { description :: Domain.Types.TranslationKey.TranslatedText,
     enable :: Kernel.Prelude.Bool,
     id :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory,
-    name :: Kernel.Prelude.Text,
+    name :: Domain.Types.TranslationKey.TranslatedText,
     order :: Kernel.Prelude.Maybe Kernel.Prelude.Int
   }
   deriving stock (Generic)
@@ -140,6 +143,7 @@ data PassCreateReq = PassCreateReq
     name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     order :: Kernel.Prelude.Int,
     overrideBenefitConfigJson :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    passOrganizationId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization),
     passTypeId :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
@@ -179,18 +183,18 @@ data PassTypeCreateResp = PassTypeCreateResp {passTypeId :: Kernel.Types.Id.Id D
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data PassTypeItem = PassTypeItem
-  { catchline :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+  { catchline :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    description :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     enable :: Kernel.Prelude.Bool,
     id :: Kernel.Types.Id.Id Domain.Types.PassType.PassType,
     maxPhotoChangeLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    name :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     order :: Kernel.Prelude.Int,
     passCategoryId :: Kernel.Types.Id.Id Domain.Types.PassCategory.PassCategory,
-    passCategoryName :: Kernel.Prelude.Text,
+    passCategoryName :: Domain.Types.TranslationKey.TranslatedText,
     passEnum :: Kernel.Prelude.Maybe Domain.Types.PassType.PassEnum,
     photoReUploadTimeLimit :: Kernel.Prelude.Maybe Kernel.Types.Common.Seconds,
-    title :: Kernel.Prelude.Text
+    title :: Domain.Types.TranslationKey.TranslatedText
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -238,6 +242,7 @@ data PassUpdateReq = PassUpdateReq
     name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     order :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     overrideBenefitConfigJson :: Kernel.Prelude.Maybe Data.Aeson.Value,
+    passOrganizationId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization),
     passTypeId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassType.PassType),
     pricingTiers :: Kernel.Prelude.Maybe Data.Aeson.Value,
     timeOverlappingFrfsBookingsLimit :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

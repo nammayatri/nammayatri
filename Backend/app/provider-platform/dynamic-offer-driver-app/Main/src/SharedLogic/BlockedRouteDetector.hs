@@ -59,14 +59,14 @@ checkRouteServiceability :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r)
 checkRouteServiceability merchantOperatingCityId (customerPrefferedSearchRouteIdx, customerPrefferedSearchRoutePoints, customerPrefferedSearchRouteDistance, customerPrefferedSearchRouteDuration) routes = do
   let route' =
         if null routes
-          then [Maps.RouteInfo (Just customerPrefferedSearchRouteDuration) Nothing (Just customerPrefferedSearchRouteDistance) (Just $ Distance (toHighPrecDistance customerPrefferedSearchRouteDistance) Meter) Nothing [] customerPrefferedSearchRoutePoints Nothing Nothing]
+          then [Maps.RouteInfo (Just customerPrefferedSearchRouteDuration) Nothing (Just customerPrefferedSearchRouteDistance) (Just $ Distance (toHighPrecDistance customerPrefferedSearchRouteDistance) Meter) Nothing [] customerPrefferedSearchRoutePoints Nothing Nothing Nothing Nothing]
           else routes
   blockedRoutes <- B.runInReplica $ findAllBlockedRoutesByMerchantOperatingCity merchantOperatingCityId
   return $ getServiceableRoute route' 0 blockedRoutes
   where
     getServiceableRoute _ _ [] = defaultCustomerPrefferedRouteServiceability False
     getServiceableRoute [] _ _ = defaultCustomerPrefferedRouteServiceability True
-    getServiceableRoute ((Maps.RouteInfo (Just duration) staticDuration (Just distance) _ _ _ points routeToken' trafficSegments') : rs) idx blockedRoutes = do
+    getServiceableRoute ((Maps.RouteInfo (Just duration) staticDuration (Just distance) _ _ _ points routeToken' trafficSegments' _ _) : rs) idx blockedRoutes = do
       if isRouteServiceable points blockedRoutes
         then
           RouteServiceability

@@ -44,11 +44,29 @@ data Transfer = Transfer
   }
   deriving (Generic, Show)
 
-data RailKey = JUSPAY_PAYOUT | STRIPE_PAYOUT | HDFC_BULK | JUSPAY_PG | JUSPAY_REFUND deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data RailKey
+  = JUSPAY_PAYOUT
+  | STRIPE_PAYOUT
+  | HDFC_BULK
+  | JUSPAY_PG
+  | JUSPAY_REFUND
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data TransferDirection = INTERNAL | OUTBOUND | INBOUND deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data TransferDirection
+  = INTERNAL
+  | OUTBOUND
+  | INBOUND
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data TransferStatus = CREATED | SUBMITTED | IN_FLIGHT | NEEDS_REVIEW | SUCCEEDED | FAILED | REVERSED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data TransferStatus
+  = CREATED
+  | SUBMITTED
+  | IN_FLIGHT
+  | NEEDS_REVIEW
+  | SUCCEEDED
+  | FAILED
+  | REVERSED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''RailKey)
 

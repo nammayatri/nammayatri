@@ -1045,6 +1045,7 @@ data RouteInfoNandi = RouteInfoNandi
     endPoint :: Kernel.External.Maps.Types.LatLong,
     stopCount :: Maybe Int,
     serviceTierType :: Maybe BecknV2.FRFS.Enums.ServiceTierType,
+    applicableServiceTypes :: Maybe [BecknV2.FRFS.Enums.ServiceTierType],
     color :: Maybe Text,
     encodedPolyline :: Maybe Text,
     routeTag :: Maybe Text
@@ -1717,5 +1718,43 @@ data RouteStopMappingExport = RouteStopMappingExport
     stopSequence :: Maybe Int,
     stageName :: Maybe Text,
     providerId :: Text
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema, Show)
+
+-- GIMS trip-actuals: scheduled vs actual start and end of each trip of a duty day.
+data TripActual = TripActual
+  { waybillId :: Text,
+    waybillNo :: Maybe Text,
+    tripNumber :: Int,
+    depotId :: Maybe Text,
+    routeId :: Maybe Text,
+    vehicleNo :: Maybe Text,
+    scheduledStart :: Maybe Int,
+    scheduledEnd :: Maybe Int,
+    actualStart :: Maybe Int,
+    actualEnd :: Maybe Int,
+    status :: Text,
+    cancelledAt :: Maybe Int,
+    cancelReason :: Maybe Text,
+    startDelaySec :: Maybe Int,
+    endDelaySec :: Maybe Int,
+    overdueStartSec :: Maybe Int
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema, Show)
+
+data TripActualCounts = TripActualCounts
+  { planned :: Int,
+    started :: Int,
+    completed :: Int,
+    cancelled :: Int,
+    notStartedOverdue :: Int,
+    startedOnTime :: Int,
+    totalFiltered :: Int
+  }
+  deriving (Generic, FromJSON, ToJSON, ToSchema, Show)
+
+data TripActualsPage = TripActualsPage
+  { counts :: TripActualCounts,
+    trips :: [TripActual]
   }
   deriving (Generic, FromJSON, ToJSON, ToSchema, Show)

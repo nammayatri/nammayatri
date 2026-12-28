@@ -35,12 +35,13 @@ type API =
     :> Capture "specialLocationId" Text
     :> Capture "vehicleType" Text
     :> "position"
+    :> QueryFlag "isCampaign"
     :> TokenAuth
     :> Get '[JSON] DQueueRank.QueueRankResponse
 
 handler :: FlowServer API
 handler = getQueuePosition
 
-getQueuePosition :: Text -> Text -> (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> FlowHandler DQueueRank.QueueRankResponse
-getQueuePosition specialLocationId vehicleType (driverId, merchantId, merchantOpCityId) =
-  withFlowHandlerAPI $ DQueueRank.getQueuePosition (driverId, merchantId, merchantOpCityId) specialLocationId vehicleType
+getQueuePosition :: Text -> Text -> Bool -> (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> FlowHandler DQueueRank.QueueRankResponse
+getQueuePosition specialLocationId vehicleType isCampaign (driverId, merchantId, merchantOpCityId) =
+  withFlowHandlerAPI $ DQueueRank.getQueuePosition (driverId, merchantId, merchantOpCityId) specialLocationId vehicleType isCampaign

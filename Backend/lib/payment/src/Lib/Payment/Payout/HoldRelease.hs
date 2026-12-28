@@ -173,11 +173,12 @@ listParkedTransfers ::
   (FinanceBeamFlow.BeamFlow m r) =>
   Text -> -- merchant id
   Text -> -- merchant operating city id
+  Maybe Text ->
   Int ->
   Int ->
   m [ParkedTransfer]
-listParkedTransfers merchantId cityId limit offset = do
-  rows <- QTE.findAllByMerchantAndStatus merchantId (Just cityId) [DT.NEEDS_REVIEW] (Just limit) (Just offset)
+listParkedTransfers merchantId cityId mbReason limit offset = do
+  rows <- QTE.findAllByMerchantAndStatus merchantId (Just cityId) [DT.NEEDS_REVIEW] mbReason (Just limit) (Just offset)
   forM rows $ \t -> do
     mbAccount <- QFAccount.findById t.accountId
     pure

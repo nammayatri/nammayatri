@@ -265,7 +265,7 @@ isEligibleForRetryInNextBatch key maxCount = do
       Nothing -> return 0
   if count < maxCount
     then do
-      void $ Hedis.incr key
+      void $ Hedis.incr Hedis.ApproxCounter key
       Hedis.expire key (60 * 60 * 6) ---- 6 hours expiry
       return True
     else return False

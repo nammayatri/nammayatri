@@ -104,7 +104,7 @@
               "});",
               "pm.test('every fleet type carries a title and a description', function () { d.forEach(function (x) { pm.expect(x.title).to.be.a('string').and.not.empty; pm.expect(x.description).to.be.a('string').and.not.empty; }); });",
               "pm.test('fleet type ownerships and vehicle type match the fleet type matrix', function () {",
-              "  var expected = { RENTAL_FLEET: ['Commercial', 'FleetOwned', 'DriverOwned'], BUSINESS_FLEET: ['Commercial', 'FleetOwned', 'FleetOwned'], NORMAL_FLEET: ['Commercial', 'FleetOwned', 'NoCompany'], NORMAL_PRIVATE_VEHICLE_FLEET: ['Private', 'FleetOwned', 'NoCompany'] };",
+              "  var expected = { RENTAL_FLEET: ['Commercial', 'FleetOwned', 'DriverOwned'], BUSINESS_FLEET: ['Commercial', 'FleetOwned', 'FleetOwned'], NORMAL_FLEET: ['Commercial', 'FleetOwned', 'NoCompany'], NORMAL_PRIVATE_VEHICLE_FLEET: ['Private', 'FleetOwned', 'NoCompany'], DRIVER_PAID_FLEET: ['Commercial', 'DriverOwned', 'DriverOwned'] };",
               "  d.forEach(function (x) { pm.expect([x.vehicleType, x.vehicleOwnership, x.companyOwnership]).to.eql(expected[x.fleetType]); });",
               "});"
             ]
@@ -1556,7 +1556,7 @@
               "",
               "var d = pm.response.code === 200 ? pm.response.json() : null;",
               "var ready = false;",
-              "try { ready = d !== null && (['_test_driver_mobile', '_test_driver2_mobile', '_test_driver3_mobile'].every(function (k) { return !!rowFor(d, cv(k)); })); } catch (e) { ready = false; }",
+              "try { ready = d !== null && (['_test_driver_mobile', '_test_driver2_mobile', '_test_driver3_mobile'].every(function (k) { var r = rowFor(d, cv(k)); return !!(r && r.recentFleetInfo); })); } catch (e) { ready = false; }",
               "var tries = Number(cv('_test_tries') || '0');",
               "if (!ready && tries < 60) {",
               "  pm.collectionVariables.set('_test_tries', String(tries + 1));",

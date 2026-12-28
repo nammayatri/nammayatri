@@ -106,5 +106,8 @@ buildSavedReqLocation CreateSavedReqLocationReq {..} now riderId = do
         activityPushToken = Nothing,
         activityStartedAt = Nothing,
         reminderScheduleVersion = Nothing,
+        reminderWindowMins = Nothing,
+        notifyOnce = Nothing,
+        liveShard = Nothing,
         ..
       }

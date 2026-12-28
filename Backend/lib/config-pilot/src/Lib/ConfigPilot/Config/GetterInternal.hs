@@ -3,6 +3,7 @@ module Lib.ConfigPilot.Config.GetterInternal
   ( getConfigImpl,
     selectActiveElementVersions,
     invalidateConfigInMem,
+    invalidateConfigsInMem,
     configPilotInMemKey,
     getCodeVersion,
     PersonIdKey (..),
@@ -192,3 +193,17 @@ invalidateConfigInMem cfgType = do
     timeOfDayFromUTCTime t =
       let dayTime = utctDayTime t
        in timeToTimeOfDay dayTime
+
+invalidateConfigsInMem :: (MonadFlow m, CacheFlow m r, CoreMetrics m, HasInMemEnv r) => [ConfigType] -> m ()
+invalidateConfigsInMem cfgTypes = do
+  mapM_ invalidateConfigInMem cfgTypes
+  when (length cfgTypes > 1) $
+    whenJust (find (\name -> all (name `T.isSuffixOf`) typeNames) typeNames) $ \keyInfix -> do
+      now <- getCurrentTime
+      let val = A.object ["forceCleanupTimestamp" .= timeToTimeOfDay (utctDayTime now), "forceCleanupKeyPrefix" .= keyInfix]
+      Hedis.setExp "inmem:force:cleanup:timeofday" val 600
+      Hedis.withCrossAppRedis $ Hedis.setExp "inmem:force:cleanup:timeofday" val 600
+      IM.refreshInMem keyInfix
+      logDebug $ "InMemKey Key Deleted : " <> keyInfix
+  where
+    typeNames :: [Text] = map show cfgTypes

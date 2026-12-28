@@ -21,6 +21,7 @@ import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.Types as Fields
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified Data.Text as T
+import qualified Domain.Action.Beckn.Common as DCommon
 import qualified Domain.Action.Beckn.OnCancel as DOnCancel
 import Environment
 import qualified EulerHS.Language as L
@@ -71,14 +72,15 @@ onCancel authResult req = withFlowHandlerBecknAPI authResult.subscriber.subscrib
       mbDOnCancelReq <- ACL.buildOnCancelReq req
       messageId <- Utils.getMessageIdText req.onCancelReqContext
       whenJust mbDOnCancelReq $ \onCancelReq ->
-        Redis.whenWithLockRedis (onCancelLockKey messageId) 60 $ do
-          validatedOnCancelReq <- DOnCancel.validateRequest onCancelReq
-          let process =
-                Redis.whenWithLockRedis (onCancelProcessingLockKey messageId) 60 $ do
-                  domainOnCancelAction messageId validatedOnCancelReq
-                  fork "on cancel received pushing ondc logs" do
-                    void $ pushLogs "on_cancel" (toJSON req) validatedOnCancelReq.booking.merchantId.getId "MOBILITY"
-          if inBackground then fork "on cancel processing" process else process
+        unlessM (DCommon.isBookingAlreadyCancelled onCancelReq.bppBookingId) $
+          Redis.whenWithLockRedis (onCancelLockKey messageId) 60 $ do
+            validatedOnCancelReq <- DOnCancel.validateRequest onCancelReq
+            let process =
+                  Redis.whenWithLockRedis (onCancelProcessingLockKey messageId) 60 $ do
+                    domainOnCancelAction messageId validatedOnCancelReq
+                    fork "on cancel received pushing ondc logs" do
+                      void $ pushLogs "on_cancel" (toJSON req) validatedOnCancelReq.booking.merchantId.getId "MOBILITY"
+            if inBackground then fork "on cancel processing" process else process
 
 onCancelLockKey :: Text -> Text
 onCancelLockKey id = "Customer:OnCancel:MessageId-" <> id

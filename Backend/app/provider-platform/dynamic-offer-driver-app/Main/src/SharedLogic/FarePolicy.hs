@@ -1289,7 +1289,7 @@ getCongestionAndRain geohash distanceBin cityId = do
   -- The congestion and rain values have different types, so read them as raw JSON
   -- values and decode each by its own type below.
   found <- mGetClusterWithMigrationFallback @A.Value (currentKeys <> pastKeys <> [rainKey])
-  (,,) <$> firstDecoded found currentKeys <*> firstDecoded found pastKeys <*> firstDecoded found [rainKey]
+  (,,) <$> (finiteOnly <$> firstDecoded found currentKeys) <*> (finiteOnly <$> firstDecoded found pastKeys) <*> firstDecoded found [rainKey]
 
 -- | The first of the keys, in order, whose value decodes as the wanted type. Like 'Hedis.get', a
 -- value that is there but does not decode is logged and deleted, and the next key is tried.
