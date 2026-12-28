@@ -652,7 +652,8 @@ fetchPaymentRefundRequestInfo h refreshRefunds refundRequest = do
           Just result -> do
             -- the gateway's answer lands through the kernel; the request follows the transfer
             let refundId = Kernel.Types.Id.Id result.refundId
-            Refund.landAttempt Refund.fullAfterEffects refundId result.status False
+            mbAttempt <- HQRefunds.findById refundId
+            Refund.landAttempt Refund.fullAfterEffects refundId result.status (maybe False Refund.unknownRefundOutcome mbAttempt)
             updRefundRequest <- fromMaybe refundRequest <$> QRefundRequest.findById refundRequest.id
             mbRefunds <- h.fetchRefunds refundId
             pure $ h.mkRefundRequestInfoResp updRefundRequest evidence (Just result.status) result.errorCode (refundSupportReferences <$> mbRefunds)
