@@ -43,7 +43,7 @@ newtype WaiveOffReq = WaiveOffReq {waiveOffEntities :: [Domain.Types.DriverPlan.
 instance Kernel.Types.HideSecrets.HideSecrets WaiveOffReq where
   hideSecrets = Kernel.Prelude.identity
 
-type GetSubscriptionListPlan = Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> "list" :> Get '[JSON] Domain.Action.UI.Plan.PlanListAPIRes
+type GetSubscriptionListPlan = Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> "list" :> Get ('[JSON]) Domain.Action.UI.Plan.PlanListAPIRes
 
 type PutSubscriptionSelectPlan =
   Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver)
@@ -51,9 +51,9 @@ type PutSubscriptionSelectPlan =
          "planId"
          (Kernel.Types.Id.Id Domain.Types.Plan.Plan)
     :> "select"
-    :> Put '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Put ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PutSubscriptionSuspendPlan = Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> "suspend" :> Put '[JSON] Kernel.Types.APISuccess.APISuccess
+type PutSubscriptionSuspendPlan = Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> "suspend" :> Put ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostSubscriptionSubscribePlan =
   Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver)
@@ -61,9 +61,9 @@ type PostSubscriptionSubscribePlan =
          "planId"
          (Kernel.Types.Id.Id Domain.Types.Plan.Plan)
     :> "subscribe"
-    :> Post '[JSON] Domain.Action.UI.Plan.PlanSubscribeRes
+    :> Post ('[JSON]) Domain.Action.UI.Plan.PlanSubscribeRes
 
-type GetSubscriptionCurrentPlan = Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> Get '[JSON] Domain.Action.UI.Plan.CurrentPlanRes
+type GetSubscriptionCurrentPlan = Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> Get ('[JSON]) Domain.Action.UI.Plan.CurrentPlanRes
 
 type GetSubscriptionListPlanV2 =
   Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver)
@@ -72,7 +72,7 @@ type GetSubscriptionListPlanV2 =
          Domain.Types.Plan.ServiceNames
     :> "v2"
     :> "list"
-    :> Get '[JSON] Domain.Action.UI.Plan.PlanListAPIRes
+    :> Get ('[JSON]) Domain.Action.UI.Plan.PlanListAPIRes
 
 type PutSubscriptionSelectPlanV2 =
   Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver)
@@ -83,7 +83,7 @@ type PutSubscriptionSelectPlanV2 =
     :> "v2"
     :> "select"
     :> Put
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
 
 type PutSubscriptionSuspendPlanV2 =
@@ -93,7 +93,7 @@ type PutSubscriptionSuspendPlanV2 =
          Domain.Types.Plan.ServiceNames
     :> "v2"
     :> "suspend"
-    :> Put '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> Put ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type PostSubscriptionSubscribePlanV2 =
   Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver)
@@ -104,16 +104,16 @@ type PostSubscriptionSubscribePlanV2 =
     :> "v2"
     :> "subscribe"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          PlanSubscribeReq
     :> Post
-         '[JSON]
+         ('[JSON])
          Domain.Action.UI.Plan.PlanSubscribeRes
 
 type GetSubscriptionCurrentPlanV2 =
   Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> Capture "serviceName" Domain.Types.Plan.ServiceNames
     :> Get
-         '[JSON]
+         ('[JSON])
          Domain.Action.UI.Plan.CurrentPlanRes
 
 type GetSubscriptionOrderStatus =
@@ -122,7 +122,7 @@ type GetSubscriptionOrderStatus =
          "orderId"
          (Kernel.Types.Id.Id Domain.Types.Invoice.Invoice)
     :> "status"
-    :> Get '[JSON] Domain.Action.UI.Payment.PaymentStatusResp
+    :> Get ('[JSON]) Domain.Action.UI.Payment.PaymentStatusResp
 
 type GetSubscriptionDriverPaymentHistoryAPIV2 =
   Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> "payments" :> "history" :> "v2"
@@ -139,7 +139,7 @@ type GetSubscriptionDriverPaymentHistoryAPIV2 =
          "offset"
          Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          Domain.Action.UI.Driver.HistoryEntityV2
 
 type GetSubscriptionDriverPaymentHistoryEntityDetailsV2 =
@@ -155,7 +155,7 @@ type GetSubscriptionDriverPaymentHistoryEntityDetailsV2 =
          (Kernel.Types.Id.Id Domain.Types.Invoice.Invoice)
     :> "entity"
     :> Get
-         '[JSON]
+         ('[JSON])
          Domain.Action.UI.Driver.HistoryEntryDetailsEntityV2
 
 type GetSubscriptionCancellationChargeHistory =
@@ -168,7 +168,7 @@ type GetSubscriptionCancellationChargeHistory =
          "offset"
          Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          Domain.Action.UI.Plan.CancellationChargeHistoryRes
 
 type PostSubscriptionCollectManualPayments =
@@ -177,10 +177,10 @@ type PostSubscriptionCollectManualPayments =
          "serviceName"
          Domain.Types.Plan.ServiceNames
     :> "collect"
-    :> ReqBody '[JSON] CollectManualPaymentsReq
-    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+    :> ReqBody ('[JSON]) CollectManualPaymentsReq
+    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
-type PostSubscriptionFeeWaiveOff = "waiveOff" :> "fee" :> ReqBody '[JSON] WaiveOffReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+type PostSubscriptionFeeWaiveOff = "waiveOff" :> "fee" :> ReqBody ('[JSON]) WaiveOffReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
 
 type GetSubscriptionPurchaseList =
   Capture "driverId" (Kernel.Types.Id.Id API.Types.ProviderPlatform.Fleet.Driver.Driver) :> "subscriptionPurchases"
@@ -192,7 +192,7 @@ type GetSubscriptionPurchaseList =
          "status"
          Domain.Types.SubscriptionPurchase.SubscriptionPurchaseStatus
     :> Get
-         '[JSON]
+         ('[JSON])
          Domain.Action.UI.Plan.SubscriptionPurchaseListRes
 
 data SubscriptionUserActionType
@@ -216,4 +216,4 @@ data SubscriptionUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [''SubscriptionUserActionType])
+$(Data.Singletons.TH.genSingletons [(''SubscriptionUserActionType)])

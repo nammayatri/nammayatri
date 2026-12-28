@@ -30,13 +30,13 @@ type FleetOwnerInformation = FleetOwnerInformationT Identity
 
 $(TH.mkClickhouseInstances ''FleetOwnerInformationT 'SELECT_FINAL_MODIFIER)
 
--- | Fleet owner counts per (verified, approved) for the legacy statusSummary; the caller buckets
---   them with the same rule as the Redis onboarding counters. Flags are read as text, see `flagFromText`.
-getStatusCountsByCityId ::
+-- | Fleet owner counts per (verified, approved) for the legacy statusSummary, over a set of cities; the caller
+--   buckets them with the same rule as the Redis onboarding counters. Flags are read as text, see `flagFromText`.
+getStatusCountsByCityIds ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
-  Text ->
+  [Text] ->
   m [(Maybe Bool, Maybe Bool, Int)]
-getStatusCountsByCityId cityId =
+getStatusCountsByCityIds cityIds =
   map flagCountRow
     <$> CH.findAll
       ( CH.select_
@@ -45,17 +45,17 @@ getStatusCountsByCityId cityId =
               CH.groupBy (info.verified, info.approved) $ \(verified, approved) -> (verified, approved, countOwners)
           )
           $ CH.filter_
-            (\info -> info.merchantOperatingCityId CH.==. Just cityId)
+            (\info -> info.merchantOperatingCityId `CH.in_` (Just <$> cityIds))
             (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fleetOwnerInformationTTable)
       )
 
-getFleetOwnerIdsByCityId ::
+getFleetOwnerIdsByCityIds ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
-  Text ->
+  [Text] ->
   m [Id DP.Person]
-getFleetOwnerIdsByCityId cityId =
+getFleetOwnerIdsByCityIds cityIds =
   CH.findAll $
     CH.select_ (\info -> CH.notGrouped info.fleetOwnerPersonId) $
       CH.filter_
-        (\info -> info.merchantOperatingCityId CH.==. Just cityId)
+        (\info -> info.merchantOperatingCityId `CH.in_` (Just <$> cityIds))
         (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fleetOwnerInformationTTable)

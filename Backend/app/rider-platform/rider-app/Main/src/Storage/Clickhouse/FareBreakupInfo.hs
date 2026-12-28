@@ -19,7 +19,6 @@ import qualified Domain.Types.FareBreakupInfo as DFareBreakupInfo
 import Kernel.Prelude
 import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
-import Kernel.Utils.Common
 import qualified Kernel.Utils.Text
 
 data FareBreakupInfoT f = FareBreakupInfoT
@@ -45,13 +44,18 @@ type FareBreakupInfo = FareBreakupInfoT Identity
 
 $(TH.mkClickhouseInstances ''FareBreakupInfoT 'SELECT_FINAL_MODIFIER)
 
+-- | Gets the fare items of an entity whose row was created between the two times.
+--   The table is sorted by created_at only, so this window decides how much ClickHouse reads.
+--   A row's created_at is set once, at its first write (SharedLogic.FareBreakupInfo.createFareBreakupInfoRow);
+--   later writes change only fare_breakups.
 findFareBreakupItemsByEntityIdAndType ::
   CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m =>
   Text ->
   DFareBreakup.FareBreakupEntityType ->
   UTCTime ->
+  UTCTime ->
   m (Maybe [DFareBreakupInfo.FareBreakupInfoItem])
-findFareBreakupItemsByEntityIdAndType entityId entityType createdAt = do
+findFareBreakupItemsByEntityIdAndType entityId entityType fromTime upTo = do
   rows <-
     CH.findAll $
       CH.select $
@@ -59,7 +63,8 @@ findFareBreakupItemsByEntityIdAndType entityId entityType createdAt = do
           ( \fareBreakupInfo ->
               fareBreakupInfo.entityId CH.==. entityId
                 CH.&&. fareBreakupInfo.entityType CH.==. show entityType
-                CH.&&. fareBreakupInfo.createdAt >=. addUTCTime (-120) createdAt
+                CH.&&. fareBreakupInfo.createdAt >=. fromTime
+                CH.&&. fareBreakupInfo.createdAt <=. upTo
           )
           (CH.all_ @CH.APP_SERVICE_CLICKHOUSE fareBreakupInfoTTable)
   pure $ (\fareBreakupInfo -> Kernel.Utils.Text.decodeFromText fareBreakupInfo.fareBreakups) =<< listToMaybe rows

@@ -4,7 +4,6 @@
 import App
 import qualified CollectedFarePayableTests
 import qualified CorporateShuttleLocalTimeTests
-import qualified CorporateShuttlePlacesTests
 import qualified CorporateShuttleTripRulesTests
 import qualified Data.Text as T
 import "rider-app" Environment
@@ -13,7 +12,6 @@ import EulerHS.Prelude
 import EulerHS.Runtime (withFlowRuntime)
 import qualified FRFS.DirectQR as DirectQR
 import qualified FRFSSellerSigningKeyTests
-import qualified FavouriteBusCardTests
 import Kernel.Beam.Types (KafkaConn (..))
 import Kernel.Exit
 import Kernel.Tools.Metrics.CoreMetrics.Types
@@ -24,6 +22,9 @@ import Kernel.Utils.Dhall
 import Kernel.Utils.FlowLogging
 import OpenMeter.TransitionsSpec (openMeterTransitionsTests)
 import qualified PartnerOfferEnrollmentConfigTests
+import qualified RiderPaymentTests
+import qualified SpecialRideTests
+import qualified SupportRefundPolicyTests
 import System.Environment (lookupEnv)
 import System.Environment as Env (setEnv)
 import Test.Tasty (defaultMain, testGroup)
@@ -45,4 +46,4 @@ main = do
 
   -- -- Let the Logs be flushed
   -- threadDelaySec (Seconds 10)
-  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, CorporateShuttlePlacesTests.tests, FavouriteBusCardTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests, PartnerOfferEnrollmentConfigTests.tests]
+  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests, PartnerOfferEnrollmentConfigTests.tests, RiderPaymentTests.tests, SpecialRideTests.tests, SupportRefundPolicyTests.tests]

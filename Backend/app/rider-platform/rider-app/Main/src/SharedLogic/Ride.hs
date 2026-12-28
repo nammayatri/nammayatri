@@ -11,7 +11,7 @@ import qualified Data.Text as Text
 import qualified Domain.Action.Beckn.OnTrack as OnTrack
 import qualified Domain.Action.UI.Route as DRoute
 import qualified Domain.Types.Booking as DB
-import qualified Domain.Types.Location as Fields
+import qualified Domain.Types.Location as DL
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
 import qualified Domain.Types.Ride as SRide
@@ -35,6 +35,7 @@ import qualified Kernel.Utils.CalculateDistance as CD
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified Storage.CachedQueries.EtaRoute as CQEtaRoute
 import qualified Storage.CachedQueries.Merchant as CQMerchant
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -355,16 +356,49 @@ legViaPoints ::
   CQEtaRoute.EtaLeg ->
   m [MapSearch.LatLong]
 legViaPoints ride booking = \case
-  CQEtaRoute.PickupLeg -> return $ maybe [] (\prevDropLoc -> [prevDropLoc]) ride.driversPreviousRideDropLoc
+  CQEtaRoute.PickupLeg -> do
+    stopsBeforePickup <- pendingStopsBefore ride booking CQEtaRoute.PickupLeg
+    return $ maybe [] (\prevDropLoc -> [prevDropLoc]) ride.driversPreviousRideDropLoc <> stopsBeforePickup
   CQEtaRoute.DropLeg
     -- On the way back the outbound stops are behind the driver
     | isOnReturnLeg ride booking -> return []
-    | not (fromMaybe False ride.hasStops) || null ride.stops -> return []
-    | otherwise -> do
-      reachedStops <- B.runInReplica $ QSI.findAllByRideId ride.id
-      let reachedStopIds = map DSI.stopId reachedStops
-          pendingStops = filter (\stop -> stop.id `notElem` reachedStopIds) ride.stops
-      return $ map (\stop -> MapSearch.LatLong {lat = stop.lat, lon = stop.lon}) pendingStops
+    | otherwise -> pendingStopsBefore ride booking CQEtaRoute.DropLeg
+
+-- | The booking's stops the vehicle still makes before the rider's pickup (pickup leg) or drop (drop leg). A booking
+-- lists the stops after its pickup, so its pickup leg has none and its drop leg the unreached ones; a seat on a
+-- shared-route run lists the whole run with the rider's own pickup and drop among them, and its progress is the run's.
+pendingStopsBefore ::
+  ( ServiceFlow m r,
+    EsqDBReplicaFlow m r,
+    MonadFlow m
+  ) =>
+  SRide.Ride ->
+  DB.Booking ->
+  CQEtaRoute.EtaLeg ->
+  m [MapSearch.LatLong]
+pendingStopsBefore ride booking leg = do
+  reachedStopIds <- map DSI.stopId <$> B.runInReplica stopProgress
+  let stops = bookingStops booking.bookingDetails
+      pickupIndex = findIndex (Passengers.sameStop booking.fromLocation) stops
+      afterPickup = maybe stops (\i -> drop (i + 1) stops) pickupIndex
+      beforeDrop = maybe afterPickup (\d -> takeWhile (not . Passengers.sameStop d) afterPickup) (TBooking.getToLocation booking.bookingDetails)
+      legStops = case leg of
+        CQEtaRoute.PickupLeg -> maybe [] (`take` stops) pickupIndex
+        CQEtaRoute.DropLeg -> beforeDrop
+  return [MapSearch.LatLong {lat = stop.lat, lon = stop.lon} | stop <- legStops, stop.id `notElem` reachedStopIds]
+  where
+    -- a seat reads the run's stop progress, kept once under the run's BPP booking id
+    stopProgress
+      | DTC.hasSharedRouteTrip booking.tripCategory = maybe (pure []) (QSI.findAllByRideId . cast) booking.bppBookingId
+      | otherwise = QSI.findAllByRideId ride.id
+
+bookingStops :: DB.BookingDetails -> [DL.Location]
+bookingStops = \case
+  DB.OneWayDetails details -> details.stops
+  DB.DriverOfferDetails details -> details.stops
+  DB.OneWaySpecialZoneDetails details -> details.stops
+  DB.InterCityDetails details -> details.stops
+  _ -> []
 
 fetchLegRoute ::
   ( ServiceFlow m r,

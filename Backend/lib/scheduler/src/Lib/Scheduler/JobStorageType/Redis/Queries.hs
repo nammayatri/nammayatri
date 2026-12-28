@@ -70,7 +70,7 @@ getShardKey :: (HedisFlow m r, HasField "schedulerSetName" r Text, HasField "max
 getShardKey = do
   setName <- asks (.schedulerSetName)
   maxShards <- asks (.maxShards)
-  myShardId <- (`mod` maxShards) . fromIntegral <$> Hedis.incr getShardIdKey
+  myShardId <- (`mod` maxShards) . fromIntegral <$> Hedis.incr Hedis.ApproxCounter getShardIdKey
   return $ mkShardSetKey setName myShardId
 
 mkShardSetKey :: Text -> Int -> Text
@@ -233,8 +233,11 @@ xGroupDelConsumer ::
   m Integer
 xGroupDelConsumer key groupName consumerName = do
   eRes <-
-    Hedis.runWithPrefixEither key $ \prefKey ->
-      R.xgroupDelConsumer prefKey (DT.encodeUtf8 groupName) (DT.encodeUtf8 consumerName)
+    Hedis.streamWrite "xGroupDelConsumer" key $ do
+      res <- Hedis.runWithPrefixEither key $ \prefKey ->
+        R.xgroupDelConsumer prefKey (DT.encodeUtf8 groupName) (DT.encodeUtf8 consumerName)
+      either (Hedis.logRedisWriteFailure "FAILED_TO_xGroupDelConsumer" . show) (const (pure ())) res
+      pure res
   case eRes of
     Left err -> do
       logError $ "FAILED_TO_xGroupDelConsumer group=" <> groupName <> " consumer=" <> consumerName <> " err=" <> show err

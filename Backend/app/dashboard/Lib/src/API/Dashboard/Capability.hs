@@ -15,10 +15,12 @@
 module API.Dashboard.Capability where
 
 import qualified Domain.Action.Dashboard.Capability as DCap
+import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Role as DRole
 import Kernel.Prelude
 import Kernel.Types.APISuccess
+import qualified Kernel.Types.Beckn.City as City
 import Kernel.Types.Id
 import Kernel.Utils.Common (FlowHandlerR, FlowServerR)
 import Servant hiding (throwError)
@@ -36,6 +38,9 @@ type API =
   "user"
     :> "capabilities"
     :> DashboardAuth 'DASHBOARD_USER
+    :> QueryParam "fleetIds" Text
+    :> QueryParam "merchantId" (ShortId DMerchant.Merchant)
+    :> QueryParam "city" City.City
     :> Get '[JSON] DCap.UserCapabilitiesRes
     :<|> "admin"
       :> "capability"
@@ -84,8 +89,8 @@ handler =
              :<|> deletePersonCapability
          )
 
-getUserCapabilities :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DCap.UserCapabilitiesRes
-getUserCapabilities = withDashboardDbFlowHandlerAPI . DCap.getUserCapabilities
+getUserCapabilities :: DashboardLoginFlow r => TokenInfo -> Maybe Text -> Maybe (ShortId DMerchant.Merchant) -> Maybe City.City -> FlowHandlerR r DCap.UserCapabilitiesRes
+getUserCapabilities tokenInfo mbFleetIds mbMerchantId = withDashboardDbFlowHandlerAPI . DCap.getUserCapabilities tokenInfo mbFleetIds mbMerchantId
 
 listCapabilities :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DCap.ListCapabilitiesRes
 listCapabilities = withDashboardDbFlowHandlerAPI . DCap.listCapabilities

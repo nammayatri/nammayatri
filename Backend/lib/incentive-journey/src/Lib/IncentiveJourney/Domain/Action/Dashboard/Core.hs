@@ -27,6 +27,7 @@ module Lib.IncentiveJourney.Domain.Action.Dashboard.Core
     unassignUser,
     optInUser,
     assertControlFeaturesSlotAvailable,
+    assertCjmUpdateAllowed,
     assertNoExistingCohortJourneyMapping,
     rollCohortJourneyMapping,
   )
@@ -523,9 +524,8 @@ assignUser handle merchantShortId opCity personId cjmId enabled validTill notFou
   timeDiffFromUtc <- handle.getTimeDiffFromUtc merchantOpCityId
   localTime <- getLocalCurrentTime timeDiffFromUtc
   let endDate = IJ.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
-      linkType = fromMaybe DCJM.Assigned cjm.campaignUserLinkType
-      -- OptIn: clamp to exclusive streak end (same as optInUser). Assigned keeps long validTill.
-      cappedValidTill = if linkType == DCJM.OptIn then min validTill endDate else validTill
+      -- Membership ends with the campaign. Daily/weekly OptIn activity uses optedInAt + optInPeriod.
+      cappedValidTill = min validTill endDate
   when (localTime >= endDate) $
     throwError (InvalidRequest "Cohort journey mapping has expired")
   assertControlFeaturesSlotAvailable handle personId cjm
@@ -664,6 +664,21 @@ syncMgMembershipSnapshot handle personId journey cjm optedIn mbValidTill localTi
         | CampaignSync.shouldDeferAssignedTag cjm ->
           pure ()
         | otherwise -> sync personId (Just payload)
+
+-- | Updates are allowed only while the campaign window is still open.
+-- After exclusive end, ops must roll a new mapping instead of editing the old one.
+assertCjmUpdateAllowed ::
+  BeamFlow m r =>
+  ServiceHandle m ->
+  DCJM.CohortJourneyMapping ->
+  DIJ.IncentiveJourney ->
+  m ()
+assertCjmUpdateAllowed handle cjm journey = do
+  timeDiffFromUtc <- handle.getTimeDiffFromUtc (ID.cast cjm.merchantOperatingCityId)
+  localTime <- getLocalCurrentTime timeDiffFromUtc
+  let endDate = IJ.computeStreakEndDate cjm.startDate cjm.streakRange journey.journeyType
+  when (localTime >= endDate) $
+    throwError (InvalidRequest "Ended cohort journey mapping cannot be updated; roll a new campaign window")
 
 -- | First create only. Later windows for the same city/cohort/journey must use roll.
 assertNoExistingCohortJourneyMapping ::

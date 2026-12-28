@@ -17,7 +17,14 @@ data DriverPreference
   | CashRide
   deriving (Eq, Ord, Show, Read, Enum, Bounded, Generic, ToJSON, FromJSON, ToSchema)
 
-data PreferenceValue = ToggleValue Bool | AutoAssignTiers
+data PreferenceValue
+  = ToggleValue Bool
+  | AutoAssignTiers
+  | -- | Each tier the vehicle serves is set by its own entry in perTier, else by allOn/allAutoAssign.
+    ServedTiers {allOn :: Maybe Bool, allAutoAssign :: Bool, perTier :: [TierSetting]}
+  deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
+
+data TierSetting = TierSetting {tier :: ServiceTierType, isOn :: Bool, autoAssign :: Bool}
   deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
 
 data RuleMode = Locked | DefaultOnJoin

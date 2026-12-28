@@ -14,6 +14,7 @@
 
 module Domain.Types.RegistrationToken where
 
+import Data.UUID (UUID)
 import qualified Domain.Types.Person.Type as DP
 import Kernel.Prelude
 import Kernel.Types.Id
@@ -27,6 +28,15 @@ data RegistrationToken = RegistrationToken
     token :: Text,
     personId :: Id DP.Person,
     createdAt :: UTCTime,
-    enabled :: Bool
+    enabled :: Bool,
+    -- | Browser the session was opened from; see "Domain.Types.LoginDevice".
+    deviceId :: Maybe UUID,
+    deviceName :: Maybe Text,
+    userAgent :: Maybe Text,
+    -- | A phone OTP opened this session.
+    isOtpSession :: Bool,
+    -- | The fleets this session works on. Nothing means all the person holds.
+    selectedFleetIds :: Maybe [Text]
   }
-  deriving (Generic, Show)
+  -- JSON only for the fleet scope cache ('Storage.CachedQueries.Auth'); never sent in a response.
+  deriving (Generic, Show, FromJSON, ToJSON)

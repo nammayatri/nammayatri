@@ -734,10 +734,10 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
     processRentalSearch :: SearchRequestFlow m r => DPerson.Person -> RentalSearchReq -> [LatLong] -> m (RouteDetails, Maybe Text, Maybe Text)
     processRentalSearch person rentalReq stopsLatLong = do
       case stopsLatLong of
-        [] -> return (RouteDetails Nothing (Just rentalReq.estimatedRentalDistance) (Just rentalReq.estimatedRentalDuration) Nothing (Just (RouteInfo (Just rentalReq.estimatedRentalDuration) Nothing (Just rentalReq.estimatedRentalDistance) Nothing Nothing [] [] Nothing Nothing)) Nothing False, Nothing, Nothing)
+        [] -> return (RouteDetails Nothing (Just rentalReq.estimatedRentalDistance) (Just rentalReq.estimatedRentalDuration) Nothing (Just (RouteInfo (Just rentalReq.estimatedRentalDuration) Nothing (Just rentalReq.estimatedRentalDistance) Nothing Nothing [] [] Nothing Nothing Nothing Nothing)) Nothing False, Nothing, Nothing)
         (stop : _) -> do
           void $ Serviceability.validateServiceability stop [] person
-          return (RouteDetails Nothing (Just rentalReq.estimatedRentalDistance) (Just rentalReq.estimatedRentalDuration) Nothing (Just (RouteInfo (Just rentalReq.estimatedRentalDuration) Nothing (Just rentalReq.estimatedRentalDistance) Nothing Nothing [] [] Nothing Nothing)) Nothing False, Nothing, Nothing)
+          return (RouteDetails Nothing (Just rentalReq.estimatedRentalDistance) (Just rentalReq.estimatedRentalDuration) Nothing (Just (RouteInfo (Just rentalReq.estimatedRentalDuration) Nothing (Just rentalReq.estimatedRentalDistance) Nothing Nothing [] [] Nothing Nothing Nothing Nothing)) Nothing False, Nothing, Nothing)
 
     -- No destination, no rider-given distance/duration estimate at all — the quote shown
     -- will just be the base fare from the regular (Progressive) fare policy; the real fare

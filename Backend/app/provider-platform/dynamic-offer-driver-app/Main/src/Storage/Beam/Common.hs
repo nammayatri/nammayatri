@@ -19,6 +19,7 @@ import Kernel.Prelude (Generic)
 import qualified Lib.Finance.Storage.Beam.Account as BeamAccount
 import qualified Lib.Finance.Storage.Beam.DirectTaxTransaction as BeamDTT
 import qualified Lib.Finance.Storage.Beam.IndirectTaxTransaction as BeamITT
+import qualified Lib.Finance.Storage.Beam.Invoice as BeamFInvoice
 import qualified Lib.Finance.Storage.Beam.LedgerEntry as BeamLE
 import qualified Lib.Finance.Storage.Beam.PgPaymentSettlementReport as BeamPgReport
 import qualified Lib.Finance.Storage.Beam.SapJournalEntry as BeamSapJournal
@@ -133,6 +134,7 @@ atlasDB =
         indirectTaxTransaction = BeamITT.indirectTaxTransactionTable,
         directTaxTransaction = BeamDTT.directTaxTransactionTable,
         financeAccount = BeamAccount.accountTable,
+        financeInvoice = BeamFInvoice.invoiceTable,
         financeLedgerEntry = BeamLE.ledgerEntryTable,
         pgPaymentSettlementReport = BeamPgReport.pgPaymentSettlementReportTable,
         sapJournalEntry = BeamSapJournal.sapJournalEntryTable,
@@ -195,6 +197,7 @@ data AtlasDB f = AtlasDB
     indirectTaxTransaction :: f (B.TableEntity BeamITT.IndirectTaxTransactionT),
     directTaxTransaction :: f (B.TableEntity BeamDTT.DirectTaxTransactionT),
     financeAccount :: f (B.TableEntity BeamAccount.AccountT),
+    financeInvoice :: f (B.TableEntity BeamFInvoice.InvoiceT),
     financeLedgerEntry :: f (B.TableEntity BeamLE.LedgerEntryT),
     pgPaymentSettlementReport :: f (B.TableEntity BeamPgReport.PgPaymentSettlementReportT),
     sapJournalEntry :: f (B.TableEntity BeamSapJournal.SapJournalEntryT),

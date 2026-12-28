@@ -44,6 +44,7 @@ module SharedLogic.DriverPool.AreaPreference
     withAreaSelection,
     withAreaEnabled,
     matchesRadius,
+    dropAreaMatch,
     isAreaPreferenceEnabled,
     isAreaPreferenceEnabledJson,
     distancePreferenceEnabledTagName,
@@ -239,3 +240,30 @@ withAreaEnabled enabled tags =
 matchesRadius :: LatLong -> Meters -> LatLong -> Bool
 matchesRadius center radius dropPoint =
   highPrecMetersToMeters (distanceBetweenInMeters center dropPoint) <= radius
+
+-- | Whether the ride's drop is in the driver's preferred area, read from the driver's
+-- tags as 'Yudhishthira.convertTags' renders them. Nothing when the preference is off
+-- or the drop is unknown.
+dropAreaMatch :: A.Value -> Maybe LatLong -> Maybe Text -> Maybe Bool
+dropAreaMatch driverTags mbDropPoint mbDropGeohash
+  | not (isAreaPreferenceEnabledJson driverTags) = Nothing
+  | otherwise = case driverTags of
+    A.Object tagsObj
+      | Just radiusValue <- lookupTagValue areaPreferenceRadiusTagName tagsObj,
+        Just (center, radius) <- parseRadiusTagValue radiusValue ->
+        matchesRadius center radius <$> mbDropPoint
+      | any (T.isPrefixOf areaPreferenceCellTagPrefix . A.toText) (KM.keys tagsObj) ->
+        (\dropGeohash -> KM.member (A.fromText (areaPreferenceCellTagName dropGeohash)) tagsObj) <$> mbDropGeohash
+    _ -> Nothing
+  where
+    -- convertTags turns an '&'-joined tag value into a JSON array of strings
+    -- (one element per '&' part), so the radius tag's value round-trips as
+    -- ["lat","lon","radiusMeters"] rather than a single string.
+    lookupTagValue name tagsObj = do
+      v <- KM.lookup (A.fromText name) tagsObj
+      case v of
+        A.Array arr -> do
+          parts <- traverse (\case A.String t -> Just t; _ -> Nothing) (toList arr)
+          pure (T.intercalate "&" parts)
+        A.String t -> Just t
+        _ -> Nothing

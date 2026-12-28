@@ -23,6 +23,11 @@ findByMobileNumberAndMerchant mobileNumber_ (Id merchantId) = do
   mobileNumberDbHash <- getDbHash mobileNumber_
   findOneWithKV [Se.And [Se.Is BeamRD.mobileNumberHash $ Se.Eq mobileNumberDbHash, Se.Is BeamRD.merchantId $ Se.Eq merchantId]]
 
+findByMobileNumberAndCountryCodeAndMerchantAndBapId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) => Text -> Text -> Id Merchant -> Text -> m (Maybe RiderDetails)
+findByMobileNumberAndCountryCodeAndMerchantAndBapId mobileNumber_ mobileCountryCode_ (Id merchantId) bapId_ = do
+  mobileNumberDbHash <- getDbHash mobileNumber_
+  findOneWithKV [Se.And [Se.Is BeamRD.mobileNumberHash $ Se.Eq mobileNumberDbHash, Se.Is BeamRD.mobileCountryCode $ Se.Eq mobileCountryCode_, Se.Is BeamRD.merchantId $ Se.Eq merchantId, Se.Is BeamRD.bapId $ Se.Eq (Just bapId_)]]
+
 findByMobileNumberAndMerchantAndBapId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) => Text -> Id Merchant -> Text -> m (Maybe RiderDetails)
 findByMobileNumberAndMerchantAndBapId mobileNumber_ (Id merchantId) bapId_ = do
   mobileNumberDbHash <- getDbHash mobileNumber_

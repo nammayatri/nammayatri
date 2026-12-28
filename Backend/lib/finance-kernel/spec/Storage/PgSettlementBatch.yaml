@@ -11,6 +11,17 @@ imports:
   Currency: Kernel.Types.Common
 
 PgSettlementBatch:
+  sqlType:
+    adjustmentAmount: double precision # numeric
+    chargebackAmount: double precision # numeric
+    chargebackReversalAmount: double precision # numeric
+    charges: double precision # numeric
+    otherAdjustments: double precision # numeric
+    payoutAmount: double precision # numeric
+    refundAmount: double precision # numeric
+    refundReversalAmount: double precision # numeric
+    settlementAmount: double precision # numeric
+    taxes: double precision # numeric
   tableName: pg_settlement_batch
   derives: "Generic"
 

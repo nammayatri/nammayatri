@@ -12,6 +12,7 @@ import qualified Domain.Types.ServiceTierType as ServiceTierType
 import qualified Domain.Types.VehicleCategory as VehicleCategory
 import Kernel.Prelude
 import qualified Kernel.Types.APISuccess as APISuccess
+import Kernel.Types.Common (HighPrecMoney)
 import Kernel.Types.Id
 import Kernel.Types.TimeBound (TimeBound)
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
@@ -95,7 +96,8 @@ data IncentiveJourneyListItem = IncentiveJourneyListItem
     streakEndRewardValue :: Maybe Int,
     -- | Typed NetOff / slab meta from streakEndRewardMetadata (same shape as milestone).
     streakEndRewardMetadata :: Maybe RM.MilestoneRewardMeta,
-    streakEndSubscriptionWaiveOff :: Maybe SubscriptionWaiveOffConfig
+    streakEndSubscriptionWaiveOff :: Maybe SubscriptionWaiveOffConfig,
+    cancellationConsequenceAmount :: Maybe HighPrecMoney
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

@@ -120,6 +120,24 @@ postBusTripCancel waybillNo tripNumber integratedBPPConfig = do
   baseUrl <- MM.getOTPRestServiceReq integratedBPPConfig.merchantId integratedBPPConfig.merchantOperatingCityId
   Flow.postBusTripCancel baseUrl integratedBPPConfig.feedKey waybillNo tripNumber
 
+getTripActuals ::
+  (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurationRetryCfg r c, Log m, CacheFlow m r, EsqDBFlow m r) =>
+  Text ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Int ->
+  Maybe Bool ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Int ->
+  Maybe Int ->
+  IntegratedBPPConfig ->
+  m TripActualsPage
+getTripActuals serviceDate depotId routeId status onTimeWithinMinutes lateOnly sortKey order page pageSize integratedBPPConfig = do
+  baseUrl <- MM.getOTPRestServiceReq integratedBPPConfig.merchantId integratedBPPConfig.merchantOperatingCityId
+  Flow.getTripActuals baseUrl integratedBPPConfig.feedKey serviceDate depotId routeId status onTimeWithinMinutes lateOnly sortKey order page pageSize
+
 getWaybillMetadata ::
   (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurationRetryCfg r c, Log m, CacheFlow m r, EsqDBFlow m r) =>
   Text ->

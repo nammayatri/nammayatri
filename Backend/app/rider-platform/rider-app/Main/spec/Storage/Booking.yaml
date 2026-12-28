@@ -368,9 +368,9 @@ Booking:
     riderId: character(36)
     fromLocationId: character(36)
     toLocationId: character(36)
-    estimatedFare: numeric(30,2)
-    discount: numeric(30,2)
-    estimatedTotalFare: numeric(30,2)
+    estimatedFare: numeric(30,2) # numeric
+    discount: numeric(30,2) # numeric
+    estimatedTotalFare: numeric(30,2) # numeric
     distance: numeric(30,2)
     vehicleVariant: character varying(60)
     createdAt: timestamp with time zone
@@ -411,6 +411,9 @@ Booking:
     displayBookingId: character varying(25)
     requiresPaymentBeforeConfirm: boolean
     parentSearchRequestLocationInfo: jsonb
+    bookingDepositAmount: double precision # numeric
+    commission: double precision # numeric
+    paymentCharge: double precision # numeric
 
   default:
     fareProductType: "'ONE_WAY'"

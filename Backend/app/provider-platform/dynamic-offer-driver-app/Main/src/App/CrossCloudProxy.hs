@@ -14,6 +14,7 @@
 
 module App.CrossCloudProxy (crossCloudProxy) where
 
+import qualified API as DriverAPI
 import qualified API.UI as UI
 import qualified AppAttestation.KeyRegistry as Attestation
 import qualified Data.Aeson as A
@@ -45,7 +46,7 @@ import qualified "utils" Utils.Common.CrossCloudProxy as CCP
 crossCloudProxy :: Http.Manager -> CCP.ForwardSigning -> Env -> Wai.Middleware
 crossCloudProxy manager forwardSigning env =
   case env.appEnv.cloudType of
-    Just podCloud | podCloud /= UNAVAILABLE -> CCP.crossCloudProxyMiddleware env.flowRuntime env.appEnv podCloud [UI.uiApiPrefix] manager forwardSigning resolveOwner (CCP.AuthRouting loadLoginRoutingConfig resolveAuthOwner resolveCloudOwner)
+    Just podCloud | podCloud /= UNAVAILABLE -> CCP.crossCloudProxyMiddleware env.flowRuntime env.appEnv podCloud [UI.uiApiPrefix] manager forwardSigning resolveOwner (CCP.AuthRouting loadLoginRoutingConfig resolveAuthOwner resolveCloudOwner loadForwarderConfig loadWebhookForwarderConfig (CCP.cloudRuleFor DriverAPI.driverOfferAPI) resolveEntityCloud)
     _ -> identity
 
 resolveOwner :: Text -> Flow (Maybe (CloudType, BaseUrl))
@@ -67,6 +68,12 @@ instance FromJSON AuthRoutingReq where
   parseJSON = A.withObject "AuthRoutingReq" $ \obj ->
     AuthRoutingReq <$> obj A..:? "identifierType" <*> obj A..: "merchantId" <*> obj A..:? "merchantOperatingCity"
 
+-- | Forwarder switch, cached 30s, so a change needs no restart.
+loadForwarderConfig :: Flow (Maybe Text)
+loadForwarderConfig =
+  IM.withInMemCache [CQMOC.crossCloudProxyCacheKeyPrefix, CCP.forwarderConfigId] 30 $
+    QSC.findById CCP.forwarderConfigId
+
 -- | Login routing switch, cached 30s, so a change needs no restart.
 loadLoginRoutingConfig :: Flow (Maybe Text)
 loadLoginRoutingConfig =
@@ -82,7 +89,7 @@ resolveAuthOwner loginKind authBody = do
     CCP.AttestKeyRegistration -> cityOf $ \(body :: Attestation.RegisterKeyReq) -> idsOf <$> DReg.resolveAuthMerchantAndCity Nothing body.merchantId body.city
     CCP.EmailOtpLogin -> cityOf DSocial.resolveEmailAuthMerchantAndCity
     CCP.SocialLogin -> cityIfAny DSocial.resolveSocialLoginMerchantAndCity
-    CCP.SocialLoginV2 -> cityIfAny DSocial.resolveSocialLoginV2MerchantAndCity
+    CCP.SocialLoginV2 _ _ -> cityIfAny DSocial.resolveSocialLoginV2MerchantAndCity
     CCP.PasswordLogin -> pure Nothing
   case mbLoginCity of
     Nothing -> pure Nothing
@@ -106,6 +113,16 @@ ownerOfCity merchantId mocId =
       [ maybe (Nothing, Nothing) (\(moc :: DMOC.MerchantOperatingCity) -> (moc.cloudType, moc.cloudBaseUrl)) <$> CQMOC.findById mocId,
         maybe (Nothing, Nothing) (\(merchant :: DM.Merchant) -> (merchant.cloudType, merchant.cloudBaseUrl)) <$> CQM.findById merchantId
       ]
+
+-- | Webhook switch, cached 30s. A missing row = webhooks are handled where they arrive.
+loadWebhookForwarderConfig :: Flow (Maybe Text)
+loadWebhookForwarderConfig =
+  IM.withInMemCache [CQMOC.crossCloudProxyCacheKeyPrefix, CCP.webhookForwarderConfigId] 30 $
+    QSC.findById CCP.webhookForwarderConfigId
+
+-- | The cloud a named kind of thing lives in.
+resolveEntityCloud :: Text -> Text -> Flow (Maybe CloudType)
+resolveEntityCloud _entityKind _entityId = pure Nothing
 
 -- | This app's URL on a cloud, for @verify@ / @resend@ / @get-token@.
 resolveCloudOwner :: CloudType -> Flow (Maybe (CloudType, BaseUrl))

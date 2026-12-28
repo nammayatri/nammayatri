@@ -1,0 +1,461 @@
+{
+  "info": {
+    "name": "Corporate shuttle: routes planned and published for GIMS",
+    "description": "With the city's config rolled out, two verified employees of the company ask for a trip at the same home, ops approve them, and the planner publishes the company's routes as the GTFS feed corp_bangalore with both at one stop (so they share one run in 02b). The runner seeds that feed into the local GIMS before 02b.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Snapshot RiderConfig Rollout (BAP)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/getLogicRollout?domain=%7B%22tag%22%3A%22RIDER_CONFIG%22%2C%22contents%22%3A%22RiderConfig%22%7D&activeOnly=true"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = null; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('RiderConfig rollout read', function () { pm.response.to.have.status(200); pm.expect(Array.isArray(d), 'response is a JSON array').to.eql(true); });",
+              "var isTest = function (x) { return (x.versionDescription || '').indexOf('Integration test corporate shuttle config') === 0; };",
+              "var domain = {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderConfig\"};",
+              "var live = (Array.isArray(d) ? d : []).map(function (r) { return {domain: r.domain, timeBounds: r.timeBounds, rollout: (r.rollout || []).filter(function (x) { return !isTest(x); }).map(function (x) { return {rolloutPercentage: x.rolloutPercentage, version: x.version, versionDescription: x.versionDescription || 'restored'}; })}; });",
+              "var restore = live.length > 0 ? live : [{domain: domain, timeBounds: 'Unbounded', rollout: []}];",
+              "if (pm.response.code === 200 && Array.isArray(d)) { pm.environment.set('_shuttle_rider_rollout_snapshot', JSON.stringify(restore)); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create RiderConfig Logic: corporate shuttle config, sessions finalised an hour before departure (BAP)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"domain\": {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderConfig\"}, \"shouldUpdateRule\": true, \"description\": \"Integration test corporate shuttle config\", \"inputData\": [], \"rules\": [{\"replaceMerge\": [{\"config\": null}, {\"config\": {\"replaceMerge\": [{\"var\": \"config\"}, {\"corporateShuttleConfig\": {\"finaliseBeforeSec\": 3600, \"requireSubscription\": false, \"allowNewStops\": true, \"vehicles\": [{\"serviceTier\": \"AUTO_RICKSHAW\", \"seats\": 3, \"minRiders\": 1}, {\"serviceTier\": \"SUV\", \"seats\": 6, \"minRiders\": 4}], \"planner\": {\"maxWalkMeters\": null, \"maxRideMinutes\": null, \"stopWaitSec\": null, \"defaultPlan\": null, \"minRidersToRun\": null, \"maxPickupShiftMinutes\": null, \"bufferWarnMinutes\": null, \"bufferMaxMinutes\": null, \"slotGapMinutes\": null, \"mergeStopsMeters\": null, \"endStopDetourSec\": null, \"testMode\": true}}}]}}, {\"identifier\": null}, {\"identifier\": {\"var\": \"identifier\"}}]}]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('RiderConfig logic created', function () { pm.response.to.have.status(200); pm.expect(d.version).to.be.a('number'); });",
+              "pm.environment.set('_shuttle_logic_version', d.version);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rollout RiderConfig corporate shuttle config (BAP)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
+        "body": {
+          "mode": "raw",
+          "raw": "[{\"domain\":{\"tag\":\"RIDER_CONFIG\",\"contents\":\"RiderConfig\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{_shuttle_logic_version}},\"versionDescription\":\"Integration test corporate shuttle config\"}]}]"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('rolled out', function () { pm.response.to.have.status(200); });",
+              "setTimeout(function () {}, 3000);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: request a recurring trip at their own location",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"legs\": [{\"direction\": \"TO_HUB\", \"from\": {\"lat\": 12.9352, \"lon\": 77.6245, \"address\": \"Home, Koramangala 5th Block\", \"locationSource\": \"MANUAL\", \"accuracyMeters\": null}, \"to\": {\"lat\": 12.94225, \"lon\": 77.6220637, \"address\": \"Namma Yatri office, Koramangala\", \"locationSource\": null, \"accuracyMeters\": null}, \"departAt\": \"09:30:00\", \"stopCode\": null}, {\"direction\": \"FROM_HUB\", \"from\": {\"lat\": 12.94225, \"lon\": 77.6220637, \"address\": \"Namma Yatri office, Koramangala\", \"locationSource\": null, \"accuracyMeters\": null}, \"to\": {\"lat\": 12.9352, \"lon\": 77.6245, \"address\": \"Home, Koramangala 5th Block\", \"locationSource\": \"MANUAL\", \"accuracyMeters\": null}, \"departAt\": \"18:30:00\", \"stopCode\": null}], \"daysOfWeek\": [\"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\"], \"vehiclePreference\": null, \"anyVehicle\": true}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// the next weekday from tomorrow, on the city's clock (IST): its morning session departs in the future, so 02b can finalise it",
+              "var ist = Date.now() + 5.5 * 3600 * 1000; var d = new Date(ist + 86400000); while (d.getUTCDay() === 0 || d.getUTCDay() === 6) { d = new Date(d.getTime() + 86400000); } pm.environment.set('_shuttle_service_date', d.toISOString().slice(0, 10)); pm.environment.set('_shuttle_today', new Date(ist).toISOString().slice(0, 10));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('request accepted', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: the request id",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('requested', function () { pm.response.to.have.status(200); pm.expect(d.request).to.be.an('object'); });",
+              "pm.environment.set('_shuttle_request_id', d.request.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 2: request a recurring trip at the same home",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider2_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"legs\": [{\"direction\": \"TO_HUB\", \"from\": {\"lat\": 12.9352, \"lon\": 77.6245, \"address\": \"Home, Koramangala 5th Block\", \"locationSource\": \"MANUAL\", \"accuracyMeters\": null}, \"to\": {\"lat\": 12.94225, \"lon\": 77.6220637, \"address\": \"Namma Yatri office, Koramangala\", \"locationSource\": null, \"accuracyMeters\": null}, \"departAt\": \"09:30:00\", \"stopCode\": null}, {\"direction\": \"FROM_HUB\", \"from\": {\"lat\": 12.94225, \"lon\": 77.6220637, \"address\": \"Namma Yatri office, Koramangala\", \"locationSource\": null, \"accuracyMeters\": null}, \"to\": {\"lat\": 12.9352, \"lon\": 77.6245, \"address\": \"Home, Koramangala 5th Block\", \"locationSource\": \"MANUAL\", \"accuracyMeters\": null}, \"departAt\": \"18:30:00\", \"stopCode\": null}], \"daysOfWeek\": [\"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\"], \"vehiclePreference\": null, \"anyVehicle\": true}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('second request accepted', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 2: the request id",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider2_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('requested', function () { pm.response.to.have.status(200); pm.expect(d.request).to.be.an('object'); });",
+              "pm.environment.set('_shuttle_request2_id', d.request.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: approve the request",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/recurringTrip/requests/review",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"id\": \"{{_shuttle_request_id}}\", \"approve\": true, \"note\": \"Approved for the e2e run\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle\nsetTimeout(function () {}, 3000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('approved', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: approve the second request",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/recurringTrip/requests/review",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"id\": \"{{_shuttle_request2_id}}\", \"approve\": true, \"note\": \"Approved for the e2e run\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('second request approved', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: publish the routes (GTFS for GIMS)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/routes/publish"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle\nsetTimeout(function () {}, 3000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var attempts = Number(pm.environment.get('_shuttle_publish_attempts') || 0) + 1; pm.environment.set('_shuttle_publish_attempts', attempts);",
+              "var planning = pm.response.code !== 200 && JSON.stringify(d).indexOf('still being planned') >= 0;",
+              "if (planning && attempts < 24) { console.log('planner still working, attempt ' + attempts); setTimeout(function () {}, 5000); pm.execution.setNextRequest('Ops: publish the routes (GTFS for GIMS)'); } else {",
+              "  pm.test('routes published as a GTFS zip', function () { pm.response.to.have.status(200); pm.expect(d.fileName).to.eql('bangalore.corp_shuttle.gtfs.zip'); pm.expect(d.gtfsZipBase64).to.be.a('string'); pm.expect(d.gtfsZipBase64.length).to.be.above(100); });",
+              "  pm.environment.set('_shuttle_gtfs_zip_b64', d.gtfsZipBase64); pm.environment.set('_shuttle_feed_key', 'corp_bangalore');",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: the published routes carry the rider",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/publishedRoutes"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle\nsetTimeout(function () {}, 3000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('a route of the company with the rider on a pickup stop', function () { pm.response.to.have.status(200); pm.expect(d.feedKey).to.eql('corp_bangalore'); pm.expect(d.routes.length).to.be.above(0); var mine = d.routes.filter(function (r) { return r.stops.some(function (s) { return (s.riders || []).indexOf(pm.environment.get('shuttle_rider_id')) >= 0; }); }); pm.expect(mine.length, 'routes carrying the rider').to.be.above(0); pm.expect(mine[0].routeCode).to.match(/^CORP-NY-/); pm.expect(mine[0].stops.length).to.be.above(1); pm.expect(mine[0].vehicle).to.be.a('string'); });",
+              "var mine = d.routes.filter(function (r) { return r.stops.some(function (s) { return (s.riders || []).indexOf(pm.environment.get('shuttle_rider_id')) >= 0; }); })[0];",
+              "if (mine) { var st = mine.stops.filter(function (s) { return (s.riders || []).indexOf(pm.environment.get('shuttle_rider_id')) >= 0; })[0]; pm.environment.set('_shuttle_route_code', mine.routeCode); pm.environment.set('_shuttle_stop_code', st.stopCode); pm.environment.set('_shuttle_vehicle', mine.vehicle); pm.test('the second rider boards at the same stop of the same route: one run for both', function () { pm.expect(st.riders || []).to.include(pm.environment.get('shuttle_rider2_id')); }); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: the planned stop is on the trip",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('the TO_HUB leg has the planner\\'s stop', function () { var l = d.approved.legs.filter(function (x) { return x.direction === 'TO_HUB'; })[0]; pm.expect(l.stop).to.be.an('object'); pm.expect(l.stop.source).to.eql('PLANNED'); pm.expect(l.stop.stopCode).to.eql(pm.environment.get('_shuttle_stop_code')); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider 2: the planned stop is the same",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider2_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('the TO_HUB leg has the same planned stop as rider 1', function () { var l = d.approved.legs.filter(function (x) { return x.direction === 'TO_HUB'; })[0]; pm.expect(l.stop).to.be.an('object'); pm.expect(l.stop.source).to.eql('PLANNED'); pm.expect(l.stop.stopCode).to.eql(pm.environment.get('_shuttle_stop_code')); });"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "event": []
+}

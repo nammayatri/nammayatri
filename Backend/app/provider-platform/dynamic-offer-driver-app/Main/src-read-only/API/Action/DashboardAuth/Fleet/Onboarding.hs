@@ -115,7 +115,7 @@ getOnboardingRegisterVehicleStatus merchantShortId opCity dashboardUser registra
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Fleet.Onboarding.getOnboardingRegisterVehicleStatus merchantShortId opCity registrationNo rcId enableDocumentMetadata
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Fleet.Onboarding.getOnboardingRegisterVehicleStatus merchantShortId opCity dashboardUser registrationNo rcId enableDocumentMetadata
     )
 
 postOnboardingVerify :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> API.Types.ProviderPlatform.Fleet.Onboarding.VerifyType -> API.Types.ProviderPlatform.Fleet.Onboarding.VerifyReq -> Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
@@ -132,7 +132,7 @@ getOnboardingVehicleDocuments merchantShortId opCity dashboardUser rcNo rcId ena
   withDashboardFlowHandlerAPI $
     ( do
         Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
-        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.Fleet.Onboarding.getOnboardingVehicleDocuments merchantShortId opCity rcNo rcId enableDocumentMetadata
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.DashboardAuth.Fleet.Onboarding.getOnboardingVehicleDocuments merchantShortId opCity dashboardUser rcNo rcId enableDocumentMetadata
     )
 
 getOnboardingGetReferralDetails :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Environment.FlowHandler API.Types.ProviderPlatform.Fleet.Onboarding.ReferralInfoRes

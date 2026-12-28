@@ -16,6 +16,7 @@ import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
 import Kernel.Types.Common (Meters)
 import Kernel.Types.Id
+import qualified Storage.Clickhouse.ZoneLiveBooking as CHZoneBooking
 
 data BookingCancellationReasonT f = BookingCancellationReasonT
   { bookingId :: C f Text,
@@ -64,7 +65,7 @@ findAllByBookingIds ::
   m [ZoneCancellation]
 findAllByBookingIds _ [] = pure []
 findAllByBookingIds since bookingIds =
-  fmap (mapMaybe toZoneCancellation) . CH.findAll $
+  fmap (mapMaybe toZoneCancellation) . (CHZoneBooking.orThrow "cancellation reasons" =<<) . CH.findAllEither $
     CH.select $
       CH.filter_
         ( \reason ->

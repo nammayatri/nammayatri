@@ -116,6 +116,7 @@ data MessageKey
   | DASHBOARD_FORCE_PASSWORD_RESET_EMAIL
   | DASHBOARD_FORGOT_PASSWORD_EMAIL
   | DASHBOARD_PASSWORD_CHANGED_EMAIL
+  | ADDED_AS_EMERGENCY_CONTACT
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, Bounded, (Enum))
 
 type MerchantMessage = MerchantMessageD ('Safe)

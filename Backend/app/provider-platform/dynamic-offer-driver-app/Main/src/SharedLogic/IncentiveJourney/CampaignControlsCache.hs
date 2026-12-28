@@ -33,6 +33,7 @@ import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourney as QJourney
 import qualified Lib.IncentiveJourney.Storage.Queries.IncentiveJourneyMilestone as QMilestone
+import qualified Lib.IncentiveJourney.Streak as Streak
 import Storage.Beam.IncentiveJourney ()
 
 data CampaignControls = CampaignControls
@@ -42,12 +43,14 @@ data CampaignControls = CampaignControls
     controlFeatures :: Maybe A.Value,
     -- | First ordered milestone timeBounds (Nothing / Unbounded → use daily key).
     timeBounds :: Maybe TB.TimeBound,
-    -- | True only when journey has behaviour / bag milestones that need ij:bm.
+    -- | True when a milestone needs ij:bm (behaviour condition, evaluation, or NetOffEarnings).
     -- controlFeatures-only campaigns stay False (tag still used for AA/pooling/cancel).
     trackBehaviorMetrics :: Bool,
     -- | For period-scoped ij:bm keys (Day:… / Week:… / Month:…).
     journeyType :: DIJ.IncentiveJourneyType,
     campaignStartDate :: UTCTime,
+    -- | Exclusive end (startDate + streakRange periods).
+    campaignEndDate :: UTCTime,
     allowCancellationByDriver :: Bool,
     cancelEnableIn :: Mg.ControlFeatureEnableIn,
     autoAssign :: Maybe A.Value,
@@ -116,6 +119,7 @@ toControls cjm milestones journeyType =
           trackBehaviorMetrics = any CampaignTag.isBehaviorRelatedMilestone milestones,
           journeyType = journeyType,
           campaignStartDate = cjm.startDate,
+          campaignEndDate = Streak.computeStreakEndDate cjm.startDate cjm.streakRange journeyType,
           allowCancellationByDriver = parsed.allowCancellationByDriver,
           cancelEnableIn = parsed.cancelEnableIn,
           autoAssign = parsed.autoAssign,

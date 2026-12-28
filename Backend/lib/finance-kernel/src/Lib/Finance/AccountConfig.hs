@@ -21,6 +21,8 @@ module Lib.Finance.AccountConfig
     classOfAccount,
     getAccountConfig,
     getAccountConfigForAccount,
+    resolveRow,
+    toResolved,
     clearAccountConfigCache,
     cutoffTimeFor,
   )

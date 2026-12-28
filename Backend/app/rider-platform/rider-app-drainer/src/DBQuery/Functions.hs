@@ -101,6 +101,10 @@ executeQueryWithRetry pool query' maxAttempts retryDelay firstError = go (maxAtt
               T.pack $
                 "Query execution failed after " ++ show maxAttempts ++ " attempts. Last error: " ++ show lastError
 
+isUniqueViolation :: Text -> Bool
+isUniqueViolation errorMsg =
+  any (`T.isInfixOf` errorMsg) ["sqlState = \"23505\"", "violates unique constraint"]
+
 isConnectionError :: SomeException -> Bool
 isConnectionError e =
   let res = transformException e
@@ -157,12 +161,18 @@ quote :: Text -> Text
 quote t = "'" <> T.replace "'" "''" t <> "'"
 
 -- for "contents_v2" field
+numToText :: Double -> T.Text
+numToText n = if isFiniteNum n then show n else "null"
+
+isFiniteNum :: Double -> Bool
+isFiniteNum n = n == n && abs n < 1 / 0
+
 valueToText :: Value -> T.Text
 valueToText value = case value of
   SqlNull -> "null"
   SqlString t -> quote t
   SqlInteger n -> show n
-  SqlNum n -> show n
+  SqlNum n -> numToText n
   SqlValue t -> quote t
   SqlList a -> quote $ "{" <> T.intercalate "," (map valueToText' a) <> "}" -- in case of array of value of a key in object
   where
@@ -170,7 +180,7 @@ valueToText value = case value of
     valueToText' :: Value -> T.Text
     valueToText' SqlNull = "null"
     valueToText' (SqlString t) = show t -- quote' t
-    valueToText' (SqlNum n) = show n
+    valueToText' (SqlNum n) = if isFiniteNum n then show n else "null"
     valueToText' (SqlInteger n) = show n
     valueToText' (SqlValue t) = show t -- quote' t
     valueToText' (SqlList a) = "[" <> T.intercalate "," (map valueToText' a) <> "]"

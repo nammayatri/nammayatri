@@ -22,6 +22,8 @@ module Domain.Types.TranslationKeys
     preferenceLockMessageText,
     DummyRideSkipReason (..),
     dummyRideSkipReasonText,
+    CoinLabel (..),
+    coinLabelText,
     PushWord (..),
     FareSplitText (..),
     RcRuleFailure (..),
@@ -36,6 +38,7 @@ where
 
 import qualified Dashboard.Common.DriverCoins as DCoins
 import qualified DashboardAlert.Domain.Types.Audience as DAA
+import qualified Data.Text as T
 import qualified Domain.Types.Alert.AlertRequestType as DAlertType
 import qualified Domain.Types.Alert.OnboardingAlertAction as DOAA
 import Domain.Types.DocumentOnboardingStage (DocumentOnboardingStage (..), LegalStructure (..))
@@ -85,6 +88,7 @@ data TranslationKey
   | DocumentReason_Text DocumentRejectReason
   | Coins_MetroMessage DCoins.MetroRideType
   | Coins_Message DCoins.CoinMessage
+  | Coins_Label CoinLabel
   | ServiceTier_Name DST.ServiceTierType
   | ServiceTier_ShortDescription DST.ServiceTierType
   | ServiceTier_LongDescription DST.ServiceTierType
@@ -105,6 +109,9 @@ data TranslationKey
   | OfferRedemption_FareSplit FareSplitText
   | -- | Driver-facing reward type word on milestone overlays ({#rewardType#}).
     IncentiveJourney_RewardType DIJC.MilestoneRewardType
+  | -- Untyped: a name held or built by a config row (a cancellation reason, a coin event, a fare
+    -- sub-item). Stored and read under the name as given.
+    Untyped_Key Text
   deriving stock (Eq)
 
 instance Show TranslationKey where
@@ -138,6 +145,7 @@ instance Show TranslationKey where
     DocumentReason_Text r -> dotted ["DocumentReason", "Text", keyName r]
     Coins_MetroMessage m -> dotted ["Coins", "MetroMessage", keyName m]
     Coins_Message m -> dotted ["Coins", "Message", keyName m]
+    Coins_Label l -> dotted ["Coins", "Label", keyName l]
     ServiceTier_Name t -> dotted ["ServiceTier", "Name", keyName t]
     ServiceTier_ShortDescription t -> dotted ["ServiceTier", "ShortDescription", keyName t]
     ServiceTier_LongDescription t -> dotted ["ServiceTier", "LongDescription", keyName t]
@@ -154,6 +162,7 @@ instance Show TranslationKey where
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
     OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
     IncentiveJourney_RewardType t -> dotted ["IncentiveJourney", "RewardType", keyName t]
+    Untyped_Key name -> T.unpack name
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
 -- the dashboard lists such keys from where their names live (wallet items from 'allWalletReferences').
@@ -183,6 +192,7 @@ instance IsTranslationKey TranslationKey where
         map DocumentReason_Text [minBound .. maxBound],
         map Coins_MetroMessage [minBound .. maxBound],
         map Coins_Message [minBound .. maxBound],
+        map Coins_Label [minBound .. maxBound],
         map ServiceTier_Name serviceTiers,
         map ServiceTier_ShortDescription serviceTiers,
         map ServiceTier_LongDescription serviceTiers,
@@ -239,6 +249,7 @@ instance IsTranslationKey TranslationKey where
     DocumentReason_Text _ -> Nothing
     Coins_MetroMessage m -> Just (keyName m)
     Coins_Message m -> Just (keyName m)
+    Coins_Label _ -> Nothing
     ServiceTier_Name _ -> Nothing
     ServiceTier_ShortDescription _ -> Nothing
     ServiceTier_LongDescription _ -> Nothing
@@ -255,6 +266,7 @@ instance IsTranslationKey TranslationKey where
     OfferRedemption_Message _ -> Nothing
     OfferRedemption_FareSplit _ -> Nothing
     IncentiveJourney_RewardType _ -> Nothing
+    Untyped_Key _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
 allDocumentOnboardingStages =
@@ -362,6 +374,14 @@ dummyRideSkipReasonText = \case
   DriverAlreadyOnRide -> "Driver on ride"
   GpsIssue -> "GPS issue"
   UnknownReason -> "Unknown error"
+
+-- | A label in the driver's coin history.
+data CoinLabel = CampaignBonus
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text of a coin label: the fallback when no translation row exists.
+coinLabelText :: CoinLabel -> Text
+coinLabelText CampaignBonus = "Campaign bonus"
 
 -- | The praise word in the ride-started push.
 data PushWord = OfferAdjective
@@ -529,10 +549,14 @@ data DriverPushKey
   | -- Safety (sent to the driver's emergency contacts)
     DriverPush_Safety_SosResolvedSafe
   | DriverPush_Safety_LiveTrackingStopped
+  | DriverPush_Safety_EmergencyContactAdded
   | -- Dashboard config alerts
     DriverPush_ConfigAlert DAlertType.AlertRequestType DAA.DashboardAccessType
   | -- Alerts a bus trip raises to its fleet owner (the bell row and the push), by alert type
     DriverPush_FleetAlert DAlertType.AlertRequestType
+  | -- Untyped: a push name held by a config row (a scheduled notification, a nudge stage) or built
+    -- from what another service sends. Read under the name as given.
+    DriverPush_Untyped Text
   deriving stock (Eq, Generic)
 
 instance Show DriverPushKey where
@@ -542,6 +566,7 @@ instance Show DriverPushKey where
     DriverPush_IssueStatus status -> dotted ["DriverPush", "IssueStatus", keyName status]
     DriverPush_ConfigAlert requestType audience -> dotted ["DriverPush", "ConfigAlert", keyName requestType, keyName audience]
     DriverPush_FleetAlert requestType -> dotted ["DriverPush", "FleetAlert", keyName requestType]
+    DriverPush_Untyped name -> T.unpack name
     k -> dottedConstructorName k
 
 instance IsTranslationKey DriverPushKey where
@@ -662,7 +687,8 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Prepaid_BalanceUpdated,
            DriverPush_Prepaid_LowBalance,
            DriverPush_Safety_SosResolvedSafe,
-           DriverPush_Safety_LiveTrackingStopped
+           DriverPush_Safety_LiveTrackingStopped,
+           DriverPush_Safety_EmergencyContactAdded
          ]
       <> [ DriverPush_ConfigAlert requestType audience
            | requestType <- [minBound .. maxBound],
@@ -786,8 +812,10 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Prepaid_LowBalance -> Nothing
     DriverPush_Safety_SosResolvedSafe -> Just "SOS_RESOLVED_SAFE"
     DriverPush_Safety_LiveTrackingStopped -> Just "LIVE_TRACKING_STOPPED"
+    DriverPush_Safety_EmergencyContactAdded -> Nothing
     DriverPush_ConfigAlert requestType audience -> Just ("CONFIG_ALERT_" <> configAlertRequestText requestType <> "_" <> keyName audience)
     DriverPush_FleetAlert _ -> Nothing
+    DriverPush_Untyped _ -> Nothing
 
 -- | The notification type a key's first row gets when the dashboard creates it: the one the
 -- sender passes in code, so the row only carries the texts. Nothing for keys whose sender takes
@@ -874,6 +902,7 @@ pushNotificationType = \case
   DriverPush_Prepaid_LowBalance -> Just FCM.DRIVER_UNSUBSCRIBED
   DriverPush_Safety_SosResolvedSafe -> Just FCM.SOS_RESOLVED
   DriverPush_Safety_LiveTrackingStopped -> Just FCM.SOS_RESOLVED
+  DriverPush_Safety_EmergencyContactAdded -> Just FCM.EMERGENCY_CONTACT_ADDED
   DriverPush_City_Updated -> Just FCM.NEW_MESSAGE
   DriverPush_City_PlanRequired -> Just FCM.NEW_MESSAGE
   DriverPush_City_DocumentRequired -> Just FCM.NEW_MESSAGE

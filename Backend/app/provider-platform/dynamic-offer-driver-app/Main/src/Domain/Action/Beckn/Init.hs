@@ -511,7 +511,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         tripId = Nothing,
         routeCode = Nothing,
         integratedBppConfigId = Nothing,
-        bookingType = TBooking.getBookingTypeFromTripCategory tripCategory,
+        bookingType = Just (TBooking.getBookingTypeFromTripCategory tripCategory),
         ..
       }
 
@@ -648,7 +648,8 @@ validateRequest _merchantId req isOndcScheduledRideSupportEnabled = do
       quoteKind <-
         if DTrip.isSharedRouteTrip quote.tripCategory
           then -- a shared-route run's quote: the run's one booking stands for every seat (the rider platform keeps a booking
-          -- per rider); made with the quote from the first seat's init (API.Beckn.Init), its id the quote's
+          -- per rider); made with the quote on the first seat's init (API.Beckn.Init, which points the seat's init at the
+          -- live run's quote), the booking sharing the quote's id
             ValidatedSharedRun quote <$> (QRB.findById (Id quote.id.getId) >>= fromMaybeM (BookingDoesNotExist $ "shared run " <> quote.id.getId))
           else pure (ValidatedQuote quote)
       return $ ValidatedInitReq {searchRequest, quote = quoteKind}

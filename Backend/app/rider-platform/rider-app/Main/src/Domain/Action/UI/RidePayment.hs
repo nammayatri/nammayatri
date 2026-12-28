@@ -7,9 +7,8 @@ import Data.Maybe (listToMaybe)
 import qualified Data.Text as Text
 import Data.Time.Format.ISO8601 (iso8601Show)
 import qualified Domain.Types.Booking
-import qualified Domain.Types.EmailTemplate as DET
+import qualified Domain.Types.Extra.RiderCharge as RC
 import qualified Domain.Types.FareBreakup
-import qualified Domain.Types.FareBreakupInfo as DFareBreakupInfo
 import qualified Domain.Types.LocationAddress as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -21,7 +20,8 @@ import qualified Domain.Types.Person
 import qualified Domain.Types.RefundRequest as DRefundRequest
 import qualified Domain.Types.Ride
 import qualified Domain.Types.RideStatus
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import qualified Domain.Types.SupportRefund as Fields
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Types.VehicleCategory as DV
 import qualified Environment
@@ -40,11 +40,10 @@ import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
-import Lib.Finance (FinanceCtx (issuedToName))
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import Lib.Finance (FinanceCtx)
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import qualified Lib.Payment.Domain.Action as DPayment
-import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrder
 import qualified Lib.Payment.Domain.Types.PaymentTransaction as DPaymentTransaction
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
@@ -53,19 +52,19 @@ import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaym
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
-import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
-import qualified SharedLogic.Finance.Rails as FinanceRails
 import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
-import qualified SharedLogic.InvoiceEmailSchedule as SInvoiceEmailSchedule
 import SharedLogic.JobScheduler
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
-import qualified SharedLogic.Settlement as Settlement
-import qualified Storage.CachedQueries.Merchant as CQM
+import qualified SharedLogic.RiderPayment.Dues as Dues
+import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
+import qualified SharedLogic.RiderPayment.Purpose.RideFare as RideFare
+import qualified SharedLogic.RiderPayment.Purpose.Tip as Tip
+import qualified SharedLogic.RiderPayment.Refund as Refund
+import qualified SharedLogic.SupportRefund.Policy as SupportRefundPolicy
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
-import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.FareBreakup as QFareBreakup
 import qualified Storage.Queries.OfferEntity as QOfferEntity
@@ -73,9 +72,9 @@ import qualified Storage.Queries.PaymentCustomer as QPaymentCustomer
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.RefundRequest as QRefundRequest
 import qualified Storage.Queries.Ride as QRide
+import qualified Storage.Queries.SupportRefund as QSupportRefund
 import Tools.Error
 import qualified Tools.Fields as Fields
-import qualified Tools.Notifications as Notify
 import qualified Tools.Payment as TPayment
 
 data DFareBreakup = DFareBreakup
@@ -292,171 +291,10 @@ postPaymentAddTip ::
     Environment.Flow APISuccess
   )
 postPaymentAddTip (mbPersonId, merchantId) rideId tipRequest = do
-  Redis.withWaitAndLockRedisWithTimeout (SPayment.paymentJobExecLockKey rideId.getId) 10 20 50000 $ do
-    personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-    person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-    ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-    unless (ride.status `elem` [Domain.Types.RideStatus.NEW, Domain.Types.RideStatus.INPROGRESS, Domain.Types.RideStatus.COMPLETED]) $
-      throwError $ RideInvalidStatus ("Cannot tip a ride in status " <> Text.pack (show ride.status))
-    booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-    unless (booking.riderId == personId) $ throwError $ InvalidRequest "Person is not the owner of the ride"
-    when (tipRequest.amount.amount < 0) $ throwError $ InvalidRequest "Tip amount cannot be negative"
-    mbRideOfferEntity <- QOfferEntity.findByEntityIdAndEntityType rideId.getId DOfferEntity.RIDE
-    let rideDiscountAmount = maybe 0 (.discountAmount) mbRideOfferEntity
-        -- What Stripe must take off is larger than the offer's face value:
-        -- discounting the fare also removes the payment charge that sat on it.
-        -- amountSaved carries that combined reduction (payoutAmount is a separate
-        -- payout, not a discount). The face value still drives the fare maths
-        -- below, so the two must not be conflated.
-        rideCaptureDiscount = maybe rideDiscountAmount (\e -> max 0 (e.amountSaved - e.payoutAmount)) mbRideOfferEntity
-        ridePayoutAmount = maybe 0 (.payoutAmount) mbRideOfferEntity
-    let tipAmount = mkPrice (Just tipRequest.amount.currency) tipRequest.amount.amount
-        mbTipAmount = if tipRequest.amount.amount > 0 then Just tipAmount else Nothing
-    merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-    if ride.status /= Domain.Types.RideStatus.COMPLETED
-      then do
-        -- Ride is assigned or in progress: the tip is editable and an amount of 0 removes it.
-        -- The fare is not known yet, so there is nothing to charge and no payment intent to size.
-        -- The tip is folded into totalFare at ride end and captured along with the fare, and the
-        -- RIDE_TIP breakup line is rebuilt there from ride.tipAmount.
-        --
-        -- Tell the BPP *before* recording locally. The driver has to know: they may need to collect
-        -- the tip in cash, and the BPP folds it into the ride-end invoice and ledger. This call
-        -- throws on failure, so notifying first means a BPP outage leaves nothing written on either
-        -- side and the rider just retries — rather than a tip the rider sees and the driver never
-        -- gets. Retrying is safe: populateTipAmount overwrites ride.tipAmount absolutely and moves
-        -- daily_stats by a delta, so it is idempotent.
-        void $ CallBPPInternal.populateTipAmount merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId tipRequest.amount.amount
-        QRide.updateTipByRideId mbTipAmount rideId
-      else do
-        fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback rideId.getId Domain.Types.FareBreakup.RIDE (runInReplica $ QFareBreakup.findAllByEntityIdAndEntityType rideId.getId Domain.Types.FareBreakup.RIDE)
-        when (any (\fb -> fb.description == SFareBreakupInfo.tipFareBreakupTitle) fareBreakups) $ throwError $ InvalidRequest "Tip already added"
-        -- As above: notify the BPP before charging or writing anything. If this throws after the
-        -- card was already charged, the rider has paid for a tip the driver will never see, and the
-        -- duplicate-tip guard above blocks them from retrying. Notifying first makes a BPP failure a
-        -- clean, retryable abort.
-        void $ CallBPPInternal.populateTipAmount merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId tipRequest.amount.amount
-        if not ride.onlinePayment
-          then do
-            -- Cash ride: the rider has no saved card and the ride has no connected driver account,
-            -- so there is nothing to charge. Record the tip and let the BPP tell the driver to
-            -- collect it in cash; the driver-side ledger books it through the Control accounts.
-            QRide.updateTipByRideId (Just tipAmount) rideId
-            SFareBreakupInfo.addFareBreakupInfoItems rideId.getId Domain.Types.FareBreakup.RIDE [DFareBreakupInfo.FareBreakupInfoItem {description = SFareBreakupInfo.tipFareBreakupTitle, amount = tipAmount.amount, currency = tipAmount.currency}] (Just booking.merchantId) (Just booking.merchantOperatingCityId)
-          else do
-            (customerPaymentId, paymentMethodId) <- SPayment.getCustomerAndPaymentMethod booking person
-            driverAccountId <- ride.driverAccountId & fromMaybeM (RideFieldNotPresent "driverAccountId")
-            email <- mapM decrypt person.email
-            -- The gateway charges on the tip capture too, so the tip carries the same
-            -- payment charge the fare does, at the rate the ride was priced at.
-            mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
-            let tipLevied = SPayment.levyPaymentChargeOn mbPaymentCharge tipRequest.amount.amount
-            if ride.paymentStatus == Domain.Types.Ride.Completed
-              then do
-                -- Tip added after payment is captured (Completed status)
-                -- Create a new payment order for the tip and capture immediately
-                let createPaymentIntentServiceReq =
-                      DPayment.CreatePaymentIntentServiceReq
-                        { amount = tipRequest.amount.amount + tipLevied.riderGrossUp,
-                          discountAmount = 0,
-                          offerId = Nothing,
-                          -- No platform commission on a tip, but the gateway fee on it
-                          -- is still real and is recovered here.
-                          applicationFeeAmount = tipLevied.applicationFee,
-                          currency = tipRequest.amount.currency,
-                          customer = customerPaymentId,
-                          paymentMethod = paymentMethodId,
-                          receiptEmail = email,
-                          driverAccountId
-                        }
-                -- Create tip PI with distinct domainEntityId so it doesn't conflict with ride PI in findByDomainEntityId
-                let tipDomainRideId = Kernel.Types.Id.Id @Domain.Types.Ride.Ride ("tip:" <> rideId.getId)
-                mbTipPaymentIntentResp <- SPayment.makePaymentIntent person.merchantId person.merchantOperatingCityId booking.paymentMode person.id (Just tipDomainRideId) Nothing DOrder.RideHailing createPaymentIntentServiceReq Nothing False
-                whenJust mbTipPaymentIntentResp $ \tipPaymentIntentResp -> do
-                  -- Capture tip — settlement happens automatically inside chargePaymentIntent
-                  offerStatsInput <- SPayment.buildOfferStatsInput person
-                  tipPaymentCaptured <- SPayment.chargePaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode DOrder.RideHailing tipPaymentIntentResp.paymentIntentId rideId RidePaymentFinance.settledReasonTipPayment booking.riderId offerStatsInput
-                  if tipPaymentCaptured
-                    then do
-                      QRide.updateTipByRideId (Just tipAmount) rideId
-                      let tipCtx = RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId tipAmount.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-                      void $ RidePaymentFinance.createTipLedger tipCtx tipRequest.amount.amount
-                      RidePaymentFinance.regenerateRideTipInvoice rideId.getId tipRequest.amount.amount
-                    else logError $ "Failed to capture tip payment intent: " <> tipPaymentIntentResp.paymentIntentId
-              else do
-                -- Tip added before payment is captured (NotInitiated or Initiated)
-                -- Update existing payment intent (amount = fare + tip), create separate tip ledger entries
-                totalFare <- ride.totalFare & fromMaybeM (RideFieldNotPresent "totalFare")
-                fareWithTip <- totalFare `addPrice` tipAmount
-                let ridePaymentChargeAmount = SPayment.paymentChargeForAppFee ride.paymentCharge ride.paymentChargeBearer
-                -- The ride's own charge belongs in the app fee here as it does at
-                -- assignment and completion; this path was omitting it, so the
-                -- platform under-collected on any ride tipped before capture.
-                let applicationFeeAmount = fromMaybe 0 ride.commission + ridePaymentChargeAmount + tipLevied.applicationFee
-                let createPaymentIntentServiceReq =
-                      DPayment.CreatePaymentIntentServiceReq
-                        { amount = fareWithTip.amount + tipLevied.riderGrossUp,
-                          discountAmount = rideCaptureDiscount,
-                          offerId = Id <$> booking.selectedOfferId,
-                          applicationFeeAmount,
-                          currency = fareWithTip.currency,
-                          customer = customerPaymentId,
-                          paymentMethod = paymentMethodId,
-                          receiptEmail = email,
-                          driverAccountId
-                        }
-                -- Lookup existing order for retry handling
-                mbExistingOrderId <- SPayment.getOrderIdForRide rideId
-                -- Update the PI amount to include tip. We still pass the current
-                -- ledger info here — the core-entries guard inside makePaymentIntent
-                -- compares newTotal vs. oldTotal, and since tip is not part of
-                -- ledger core (handled separately via createTipLedger), the
-                -- existing core entries won't be disturbed.
-                tipRideFareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback rideId.getId Domain.Types.FareBreakup.RIDE (QFareBreakup.findAllByEntityIdAndEntityType rideId.getId Domain.Types.FareBreakup.RIDE)
-                let tipLedgerCtx =
-                      RidePaymentFinance.applyBookingProviderFieldsToCtx booking $
-                        (RidePaymentFinance.buildRiderFinanceCtx person.merchantId.getId person.merchantOperatingCityId.getId totalFare.currency True person.id.getId ride.id.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city]))
-                          { issuedToName = person.firstName
-                          }
-                let tipLedgerInfo = SPayment.buildLedgerInfoFromBreakups booking.riderTaxRates booking.fareSettlementType totalFare.amount tipRideFareBreakups rideDiscountAmount (SOffer.offerEntityIncludedCharges mbRideOfferEntity) ridePayoutAmount applicationFeeAmount tipLedgerCtx
-                mbPaymentIntentResp <- SPayment.makePaymentIntent person.merchantId person.merchantOperatingCityId booking.paymentMode person.id (Just rideId) mbExistingOrderId DOrder.RideHailing createPaymentIntentServiceReq (Just tipLedgerInfo) False
-                case mbPaymentIntentResp of
-                  Nothing -> do
-                    logDebug $ "makePaymentIntent (tip-applied): breakups=" <> show tipRideFareBreakups <> " discount=" <> show rideDiscountAmount <> " payout=" <> show ridePayoutAmount <> " platformFee=" <> show applicationFeeAmount <> " -> ledgerInfo=" <> show tipLedgerInfo
-                    -- Create separate PENDING tip ledger entry via dedicated function
-                    let tipCtx = RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId tipAmount.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-                    void $ RidePaymentFinance.createTipLedger tipCtx tipRequest.amount.amount
-                    when (ride.status == Domain.Types.RideStatus.COMPLETED) $ do
-                      let discountApplicableFareAmountTaxIncl = snd (SOffer.offerFareCtx booking.fareSettlementType totalFare.amount tipRideFareBreakups)
-                      SPayment.zeroEffectivePaymentDueToOffer booking.merchantId booking.merchantOperatingCityId rideId person booking.selectedOfferId fareWithTip.currency discountApplicableFareAmountTaxIncl rideDiscountAmount tipLedgerInfo booking
-                      RidePaymentFinance.regenerateRideTipInvoice rideId.getId tipAmount.amount
-                  Just paymentIntentResp -> do
-                    -- Create separate PENDING tip ledger entry via dedicated function
-                    let tipCtx = RidePaymentFinance.buildRiderFinanceCtx booking.merchantId.getId booking.merchantOperatingCityId.getId tipAmount.currency True person.id.getId rideId.getId Nothing Nothing (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-                    void $ RidePaymentFinance.createTipLedger tipCtx tipRequest.amount.amount
-                    -- Capture immediately — old auth was cancelled, new PI needs fresh capture
-                    when (ride.status == Domain.Types.RideStatus.COMPLETED) $ do
-                      offerStatsInput <- SPayment.buildOfferStatsInput person
-                      paymentCaptured <- SPayment.chargePaymentIntent booking.merchantId booking.merchantOperatingCityId booking.paymentMode DOrder.RideHailing paymentIntentResp.paymentIntentId rideId RidePaymentFinance.settledReasonRidePayment booking.riderId offerStatsInput
-                      if paymentCaptured
-                        then do
-                          QRide.markPaymentStatus Domain.Types.Ride.Completed rideId
-                          RidePaymentFinance.regenerateRideTipInvoice rideId.getId tipAmount.amount
-                          SPayment.notifyBppPaymentStatus True rideId
-                        else do
-                          QRide.markPaymentStatus Domain.Types.Ride.Failed rideId
-                          SPayment.notifyBppPaymentStatus False rideId
-                          logError $ "Failed to capture payment intent after tip: " <> paymentIntentResp.paymentIntentId
-                QRide.updateTipByRideId (Just tipAmount) rideId
-                let tipFarePrice = mkPriceFromAPIEntity tipRequest.amount
-                SFareBreakupInfo.addFareBreakupInfoItems rideId.getId Domain.Types.FareBreakup.RIDE [DFareBreakupInfo.FareBreakupInfoItem {description = SFareBreakupInfo.tipFareBreakupTitle, amount = tipFarePrice.amount, currency = tipFarePrice.currency}] (Just booking.merchantId) (Just booking.merchantOperatingCityId)
+  personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  Tip.addTip person merchantId rideId tipRequest
   return Success
-
-applicationFeeAmountForTipAmount :: API.Types.UI.RidePayment.AddTipRequest -> HighPrecMoney
-applicationFeeAmountForTipAmount tipRequest = do
-  let cardFixedCharges = HighPrecMoney 0.3
-  let cardPercentageCharges = 0.029 -- 2.9%
-  HighPrecMoney (tipRequest.amount.amount.getHighPrecMoney * cardPercentageCharges) + cardFixedCharges
 
 getPaymentCustomer ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -558,8 +396,15 @@ buildRefundRequestRow ctx evidenceS3Path code description requestedAmount refund
   pure
     DRefundRequest.RefundRequest
       { id = newId,
-        orderId = ctx.orderId,
-        transactionId = ctx.transaction.id,
+        requestType = Just DRefundRequest.STANDARD,
+        stage = Nothing,
+        subjectId = Nothing,
+        raisedById = Nothing,
+        currentPool = Nothing,
+        currentDeadline = Nothing,
+        supportDetails = Nothing,
+        orderId = Just ctx.orderId,
+        transactionId = Just ctx.transaction.id,
         transactionAmount = ctx.transaction.amount,
         currency = ctx.transaction.currency,
         refundPurpose = ctx.refundPurpose,
@@ -636,11 +481,6 @@ refundableAmounts rideId ctx = do
         Domain.Types.FareBreakup.PARKING -> (li.parkingCharge - fst li.offerChargesDiscount.parking, li.parkingChargeVat - snd li.offerChargesDiscount.parking)
         Domain.Types.FareBreakup.CANCELLATION_FEE -> (li.cancellationCharge - fst li.offerChargesDiscount.cancellationFee, li.cancellationTax - snd li.offerChargesDiscount.cancellationFee)
 
--- | Build the per-component refund DTOs the BPP consumes (FareComponent → its Text tag).
-mkRefundLedgerComponents :: [RidePaymentFinance.RefundComponentSplit] -> [CallBPPInternal.RefundLedgerComponent]
-mkRefundLedgerComponents =
-  map (\s -> CallBPPInternal.RefundLedgerComponent {component = s.component, fareAmount = s.fareAmount, taxAmount = s.vatAmount, refundShare = s.refundShare})
-
 createPath ::
   (MonadTime m, MonadReader r m, HasField "s3Env" r (S3Env m)) =>
   Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
@@ -679,7 +519,7 @@ getPaymentRefundRequest (mbPersonId, _merchantId) rideId = do
   SPayment.getOrderIdForRide rideId >>= \case
     Nothing -> pure $ API.Types.UI.RidePayment.RefundRequestListResp {refundRequests = []}
     Just orderId -> do
-      rows <- QRefundRequest.findAllByOrderId orderId
+      rows <- QRefundRequest.findAllByOrderId (Just orderId)
       forM_ rows $ \rr ->
         unless (rr.personId == personId) $
           throwError $ InvalidRequest "Person is not the owner of the ride"
@@ -709,7 +549,7 @@ defaultRefundDescriptionOf description = find ((== description) . snd) (map defa
 -- reader's language, a typed one as typed.
 refundDescriptionText :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> Maybe Language -> Text -> Environment.Flow TranslatedText
 refundDescriptionText merchantOperatingCityId mbLanguage description = case defaultRefundDescriptionOf description of
-  Just (key, english) -> CQTranslations.findTranslatedText merchantOperatingCityId mbLanguage key english
+  Just (key, english) -> translatedTextWithFallback english <$> CQTranslations.findTextByKey merchantOperatingCityId mbLanguage key
   Nothing -> pure (textAsReceived description)
 
 -- | Per-component fare+tax breakdown for a ride — the refundable options feeding
@@ -796,7 +636,7 @@ fetchPaymentRefundRequestInfo ::
   DRefundRequest.RefundRequest ->
   Environment.Flow resp
 fetchPaymentRefundRequestInfo h refreshRefunds refundRequest = do
-  let orderId = refundRequest.orderId
+  orderId <- QRefundRequest.orderIdOf refundRequest
   eResult <- Redis.whenWithLockRedisAndReturnValue (refundRequestProccessingKey orderId) 60 $ do
     h.validateRefundRequestOwner refundRequest
     evidence <- fetchEvidenceFromS3 refundRequest
@@ -806,14 +646,14 @@ fetchPaymentRefundRequestInfo h refreshRefunds refundRequest = do
         rideId <- SPayment.getRideIdForOrder orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> orderId.getId)
         ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
         booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-        mbResult <- SPayment.getRefundStatusForOrder refundRequest.merchantId refundRequest.merchantOperatingCityId booking.paymentMode refundRequest.orderId refundRequest.refundsId
+        mbResult <- SPayment.getRefundStatusForOrder refundRequest.merchantId refundRequest.merchantOperatingCityId booking.paymentMode orderId refundRequest.refundsId
         case mbResult of
           Nothing -> pure $ h.mkRefundRequestInfoResp refundRequest evidence Nothing Nothing Nothing
           Just result -> do
-            let updStatus = SPayment.refundStatusToRequestStatus result.status
-                refundId = Kernel.Types.Id.Id result.refundId
-            processRefundResult refundRequest updStatus (Just refundId)
-            let updRefundRequest = refundRequest{DRefundRequest.refundsId = Just refundId, DRefundRequest.status = updStatus}
+            -- the gateway's answer lands through the kernel; the request follows the transfer
+            let refundId = Kernel.Types.Id.Id result.refundId
+            Refund.landAttempt Refund.fullAfterEffects refundId result.status False
+            updRefundRequest <- fromMaybe refundRequest <$> QRefundRequest.findById refundRequest.id
             mbRefunds <- h.fetchRefunds refundId
             pure $ h.mkRefundRequestInfoResp updRefundRequest evidence (Just result.status) result.errorCode (refundSupportReferences <$> mbRefunds)
       else do
@@ -848,25 +688,32 @@ createPaymentRefundRequest ::
   RefundRequestCreateHandler resp ->
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Environment.Flow resp
+
+-- | The Charge a refund request is raised against, for the city's policy on refunds.
+chargePurposeOfRefund :: DRefundRequest.RefundPurpose -> Kernel.Prelude.Maybe RC.ChargePurpose
+chargePurposeOfRefund = \case
+  DRefundRequest.RIDE_FARE -> Just RC.RideFare
+  DRefundRequest.CANCELLATION_FEE -> Just RC.CancellationFee
+  DRefundRequest.BOOKING_DEPOSIT -> Just RC.BookingDeposit
+  DRefundRequest.TICKET_FARE -> Nothing
+
 createPaymentRefundRequest h rideId = do
   orderId <- SPayment.getOrderIdForRide rideId >>= fromMaybeM (InvalidRequest $ "No payment order found for ride " <> rideId.getId <> " — cash/offline rides cannot be refunded")
   eResult <- Redis.whenWithLockRedisAndReturnValue (refundRequestProccessingKey orderId) 60 $ do
-    existingRequests <- QRefundRequest.findAllByOrderId orderId
+    existingRequests <- QRefundRequest.findAllByOrderId (Just orderId)
     when (any (\r -> r.status `elem` [DRefundRequest.OPEN, DRefundRequest.APPROVED]) existingRequests) $
       throwError (InvalidRequest $ "A refund request is already in process for this order; please retry after it is resolved. Order: " <> orderId.getId)
     ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
     booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-    -- Per-city kill-switch: refunds are rejected outright unless the city's rider_config enables them.
-    riderConfig <-
-      getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-        >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
-    unless (fromMaybe False riderConfig.enablePaymentRefunds) $
-      throwError (InvalidRequest "Payment refunds are not enabled for this city")
     h.validateRefundRequester booking
     refundPurpose <- case ride.status of
       Domain.Types.RideStatus.COMPLETED -> pure DRefundRequest.RIDE_FARE
       Domain.Types.RideStatus.CANCELLED -> pure DRefundRequest.CANCELLATION_FEE
       _ -> throwError $ RideInvalidStatus ("Refund request available only for COMPLETED or CANCELLED ride. Ride status: " <> show ride.status)
+    -- Per-city kill-switch: the city's policy for this purpose must allow refund requests.
+    refundsEnabled <- maybe (pure False) (ChargePolicy.refundsEnabledFor booking.merchantOperatingCityId) (chargePurposeOfRefund refundPurpose)
+    unless refundsEnabled $
+      throwError (InvalidRequest "Payment refunds are not enabled for this city")
     unless (ride.paymentStatus == Domain.Types.Ride.Completed) $
       throwError (RideInvalidStatus $ "Ride payment is not completed yet. Payment status: " <> show ride.paymentStatus)
     unless ride.onlinePayment $ throwError (InvalidRequest "Could not refund cash ride")
@@ -913,137 +760,49 @@ validateRefundComponents rideId booking comps = do
     -- Compare at currency precision: the app only ever sees cent-rounded totals (PriceAPIEntity
     -- rounds at serialization) and echoes them back, so a raw comparison spuriously rejects a
     -- full-component refund whenever the true cap rounds up (e.g. cap 25.7953 shown as 25.80).
-    when (roundAmountByCurrency' booking.estimatedFare.currency (already + requested) > roundAmountByCurrency' booking.estimatedFare.currency cap) $
+    when (roundAmountByCurrency booking.estimatedFare.currency (already + requested) > roundAmountByCurrency booking.estimatedFare.currency cap) $
       throwError
         ( InvalidRequest $
             "Refund for " <> show c.component <> " (already " <> show already <> " + requested " <> show requested
               <> ") exceeds the refundable cap "
               <> show cap
         )
+  -- Support refunds are not split by component, so they are held against the ride's total.
+  supportRefunds <- filter (SupportRefundPolicy.countsTowardsCumulative . (.status)) <$> QSupportRefund.findAllBySubjectId rideId.getId
+  unless (null supportRefunds) $ do
+    let allComponents = [minBound .. maxBound]
+        rounded = roundAmountByCurrency booking.estimatedFare.currency
+        paid = sum $ map (uncurry (+) . componentAmounts) allComponents
+        refunded = sum (map (.amount) supportRefunds) + sum (map (RidePaymentFinance.settledRefundByComponent refundEntries) allComponents)
+        requested = sum $ map (.amount.amount) comps
+    when (SupportRefundPolicy.exceedsPaidAmount (Just $ rounded paid) 0 (rounded $ refunded + requested)) $
+      throwError (InvalidRequest $ "Refund of " <> show requested <> " exceeds what is left to refund on this ride (paid " <> show paid <> ", already refunded or being refunded " <> show refunded <> ")")
 
--- | Side-effects for the OPEN→APPROVED transition. Called from Dashboard /respond
---   and /initiate after the row's status flip.
-processRefundRaised :: DRefundRequest.RefundRequest -> Environment.Flow ()
-processRefundRaised refundRequest = do
-  rideId <- SPayment.getRideIdForOrder refundRequest.orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> refundRequest.orderId.getId)
-  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  let amount = fromMaybe refundRequest.transactionAmount refundRequest.refundsAmount
-      ctx =
+-- | What a refund request gives back, per component, and the platform-funded discount recovered from
+--   the driver's side when ops said so. The inputs of 'SharedLogic.RiderPayment.Charge.refundSettled'.
+refundSplitsFor ::
+  Domain.Types.Booking.Booking ->
+  Domain.Types.Ride.Ride ->
+  DRefundRequest.RefundRequest ->
+  Environment.Flow ([RidePaymentFinance.RefundComponentSplit], Kernel.Types.Common.HighPrecMoney)
+refundSplitsFor booking ride refundRequest = do
+  let ctx =
         RidePaymentFinance.buildRiderFinanceCtx
           booking.merchantId.getId
           booking.merchantOperatingCityId.getId
           refundRequest.currency
           True
           refundRequest.personId.getId
-          rideId.getId
+          ride.id.getId
           Nothing
           Nothing
           (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-  splits <- computeRefundSplits rideId refundRequest ctx
+  splits <- computeRefundSplits ride.id refundRequest ctx
   discountRecovery <-
     if refundRequest.deductFromDriver == Just True
-      then RidePaymentFinance.refundDiscountRecovery splits <$> RidePaymentFinance.findRidePaymentEntries rideId.getId
+      then RidePaymentFinance.refundDiscountRecovery splits <$> RidePaymentFinance.findRidePaymentEntries ride.id.getId
       else pure 0
-  RidePaymentFinance.createRefundRaisedLedger ctx (RidePaymentFinance.ledgerTaxRegime booking.riderTaxRates [] ctx) refundRequest.id splits discountRecovery >>= \case
-    Left err -> throwError $ InternalError $ "Failed to write refund raise ledger for refund request " <> refundRequest.id.getId <> ": " <> show err
-    Right _ -> pure ()
-  merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
-  CallBPPInternal.refundLedger merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId $
-    CallBPPInternal.RefundLedgerReq
-      { refundRequestId = refundRequest.id.getId,
-        refundsAmount = amount,
-        deductFromDriver = refundRequest.deductFromDriver,
-        refundRequestStatus = CallBPPInternal.APPROVED,
-        refundComponents = Just (mkRefundLedgerComponents splits)
-      }
-
--- | Side-effects for the APPROVED→REFUNDED transition. Dispatched by processRefundResult
---   when Stripe confirms success.
-processRefundSucceeded :: DRefundRequest.RefundRequest -> Environment.Flow ()
-processRefundSucceeded refundRequest = do
-  rideId <- SPayment.getRideIdForOrder refundRequest.orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> refundRequest.orderId.getId)
-  -- Re-fire guard: the 3 status-refresh hooks can re-enter this REFUNDED transition, and the
-  -- cumulative refund invoice would double-count, so gate the one-shot side-effects (invoice,
-  -- BPP call) on the ledger dedup signal. The settle+zero-out is NOT gated: it is internally
-  -- idempotent, so a re-fire heals a crash between the settle and the zero-out reversal.
-  alreadyRecorded <- RidePaymentFinance.refundSucceededAlreadyRecorded refundRequest.id
-  when alreadyRecorded $
-    logInfo $ "processRefundSucceeded: refundRequest " <> refundRequest.id.getId <> " already has settled legs; skipping invoice + BPP REFUNDED call"
-  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  let amount = fromMaybe refundRequest.transactionAmount refundRequest.refundsAmount
-      ctx =
-        RidePaymentFinance.buildRiderFinanceCtx
-          booking.merchantId.getId
-          booking.merchantOperatingCityId.getId
-          refundRequest.currency
-          True
-          refundRequest.personId.getId
-          rideId.getId
-          Nothing
-          Nothing
-          (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
-  void $ RidePaymentFinance.createRefundSucceededLedger refundRequest.id
-  unless alreadyRecorded $ do
-    splits <- computeRefundSplits rideId refundRequest ctx
-    refundInvoiceCreated <- RidePaymentFinance.createRefundInvoice rideId.getId refundRequest.id.getId splits
-    when refundInvoiceCreated $
-      SInvoiceEmailSchedule.scheduleInvoiceEmail booking.merchantId booking.merchantOperatingCityId rideId DET.REFUND_INVOICE (Just refundRequest.id.getId)
-    merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
-    CallBPPInternal.refundLedger merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId $
-      CallBPPInternal.RefundLedgerReq
-        { refundRequestId = refundRequest.id.getId,
-          refundsAmount = amount,
-          deductFromDriver = refundRequest.deductFromDriver,
-          refundRequestStatus = CallBPPInternal.REFUNDED,
-          refundComponents = Just (mkRefundLedgerComponents splits) -- BPP builds its per-component refund + negative Commission invoices from these
-        }
-
--- | APPROVED→FAILED: void the pending refund legs on both BAP and BPP (no invoice — none until
---   success). Idempotent; processRefundResult only calls this on a genuine status transition.
-processRefundFailed :: DRefundRequest.RefundRequest -> Environment.Flow ()
-processRefundFailed refundRequest = do
-  rideId <- SPayment.getRideIdForOrder refundRequest.orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> refundRequest.orderId.getId)
-  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  let amount = fromMaybe refundRequest.transactionAmount refundRequest.refundsAmount
-  RidePaymentFinance.voidRefundRaisedLedger refundRequest.id
-  merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
-  CallBPPInternal.refundLedger merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId $
-    CallBPPInternal.RefundLedgerReq
-      { refundRequestId = refundRequest.id.getId,
-        refundsAmount = amount,
-        deductFromDriver = refundRequest.deductFromDriver,
-        refundRequestStatus = CallBPPInternal.FAILED,
-        refundComponents = Nothing
-      }
-
--- | Apply an async Stripe result to an APPROVED refund_request: update status + notify, then
---   dispatch side-effects — REFUNDED settles + invoices, FAILED voids (BAP + BPP). Idempotent
---   (re-fire with same status is a no-op). Shared by all 3 hooks (approve/retry, webhook, /info).
-processRefundResult ::
-  DRefundRequest.RefundRequest ->
-  DRefundRequest.RefundRequestStatus ->
-  Maybe (Kernel.Types.Id.Id DRefunds.Refunds) ->
-  Environment.Flow ()
-processRefundResult refundRequest updStatus mbRefundsId =
-  if refundRequest.status /= updStatus || (isJust mbRefundsId && refundRequest.refundsId /= mbRefundsId)
-    then do
-      case mbRefundsId of
-        Just rid -> QRefundRequest.updateRefundIdAndStatus (Just rid) updStatus refundRequest.id
-        Nothing -> QRefundRequest.updateRefundStatus updStatus refundRequest.id
-      rideId <- SPayment.getRideIdForOrder refundRequest.orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> refundRequest.orderId.getId)
-      QRide.updateRefundRequestStatus (Just updStatus) rideId
-      let updRefundRequest = refundRequest{DRefundRequest.status = updStatus, DRefundRequest.refundsId = mbRefundsId <|> refundRequest.refundsId}
-      Notify.notifyRefunds updRefundRequest
-      -- Canonical money status on the kernel transfer row (keyed by the Refunds attempt
-      -- id); the refund ledger legs below are unchanged. Missing row = pre-migration.
-      whenJust ((,) <$> updRefundRequest.refundsId <*> FinanceRails.refundRequestStatusToTransferStatus updStatus) $ \(rid, transferStatus) ->
-        FinanceRails.updateRideRefundTransferStatus rid.getId Nothing transferStatus
-      when (updStatus == DRefundRequest.REFUNDED) $ processRefundSucceeded updRefundRequest
-      when (updStatus == DRefundRequest.FAILED) $ processRefundFailed updRefundRequest
-    else logInfo $ "processRefundResult: no-op for refundRequest " <> refundRequest.id.getId <> " — status already " <> show updStatus <> "; side-effects (BAP settle/invoice, BPP call) not re-fired"
+  pure (splits, discountRecovery)
 
 fetchEvidenceFromS3 :: DRefundRequest.RefundRequest -> Environment.Flow (Maybe Text)
 fetchEvidenceFromS3 refundRequest = forM refundRequest.evidenceS3Path $ \evidenceS3Path -> do
@@ -1052,7 +811,7 @@ fetchEvidenceFromS3 refundRequest = forM refundRequest.evidenceS3Path $ \evidenc
       S3.get $ Text.unpack evidenceS3Path
   case eImage of
     Left _err -> do
-      logError $ "Evidence image locked: " <> refundRequest.orderId.getId
+      logError $ "Evidence image locked for refund request: " <> refundRequest.id.getId
       throwError (InvalidRequest "Evidence image locked")
     Right image -> pure image
 
@@ -1070,10 +829,10 @@ getPaymentGetDueAmount ::
 getPaymentGetDueAmount (mbPersonId, _) = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  SPayment.getDuesForPerson person
+  duesResp <- Dues.duesView person
+  pure $ maybe duesResp (`roundPriceByCurrency` duesResp) duesResp.currency
 
--- | SIMPLIFIED: Clear pending dues by creating NEW payment order and DEBT_SETTLEMENT invoice
--- Creates a new order for the total due amount and settles parent invoices on success
+-- | Clear the rider's dues: a wallet top-up of exactly the negative balance (SharedLogic.RiderPayment.Purpose.RideFare).
 postPaymentClearDues ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
       Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
@@ -1084,19 +843,13 @@ postPaymentClearDues ::
 postPaymentClearDues (mbPersonId, _merchantId) req = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  duesResp <- SPayment.getDuesForPerson person
-  when (duesResp.totalDueAmount <= 0 || null duesResp.rides) $
-    throwError $ InvalidRequest "No pending dues to clear"
-  paymentMethodId <- case req.paymentMethodId of
-    Just pmId ->
-      findCustomerCard person pmId >>= \case
-        Nothing -> throwError $ InvalidRequest "Payment method doesn't belong to Customer"
-        Just _ -> return pmId
-    Nothing -> SPayment.getDefaultPaymentMethodForDues person
-  SPayment.clearDuesForPerson person paymentMethodId
+  mbPaymentMethodId <- forM req.paymentMethodId $ \pmId ->
+    findCustomerCard person pmId >>= \case
+      Nothing -> throwError $ InvalidRequest "Payment method doesn't belong to Customer"
+      Just _ -> pure pmId
+  Dues.clearDues person mbPaymentMethodId False
 
--- | Capture PENDING payment for a ride. Settles ledger entries and updates ride status.
---   Returns error if no pending entries found or caller is not the ride owner.
+-- | Collect a completed ride whose fare is still unsettled, now.
 postPaymentRideCapture ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
       Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
@@ -1107,36 +860,16 @@ postPaymentRideCapture ::
 postPaymentRideCapture (mbPersonId, _merchantId) rideId = do
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  Redis.withWaitAndLockRedisWithTimeout (SPayment.paymentJobExecLockKey rideId.getId) 10 20 50000 $ do
-    pendingEntries <- RidePaymentFinance.findUnsettledRidePaymentEntries rideId.getId
-    when (null pendingEntries) $
-      throwError $ InvalidRequest "No pending payment found for this ride"
-    ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
-    booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-    unless (booking.riderId == personId) $
-      throwError $ InvalidRequest "Person is not the owner of the ride"
-    orderId <- SPayment.getOrderIdForRide rideId >>= fromMaybeM (InvalidRequest "No payment order found for this ride")
-    paymentOrder <- QPaymentOrder.findById orderId >>= fromMaybeM (InvalidRequest "Payment order not found")
-    let paymentIntentId = paymentOrder.paymentServiceOrderId
-    offerStatsInput <- SPayment.buildOfferStatsInput person
-    paymentCharged <-
-      SPayment.chargePaymentIntent
-        booking.merchantId
-        booking.merchantOperatingCityId
-        booking.paymentMode
-        DOrder.RideHailing
-        paymentIntentId
-        ride.id
-        RidePaymentFinance.settledReasonRidePayment
-        booking.riderId
-        offerStatsInput
-    if paymentCharged
-      then do
-        -- Settlement already done inside chargePaymentIntent
-        QRide.markPaymentStatus Domain.Types.Ride.Completed ride.id
-      else do
-        QRide.markPaymentStatus Domain.Types.Ride.Failed ride.id
-        throwError $ InvalidRequest "Payment capture failed. Please try again."
+  ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
+  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  unless (booking.riderId == personId) $
+    throwError $ InvalidRequest "Person is not the owner of the ride"
+  pendingEntries <- RidePaymentFinance.findUnsettledRidePaymentEntries rideId.getId
+  when (null pendingEntries) $
+    throwError $ InvalidRequest "No pending payment found for this ride"
+  paid <- RideFare.captureNow ride booking person
+  unless paid $
+    throwError $ InvalidRequest "Payment capture failed. Please try again."
   pure Success
 
 postPaymentVerifyVpa ::

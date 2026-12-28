@@ -35,7 +35,13 @@ data JournalEntryTransaction = JournalEntryTransaction
   }
   deriving (Generic)
 
-data ReferenceType = SubscriptionPurchase | Booking | Payout | TdsReimbursementRequest deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data ReferenceType
+  = SubscriptionPurchase
+  | Booking
+  | Payout
+  | TdsReimbursementRequest
+  | LedgerAdjustmentRequest
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ReferenceType)
 

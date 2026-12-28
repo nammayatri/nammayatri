@@ -18,7 +18,6 @@ import qualified Domain.Action.UI.BBPS as BBPS
 import qualified Domain.Action.UI.FRFSTicketService as FRFSTicketService
 import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
-import qualified Domain.Action.UI.Payment as DPaymentAction
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Kernel.External.MasterCloudForward (HasMasterCloudForwarder)
@@ -42,6 +41,7 @@ import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import SharedLogic.JobScheduler
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import Storage.Beam.Payment ()
 import qualified Storage.Queries.Person as QPerson
 import qualified Tools.Fields as Fields
@@ -167,5 +167,6 @@ processPaymentOrder merchantId merchantOperatingCityId paymentOrder = do
       Payment.BBPS -> do
         paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler mId paymentStatusResp
         pure (paymentFulfillStatus, Nothing, Nothing)
-      Payment.BookingDeposit -> DPaymentAction.bookingDepositOrderStatusHandler False orderId mId paymentStatusResp
+      Payment.BookingDeposit -> BeforeConfirm.onOrderStatus False orderId paymentStatusResp
+      Payment.RideBooking -> BeforeConfirm.onOrderStatus False orderId paymentStatusResp
       _ -> SPayment.fallbackOrderStatusHandler paymentStatusResp

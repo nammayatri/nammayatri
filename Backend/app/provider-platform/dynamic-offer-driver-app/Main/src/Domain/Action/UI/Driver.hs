@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# OPTIONS_GHC -freduction-depth=0 #-}
 
 module Domain.Action.UI.Driver
   ( DriverInformationRes (..),
@@ -171,6 +172,7 @@ import qualified Domain.Types.DriverStats as DStats
 import Domain.Types.Estimate
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import Domain.Types.FareParameters
+import Domain.Types.FareParametersAPIEntity (FareParametersAPIEntity, mkFareParametersAPIEntity)
 import qualified Domain.Types.FarePolicy as Fields
 import qualified Domain.Types.FleetConfig as Fields
 import qualified Domain.Types.FleetDriverAssociation as FDA
@@ -303,6 +305,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Types as SOnboardingFlags
+import SharedLogic.DriverOnboarding.ProfilePhoto (storeDriverProfilePhoto)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnlineHoursCache as DriverOnlineHoursCache
 import SharedLogic.DriverPool as DP
@@ -757,7 +760,7 @@ data BookingAPIEntity = BookingAPIEntity
     taxRates :: Maybe Tax.DriverTaxRates,
     currency :: Currency,
     estimatedDuration :: Maybe Seconds,
-    fareParams :: FareParameters,
+    fareParams :: FareParametersAPIEntity,
     tollNames :: Maybe [Text],
     billingCategory :: SLT.BillingCategory,
     createdAt :: UTCTime,
@@ -1968,7 +1971,7 @@ buildOperatorInfo person = do
         createdAt = person.createdAt
       }
 
-makeDriverInformationRes :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, BeamFlow m r, HasKafkaProducer r) => Id DMOC.MerchantOperatingCity -> DriverLocksView -> DriverEntityRes -> DriverInformation -> DM.Merchant -> Maybe DR.DriverReferral -> DriverStats -> DDGR.CachedGoHomeRequest -> Maybe [LYT.TagNameValueExpiry] -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DR.DriverReferral -> Maybe Text -> Maybe FDA.FleetDriverAssociation -> Maybe FDA.FleetDriverAssociation -> Maybe Bool -> m DriverInformationRes
+makeDriverInformationRes :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, BeamFlow m r, HasKafkaProducer r, Redis.HedisLTSFlowEnv r) => Id DMOC.MerchantOperatingCity -> DriverLocksView -> DriverEntityRes -> DriverInformation -> DM.Merchant -> Maybe DR.DriverReferral -> DriverStats -> DDGR.CachedGoHomeRequest -> Maybe [LYT.TagNameValueExpiry] -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DR.DriverReferral -> Maybe Text -> Maybe FDA.FleetDriverAssociation -> Maybe FDA.FleetDriverAssociation -> Maybe Bool -> m DriverInformationRes
 makeDriverInformationRes merchantOpCityId lockView DriverEntityRes {..} driverInfo merchant referralCode driverStats dghInfo personTags currentDues manualDues operatorReferral operatorId mbInactiveFda mbActiveFda mbFleetInfo = do
   -- The locks were worked out with the driver entity: reuse them (no vehicle means none were, so read the lock).
   mbLockedFda <- maybe (DPP.lockCashRide driverInfo mbActiveFda) (\(locks, _) -> pure (DPP.withLockedCashRide locks <$> mbActiveFda)) lockView.withLocks
@@ -2089,7 +2092,16 @@ makeDriverInformationRes merchantOpCityId lockView DriverEntityRes {..} driverIn
   hasActiveRc <- isJust <$> QRCAssociation.findActiveAssociationByDriver id True
   availableForRidesInfo <- AvailableForRides.getAvailableForRidesInfo merchantConfig id personTags
   activeProfileWarnings <- BT.readProfileWarnings BTT.DRIVER id.getId
-  let nudgeRideActive = fromMaybe False driverInfo.onNudgeRide
+  nudgeRideActive <-
+    if fromMaybe False driverInfo.onNudgeRide
+      then
+        Ride.notOnNudgeRide id >>= \veryMuchNotOnNudgeRide ->
+          if veryMuchNotOnNudgeRide
+            then do
+              fork "Update Wrongly Set OnNudgeRide" $ QDriverInformation.updateOnNudgeRide (Just False) id
+              return False
+            else return True
+      else return False
   getConfig (GoHomeConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (InvalidRequest $ "GoHome Config not found for MerchantOperatingCity: " <> merchantOpCityId.getId) >>= \cfg ->
     return $
       DriverInformationRes
@@ -2175,21 +2187,30 @@ getNearbySearchRequests (driverId, _, merchantOpCityId) searchTryIdReq = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let cancellationScoreRelatedConfig = mkCancellationScoreRelatedConfig transporterConfig
   cancellationRatio <- DP.getLatestCancellationRatio cancellationScoreRelatedConfig merchantOpCityId (cast driverId)
+  -- The language the tier names are shown in: read for the first card that is built, and kept for the rest.
+  driverLanguageRef <- newIORef Nothing
+  let getDriverLanguage =
+        readIORef driverLanguageRef >>= \case
+          Just language -> pure language
+          Nothing -> do
+            language <- fromMaybe Maps.ENGLISH . (.language) <$> (QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId))
+            writeIORef driverLanguageRef (Just language)
+            pure language
   -- Skip cards whose searchTry is no longer ACTIVE (e.g. the original round after a reallocation): accepting them only returns 409.
-  searchRequestForDriverAPIEntity <- catMaybes <$> mapM (buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig) nearbyReqs
+  searchRequestForDriverAPIEntity <- catMaybes <$> mapM (buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage) nearbyReqs
   case searchTryIdReq of
     Just stid -> do
       let filteredSearchRequestForDriverAPIEntity = filter (\srfd -> srfd.searchTryId == stid) searchRequestForDriverAPIEntity
       return $ GetNearbySearchRequestsRes filteredSearchRequestForDriverAPIEntity
     Nothing -> return $ GetNearbySearchRequestsRes searchRequestForDriverAPIEntity
   where
-    buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq = do
+    buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq = do
       let searchTryId = nearbyReq.searchTryId
       searchTry <- QST.findById searchTryId >>= fromMaybeM (SearchTryNotFound searchTryId.getId)
       if searchTry.status /= DST.ACTIVE
         then pure Nothing
-        else Just <$> (USRD.getSentEntity nearbyReq >>= maybe (buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq searchTry) pure)
-    buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq searchTry = do
+        else Just <$> (USRD.getSentEntity nearbyReq >>= maybe (buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq searchTry) pure)
+    buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq searchTry = do
       searchRequest <- runInReplica $ QSR.findById searchTry.requestId >>= fromMaybeM (SearchRequestNotFound searchTry.requestId.getId)
       (estimate :: Maybe Estimate) <- runInReplica $ QEst.findById (Id searchTry.estimateId)
       bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id searchRequest.bapId) Domain.MOBILITY
@@ -2204,10 +2225,15 @@ getNearbySearchRequests (driverId, _, merchantOpCityId) searchTryIdReq = do
       -- Scheduled rides: when this driver is short of the minimum balance, send that minimum so the app can guide them to recharge.
       nowForWalletFlag <- getCurrentTime
       mbScheduledRideMinWalletBalance <- FWallet.getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime nowForWalletFlag (pure $ scheduledRideMinWalletFloor farePolicy.conditionalCharges) driverId.getId
-      driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-      mbTierName <- USRD.translatedTierName (fromMaybe Maps.ENGLISH driver.language) searchRequest nearbyReq
+      driverLanguage <- getDriverLanguage
+      mbTierName <- USRD.translatedTierName driverLanguage searchRequest nearbyReq
+      -- No booking is at hand here, so a shared run's is read; any other trip reads nothing.
+      mbRunPassengers <-
+        if DTC.isSharedRouteTrip searchTry.tripCategory
+          then USRD.runPassengerCount searchTry <$> QBooking.findByQuoteId searchTry.estimateId
+          else pure Nothing
       -- Seconds 0 as we don't know where he/she lies within the driver pool, anyways this API is not used in prod now.
-      return $ (USRD.makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata popupDelaySeconds Nothing (Seconds 0) nearbyReq.vehicleServiceTier False isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharges safetyCharges (estimate >>= (.fareParams) >>= (.congestionCharge)) (estimate >>= (.fareParams) >>= (.petCharges)) (estimate >>= (.fareParams) >>= (.priorityCharges)) (estimate >>= (.fareParams) >>= (.tollCharges)) (estimate >>= (.fareParams) >>= (.govtCharges)) (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest Nothing) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
+      return $ (USRD.makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata popupDelaySeconds Nothing (Seconds 0) nearbyReq.vehicleServiceTier False isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharges safetyCharges (estimate >>= (.fareParams) >>= (.congestionCharge)) (estimate >>= (.fareParams) >>= (.petCharges)) (estimate >>= (.fareParams) >>= (.priorityCharges)) (estimate >>= (.fareParams) >>= (.tollCharges)) (estimate >>= (.fareParams) >>= (.govtCharges)) (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest Nothing) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName, USRD.numberOfPassengers = mbRunPassengers}
     mkCancellationScoreRelatedConfig :: TransporterConfig -> CancellationScoreRelatedConfig
     mkCancellationScoreRelatedConfig tc = CancellationScoreRelatedConfig tc.popupDelayToAddAsPenalty tc.thresholdCancellationScore tc.minRidesForCancellationScore
 
@@ -2537,7 +2563,7 @@ assignReusedBookingForDynamicReallocation merchant searchTry sReqFD driver trans
   -- Past the assignment claim every failure must release the marker, else Booking:Assigned survives its
   -- full 120s TTL and whenBookingCancellable rejects the rider's cancel on a booking that has no ride.
   result <- withTryCatch "assignReusedBookingForDynamicReallocation" $ do
-    unless (reusedBooking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
+    ensureBookingUnassigned reusedBooking
     mbFarePolicyForCommission <- getFarePolicyByEstOrQuoteIdWithoutFallback driverQuote'.id.getId
     commission <- FC.calculateCommission driverQuote'.fareParams mbFarePolicyForCommission
     let cancellationDuesCommission = FC.calculateCancellationDuesCommission reusedBooking.cancellationDuesCommission driverQuote'.fareParams
@@ -2616,6 +2642,14 @@ ensurePassengerLuggageFits driver booking =
     unless (SPL.fitsStoredPassengerLuggage (mbVehicle >>= (.luggageCapacity)) mbServiceTier booking.numberOfPassengers booking.numberOfCheckInBags booking.numberOfCabinBags) $
       throwError (InvalidRequest "Your vehicle cannot take this booking's passengers and luggage.")
 
+-- | The booking is still to be assigned (NEW). A cancelled one says so, instead of "already accepted": an ops retry on a
+-- run whose first assignment failed and was undone reads the truth. Any other status is a booking taken already.
+ensureBookingUnassigned :: DRB.Booking -> Flow ()
+ensureBookingUnassigned booking = case booking.status of
+  DRB.NEW -> pure ()
+  DRB.CANCELLED -> throwError (BookingInvalidStatus ("Booking " <> booking.id.getId <> " is cancelled"))
+  _ -> throwError RideRequestAlreadyAccepted
+
 acceptStaticOfferDriverRequest :: Maybe DST.SearchTry -> Maybe SearchRequestForDriver -> SP.Person -> Text -> Maybe HighPrecMoney -> DM.Merchant -> Maybe Text -> TransporterConfig -> Maybe DRB.Booking -> Maybe DRide.ScheduledAcceptanceMode -> Flow ([SearchRequestForDriver], Maybe RideCommon.DriverRideRes)
 acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOfferedValue merchant clientId transporterConfig mbBooking mbForcedAcceptanceMode = do
   whenJust reqOfferedValue $ \_ -> throwError (InvalidRequest "Driver can't offer fare in static trips")
@@ -2638,7 +2672,10 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
   -- the claim (else retries read RideRequestAlreadyAccepted for its 120s TTL) and, when no ride was created,
   -- voids the booking's holds and puts a scheduled booking back on the board.
   assignResult <- withTryCatch "acceptStaticOfferDriverRequest:assign" $ do
-    unless (booking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
+    -- the caller's booking may be older than the claim: a seat of a shared run that read the run before another seat's
+    -- accept finished would otherwise assign it again, to a second driver
+    currentBooking <- QBooking.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
+    ensureBookingUnassigned currentBooking
     -- This accept's only cash-ride wallet check, before the booking leaves the board:
     -- initializeRide finds the hold it places and does not check again.
     reserveCashRideWalletForBooking transporterConfig driver booking mFleetOwnerId
@@ -2742,7 +2779,7 @@ getStats (driverId, _, merchantOpCityId) date = do
         tipsEarning = PriceAPIEntity tipsEarningOfDay currency,
         totalRidesOfDay = maybe 0 (.numRides) driverDailyStats,
         totalEarningsOfDay = roundToIntegral totalEarningsOfDay,
-        totalEarningsOfDayWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsOfDay) currency,
+        totalEarningsOfDayWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsOfDay) currency,
         totalValidRidesOfDay = validRideCountOfDriver,
         totalEarningsOfDayPerKm = roundToIntegral totalEarningsOfDayPerKm,
         totalEarningsOfDayPerKmWithCurrency = PriceAPIEntity totalEarningsOfDayPerKm currency,
@@ -2779,7 +2816,7 @@ getEarnings (driverId, _, merchantOpCityId) from to earningType = do
     mkEarningPeriodStatsRes :: Currency -> [CHDS.EarningsBar] -> DCommon.EarningPeriodStatsRes
     mkEarningPeriodStatsRes currency earningsBar =
       let earningData = map (\e -> DCommon.EarningPeriodStats {periodStart = e.periodStartDate, totalEarnings = roundToIntegral e.earnings, totalDistance = e.distance, totalRides = e.rides, cancellationCharges = roundToIntegral e.cancellationChargesReceived, tipAmount = roundToIntegral e.bonusEarningsReceived, totalEarningsWithCurrency = Just (roundedPrice e.earnings), cancellationChargesWithCurrency = Just (roundedPrice e.cancellationChargesReceived), tipAmountWithCurrency = Just (roundedPrice e.bonusEarningsReceived)}) earningsBar
-          roundedPrice amount = PriceAPIEntity (roundAmountByCurrency' currency amount) currency
+          roundedPrice amount = PriceAPIEntity (roundAmountByCurrency currency amount) currency
        in DCommon.EarningPeriodStatsRes {earnings = earningData}
 
     daysBetween :: Int
@@ -2841,30 +2878,32 @@ driverPhotoUpload (driverId, merchantId, merchantOpCityId) DriverPhotoUploadReq 
     let req = IF.FaceValidationReq {file = image, brisqueFeatures}
     void $ validateFaceImage merchantId merchantOpCityId req
 
-  filePath <- S3.createFilePath basePath ("driver-" <> getId driverId) fileType imageExtension
-  let fileUrl =
-        transporterConfig.mediaFileUrlPattern
-          & T.replace "<DOMAIN>" domain
-          & T.replace "<FILE_PATH>" filePath
+  case imageType_ of
+    ProfilePhoto -> do
+      storeDriverProfilePhoto transporterConfig person image imageExtension
+      pure Success
+    _ -> do
+      filePath <- S3.createFilePath basePath ("driver-" <> getId driverId) fileType imageExtension
+      let fileUrl =
+            transporterConfig.mediaFileUrlPattern
+              & T.replace "<DOMAIN>" domain
+              & T.replace "<FILE_PATH>" filePath
 
-  result <- withTryCatch "S3:put:driverPhotoUpload" $ S3.put (T.unpack filePath) image
-  case result of
-    Left err -> throwError $ InternalError ("S3 Upload Failed: " <> show err)
-    Right _ -> do
-      case imageType_ of
-        ProfilePhoto -> whenJust person.faceImageId $ \mediaFileId -> do
-          QPerson.updateMediaId driverId Nothing
-          MFQuery.deleteById mediaFileId
-        QrImage -> whenJust person.qrImageId $ \mediaFileId -> do
-          QPerson.updateQrMediaId driverId Nothing
-          MFQuery.deleteById mediaFileId
-        VehiclePhoto -> do
-          whenJust mbRc $ \rc -> do
-            whenJust rc.vehicleImageId $ \mediaFileId -> do
-              QRC.updateVehicleImageId Nothing rc.id
-              QVehicle.updateVehicleImageId Nothing driverId
+      result <- withTryCatch "S3:put:driverPhotoUpload" $ S3.put (T.unpack filePath) image
+      case result of
+        Left err -> throwError $ InternalError ("S3 Upload Failed: " <> show err)
+        Right _ -> do
+          case imageType_ of
+            QrImage -> whenJust person.qrImageId $ \mediaFileId -> do
+              QPerson.updateQrMediaId driverId Nothing
               MFQuery.deleteById mediaFileId
-  createMediaEntry driverId Common.AddLinkAsMedia {url = fileUrl, fileType} filePath imageType_ mbRc
+            VehiclePhoto -> do
+              whenJust mbRc $ \rc -> do
+                whenJust rc.vehicleImageId $ \mediaFileId -> do
+                  QRC.updateVehicleImageId Nothing rc.id
+                  QVehicle.updateVehicleImageId Nothing driverId
+                  MFQuery.deleteById mediaFileId
+      createMediaEntry driverId Common.AddLinkAsMedia {url = fileUrl, fileType} filePath imageType_ mbRc
   where
     validateContentType = do
       case fileType of
@@ -3088,7 +3127,7 @@ resendOtp (personId, merchantId, merchantOpCityId) req = do
     let sender = fromMaybe smsCfg.sender mbSender
     Sms.sendSMS merchantId merchantOpCityId (Sms.SendSMSReq message altphoneNumber sender templateId messageType)
       >>= Sms.checkSmsResult
-  updAttempts <- Redis.decrby (makeAlternateNumberAttemptsKey personId) 1
+  updAttempts <- Redis.decrby Redis.ApproxCounter (makeAlternateNumberAttemptsKey personId) 1
   let updAttempt = fromIntegral updAttempts
   return $ ResendAuth {auth = otpCode, attemptsLeft = updAttempt}
 
@@ -3153,7 +3192,7 @@ getDriverPayments (personId, _, merchantOpCityId) mbFrom mbTo mbStatus mbLimit m
       return
         DriverPaymentHistoryResp
           { totalEarnings = roundToIntegral totalEarnings,
-            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
             charges = roundToIntegral charges,
             chargesWithCurrency = PriceAPIEntity charges currency,
             ..
@@ -3673,9 +3712,13 @@ listScheduledBookings ::
   Maybe Day ->
   Maybe DTC.TripCategory ->
   Maybe LatLong ->
+  Maybe Text ->
   Flow ScheduledBookingRes
-listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc = do
+listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc mbClientFeatures = do
   driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  -- Saved here, on the request that needs it, so a shared run is listed only for an app that says it can show one.
+  SClientFeatures.saveClientFeatures driver mbClientFeatures
+  let showsSharedRuns = SClientFeatures.hasClientFeature SClientFeatures.SHARED_ROUTE_REQUESTS ((SClientFeatures.parseClientFeatures <$> mbClientFeatures) <|> driver.clientFeatures)
   driverInfo <- runInReplica $ QDriverInformation.findById personId >>= fromMaybeM DriverInfoNotFound
   let isDriverOnline = driverInfo.mode `elem` [Just DriverInfo.ONLINE, Just DriverInfo.SILENT]
   mbDLoc' <- case (mbDLoc, isDriverOnline) of
@@ -3708,7 +3751,7 @@ listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset 
             let availableServiceTiers = (.serviceTierType) <$> availableServiceTierItems
             now <- getCurrentTime
             let driverActiveTags = LYT.getTagNameValue . Yudhishthira.removeTagExpiry <$> Yudhishthira.filterExpiredTags' now (fromMaybe [] driver.driverTag)
-                tripCategory = maybe possibleScheduledTripCategories (: []) mbTripCategory
+                tripCategory = maybe (possibleScheduledTripCategories <> [DTC.SharedRoute DTC.OnDemandStaticOffer | showsSharedRuns]) (: []) mbTripCategory
                 limit = fromMaybe 10 mbLimit
                 offset = fromMaybe 0 mbOffset
                 safelimit = toInteger transporterConfig.recentScheduledBookingsSafeLimit
@@ -3824,8 +3867,9 @@ buildBookingAPIEntityFromBooking mbLanguage mbDriverLocation booking@DRB.Booking
           luggageChargeItem = mfilter (> 0) fareParams.luggageCharge >>= \luggageCharge -> mkBreakupItem currency luggageChargeCaption (show luggageCharge)
           fareDetails = catMaybes (filter (\item -> fmap (.title) item /= Just luggageChargeCaption) farePolicyBreakups) <> maybeToList luggageChargeItem
       let estimatedFareNet' = netTotalTaxInclusive (if fromMaybe False fareParams.isVatTaxType then Tax.VAT else Tax.GST) (Just (fromMaybe 0 commission + fromMaybe 0 cancellationDuesCommission)) paymentCharge mbBearer (sum (map (fromMaybe 0) ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))) (estimatedFare - (if mbBearer == Just DPCB.PAYMENT_CUSTOMER then fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax else 0))
+          shownEstimatedFare = if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then estimatedFare else estimatedFareNet'
       tierName <- RideCommon.translatedTierName mbLanguage booking
-      return $ Just $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFare = if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then estimatedFare else estimatedFareNet', estimatedFareNet = Just estimatedFareNet', ..} fareDetails
+      return $ Just $ roundPriceByCurrency currency $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFare = shownEstimatedFare, estimatedFareNet = Just shownEstimatedFare, fareParams = mkFareParametersAPIEntity fareParams, ..} fareDetails
 
 mkBreakupItem :: Currency -> Text -> Text -> Maybe DOVT.RateCardItem
 mkBreakupItem currency title valueInText = do
@@ -3834,7 +3878,7 @@ mkBreakupItem currency title valueInText = do
     DOVT.RateCardItem
       { title,
         price = priceObject.amountInt,
-        priceWithCurrency = mkPriceAPIEntity priceObject
+        priceWithCurrency = mkPriceItemAPIEntity priceObject
       }
 
 -- | Keeps the bookings whose group the driver's vehicle can take, given the vehicle's trunk.
@@ -4469,10 +4513,10 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
             totalEarnings = roundToIntegral totalEarnings,
             totalDistance = stats.totalDistance,
             bonusEarnings = roundToIntegral stats.bonusEarned,
-            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
             totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-            totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-            bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency stats.bonusEarned) currency,
+            totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+            bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency stats.bonusEarned) currency,
             onlineDuration = stats.onlineDuration
           }
     (Just fromDate, Just toDate) | fromDate == toDate -> do
@@ -4491,10 +4535,10 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
                 totalEarnings = roundToIntegral totalEarnings,
                 totalDistance = stats.totalDistance,
                 bonusEarnings = roundToIntegral stats.bonusEarnings,
-                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
                 totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency stats.bonusEarnings) currency,
+                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency stats.bonusEarnings) currency,
                 onlineDuration = fromMaybe (Seconds 0) stats.onlineDuration
               }
     (Just fromDate, Just toDate) | fromIntegral (diffDays toDate fromDate) <= earningsWindowSize -> do
@@ -4519,10 +4563,10 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
                 totalEarnings = roundToIntegral totalEarnings,
                 totalDistance = totalDistance,
                 bonusEarnings = roundToIntegral bonusEarnings,
-                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
                 totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency bonusEarnings) currency,
+                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency bonusEarnings) currency,
                 onlineDuration = aggMbSeconds (.onlineDuration)
               }
     _ -> throwError (InvalidRequest "Invalid date range: Dates must be empty, same day, or max 7 days apart.")

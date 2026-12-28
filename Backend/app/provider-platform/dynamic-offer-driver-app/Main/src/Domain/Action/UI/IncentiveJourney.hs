@@ -6,6 +6,8 @@ module Domain.Action.UI.IncentiveJourney
 where
 
 import qualified Domain.Action.UI.DriverAreaPreference as DAreaPref
+import qualified Domain.Types.CancellationConsequenceMatrix as DCCM
+import qualified Domain.Types.Extra.CancellationConsequenceMatrix as DExtra
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
@@ -20,7 +22,6 @@ import qualified Lib.IncentiveJourney as IJ
 import qualified Lib.IncentiveJourney.Common.UI.IncentiveJourney as LibUI
 import Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle (ServiceHandle (..))
 import qualified Lib.IncentiveJourney.Domain.Action.UI.IncentiveJourney as LibUIAction
-import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
 import qualified Lib.IncentiveJourney.Domain.Types.IncentiveJourney as Fields
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.CachedQueries.AutoApplyCohortMapping as CQAuto
@@ -35,6 +36,7 @@ import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.IncentiveJourney.MgCampaign as MgCampaignSync
 import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.SpecialZone ()
+import qualified Storage.CachedQueries.CancellationConsequenceMatrix as CQCCM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Tools.Fields as Fields
 
@@ -92,8 +94,30 @@ mkHandle =
       syncCampaignMembership = Just $ \personId mbPayload -> do
         MgCampaignSync.syncCampaignMembership personId mbPayload
         FDS.reconcileAutoAssignAfterMgSync personId (fmap (.snapshot) mbPayload),
-      clearCampaignMembership = Just SLJourney.clearDriverCampaignMembership
+      clearCampaignMembership = Just SLJourney.clearDriverCampaignMembership,
+      findCampaignCancellationAmounts = Just $ \merchantOpCityId -> do
+        rows <- CQCCM.findAllByMerchantOpCityId (cast merchantOpCityId)
+        pure
+          [ (cjmId, amount)
+            | row <- rows,
+              row.active,
+              Just cjmId <- [row.cohortJourneyMappingId],
+              Just amount <- [fixedDriverAmount =<< row.driverDeduction]
+          ]
     }
+
+-- | The fixed money amount of a driver deduction/addition. Percentage, deposit and coin
+-- consequences have no fixed amount to show.
+fixedDriverAmount :: DExtra.ConsequenceDeduction -> Maybe HighPrecMoney
+fixedDriverAmount = \case
+  DExtra.MoneyDeduction money -> fixedMoney money
+  DExtra.MoneyAddition money -> fixedMoney money
+  DExtra.RideCreditDeduction money -> fixedMoney money
+  _ -> Nothing
+  where
+    fixedMoney = \case
+      DExtra.FixedMoney {amount} -> Just amount
+      _ -> Nothing
 
 getIncentiveJourneyList ::
   ( Maybe (Id SP.Person),
@@ -143,5 +167,6 @@ postIncentiveJourneyOptIn ::
   Flow APISuccess
 postIncentiveJourneyOptIn (mbPersonId, merchantId, merchantOpCityId) req = do
   res <- LibUIAction.postIncentiveJourneyOptIn mkHandle (cast <$> mbPersonId, cast merchantId, cast merchantOpCityId) req
-  whenJust mbPersonId $ \personId -> DAreaPref.applyCampaignAreaPreference DCJM.OptIn req.cohortJourneyMappingId [personId]
+  whenJust mbPersonId $ \personId ->
+    DAreaPref.applyCampaignAreaPreference DAreaPref.OnOptIn req.cohortJourneyMappingId [personId]
   pure res

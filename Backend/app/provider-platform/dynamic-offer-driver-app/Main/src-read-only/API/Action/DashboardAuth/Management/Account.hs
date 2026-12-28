@@ -10,7 +10,6 @@ where
 import qualified API.Types.ProviderPlatform.Management.Account
 import qualified Control.Lens
 import qualified Dashboard.Common
-import qualified Domain.Action.Dashboard.Management.Account
 import qualified Domain.Action.DashboardAuth.Management.Account
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person

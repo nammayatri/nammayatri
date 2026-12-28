@@ -8,6 +8,10 @@ imports:
   Invoice: Lib.Finance.Domain.Types.Invoice
 
 FinanceTdsReimbursementInvoiceMapping:
+  sqlType:
+    revenueRecognisedSnapshot: double precision # numeric
+    tdsAmount: double precision # numeric
+    tdsCreditReceivable: double precision # numeric
   tableName: finance_tds_reimbursement_invoice_mapping
   derives: "Generic"
 

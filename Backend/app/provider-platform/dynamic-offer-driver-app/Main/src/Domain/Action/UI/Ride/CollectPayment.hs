@@ -74,7 +74,7 @@ data CollectPaymentReq = CollectPaymentReq
 
 data CollectPaymentFareBreakupItem = CollectPaymentFareBreakupItem
   { title :: Text,
-    price :: PriceAPIEntity
+    price :: PriceItemAPIEntity
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -156,12 +156,13 @@ collectPayment (driverId, merchantId, _) rideId req = do
 
   logInfo $ "Collect payment for ride " <> rideId.getId <> ": fare " <> show preview.fare <> ", estimated fare " <> show booking.estimatedFare <> ", chargeable distance " <> show preview.chargeableDistance <> ", discount " <> show preview.discountAmount <> ", discount shared " <> show discountAmount
   let mkPriceEntity amount = PriceAPIEntity {amount, currency = booking.currency}
+      mkItemPrice amount = PriceItemAPIEntity {amount = HighPrecMoneyItem amount, currency = booking.currency}
   pure
     CollectPaymentResp
       { fare = mkPriceEntity preview.fare,
-        fareBreakup = Fare.mkFareParamsBreakups True mkPriceEntity CollectPaymentFareBreakupItem preview.fareParams,
+        fareBreakup = Fare.mkFareParamsBreakups True mkItemPrice CollectPaymentFareBreakupItem preview.fareParams,
         estimatedFare = mkPriceEntity booking.estimatedFare,
-        estimatedFareBreakup = Fare.mkFareParamsBreakups True mkPriceEntity CollectPaymentFareBreakupItem booking.fareParams,
+        estimatedFareBreakup = Fare.mkFareParamsBreakups True mkItemPrice CollectPaymentFareBreakupItem booking.fareParams,
         chargeableDistance = convertMetersToDistance booking.distanceUnit preview.chargeableDistance,
         tollCharges = mkPriceEntity <$> preview.tollCharges,
         tollPendingConfirmation = preview.tollPendingConfirmation,

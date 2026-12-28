@@ -25,6 +25,27 @@ data AirportCashRechargeRequest = AirportCashRechargeRequest {amount :: Kernel.T
 instance Kernel.Types.HideSecrets.HideSecrets AirportCashRechargeRequest where
   hideSecrets = Kernel.Prelude.identity
 
+data BankAccountItem = BankAccountItem
+  { accountId :: Kernel.Prelude.Text,
+    personId :: Kernel.Types.Id.Id Domain.Types.Person.Driver,
+    role :: Domain.Types.Person.Role,
+    firstName :: Kernel.Prelude.Text,
+    lastName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    chargesEnabled :: Kernel.Prelude.Bool,
+    payoutsEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    detailsSubmitted :: Kernel.Prelude.Bool,
+    bankName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    bankAccountLast4 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    createdAt :: Kernel.Prelude.UTCTime,
+    updatedAt :: Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data BankAccountListResponse = BankAccountListResponse {items :: [BankAccountItem], count :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 type GetDriverWalletWalletBalance = "wallet" :> Capture "driverId" (Kernel.Types.Id.Id Domain.Types.Person.Driver) :> "balance" :> Get '[JSON] API.Types.UI.DriverWallet.WalletBalanceResponse
 
 type GetDriverWalletWalletTransactions =
@@ -114,6 +135,8 @@ type GetDriverWalletWalletLedgerHistory =
          '[JSON]
          API.Types.UI.DriverWallet.WalletLedgerEntriesResponse
 
+type GetDriverWalletBankAccounts = "bankAccounts" :> QueryParam "accountId" Kernel.Prelude.Text :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] BankAccountListResponse
+
 data DriverWalletUserActionType
   = GET_DRIVER_WALLET_WALLET_BALANCE
   | GET_DRIVER_WALLET_WALLET_TRANSACTIONS
@@ -123,6 +146,7 @@ data DriverWalletUserActionType
   | GET_DRIVER_WALLET_WALLET_PAYOUT_HISTORY
   | GET_DRIVER_WALLET_WALLET_TRANSACTION_HISTORY
   | GET_DRIVER_WALLET_WALLET_LEDGER_HISTORY
+  | GET_DRIVER_WALLET_BANK_ACCOUNTS
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

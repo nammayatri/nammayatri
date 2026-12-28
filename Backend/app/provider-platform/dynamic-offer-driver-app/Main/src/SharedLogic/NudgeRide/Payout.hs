@@ -34,7 +34,8 @@ import Storage.Beam.Payment ()
 data NudgePayoutConfig = NudgePayoutConfig
   { payoutAmountPerKm :: HighPrecMoney,
     bufferDistanceKm :: Double,
-    maxDeadKm :: Maybe Double
+    maxDeadKm :: Maybe Double,
+    recentWindowMinutes :: Maybe Int
   }
   deriving (Generic, Show, FromJSON, ToJSON)
 
@@ -60,6 +61,7 @@ getPayoutConfigFromCohort driverId = do
               <$> obj Ae..: "payoutAmountPerKm"
               <*> obj Ae..: "bufferDistanceKm"
               <*> obj Ae..:? "maxDeadKm"
+              <*> obj Ae..:? "recentWindowMinutes"
         )
         v
     parseConfig Nothing = Nothing

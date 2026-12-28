@@ -57,6 +57,7 @@ data DocumentVerificationConfig = DocumentVerificationConfig
     order :: Kernel.Prelude.Int,
     permitType :: Kernel.Prelude.Maybe Domain.Types.DocumentVerificationConfig.DocumentPermitType,
     rcNumberPrefixList :: [Kernel.Prelude.Text],
+    role :: Domain.Types.Person.Role,
     rolesAllowedToUploadDocument :: Kernel.Prelude.Maybe [Domain.Types.Person.Role],
     supportedVehicleClasses :: Domain.Types.DocumentVerificationConfig.SupportedVehicleClasses,
     title :: Kernel.Prelude.Text,

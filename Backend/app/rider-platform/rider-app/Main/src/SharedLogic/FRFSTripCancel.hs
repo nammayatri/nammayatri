@@ -28,6 +28,7 @@ import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.RouteStopMapping as DRSM
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import Environment
 import qualified ExternalBPP.CallAPI.Cancel as CallExternalBPP
 import Kernel.External.MasterCloudForward (HasMasterCloudForwarder)
@@ -396,11 +397,11 @@ bookingPaymentMode booking
   where
     isPass = booking.overrideType == Just DFRFSTicketBooking.PassOverride
 
-operatorCancelMessageKeys :: API.TripCancelPaymentMode -> (Text, DMM.MessageKey)
+operatorCancelMessageKeys :: API.TripCancelPaymentMode -> (RiderPushKey, DMM.MessageKey)
 operatorCancelMessageKeys = \case
-  API.ONLINE -> ("FRFS_TRIP_CANCELLED_BY_OPERATOR_ONLINE", DMM.WHATSAPP_FRFS_TRIP_CANCELLED_BY_OPERATOR_ONLINE)
-  API.PASS -> ("FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS", DMM.WHATSAPP_FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS)
-  API.PASS_PARTIAL -> ("FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS_PARTIAL", DMM.WHATSAPP_FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS_PARTIAL)
+  API.ONLINE -> (RiderPush_Frfs_TripCancelledByOperatorOnline, DMM.WHATSAPP_FRFS_TRIP_CANCELLED_BY_OPERATOR_ONLINE)
+  API.PASS -> (RiderPush_Frfs_TripCancelledByOperatorPass, DMM.WHATSAPP_FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS)
+  API.PASS_PARTIAL -> (RiderPush_Frfs_TripCancelledByOperatorPassPartial, DMM.WHATSAPP_FRFS_TRIP_CANCELLED_BY_OPERATOR_PASS_PARTIAL)
 
 data BookingScope = ConfirmedOnly | AllStatuses
 

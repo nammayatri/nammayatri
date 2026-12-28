@@ -12,6 +12,7 @@ import Kernel.Prelude
 import Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.ClickhouseV2.UtilsTH as TH
 import Kernel.Types.Id
+import qualified Storage.Clickhouse.ZoneLiveBooking as CHZoneBooking
 
 data RideT f = RideT
   { bookingId :: C f (Maybe Text),
@@ -49,7 +50,7 @@ findAllByBookingIds ::
   m [ZoneRide]
 findAllByBookingIds _ [] = pure []
 findAllByBookingIds since bookingIds =
-  fmap (mapMaybe toZoneRide) . CH.findAll $
+  fmap (mapMaybe toZoneRide) . (CHZoneBooking.orThrow "rides" =<<) . CH.findAllEither $
     CH.select $
       CH.filter_
         ( \ride ->

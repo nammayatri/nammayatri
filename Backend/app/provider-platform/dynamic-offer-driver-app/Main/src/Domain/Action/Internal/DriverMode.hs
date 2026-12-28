@@ -161,7 +161,7 @@ incrementFleetOperatorStatusKeyForDriver ::
   Text ->
   Maybe DDFS.DriverFlowStatus ->
   m ()
-incrementFleetOperatorStatusKeyForDriver = updateAtomicallyFleetOperatorStatusKeyForDriver Redis.incr
+incrementFleetOperatorStatusKeyForDriver = updateAtomicallyFleetOperatorStatusKeyForDriver (Redis.incr Redis.ApproxCounter)
 
 decrementFleetOperatorStatusKeyForDriver ::
   ( MonadFlow m,
@@ -175,7 +175,7 @@ decrementFleetOperatorStatusKeyForDriver ::
   Text ->
   Maybe DDFS.DriverFlowStatus ->
   m ()
-decrementFleetOperatorStatusKeyForDriver = updateAtomicallyFleetOperatorStatusKeyForDriver Redis.decr
+decrementFleetOperatorStatusKeyForDriver = updateAtomicallyFleetOperatorStatusKeyForDriver (Redis.decr Redis.ApproxCounter)
 
 updateAtomicallyOperatorStatusKeyForFleetOwner ::
   ( MonadFlow m,
@@ -245,7 +245,7 @@ incrementOperatorStatusKeyForFleetOwner ::
   Text ->
   Text ->
   m ()
-incrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFleetOwner Redis.incrby
+incrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFleetOwner (Redis.incrby Redis.ApproxCounter)
 
 decrementOperatorStatusKeyForFleetOwner ::
   ( MonadFlow m,
@@ -258,7 +258,7 @@ decrementOperatorStatusKeyForFleetOwner ::
   Text ->
   Text ->
   m ()
-decrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFleetOwner Redis.decrby
+decrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFleetOwner (Redis.decrby Redis.ApproxCounter)
 
 -- | Common function to update both the fleet/operator status key and the driver activity in the DB
 updateDriverModeAndFlowStatus ::

@@ -16,11 +16,11 @@ module BecknV2.Utils where
 import BecknV2.OnDemand.Tags
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified Data.Aeson as A
+import Data.Char (isDigit)
 import qualified Data.Text as T
 import Data.Time
 import Data.Time.Format.ISO8601
 import EulerHS.Prelude
-import Text.Regex.Posix ((=~))
 
 -- | Read a tag, deriving its group from the same 'getTagGroup' mapping the
 -- write side ('buildTagGroups') uses. Prefer this over 'getTagV2': naming the
@@ -106,13 +106,11 @@ maskSensitiveData (A.Array arr) = A.Array $ fmap maskSensitiveData arr
 maskSensitiveData (A.Object obj) = A.Object $ fmap maskSensitiveData obj
 maskSensitiveData v = v
 
+-- | A value that is exactly ten digits (a phone number) is masked. A plain check, not a POSIX
+--   regex: regexec runs in the C library's locale, and on a host where that is not UTF-8 any
+--   non-ASCII text (a city name, a "×" in a description) makes it fail with REG_ILLSEQ, which
+--   turned every Config Pilot fetch that logs its payload into a fallback.
 maskSensitiveText :: Text -> Text
-maskSensitiveText text = do
-  let str = T.unpack text
-      regexPattern = "^[0-9]{10}$" :: String
-      hit = str =~ regexPattern :: (String, String, String)
-   in case hit of
-        (before, match, after) ->
-          if null match
-            then text
-            else T.concat [T.pack before, maskNumber (T.pack match), T.pack after]
+maskSensitiveText text
+  | T.length text == 10 && T.all isDigit text = maskNumber text
+  | otherwise = text

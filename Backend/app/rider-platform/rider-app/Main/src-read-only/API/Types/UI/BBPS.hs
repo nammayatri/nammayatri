@@ -37,7 +37,6 @@ data BBPSPaymentReq = BBPSPaymentReq
     bbpsTxnId :: Kernel.Prelude.Text,
     billDetails :: BBPSBillDetails,
     deviceId :: Kernel.Prelude.Text,
-    mobileNumber :: Kernel.Prelude.Text,
     transType :: Kernel.Prelude.Text
   }
   deriving stock (Generic)
@@ -73,7 +72,7 @@ data BBPSServerStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
-data BBPSSessionReq = BBPSSessionReq {deviceId :: Kernel.Prelude.Text, mobileNumber :: Kernel.Prelude.Text}
+data BBPSSessionReq = BBPSSessionReq {deviceId :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

@@ -4,6 +4,7 @@ import qualified API.Types.UI.MultimodalConfirm
 import qualified BecknV2.FRFS.Enums
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
+import Data.Time (Day, utctDay)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import qualified Domain.Types.FRFSVehicleServiceTier as DFRFSVehicleServiceTier
 import qualified Domain.Types.IntegratedBPPConfig as DIntegratedBPPConfig
@@ -28,6 +29,7 @@ import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper as SeatHold
 import qualified Storage.CachedQueries.Merchant.MultiModalBus as CQMMB
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
+import qualified Storage.CachedQueries.Seat as CQSeat
 import qualified Storage.CachedQueries.VehicleSeatLayoutMappingExtra as CQVehicleSeatLayoutMapping
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Tools.Fields as Fields
@@ -48,6 +50,21 @@ getFreshUpcomingBuses routeId integratedBPPConfig liveVehicleNos = do
       )
       upcoming.buses
 
+schedulesOnDates :: [Text] -> Day -> Maybe [Day] -> NandiTypes.BusScheduleDetails -> (NandiTypes.BusScheduleDetails, [Day])
+schedulesOnDates _ _ Nothing busScheduleDetails = (busScheduleDetails, [])
+schedulesOnDates boardingStopCodes todayIST (Just selectedDates) busScheduleDetails =
+  foldr
+    ( \detail (kept, days) ->
+        let mbBoardingEta = find (\e -> e.stopCode `elem` boardingStopCodes) detail.eta
+            mbBoardingDay = utctDay . (.arrivalTime) <$> mbBoardingEta
+            isActiveTrip = detail.is_active_trip == Just True
+         in ( if isActiveTrip || maybe False (`elem` selectedDates) mbBoardingDay then detail : kept else kept,
+              maybe days (\day -> if day >= todayIST then day : days else days) mbBoardingDay
+            )
+    )
+    ([], [])
+    busScheduleDetails
+
 -- | Shared function to build RouteWithLiveVehicle for a single route.
 --   Used by both FRFSTicketService and MultimodalConfirm.
 buildRouteWithLiveVehicle ::
@@ -60,10 +77,11 @@ buildRouteWithLiveVehicle ::
   Maybe LatLong ->
   Int ->
   Bool ->
+  Bool ->
   Maybe Text ->
   Maybe Text ->
   Flow (Maybe API.Types.UI.MultimodalConfirm.RouteWithLiveVehicle)
-buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromStopCode toStopCode frfsTierMap mbSourceStopLatLong maxLiveVehicles allowUpcomingTrips mbOverrideSourceStopCode mbOverrideDestinationStopCode = do
+buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromStopCode toStopCode frfsTierMap mbSourceStopLatLong maxLiveVehicles allowUpcomingTrips includeZeroAvailableSeats mbOverrideSourceStopCode mbOverrideDestinationStopCode = do
   upcomingBuses <-
     if allowUpcomingTrips
       then getFreshUpcomingBuses routeInfo.routeId integratedBPPConfig (map (.vehicleNumber) routeInfo.buses)
@@ -81,7 +99,9 @@ buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromS
       )
       vehicleNos
   let seatLayoutMappingByVehicleNo = Map.fromList seatLayoutMappingsByVehicleNo
-      seatLayoutMappings = map snd seatLayoutMappingsByVehicleNo
+      scheduleSeatLayoutIds = nub [mapping.seatLayoutId | detail <- busScheduleDetails, Just mapping <- [join (Map.lookup detail.vehicle_no seatLayoutMappingByVehicleNo)]]
+  seatsBySeatLayoutId <- Map.fromList <$> mapConcurrently (\layoutId -> (layoutId,) <$> CQSeat.findAllByLayoutId layoutId) scheduleSeatLayoutIds
+  let seatLayoutMappings = map snd seatLayoutMappingsByVehicleNo
       shouldRunSeatHoldReaper = any ((== Just DVSLM.AUTO_ASSIGNED) . (>>= (.seatSelectionType))) seatLayoutMappings
       -- Map of vehicleNo -> active tripId, derived from the schedule details' active trip
       -- (same logic as the single-vehicle path), so live vehicles can carry their currentTripId.
@@ -115,7 +135,7 @@ buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromS
       ("buildRouteWithLiveVehicle: getRouteByRouteId routeId=" <> routeInfo.routeId)
   schedulesFork <-
     awaitableFork "getBusScheduleInfo" $
-      getBusScheduleInfo busScheduleDetails integratedBPPConfig routeInfo.routeId fromStopCode toStopCode frfsTierMap seatLayoutMappingByVehicleNo
+      getBusScheduleInfo busScheduleDetails integratedBPPConfig routeInfo.routeId fromStopCode toStopCode frfsTierMap seatLayoutMappingByVehicleNo seatsBySeatLayoutId
   liveVehiclesFork <-
     awaitableFork "getLiveVehicles" $
       getLiveVehicles mergedBuses integratedBPPConfig frfsTierMap mbSourceStopLatLong maxLiveVehicles seatLayoutMappingByVehicleNo activeTripIdByVehicleNo
@@ -152,7 +172,7 @@ buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromS
               overrideDestinationStopCode = mbOverrideDestinationStopCode
             }
   where
-    getBusScheduleInfo busScheduleDetails' integratedBPPConfig' routeId' fromStopCode' toStopCode' frfsTierMap' seatLayoutMappingByVehicleNo' = do
+    getBusScheduleInfo busScheduleDetails' integratedBPPConfig' routeId' fromStopCode' toStopCode' frfsTierMap' seatLayoutMappingByVehicleNo' seatsBySeatLayoutId' = do
       -- Batch-fetch all live info in one Redis HMGET instead of N individual calls
       let vehicleNos = map (.vehicle_no) busScheduleDetails'
       liveInfoResults <-
@@ -200,9 +220,9 @@ buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromS
                       Just tripId -> do
                         case mStopIndices of
                           Just (fromIdx, toIdx) -> do
-                            avail <- SeatBooking.getAvailableSeatCount layoutId tripId fromIdx toIdx
+                            avail <- SeatBooking.getAvailableSeatCount (Map.findWithDefault [] layoutId seatsBySeatLayoutId') tripId fromIdx toIdx
                             logInfo $ "seatAvailability routeId=" <> routeId' <> " tripId=" <> tripId <> " vehicle=" <> detail.vehicle_no <> " available=" <> show avail
-                            return (avail > 0, Just avail)
+                            return (avail > 0 || includeZeroAvailableSeats, Just avail)
                           _ -> return (True, Nothing)
                     Nothing -> return (True, Nothing)
 

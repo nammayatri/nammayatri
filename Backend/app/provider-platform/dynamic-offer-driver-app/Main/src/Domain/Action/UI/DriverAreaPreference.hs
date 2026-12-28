@@ -12,6 +12,7 @@ module Domain.Action.UI.DriverAreaPreference
     postDriverAreaPreferenceUpdateInfo,
     getDriverAreaPreferenceList,
     campaignAreaPreference,
+    CampaignAreaTrigger (..),
     applyCampaignAreaPreference,
   )
 where
@@ -27,6 +28,7 @@ import qualified Domain.Types.GeohashArea as Fields
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.Person
+import qualified Domain.Types.TranslationKeys as TK
 import qualified Environment
 import EulerHS.Prelude hiding (any, forM_, id, length, map, notElem, null, toList, whenJust)
 import Kernel.Prelude
@@ -34,13 +36,18 @@ import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Lib.IncentiveJourney.Assignment as Fields
 import qualified Lib.IncentiveJourney.Domain.Types.CohortJourneyMapping as DCJM
+import qualified Lib.IncentiveJourney.MgCampaign as Mg
 import Lib.IncentiveJourney.Storage.Beam.BeamFlow (BeamFlow)
+import qualified Lib.IncentiveJourney.Storage.CachedQueries.Assignment as CQAssignment
 import qualified Lib.IncentiveJourney.Storage.Queries.CohortJourneyMappingExtra as QCJMExtra
+import Lib.IncentiveJourney.Types.Actor (JourneyActor (DriverActor))
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
 import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.FleetDriverSettings as FleetDriverSettings
+import qualified SharedLogic.IncentiveJourney.CampaignControlsCache as CampaignControlsCache
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.GeohashArea as CQGA
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -69,7 +76,8 @@ getDriverAreaPreferenceGetInfo (mbPersonId, _, merchantOpCityId) = do
   shownTags <- case DPP.DriverRecords person <$> mbDriverInfo <*> mbVehicle of
     Just records -> (.driverTag) <$> DPP.applyPreferenceLocks fleetPolicy records
     Nothing -> pure person.driverTag
-  let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy
+  hiddenByCampaign <- isAreaPreferenceHiddenByCampaign merchantOpCityId personId
+  let lockedByPolicy = DPP.isLockedOrHidden DDPP.AreaPreference fleetPolicy || hiddenByCampaign
   pure $ buildInfoRes fleetDisablesPreference lockedByPolicy minCells shownTags
 
 postDriverAreaPreferenceUpdateInfo ::
@@ -87,6 +95,10 @@ postDriverAreaPreferenceUpdateInfo (mbPersonId, _, merchantOpCityId) req = do
     throwError AreaPreferenceDisabledByFleet
   let sentEnabled = req.enabled <|> (True <$ req.selection)
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  -- A campaign hiding the setting blocks every change, turning it off included.
+  hiddenByCampaign <- isAreaPreferenceHiddenByCampaign merchantOpCityId personId
+  when hiddenByCampaign $
+    throwError . DriverPreferenceLocked =<< DPP.managedByText merchantOpCityId person TK.ManagedByCampaign
   fleetPolicy <-
     DPP.enforcePreferenceLocks person merchantOpCityId DPP.noPreferenceUpdate {DPP.toggles = [(DDPP.AreaPreference, sentEnabled)]}
   minCells <- getMinCells merchantOpCityId
@@ -146,13 +158,20 @@ validateSelection merchantOpCityId minCells = \case
     when (sel.radiusMeters <= Meters 0) $ throwError (InvalidRequest "Radius must be greater than zero")
     pure $ AreaPref.PreferredRadius sel.center sel.radiusMeters
 
--- Campaign areas: an entry {"feature":"AreaPreference","config":{"cells":[geohash..]}} in a campaign's controlFeatures.
+-- Campaign areas: an entry {"feature":"AreaPreference","enableIn":..,"config":{"cells":[geohash..],"hideFromDriver":..}}
+-- in a campaign's controlFeatures.
 
-newtype AreaPreferenceEntry = AreaPreferenceEntry {config :: AreaPreferenceConfig}
+data AreaPreferenceEntry = AreaPreferenceEntry
+  { enableIn :: Maybe Mg.ControlFeatureEnableIn,
+    config :: AreaPreferenceConfig
+  }
   deriving stock (Generic)
   deriving anyclass (FromJSON)
 
-newtype AreaPreferenceConfig = AreaPreferenceConfig {cells :: Maybe [Text]}
+data AreaPreferenceConfig = AreaPreferenceConfig
+  { cells :: Maybe [Text],
+    hideFromDriver :: Maybe Bool
+  }
   deriving stock (Generic)
   deriving anyclass (FromJSON)
 
@@ -182,19 +201,22 @@ campaignAreaPreference merchantOpCityId controlFeatures =
         validateSelection merchantOpCityId minCells (APIT.SelectGeohashCells cells)
     A.Success _ -> throwError (InvalidRequest "A campaign can have only one AreaPreference entry")
 
+-- | Enrolment writes the cells; opt-in (and re-assigning an active member) re-writes them only for a campaign that
+-- hides them all day (the driver can't have changed them), so a failed or skipped enrolment write still lands.
+data CampaignAreaTrigger = OnEnrolment | OnOptIn
+
 -- | Written once when drivers join; a failing driver is logged and skipped so the rest still get it.
--- joinedBy: Assigned for assign / bulk insert, OptIn for opt-in (an OptIn assign is only an invite).
 applyCampaignAreaPreference ::
   (BeamFlow m r, MonadFlow m, CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>
-  DCJM.CampaignUserLinkType ->
+  CampaignAreaTrigger ->
   Kernel.Types.Id.Id DCJM.CohortJourneyMapping ->
   [Kernel.Types.Id.Id Domain.Types.Person.Person] ->
   m ()
-applyCampaignAreaPreference joinedBy cjmId driverIds = do
+applyCampaignAreaPreference trigger cjmId driverIds = do
   -- Never throws: the driver has already joined, so a bad campaign config is only logged.
   campaign <- withTryCatch "applyCampaignAreaPreference" $ do
     mbCjm <- QCJMExtra.findCohortJourneyMappingById cjmId
-    fmap join . forM (mfilter ((== joinedBy) . fromMaybe DCJM.Assigned . (.campaignUserLinkType)) mbCjm) $ \cjm ->
+    fmap join . forM (mfilter (applies . (.controlFeatures)) mbCjm) $ \cjm ->
       fmap (cjm.merchantOperatingCityId,)
         <$> campaignAreaPreference (Kernel.Types.Id.cast cjm.merchantOperatingCityId) cjm.controlFeatures
   mbPref <- either (\err -> Nothing <$ logError (logPrefix <> "unreadable: " <> show err)) pure campaign
@@ -213,6 +235,38 @@ applyCampaignAreaPreference joinedBy cjmId driverIds = do
       logError $ logPrefix <> "failed for driver " <> driverId.getId <> ": " <> show err
   where
     logPrefix = "Campaign " <> cjmId.getId <> " area preference "
+    applies controlFeatures = case trigger of
+      OnEnrolment -> True
+      OnOptIn -> case areaPreferenceEntries controlFeatures of
+        -- Only an all-day hide: with a milestone-hours hide the driver can edit outside it, so don't overwrite.
+        A.Success entries -> any (\e -> e.config.hideFromDriver == Just True && e.enableIn == Just Mg.AllDay) entries
+        A.Error _ -> False
+
+-- | Any enrolment (OptIn invites included, opted in or not) hides area preference until membership / campaign
+-- end while its entry's window is open (city-local time). Reads memberships, not the IJCampaign tag: tags are lazy.
+isAreaPreferenceHiddenByCampaign ::
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Environment.Flow Bool
+isAreaPreferenceHiddenByCampaign merchantOpCityId personId = do
+  transporterConfig <-
+    getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
+      >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  now <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
+  memberships <- CQAssignment.findMembershipsByUserId DriverActor (Kernel.Types.Id.cast personId) now
+  -- Only this city's campaigns: a pending invite from the driver's previous city must not hide the setting here.
+  let inCity = filter ((== Kernel.Types.Id.cast merchantOpCityId) . (.cohortJourneyMapping.merchantOperatingCityId)) memberships
+  campaigns <- catMaybes <$> mapM (CampaignControlsCache.getCampaignControls . (.cohortJourneyMapping.id)) inCity
+  pure $ any (hides now) campaigns
+  where
+    hides now c =
+      c.enabled && now < c.campaignEndDate
+        && case areaPreferenceEntries c.controlFeatures of
+          A.Success entries -> any (hidesNow now c) entries
+          A.Error _ -> False
+    hidesNow now c entry =
+      entry.config.hideFromDriver == Just True
+        && Mg.isControlFeatureActive (fromMaybe Mg.TimeBound entry.enableIn) now c.timeBounds
 
 -- | Reconstruct the response purely from the driver's tag list -- no DB lookup
 -- needed at read time, since cell tags already carry their area name as the

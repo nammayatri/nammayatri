@@ -22,6 +22,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DR
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.Vehicle (VehicleAPIEntity)
@@ -40,6 +41,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.DriverScore (rideNetEarnings)
 import qualified SharedLogic.BehaviourManagement.CancellationRate as CR
 import qualified SharedLogic.DriverOnboarding as SD
+import qualified SharedLogic.FleetContact as SFleetContact
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -98,7 +100,7 @@ getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
         Nothing -> return (Nothing, Nothing)
         Just fda -> do
           fleetOwner <- B.runInReplica $ QPerson.findById (Id fda.fleetOwnerId) >>= fromMaybeM (PersonNotFound $ fda.fleetOwnerId)
-          fleetOwnerMobileNumber_ <- mapM decrypt fleetOwner.mobileNumber
+          fleetOwnerMobileNumber_ <- (.mobileNumber) <$> SFleetContact.contactOf fleetOwner
           return (fleetOwnerMobileNumber_, Just $ fleetOwner.firstName <> maybe "" (" " <>) fleetOwner.middleName <> maybe "" (" " <>) fleetOwner.lastName)
     _ -> return (Nothing, Nothing)
 
@@ -192,6 +194,6 @@ getDriverProfileSummary (driverId, _, mocId) fleetInfo = do
     makeBadge :: (CacheFlow m r, EsqDBFlow m r) => Maybe Language -> FeedbackBadge -> m DriverInfo.Badges
     makeBadge language fBadge = do
       name <- case fBadge.badgeKey of
-        Just badgeKey -> fromMaybe fBadge.badge <$> CQTranslations.findTextByKey (Just mocId) (fromMaybe ENGLISH language) (FeedbackBadge_Name badgeKey)
+        Just badgeKey -> fromMaybe fBadge.badge . storedText <$> CQTranslations.findTextByKey (Just mocId) (fromMaybe ENGLISH language) (FeedbackBadge_Name badgeKey)
         Nothing -> pure fBadge.badge
       pure DriverInfo.Badges {badgeName = name, badgeCount = fBadge.badgeCount}

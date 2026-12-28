@@ -345,9 +345,7 @@ let AllocatorJobType =
       | IffcoTokioInsurance
       | AggregatedCommissionInvoiceCreation
       | TriggerSpecialZoneNotify
-      | SAPPGSettlementDispatch
-      | SAPSubscriptionPurchaseDispatch
-      | SAPRideRevenueDispatch
+      | SAPJournalDispatch
       | ReconciliationScheduler
       | ReconciliationSweep
       | ConnectAccountChargeDeduction
@@ -467,11 +465,7 @@ let jobInfoMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.TriggerSpecialZoneNotify, mapValue = True }
-      , { mapKey = AllocatorJobType.SAPSubscriptionPurchaseDispatch
-        , mapValue = True
-        }
-      , { mapKey = AllocatorJobType.SAPPGSettlementDispatch, mapValue = True }
-      , { mapKey = AllocatorJobType.SAPRideRevenueDispatch, mapValue = True }
+      , { mapKey = AllocatorJobType.SAPJournalDispatch, mapValue = True }
       , { mapKey = AllocatorJobType.ReconciliationScheduler, mapValue = True }
       , { mapKey = AllocatorJobType.ReconciliationSweep, mapValue = True }
       , { mapKey = AllocatorJobType.BulkUserCohortMappingUpload
@@ -513,7 +507,7 @@ let modelNamesMap =
 
 let tsServiceConfig = { url = "http://0.0.0.0:3001/" }
 
-let inMemConfig = { enableInMem = True, maxInMemSize = +100000000 }
+let inMemConfig = { enableInMem = False, maxInMemSize = +100000000 }
 
 let driverFleetLocationListAPIRateLimitOptions =
       { limit = +5, limitResetTimeInSec = +30 }
@@ -644,12 +638,12 @@ in  { esqDBCfg
     , loginRateLimitOptions = dashboardLoginRateLimitOptions
     , merchantUserAccountNumber = +100
     , enforceStrongPasswordPolicy = False
-    , is2faMandatory = True
     , twoFaOtpTTLInSecs = Some +900
     , twoFaMaxOtpVerifyAttempts = Some +5
     , totpStepSize = Some +30
     , totpClockSkew = Some +2
     , twoFaIssuerName = "Control Centre"
+    , twoFaFixedCode = Some "123456"
     , controlCentreUrl = Some "http://localhost:5173"
     , internalAuthAPIKey = "ae288466-2add-11ee-be56-0242ac120002"
     , internalAuthAPIOldKeys = [] : List Text

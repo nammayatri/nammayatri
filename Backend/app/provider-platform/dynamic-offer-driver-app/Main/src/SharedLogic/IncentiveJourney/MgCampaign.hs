@@ -29,6 +29,7 @@ module SharedLogic.IncentiveJourney.MgCampaign
     mgAutoAssignConfigFromSnapshot,
     mgPreferencePolicyValue,
     isAssuredLabelActive,
+    inCampaignHours,
     -- Legacy alias used by older call sites during transition.
     syncMgCampaignSnapshot,
   )
@@ -40,6 +41,7 @@ import qualified Data.Aeson.Key as AKey
 import qualified Data.Aeson.KeyMap as AKM
 import Data.List (nubBy)
 import qualified Data.Text as T
+import qualified Domain.Types as DVST
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.FleetConfig as DFC
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -372,8 +374,7 @@ resolveFromControls localTime membership optedIn = \case
           membershipActive =
             Mg.isMgMembershipActive localTime snap
               && localTime >= controls.campaignStartDate
-          windowOk enableIn =
-            Mg.isControlFeatureActive enableIn localTime snap.timeBounds
+          windowOk enableIn = inCampaignHours localTime enableIn controls
           cancelPerkActive = membershipActive && windowOk snap.cancelEnableIn
           autoAssignPerkActive = membershipActive && windowOk snap.autoAssignEnableIn
           poolingPerkActive = membershipActive && windowOk snap.poolingEnableIn
@@ -389,6 +390,12 @@ resolveFromControls localTime membership optedIn = \case
                 snap.showAssuredLabel
                   && ((autoAssignPerkActive && isJust snap.autoAssign) || (poolingPerkActive && isJust snap.poolingPriority))
             }
+
+-- | Whether a campaign feature with these hours is on at this city-local time: started, and in its hours. The one
+-- test the perks, the lock rows and the auto-accept switch share, so they can't disagree.
+inCampaignHours :: UTCTime -> Mg.ControlFeatureEnableIn -> CampaignControls -> Bool
+inCampaignHours localNow enableIn campaign =
+  campaign.campaignStartDate <= localNow && Mg.isControlFeatureActive enableIn localNow campaign.timeBounds
 
 -- | Merge multi-campaign perk sources: cancel forbidden if any forbids; first AA / pooling / preference policy wins.
 mergePerkSources :: MgPerkSource -> MgPerkSource -> MgPerkSource
@@ -524,11 +531,15 @@ mgAutoAssignConfig src = do
 
 -- | mgAutoAssignMinFare from the CJM AutoAssign config: silent assign skips rides below it.
 -- CJM-only, so it is read off the raw config rather than added to DFC.AutoAssignConfig.
-mgAutoAssignMinFare :: MgPerkSource -> Maybe HighPrecMoney
-mgAutoAssignMinFare src = do
+-- A number applies to every tier; an object is keyed by service tier (a tier not in it has no minimum).
+mgAutoAssignMinFare :: MgPerkSource -> DVST.ServiceTierType -> Maybe HighPrecMoney
+mgAutoAssignMinFare src tier = do
   A.Object config <- mgAutoAssignValue src
   val <- AKM.lookup (AKey.fromText "mgAutoAssignMinFare") config
-  -- Numbers only: HighPrecMoney's FromJSON reads null as Infinity, which would block every ride.
   case val of
-    A.Number _ | A.Success minFare <- A.fromJSON val -> Just minFare
-    _ -> Nothing
+    A.Object perTier -> AKM.lookup (AKey.fromText $ show tier) perTier >>= number
+    _ -> number val
+  where
+    -- Numbers only: HighPrecMoney's FromJSON reads null as Infinity, which would block every ride.
+    number v@(A.Number _) | A.Success minFare <- A.fromJSON v = Just minFare
+    number _ = Nothing

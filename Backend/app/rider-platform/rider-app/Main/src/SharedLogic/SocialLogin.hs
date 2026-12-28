@@ -2,7 +2,7 @@ module SharedLogic.SocialLogin
   ( SocialLoginFlowM,
     VerifiedSocialLogin (..),
     verifySocialToken,
-    toDomainProvider,
+    linkableProvider,
     toApiProvider,
     trustedEmail,
     trustedEmailOf,
@@ -74,9 +74,13 @@ data PendingLink = PendingLink
 defaultIdentityValidityInDays :: Int
 defaultIdentityValidityInDays = 180
 
-toDomainProvider :: SL.OAuthProvider -> DPSI.SocialLoginProvider
-toDomainProvider SL.Google = DPSI.GOOGLE
-toDomainProvider SL.IOS = DPSI.APPLE
+-- | The provider whose accounts can be linked to a rider. 'Nothing' for Truecaller, which
+-- proves a phone number and has no account of its own.
+linkableProvider :: SL.OAuthProvider -> Maybe DPSI.SocialLoginProvider
+linkableProvider = \case
+  SL.Google -> Just DPSI.GOOGLE
+  SL.IOS -> Just DPSI.APPLE
+  SL.Truecaller -> Nothing
 
 toApiProvider :: DPSI.SocialLoginProvider -> SL.OAuthProvider
 toApiProvider DPSI.GOOGLE = SL.Google
@@ -89,14 +93,14 @@ toEmailSource verifiedLogin = case verifiedLogin.provider of
     | verifiedLogin.socialIdentity.isPrivateEmail -> DP.SOCIAL_APPLE_PRIVATE_RELAY
     | otherwise -> DP.SOCIAL_APPLE
 
-verifySocialToken :: SocialLoginFlowM m r => SL.OAuthProvider -> Maybe Text -> Maybe Text -> Text -> m VerifiedSocialLogin
-verifySocialToken oauthProvider mbNonce mbAuthorizationCode idToken = do
+verifySocialToken :: SocialLoginFlowM m r => DPSI.SocialLoginProvider -> Maybe Text -> Maybe Text -> Text -> m VerifiedSocialLogin
+verifySocialToken provider mbNonce mbAuthorizationCode idToken = do
   cfg <- asks (.socialLoginConfig)
-  case oauthProvider of
-    SL.Google -> do
+  case provider of
+    DPSI.GOOGLE -> do
       socialIdentity <- SocialLogin.verifyGoogleIdToken cfg mbNonce idToken
       pure VerifiedSocialLogin {provider = DPSI.GOOGLE, socialIdentity, appleRefreshToken = Nothing}
-    SL.IOS -> do
+    DPSI.APPLE -> do
       socialIdentity <- SocialLogin.verifyAppleIdToken cfg mbNonce idToken
       appleRefreshToken <- maybe (pure Nothing) (exchangeAppleCode cfg socialIdentity.audience socialIdentity.subject) mbAuthorizationCode
       pure VerifiedSocialLogin {provider = DPSI.APPLE, socialIdentity, appleRefreshToken}

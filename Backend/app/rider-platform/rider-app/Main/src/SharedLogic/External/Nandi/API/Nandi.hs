@@ -23,6 +23,8 @@ type BusTripScheduleAPI = "bus-trip-schedule" :> Capture "gtfs_id" Text :> Captu
 
 type BusTripCancelAPI = "bus-trip-cancel" :> Capture "gtfs_id" Text :> Capture "waybill_no" Text :> Capture "trip_number" Int :> Post '[JSON] BusTripCancelResp
 
+type TripActualsAPI = "v2" :> Capture "gtfs_id" Text :> "trip-actuals" :> QueryParam' '[Required, Strict] "serviceDate" Text :> QueryParam "depotId" Text :> QueryParam "routeId" Text :> QueryParam "status" Text :> QueryParam "onTimeWithinMinutes" Int :> QueryParam "lateOnly" Bool :> QueryParam "sort" Text :> QueryParam "order" Text :> QueryParam "page" Int :> QueryParam "pageSize" Int :> Get '[JSON] TripActualsPage
+
 type RouteFuzzySearchAPI = "routes" :> Capture "gtfs_id" Text :> "fuzzy" :> Capture "query" Text :> Get '[JSON] [RouteInfoNandi]
 
 type RoutesByGtfsIdAPI = "routes" :> Capture "gtfs_id" Text :> Get '[JSON] [RouteInfoNandi]
@@ -99,6 +101,9 @@ nandiBusTripScheduleAPI = Proxy
 
 nandiBusTripCancelAPI :: Proxy BusTripCancelAPI
 nandiBusTripCancelAPI = Proxy
+
+nandiTripActualsAPI :: Proxy TripActualsAPI
+nandiTripActualsAPI = Proxy
 
 nandiRouteFuzzySearchAPI :: Proxy RouteFuzzySearchAPI
 nandiRouteFuzzySearchAPI = Proxy
@@ -198,6 +203,9 @@ getNandiBusTripSchedule = ET.client nandiBusTripScheduleAPI
 
 postNandiBusTripCancel :: Text -> Text -> Int -> ET.EulerClient BusTripCancelResp
 postNandiBusTripCancel = ET.client nandiBusTripCancelAPI
+
+getNandiTripActuals :: Text -> Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Bool -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Int -> ET.EulerClient TripActualsPage
+getNandiTripActuals = ET.client nandiTripActualsAPI
 
 getNandiRouteFuzzySearch :: Text -> Text -> ET.EulerClient [RouteInfoNandi]
 getNandiRouteFuzzySearch = ET.client nandiRouteFuzzySearchAPI

@@ -145,7 +145,7 @@ types:
     - gates: [ScheduledBookingGateSummary]
 
   ScheduledBookingGateSummary:
-    - pickupArea: Text # Pickup_<specialLocationId>_Gate_<gateId>, or Pickup_<specialLocationId> when no gate matched
+    - pickupArea: "!Text" # Pickup_<specialLocationId>_Gate_<gateId>, or Pickup_<specialLocationId> when no gate matched
     - total: Int
     - assigned: Int
     - unassigned: Int
@@ -156,51 +156,52 @@ types:
   # Per-city count of scheduled bookings still unassigned (NEW), one row per city the requestor can access.
   ScheduledBookingCityCount:
     - city: City # Beckn city; serializes to the std code the dashboard uses as the drill-down key
-    - cityName: Text # human-readable city name
+    - cityName: "!Text" # human-readable city name
     - unassigned: Int # scheduled bookings still pending/unassigned, read from the live driver-board Redis list
 
   ScheduledBookingListItem:
-    - transactionId: Text
-    - bookingId: Text
+    - transactionId: "!Text"
+    - bookingId: "!Text"
     - tripCategory: TripCategory
     - scheduledAt: UTCTime
     - fromLocation: LocationAPIEntity
     - toLocation: Maybe LocationAPIEntity
-    - riderName: Maybe Text
-    - riderPhoneNo: Maybe Text
-    - driverName: Maybe Text
-    - driverPhoneNo: Maybe Text
-    - driverId: Maybe Text
+    - riderName: "Maybe !Text"
+    - riderPhoneNo: "Maybe !Text"
+    - driverName: "Maybe !Text"
+    - driverPhoneNo: "Maybe !Text"
+    - driverId: "Maybe !Text"
     - bookingStatus: BookingStatus
     - rideStatus: Maybe RideStatus
     - reallocationCount: Int
     - estimatedFare: HighPrecMoney
     - currency: Currency
     - vehicleServiceTier: ServiceTierType
-    - vehicleServiceTierName: Text
+    - vehicleServiceTierName: "!Text"
     - cancellationSource: Maybe CancellationSource
-    - cancellationReasonCode: Maybe Text
-    - cancellationAdditionalInfo: Maybe Text
-    - pickupArea: Maybe Text # Pickup_<specialLocationId>[_Gate_<gateId>]
-    - dropArea: Maybe Text
+    - cancellationReasonCode: "Maybe !Text"
+    - cancellationAdditionalInfo: Maybe TranslatedText
+    - pickupArea: "Maybe !Text" # Pickup_<specialLocationId>[_Gate_<gateId>]
+    - dropArea: "Maybe !Text"
     - numberOfPassengers: Maybe Int
     - numberOfCheckInBags: Maybe Int
     - numberOfCabinBags: Maybe Int
 
   ScheduledBookingInfoRes:
-    - transactionId: Text
-    - bookingId: Text
+    - transactionId: "!Text"
+    - bookingId: "!Text"
     - tripCategory: TripCategory
     - scheduledAt: UTCTime
     - roundTrip: Maybe Bool
     - returnTime: Maybe UTCTime
     - fromLocation: LocationAPIEntity
+    - stops: [LocationAPIEntity] # the stops between pickup and drop, in order (a shared-route run has one per rider stop)
     - toLocation: Maybe LocationAPIEntity
-    - riderName: Maybe Text
-    - riderPhoneNo: Maybe Text
-    - driverName: Maybe Text
-    - driverPhoneNo: Maybe Text
-    - driverId: Maybe Text
+    - riderName: "Maybe !Text"
+    - riderPhoneNo: "Maybe !Text"
+    - driverName: "Maybe !Text"
+    - driverPhoneNo: "Maybe !Text"
+    - driverId: "Maybe !Text"
     - bookingStatus: BookingStatus
     - rideStatus: Maybe RideStatus
     - driverCurrentLocation: Maybe LatLong
@@ -211,7 +212,7 @@ types:
     - estimatedFare: HighPrecMoney
     - currency: Currency
     - vehicleServiceTier: ServiceTierType
-    - vehicleServiceTierName: Text
+    - vehicleServiceTierName: "!Text"
     - reallocationHistory: [ReallocationEventItem]
     - opsNotes: [OpsNote]
     - minWalletBalance: Maybe HighPrecMoney
@@ -221,10 +222,10 @@ types:
     - luggageCharge: Maybe HighPrecMoney
 
   OpsNote:
-    - id: Text
-    - authorId: Text
-    - authorName: Maybe Text
-    - content: Text
+    - id: "!Text"
+    - authorId: "!Text"
+    - authorName: "Maybe !Text"
+    - content: TranslatedText
     - createdAt: UTCTime
 
   OpsNoteReq:
@@ -238,9 +239,9 @@ types:
     - drivers: [NearbyDriverItem]
 
   NearbyDriverItem:
-    - driverId: Text
-    - driverName: Text
-    - driverPhoneNo: Maybe Text
+    - driverId: "!Text"
+    - driverName: "!Text"
+    - driverPhoneNo: "Maybe !Text"
     - serviceTiers: [ServiceTierType]
     - straightLineDistanceMeters: Meters
     - rating: Maybe Centesimal
@@ -255,24 +256,24 @@ types:
 
   DriverDistanceRes:
     - assigned: Bool
-    - driverId: Maybe Text
+    - driverId: "Maybe !Text"
     - driverCurrentLocation: Maybe LatLong
     - distanceToPickupMeters: Maybe Meters
     - etaToPickupSeconds: Maybe Int
     - computedAt: UTCTime
 
   ReallocationEventItem:
-    - bookingId: Text
-    - driverName: Maybe Text
-    - driverPhoneNo: Maybe Text
-    - driverId: Maybe Text
+    - bookingId: "!Text"
+    - driverName: "Maybe !Text"
+    - driverPhoneNo: "Maybe !Text"
+    - driverId: "Maybe !Text"
     - rideStatus: Maybe RideStatus
     - bookingStatus: BookingStatus
     - becameCurrentAt: UTCTime
     - cancelledAt: Maybe UTCTime
     - cancellationSource: Maybe CancellationSource
-    - cancellationReasonCode: Maybe Text
-    - cancellationAdditionalInfo: Maybe Text
+    - cancellationReasonCode: "Maybe !Text"
+    - cancellationAdditionalInfo: Maybe TranslatedText
     - driverDistToPickupAtCancel: Maybe Meters
 
   AssignDriverReq:
@@ -283,14 +284,14 @@ types:
   LocationAPIEntity:
     - lat: Double
     - lon: Double
-    - street: Maybe Text
-    - city: Maybe Text
-    - state: Maybe Text
-    - country: Maybe Text
-    - building: Maybe Text
-    - areaCode: Maybe Text
-    - area: Maybe Text
-    - fullAddress: Maybe Text
+    - street: "Maybe !Text"
+    - city: "Maybe !Text"
+    - state: "Maybe !Text"
+    - country: "Maybe !Text"
+    - building: "Maybe !Text"
+    - areaCode: "Maybe !Text"
+    - area: "Maybe !Text"
+    - fullAddress: "Maybe !Text"
 
   AssignmentStatus:
     - enum: "ASSIGNED, UNASSIGNED"

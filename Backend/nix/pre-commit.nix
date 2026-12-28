@@ -139,7 +139,7 @@
     translation-keys-only = {
       enable = true;
       name = "translation-keys-only";
-      description = "User-visible text is read by a translation key through Storage.CachedQueries.Translations; the raw translations modules (queries, Beam, config-pilot config) may be imported only by that gateway, the dashboard translation editors and config tooling, and the typed push/SMS content escapes never take a string literal";
+      description = "User-visible text is read by a translation key through Storage.CachedQueries.Translations; the raw translations modules (queries, Beam, config-pilot config) may be imported only by that gateway, the dashboard translation editors and config tooling, and the typed push/SMS content escapes and the untyped key constructors never take a string literal";
       types = [ "file" ];
       pass_filenames = true;
       # Hand-written sources of the three apps that send user text; src-read-only is generated.
@@ -153,10 +153,12 @@
           bpp=Backend/app/provider-platform/dynamic-offer-driver-app/Main/src
           bap=Backend/app/rider-platform/rider-app/Main/src
           raw_import='^import[[:space:]]+(qualified[[:space:]]+)?("[^"]+"[[:space:]]+)?(qualified[[:space:]]+)?(Storage\.Queries\.Translations(Extra)?|Storage\.ConfigPilot\.Config\.Translation|Storage\.Beam\.Translations)([[:space:]]|$)'
-          # A string literal handed to the escape that bypasses PushContent / SmsBody construction from a row.
-          literal_escape='(prebuiltPushContent|prebuiltSmsBody|textAsReceived)[[:space:]]*(\$[[:space:]]*)?\(?[[:space:]]*"|prebuiltPushContent[[:space:]]+[A-Za-z_][A-Za-z0-9_.'"'"']*[[:space:]]+\(?"'
-          # The constructor of TranslatedText (the translatable text of an API field), kept to the two gateways that read it by key.
-          text_read_by_key='(^|[^A-Za-z0-9_'"'"'])textReadByKey($|[^A-Za-z0-9_'"'"'])'
+          # A string literal handed to the escape that bypasses PushContent / SmsBody construction from a row, or to an untyped key
+          # constructor, which would name a text or a push without a code-owned key.
+          literal_escape='(prebuiltPushContent|prebuiltSmsBody|textAsReceived|Untyped_Key|DriverPush_Untyped|RiderPush_Untyped)[[:space:]]*(\$[[:space:]]*)?\(?[[:space:]]*"|prebuiltPushContent[[:space:]]+[A-Za-z_][A-Za-z0-9_.'"'"']*[[:space:]]+\(?"'
+          # The constructor of KeyText (what a read of a key found, which the translatable text of an API field is built from),
+          # kept to the two gateways that read by key.
+          mk_key_text='(^|[^A-Za-z0-9_'"'"'])mkKeyText($|[^A-Za-z0-9_'"'"'])'
           allowed="
           $bpp/Storage/CachedQueries/Translations.hs
           $bpp/Storage/Queries/TranslationsExtra.hs
@@ -179,24 +181,29 @@
               echo "ERROR: $f imports the raw translations query outside the gateway (shown above)."
               fail=1
             fi
-            if [ "$f" != "$bpp/Storage/CachedQueries/Translations.hs" ] && [ "$f" != "$bap/Storage/CachedQueries/Translations.hs" ] && grep -nE -- "$text_read_by_key" "$f"; then
-              echo "ERROR: $f builds a TranslatedText with textReadByKey outside the gateway (shown above)."
+            if [ "$f" != "$bpp/Storage/CachedQueries/Translations.hs" ] && [ "$f" != "$bap/Storage/CachedQueries/Translations.hs" ] && grep -nE -- "$mk_key_text" "$f"; then
+              echo "ERROR: $f builds a KeyText with mkKeyText outside the gateway (shown above)."
               fail=1
             fi
-            if grep -nE -- "$literal_escape" "$f"; then
-              echo "ERROR: $f passes a string literal to prebuiltPushContent / prebuiltSmsBody / textAsReceived (shown above)."
+            # The same check over each line joined with the next one: ormolu keeps a literal on the line after the call.
+            if grep -nE -- "$literal_escape" "$f" ||
+              LITERAL_ESCAPE="$literal_escape" awk 'BEGIN { re = ENVIRON["LITERAL_ESCAPE"] } NR > 1 && prev !~ re && $0 !~ re && (prev " " $0) ~ re { printf "%d-%d: %s\n", NR - 1, NR, prev; found = 1 } { prev = $0 } END { exit !found }' "$f"; then
+              echo "ERROR: $f passes a string literal to prebuiltPushContent / prebuiltSmsBody / textAsReceived / an untyped key constructor (shown above)."
               fail=1
             fi
           done
           if [ "$fail" -ne 0 ]; then
             echo
             echo "User-visible text is read by key so the translations page can show and translate it:"
-            echo "  • add a constructor in Domain/Types/TranslationKeys.hs and read it with Storage.CachedQueries.Translations.findTextByKey"
-            echo "  • keys that ops type into config rows: Storage.CachedQueries.Translations.findByOpsKey"
-            echo "  • an API field typed TranslatedText is filled by a findTranslatedText* reader of Storage.CachedQueries.Translations, never textReadByKey;"
+            echo "  • add a constructor in Domain/Types/TranslationKeys.hs and read it with Storage.CachedQueries.Translations.findTextByKey;"
+            echo "    the caller takes what it needs from the result: storedText, translatedTextWithFallback english, optionalTranslatedText"
+            echo "  • untyped keys, the names a config row holds or builds or another service sends: the same readers with Untyped_Key name"
+            echo "    (pushes: DriverPush_Untyped / RiderPush_Untyped), never with a string literal"
+            echo "  • an API field typed TranslatedText is filled with translatedTextWithFallback / optionalTranslatedText from a findTextByKey read, never mkKeyText;"
             echo "    textAsReceived is only for text typed by ops or a user, or sent by another service"
             echo "  • pushes take PushContent (buildMerchantPNContentWithFallback / pushContentOfRow) and SMS take SmsBody (the MessageBuilder build* functions);"
             echo "    prebuiltPushContent / prebuiltSmsBody are only for text that is final already (typed by ops, sent by another service, never displayed)"
+            echo "  • a push row is looked up by a key's names (createKeyedNotificationReq, findMatchingMerchantPNByKey)"
             echo "Only a translations editor or config tool may touch the raw query; add its path to the allowlist in Backend/nix/pre-commit.nix."
             exit 1
           fi

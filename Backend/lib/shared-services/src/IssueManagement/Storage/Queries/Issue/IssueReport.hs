@@ -17,6 +17,15 @@ import Kernel.Types.Id
 create :: BeamFlow m r => IssueReport.IssueReport -> m ()
 create = createWithKV
 
+-- | Which issues the Xyne issues feed returns for one channel. An issue
+-- belongs to the channel stored on it ('IssueReport.xyneChannelId', set for
+-- special ride tickets), and to its city's usual channel when none is stored.
+data XyneFeedChannelFilter = XyneFeedChannelFilter
+  { channelId :: Text,
+    -- | Cities whose usual channel this is.
+    usualCityIds :: [Text]
+  }
+
 -- | 'mbCategoryName' matches reports that were filed under a category name
 -- instead of a category row (pre-ticket bot submissions have no categoryId);
 -- with both given, either match qualifies.
@@ -68,13 +77,20 @@ findAllWithOptions mbLimit mbOffset mbStatus mbCategoryId mbCategoryName mbAssig
 -- served, the KV routing itself misses them. A reconciliation read for an
 -- external party needs Postgres-correct results more than KV-cache speed.
 --
--- 'mbMocIds' narrows the result to issues raised in those cities; 'Nothing'
--- keeps every city, 'Just []' matches nothing.
-findAllCreatedAfter :: BeamFlow m r => Maybe [Text] -> Maybe UTCTime -> Maybe UTCTime -> Maybe Int -> Maybe Int -> m [IssueReport]
-findAllCreatedAfter mbMocIds mbSince mbEndDate mbLimit mbOffset = do
-  let mocCond = case mbMocIds of
+-- 'mbChannelFilter' narrows the result to the issues of one Xyne channel;
+-- 'Nothing' keeps every issue.
+findAllCreatedAfter :: BeamFlow m r => Maybe XyneFeedChannelFilter -> Maybe UTCTime -> Maybe UTCTime -> Maybe Int -> Maybe Int -> m [IssueReport]
+findAllCreatedAfter mbChannelFilter mbSince mbEndDate mbLimit mbOffset = do
+  let channelCond = case mbChannelFilter of
         Nothing -> []
-        Just mocIds -> [Is BeamIR.merchantOperatingCityId $ In (map Just mocIds)]
+        Just channelFilter ->
+          let storedChannel = Is BeamIR.xyneChannelId $ Eq (Just channelFilter.channelId)
+              noStoredChannelInUsualCities =
+                And
+                  [ Is BeamIR.merchantOperatingCityId $ In (map Just channelFilter.usualCityIds),
+                    Is BeamIR.xyneChannelId $ Eq Nothing
+                  ]
+           in [Or $ storedChannel : [noStoredChannelInUsualCities | not (null channelFilter.usualCityIds)]]
       sinceCond = case mbSince of
         Nothing -> []
         Just ts -> [Is BeamIR.createdAt $ GreaterThan (T.utcToLocalTime T.utc ts)]
@@ -86,7 +102,7 @@ findAllCreatedAfter mbMocIds mbSince mbEndDate mbLimit mbOffset = do
         ( [ Is BeamIR.deleted $ Eq False,
             Is BeamIR.scheduledBookingTransactionId $ Eq Nothing
           ]
-            <> mocCond
+            <> channelCond
             <> sinceCond
             <> endCond
         )
@@ -293,6 +309,7 @@ instance ToTType' BeamIR.IssueReport IssueReport where
         BeamIR.ticketId = ticketId,
         BeamIR.additionalTicketIds = additionalTicketIds,
         BeamIR.ticketDisplayId = ticketDisplayId,
+        BeamIR.xyneChannelId = xyneChannelId,
         BeamIR.createdAt = T.utcToLocalTime T.utc createdAt,
         BeamIR.updatedAt = T.utcToLocalTime T.utc updatedAt,
         BeamIR.chats = chats,

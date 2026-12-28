@@ -68,9 +68,9 @@ Transfer:
     updatedAt: UTCTime
 
   sqlType:
-    amount: numeric(30,2)
-    feeAmount: numeric(30,2)
-    requestedAmount: numeric(30,2)
+    amount: numeric(30,2) # numeric
+    feeAmount: numeric(30,2) # numeric
+    requestedAmount: numeric(30,2) # numeric
     metadata: "json"
 
   default:
@@ -119,6 +119,8 @@ Transfer:
     # Postgres (the drainer inserts with ON CONFLICT DO NOTHING, so it cannot stall).
     - columns: [referenceType, referenceId]
       unique: true
+    # The due-Charge sweep (Lib.Finance.Charge.dueCharges): open INTERNAL rows past their deadline.
+    - columns: [direction, status, scheduledFor]
 
   extraOperations:
     - GENERATE_INDEXES
