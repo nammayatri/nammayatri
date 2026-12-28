@@ -81,15 +81,17 @@ internalAuthHandler apiKey token = withFlowHandlerAPI' $ do
   validKey <- SIA.isValidKey "dashboardInternalAuth" currentKey oldKeys apiKey
   unless validKey $
     throwError $ InvalidRequest "Invalid API key"
-  personId <- runInDashboardDb $ Auth.verifyPerson (fromMaybe "" token)
+  -- The caller is another server, which would not hand a replacement token back to the browser.
+  session <- runInDashboardDb $ Auth.verifyPerson Auth.NeverRotate (fromMaybe "" token)
+  let personId = session.personId
   -- The token is identity-only (one token per person), so the merchant whose fleet-scope mode applies is the
   -- person's own. A person with no merchant gets the old fleet answer (backward compatible), and their OTP
   -- session is checked against every merchant they can reach.
   mbMerchantId <- runInDashboardDb $ (>>= (.merchantId)) <$> QDashPerson.findById personId
-  runInDashboardDb $ LibFleetScope.assertOtpSessionStillAllowedByIds (fromMaybe "" token) personId mbMerchantId
+  runInDashboardDb $ LibFleetScope.assertOtpSessionStillAllowedByIds session.token personId mbMerchantId
   -- Looked up before entering the dashboard scope: part of it reads this application's own tables. As
   -- 'resolveTopicForPerson' does with its lookup, a failure leaves no fleets.
-  resolvedFleetOwnerIds <- try @_ @SomeException (fleetOwnerLookup mbMerchantId (fromMaybe "" token) personId.getId)
+  resolvedFleetOwnerIds <- try @_ @SomeException (fleetOwnerLookup mbMerchantId session.token personId.getId)
   (topic, fleetOwnerIds) <- runInDashboardDb $ DTopic.resolveTopicForPerson (const $ pure (either (const []) identity resolvedFleetOwnerIds)) personId
   pure $ InternalAuthResp {topic = topic.getTopic, personIds = Id <$> fleetOwnerIds}
 

@@ -44,7 +44,10 @@ data RegistrationTokenT f = RegistrationTokenT
     deviceName :: B.C f (Maybe Text),
     userAgent :: B.C f (Maybe Text),
     isOtpSession :: B.C f Bool,
-    selectedFleetIds :: B.C f (Maybe [Text])
+    selectedFleetIds :: B.C f (Maybe [Text]),
+    -- NULL on rows minted before session rotation: read as the row's own id and createdAt.
+    sessionId :: B.C f (Maybe Text),
+    sessionStartedAt :: B.C f (Maybe Time.UTCTime)
   }
   deriving (Generic, B.Beamable)
 

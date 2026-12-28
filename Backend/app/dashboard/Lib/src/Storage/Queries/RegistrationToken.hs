@@ -16,6 +16,7 @@
 module Storage.Queries.RegistrationToken where
 
 import qualified Data.UUID as UUID
+import Database.Beam.Postgres (Postgres)
 import Domain.Types.Person
 import Domain.Types.RegistrationToken
 import Kernel.Beam.Functions
@@ -76,6 +77,19 @@ deleteAllByPersonId personId = do
   deleteWithKV [Se.Is BeamRT.personId $ Se.Eq $ getId personId]
   bumpPersons [personId]
 
+findAllBySessionId :: BeamFlow m r => Text -> m [RegistrationToken]
+findAllBySessionId = findAllWithKV . inSession
+
+deleteAllBySessionId :: BeamFlow m r => Text -> m ()
+deleteAllBySessionId sessionId = do
+  persons <- map (.personId) <$> findAllBySessionId sessionId
+  deleteWithKV $ inSession sessionId
+  bumpPersons persons
+
+-- | A row minted before session rotation has no session id: it is the session its own id names.
+inSession :: Text -> [Se.Clause Postgres BeamRT.RegistrationTokenT]
+inSession sessionId = [Se.Or [Se.Is BeamRT.sessionId $ Se.Eq $ Just sessionId, Se.Is BeamRT.id $ Se.Eq sessionId]]
+
 deleteByToken :: BeamFlow m r => RegToken -> m ()
 deleteByToken token = do
   persons <- personsOfToken token
@@ -112,6 +126,9 @@ instance FromTType' BeamRT.RegistrationToken RegistrationToken where
             personId = Id personId,
             -- Only ever written by toTType' below, so a value that doesn't parse can't occur.
             deviceId = deviceId >>= UUID.fromText,
+            -- A row minted before session rotation is a session of its own.
+            sessionId = fromMaybe id sessionId,
+            sessionStartedAt = fromMaybe createdAt sessionStartedAt,
             ..
           }
 
@@ -129,6 +146,8 @@ instance ToTType' BeamRT.RegistrationToken RegistrationToken where
         userAgent = userAgent,
         isOtpSession = isOtpSession,
         selectedFleetIds = selectedFleetIds,
+        sessionId = Just sessionId,
+        sessionStartedAt = Just sessionStartedAt,
         -- Backward-compat sentinels so pre-refactor pods can still deserialize
         -- these columns (they expect NOT NULL) while both binaries coexist
         -- during a rolling deploy. Always @Just@ -- never Nothing/NULL -- or the
