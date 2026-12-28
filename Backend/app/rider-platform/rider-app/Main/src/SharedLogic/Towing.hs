@@ -7,6 +7,7 @@
 -- Towing and clamping have their own routes and capabilities (parking_towing.*, parking_clamping.*); an agency or agent sees only its towings.
 module SharedLogic.Towing
   ( createFromViolation,
+    recoveryPush,
     isTowingViolation,
     recoveryTypeOf,
     checkReady,
@@ -52,6 +53,7 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RiderConfig as DRC
 import qualified "this" Domain.Types.TicketBooking as DTTB
 import qualified Domain.Types.TicketPlace as DTP
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import Environment
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
@@ -63,12 +65,14 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
+import qualified Kernel.Types.Price as Price
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
+import qualified SharedLogic.ParkingNotification as PN
 import qualified SharedLogic.ParkingViolation as PV
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.TowingAgency as TA
@@ -349,8 +353,35 @@ storedFee recovery =
 required :: Text -> Maybe Text -> Flow Text
 required name = maybe (throwError $ InvalidRequest (name <> " is required")) pure . mfilter (not . T.null . T.strip)
 
+-- | Writes a recovery, and tells the riders of its plate when its status or its payment moved.
 save :: DVR.VehicleRecovery -> Flow DVR.VehicleRecovery
-save recovery = QVR.updateByPrimaryKey recovery $> recovery
+save recovery = do
+  before <- QVR.findByPrimaryKey recovery.id
+  QVR.updateByPrimaryKey recovery
+  whenJust (before >>= \old -> recoveryPush recovery.recoveryType (old.status, old.paymentStatus) (recovery.status, recovery.paymentStatus)) $ \key ->
+    PN.notifyPlateRiders
+      (cast recovery.merchantOperatingCityId)
+      recovery.vehicleNumber
+      recovery.sourceId
+      key
+      [("amount", Price.highPrecMoneyToText recovery.totalFee), ("yardName", fromMaybe "" recovery.destinationName)]
+  pure recovery
+
+-- | The push a recovery's change is worth to the rider, when it came from a violation.
+recoveryPush :: DVR.RecoveryType -> (DVR.RecoveryStatus, DVR.RecoveryPaymentStatus) -> (DVR.RecoveryStatus, DVR.RecoveryPaymentStatus) -> Maybe RiderPushKey
+recoveryPush recoveryType (oldStatus, oldPayment) (status, payment)
+  | recoveryType == DVR.BreakdownRecovery = Nothing
+  | status /= oldStatus = case status of
+    DVR.Clamped -> Just RiderPush_Parking_Clamped
+    DVR.Delivered -> Just RiderPush_Parking_Towed
+    DVR.Cancelled -> Just RiderPush_Parking_Cancelled
+    DVR.Closed -> Just RiderPush_Parking_Released
+    _ -> Nothing
+  | payment /= oldPayment = case payment of
+    DVR.Paid -> Just RiderPush_Parking_Paid
+    DVR.Waived -> Just RiderPush_Parking_Waived
+    _ -> Nothing
+  | otherwise = Nothing
 
 -- | The agency takes the towing that was given to it.
 accept :: DVR.VehicleRecovery -> Text -> Flow DVR.VehicleRecovery

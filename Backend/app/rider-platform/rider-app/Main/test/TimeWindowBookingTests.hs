@@ -68,6 +68,12 @@ tests =
         firstWithRoom (t "2026-01-01T06:00:00Z") (t "2026-01-01T07:00:00Z") [("A-1" :: String, Just 1, [w "06:00" "07:00"])] @?= Nothing,
       testCase "first bay with room: no capacity is never full" $
         firstWithRoom (t "2026-01-01T06:00:00Z") (t "2026-01-01T07:00:00Z") [("A-1" :: String, Nothing, [w "06:00" "07:00"])] @?= Just "A-1",
+      testCase "relocate: each stay to the first bay free for its window" $
+        relocateStays [("A-2" :: String, Just 1, [w "06:00" "07:00"]), ("A-3", Just 1, [])] [('x', w "06:30" "08:00")] @?= Just [('x', "A-3")],
+      testCase "relocate: a stay placed earlier fills its bay for the next" $
+        relocateStays [("A-2" :: String, Just 1, []), ("A-3", Just 1, [])] [('x', w "06:00" "07:00"), ('y', w "06:30" "07:30")] @?= Just [('x', "A-2"), ('y', "A-3")],
+      testCase "relocate: none move when one fits nowhere" $
+        relocateStays [("A-2" :: String, Just 1, [])] [('x', w "06:00" "07:00"), ('y', w "06:30" "07:30")] @?= Nothing,
       testCase "empty window overlaps nothing" $ overlaps (t "2026-01-01T06:00:00Z") (t "2026-01-01T09:00:00Z") (w "07:00" "07:00") @?= False,
       testGroup
         "stayMatches"

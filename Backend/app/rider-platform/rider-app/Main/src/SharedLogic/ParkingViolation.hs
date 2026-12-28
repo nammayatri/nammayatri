@@ -42,6 +42,7 @@ import qualified Domain.Types.TicketBooking as DTB
 import qualified Domain.Types.TicketBookingService as DTBS
 import qualified Domain.Types.TicketPlace as DTP
 import qualified Domain.Types.TicketService as DTS
+import Domain.Types.TranslationKeys (RiderPushKey (..))
 import Environment
 import qualified IssueManagement.Common.UI.Issue as IssueCommon
 import qualified IssueManagement.Domain.Action.UI.Issue as IssueAction
@@ -53,10 +54,12 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
+import qualified Kernel.Types.Price as Price
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
 import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import qualified SharedLogic.ParkingNotification as PN
 import Storage.Beam.DashboardAlert ()
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.VehicleRecovery ()
@@ -140,8 +143,18 @@ prepare merchantId place req = do
         merchantOperatingCityId = cast place.merchantOperatingCityId
       }
 
+-- | Saves a violation. A warning is in force at once, so the riders of its plate hear of it now.
 create :: DDA.DashboardAlert -> Flow ()
-create = QDA.create
+create alert = do
+  QDA.create alert
+  when (alert.status == DARS.ACCEPTED) $ notifyStep alert RiderPush_Parking_Warned
+
+-- | Tells the riders of a violation's plate about one of its steps.
+notifyStep :: DDA.DashboardAlert -> RiderPushKey -> Flow ()
+notifyStep alert key = case (alert.requestData, alert.entityId) of
+  (DARD.VehicleViolation d, Just plate) ->
+    PN.notifyPlateRiders (cast alert.merchantOperatingCityId) plate alert.id.getId key [("placeName", alert.body), ("amount", Price.highPrecMoneyToText d.fineAmount)]
+  _ -> pure ()
 
 cityParkingConfig :: DTP.TicketPlace -> Flow (Maybe DRC.ParkingConfig)
 cityParkingConfig place =
@@ -220,6 +233,7 @@ decide place violationId status reason =
         alert <- getOfPlace place violationId
         unless (alert.status == DARS.AWAITING_APPROVAL) $ throwError $ InvalidRequest "This violation is already decided"
         QDA.updateStatusWithReason status reason alert.id
+        when (status == DARS.ACCEPTED) $ notifyStep alert RiderPush_Parking_FineApproved
     )
     >>= either (const $ throwError $ InvalidRequest "This violation is being decided") pure
 

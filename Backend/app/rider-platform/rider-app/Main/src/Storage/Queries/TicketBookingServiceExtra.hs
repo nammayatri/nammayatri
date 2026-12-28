@@ -103,3 +103,21 @@ findAllByBookingIds ::
   m [DTBS.TicketBookingService]
 findAllByBookingIds bookingIds =
   findAllWithKV [Se.Is BeamR.ticketBookingId $ Se.In (Id.getId <$> bookingIds)]
+
+-- | The paid stays of a plate booked since a time, newest first.
+findPaidByVehicleNumberSince ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Text ->
+  UTCTime ->
+  m [DTBS.TicketBookingService]
+findPaidByVehicleNumberSince vehicleNumber since =
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Is BeamR.vehicleNumber $ Se.Eq (Just vehicleNumber),
+          Se.Is BeamR.status $ Se.In [DTBS.Confirmed, DTBS.Verified],
+          Se.Is BeamR.createdAt $ Se.GreaterThanOrEq since
+        ]
+    ]
+    (Se.Desc BeamR.createdAt)
+    (Just 50)
+    Nothing
