@@ -61,8 +61,9 @@ data DashboardPayload (at :: DRole.DashboardAccessType)
 -- | Identity only. Any merchant/city the caller operates on arrives with the
 -- request (body/param for the legacy management endpoints) and is authorized
 -- against the person's merchant_access there, not carried here. @token@ is the
--- raw token this request authenticated with, so a handler (e.g. logout) can act
--- on just this session when a person holds several concurrent tokens.
+-- session's current token (it may have replaced the one the request presented),
+-- so a handler (e.g. logout) can act on just this session when a person holds
+-- several concurrent tokens.
 data TokenInfo = TokenInfo
   { personId :: Id DP.Person,
     token :: RegToken
@@ -96,13 +97,13 @@ verifyDashboard ::
   m TokenInfo
 verifyDashboard requiredAccessType _pathSegments token = do
   logInfo "[Auth.verifyDashboard] START - Servant parsed request, beginning auth"
-  personId <- Common.verifyPerson token
+  session <- Common.verifyPerson Common.MayRotate token
   logInfo "[Auth.verifyDashboard] verifyPerson done"
   -- Fleet scope: a session an OTP opened is refused once its holder holds a role an OTP may not open. The
   -- token names no merchant, so every merchant the person can reach is checked.
-  FleetScope.assertOtpSessionStillAllowedByIds token personId Nothing
-  void $ verifyDashboardAccess requiredAccessType personId
-  pure TokenInfo {personId, token}
+  FleetScope.assertOtpSessionStillAllowedByIds session.token session.personId Nothing
+  void $ verifyDashboardAccess requiredAccessType session.personId
+  pure TokenInfo {personId = session.personId, token = session.token}
 
 instance VerificationMethod VerifyDashboardS2S where
   type VerificationResult VerifyDashboardS2S = TokenInfo

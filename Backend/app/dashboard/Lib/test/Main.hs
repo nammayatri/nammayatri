@@ -20,6 +20,7 @@ import Kernel.Utils.IOLogging (LoggerEnv, withLoggerEnv)
 import System.Environment (lookupEnv)
 import Test.Hspec
 import qualified Tools.Auth.Common as Auth
+import Tools.Auth.SessionPolicy
 
 data TestEnv = TestEnv
   { loggerConfig :: LoggerConfig,
@@ -40,7 +41,10 @@ data TestEnv = TestEnv
     shouldLogRequestId :: Bool,
     sessionId :: Maybe Text,
     kafkaProducerForART :: Maybe KafkaProducerTools,
-    authTokenCacheKeyPrefix :: Text
+    authTokenCacheKeyPrefix :: Text,
+    registrationTokenExpiry :: Days,
+    registrationTokenInactivityTimeout :: Maybe Seconds,
+    dashboardSessionRotation :: Maybe SessionRotationConfig
   }
   deriving (Generic)
 
@@ -71,6 +75,9 @@ withTestEnv action = do
                 sessionId = Nothing,
                 kafkaProducerForART = Nothing,
                 authTokenCacheKeyPrefix = "auth:",
+                registrationTokenExpiry = 365,
+                registrationTokenInactivityTimeout = Just 600,
+                dashboardSessionRotation = Just rotationCfg,
                 ..
               }
       R.withFlowRuntime Nothing $ \flowRt -> action (runFlowR flowRt env)
@@ -145,7 +152,83 @@ main = withTestEnv $ \run -> hspec $ do
     it "at least a second" $
       Auth.cacheSeconds 600 0.2 `shouldBe` 1
 
+  describe "inactivity" $ do
+    it "keeps a token whose activity window was started" $ do
+      kept <- run $ do
+        regToken <- freshToken
+        Auth.seedTokenActivity regToken.token
+        Auth.filterActiveTokens [regToken]
+      length kept `shouldBe` 1
+    it "drops a token with no activity window" $ do
+      kept <- run $ Auth.filterActiveTokens . pure =<< freshToken
+      length kept `shouldBe` 0
+
+  sessionPolicySpec
   loginDeviceSpec
+
+-- | A token minted now, in a session that started now.
+freshToken :: TestFlow RegistrationToken
+freshToken = do
+  token <- generateGUID
+  now <- getCurrentTime
+  pure
+    RegistrationToken
+      { id = Id token,
+        token,
+        personId = testPersonId,
+        createdAt = now,
+        enabled = True,
+        deviceId = Nothing,
+        deviceName = Nothing,
+        userAgent = Nothing,
+        isOtpSession = False,
+        selectedFleetIds = Nothing,
+        sessionId = token,
+        sessionStartedAt = now
+      }
+
+rotationCfg :: SessionRotationConfig
+rotationCfg = SessionRotationConfig {tokenLifetime = 3600, rotateAfter = 1800, gracePeriod = 60, maxSessionDuration = 43200}
+
+sessionPolicySpec :: Spec
+sessionPolicySpec = do
+  describe "tokenVerdict without rotation" $ do
+    it "accepts a token until its days are up" $
+      tokenVerdict 2 Nothing (minute (2 * 1440 - 1)) (session Nothing 0) `shouldBe` TokenLive (minute (2 * 1440))
+    it "never asks to replace it" $
+      tokenVerdict 2 Nothing (minute 1439) (session Nothing 0) `shouldBe` TokenLive (minute (2 * 1440))
+    it "refuses it once its days are up" $
+      tokenVerdict 2 Nothing (minute (2 * 1440)) (session Nothing 0) `shouldBe` TokenLifetimeOver
+
+  describe "tokenVerdict with rotation" $ do
+    let verdict now = tokenVerdict 365 (Just rotationCfg) (minute now)
+        -- A token minted at @minted@ in a session that started at @started@ (minutes).
+        tokenOf started minted = (session Nothing minted) {sessionStartedAt = minute started} :: RegistrationToken
+    it "accepts a young token until it is due for replacement" $
+      verdict 10 (tokenOf 0 0) `shouldBe` TokenLive (minute 30)
+    it "asks to replace a token past rotateAfter" $
+      verdict 30 (tokenOf 0 0) `shouldBe` TokenDueForRotation
+    it "refuses a token past its lifetime" $
+      verdict 60 (tokenOf 0 0) `shouldBe` TokenLifetimeOver
+    it "ends the session at its cap, whatever the token's age" $
+      verdict 720 (tokenOf 0 700) `shouldBe` SessionOver
+    it "keeps a token that already reaches the cap instead of replacing it" $ do
+      verdict 700 (tokenOf 0 670) `shouldBe` TokenLive (minute 720)
+      verdict 719 (tokenOf 0 670) `shouldBe` TokenLive (minute 720)
+    it "still replaces a token whose lifetime ends before the cap" $
+      verdict 670 (tokenOf 0 640) `shouldBe` TokenDueForRotation
+
+  describe "sessionRotationConfigErrors" $ do
+    it "accepts a consistent config" $
+      sessionRotationConfigErrors (Just 600) rotationCfg `shouldBe` []
+    it "rejects replacing a token no earlier than it expires" $
+      sessionRotationConfigErrors Nothing rotationCfg {rotateAfter = 3600} `shouldSatisfy` (not . null)
+    it "rejects an inactivity timeout longer than a token lives" $
+      sessionRotationConfigErrors (Just 7200) rotationCfg `shouldSatisfy` (not . null)
+    it "rejects a session cap shorter than a token's lifetime" $
+      sessionRotationConfigErrors Nothing rotationCfg {maxSessionDuration = 1800} `shouldSatisfy` (not . null)
+    it "rejects a zero grace period" $
+      sessionRotationConfigErrors Nothing rotationCfg {gracePeriod = 0} `shouldSatisfy` (not . null)
 
 loginDeviceSpec :: Spec
 loginDeviceSpec = do
@@ -225,7 +308,11 @@ session mbDeviceId minutes =
       enabled = True,
       deviceId = uuid <$> mbDeviceId,
       deviceName = Nothing,
-      userAgent = Just chromeWindows
+      userAgent = Just chromeWindows,
+      isOtpSession = False,
+      selectedFleetIds = Nothing,
+      sessionId = show minutes,
+      sessionStartedAt = minute minutes
     }
 
 -- | A distinct device id per number.

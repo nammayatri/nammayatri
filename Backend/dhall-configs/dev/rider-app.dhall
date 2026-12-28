@@ -569,6 +569,12 @@ in  { esqDBCfg
     , authTokenCacheExpiry = +600
     , registrationTokenExpiry = +365
     , registrationTokenInactivityTimeout = None Integer
+    , dashboardSessionRotation = Some
+      { tokenLifetime = +3600
+      , rotateAfter = +1800
+      , gracePeriod = +60
+      , maxSessionDuration = +43200
+      }
     , authTokenCacheKeyPrefix = "rider-app:dashboardAuthTokenCacheKey:"
     , passwordExpiryDays = None Integer
     , dashboardApiRateLimitOptions = { limit = +300, limitResetTimeInSec = +60 }

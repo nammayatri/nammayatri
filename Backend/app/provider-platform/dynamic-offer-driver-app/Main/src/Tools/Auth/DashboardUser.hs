@@ -164,8 +164,8 @@ enforceMerchantCityAccessForUser dashboardUser merchantSid city =
 -- | Shared tail of the dashboard-user wrappers: resolve inside the dashboard DB, apply the
 -- per-operator rate limit (Redis, so outside the DB scope; a rejected call never reaches the
 -- handler's audit write), and build the DashboardUser.
-toDashboardUser :: DashboardAuthFlow m r => Maybe RegToken -> m Verify.VerifiedUser -> m DashboardUser
-toDashboardUser sessionToken resolve = do
+toDashboardUser :: DashboardAuthFlow m r => m Verify.VerifiedUser -> m DashboardUser
+toDashboardUser resolve = do
   verified <- runInDashboardDb resolve
   rateLimitOptions <- asks (.dashboardApiRateLimitOptions)
   checkSlidingWindowLimitWithOptions (dashboardApiHitsCountKey verified.personId) rateLimitOptions
@@ -176,12 +176,12 @@ toDashboardUser sessionToken resolve = do
         city = verified.city,
         person = verified.person,
         scope = verified.scope,
-        sessionToken
+        sessionToken = verified.sessionToken
       }
 
 verifyDashboardUser :: DashboardAuthFlow m r => DSN.ServerName -> Text -> [Text] -> RegToken -> m DashboardUser
 verifyDashboardUser serverName endpointId pathSegments token =
-  toDashboardUser (Just token) (Verify.verifyDashboardUser serverName endpointId pathSegments token)
+  toDashboardUser (Verify.verifyDashboardUser serverName endpointId pathSegments token)
 
 -- | Server-to-server auth adds key hashing on top of 'DashboardAuthFlow'.
 type DashboardS2SAuthFlow m r =
@@ -201,9 +201,7 @@ verifyDashboardUserS2S ::
   Maybe Text ->
   m DashboardUser
 verifyDashboardUserS2S serverName endpointId pathSegments mbApiKey mbToken mbXff =
-  -- An api key wins over a token and the token is then not verified, so the call has a session only when it came
-  -- in on a token alone ('Verify.verifyDashboardS2SUser').
-  toDashboardUser (if isJust mbApiKey then Nothing else mbToken) (Verify.verifyDashboardS2SUser serverName endpointId pathSegments mbApiKey mbToken mbXff)
+  toDashboardUser (Verify.verifyDashboardS2SUser serverName endpointId pathSegments mbApiKey mbToken mbXff)
 
 -- | Record a direct-dashboard action in the shared audit trail, with the request
 -- body when there is one.
