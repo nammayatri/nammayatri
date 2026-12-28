@@ -20,11 +20,13 @@ module Tools.Auth.SessionPolicy
     assertSessionRotationConfig,
     TokenVerdict (..),
     tokenVerdict,
+    ReplacedVerdict (..),
+    replacedVerdict,
   )
 where
 
 import qualified Data.Text as T
-import Data.Time.Clock (addUTCTime)
+import Data.Time.Clock (addUTCTime, diffUTCTime)
 import qualified Domain.Types.RegistrationToken as DR
 import Kernel.Prelude
 import Kernel.Types.Time (Days, Seconds (..), daysToSeconds)
@@ -80,18 +82,37 @@ tokenVerdict registrationTokenExpiry Nothing now regToken
   | now >= lifetimeEnd = TokenLifetimeOver
   | otherwise = TokenLive lifetimeEnd
   where
-    lifetimeEnd = after (daysToSeconds registrationTokenExpiry) regToken.createdAt
+    lifetimeEnd = after (daysToSeconds registrationTokenExpiry) (DR.tokenIssuedAt regToken)
 tokenVerdict _ (Just cfg) now regToken
   | now >= sessionEnd = SessionOver
   | now >= lifetimeEnd = TokenLifetimeOver
   | worthRotating && now >= rotationDue = TokenDueForRotation
   | otherwise = TokenLive $ minimum ([lifetimeEnd, sessionEnd] <> [rotationDue | worthRotating])
   where
-    sessionEnd = after cfg.maxSessionDuration regToken.sessionStartedAt
-    lifetimeEnd = after cfg.tokenLifetime regToken.createdAt
-    rotationDue = after cfg.rotateAfter regToken.createdAt
+    -- The row is the login: it was created when the person logged in, and rotation keeps it.
+    sessionEnd = after cfg.maxSessionDuration regToken.createdAt
+    lifetimeEnd = after cfg.tokenLifetime (DR.tokenIssuedAt regToken)
+    rotationDue = after cfg.rotateAfter (DR.tokenIssuedAt regToken)
     -- A successor lives no longer than the session, so replacing a token that already reaches the cap gains nothing.
     worthRotating = lifetimeEnd < sessionEnd
+
+-- | What a login's previous token is worth when it is presented.
+data ReplacedVerdict
+  = -- | Replaced moments ago, by a request racing this one: stands for its successor for this many more seconds.
+    ReplacedWithinGrace Int
+  | -- | Presented after its grace period: a leaked copy, or a browser that lost the replacement.
+    ReplacedTokenReused
+  deriving (Show, Eq)
+
+-- | With rotation turned off there is no grace period, so any replaced token is a reuse.
+replacedVerdict :: Maybe SessionRotationConfig -> UTCTime -> DR.PreviousToken -> ReplacedVerdict
+replacedVerdict mbCfg now previous = case mbCfg of
+  Just cfg
+    | now < graceEnd cfg ->
+      ReplacedWithinGrace . max 1 . ceiling $ diffUTCTime (graceEnd cfg) now
+  _ -> ReplacedTokenReused
+  where
+    graceEnd cfg = after cfg.gracePeriod previous.rotatedAt
 
 after :: Seconds -> UTCTime -> UTCTime
 after seconds = addUTCTime (fromIntegral $ getSeconds seconds)

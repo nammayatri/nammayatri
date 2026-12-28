@@ -4,7 +4,7 @@ import Data.UUID (UUID)
 import Domain.Action.Dashboard.Registration (OtherSession (..), mkOtherSessions, otherSessionsOf, sessionsToEnd)
 import Domain.Types.LoginDevice
 import Domain.Types.Person (Person)
-import Domain.Types.RegistrationToken (RegistrationToken (..))
+import Domain.Types.RegistrationToken (PreviousToken (..), RegistrationToken (..))
 import qualified EulerHS.Runtime as R
 import Kernel.Prelude
 import Kernel.Storage.Hedis.Config
@@ -153,14 +153,22 @@ main = withTestEnv $ \run -> hspec $ do
       Auth.cacheSeconds 600 0.2 `shouldBe` 1
 
   describe "inactivity" $ do
-    it "keeps a token whose activity window was started" $ do
+    it "keeps a token used within the timeout" $ do
       kept <- run $ do
         regToken <- freshToken
         Auth.seedTokenActivity regToken.token
         Auth.filterActiveTokens [regToken]
       length kept `shouldBe` 1
-    it "drops a token with no activity window" $ do
+    it "keeps a token this server never saw used: another server may have" $ do
       kept <- run $ Auth.filterActiveTokens . pure =<< freshToken
+      length kept `shouldBe` 1
+    it "drops a token unused for longer than the timeout" $ do
+      kept <- run $ do
+        regToken <- freshToken
+        now <- getCurrentTime
+        activityKey <- Auth.tokenActivityCacheKey regToken.token
+        Redis.setExp activityKey (addUTCTime (-601) now) 600
+        Auth.filterActiveTokens [regToken]
       length kept `shouldBe` 0
 
   sessionPolicySpec
@@ -183,8 +191,7 @@ freshToken = do
         userAgent = Nothing,
         isOtpSession = False,
         selectedFleetIds = Nothing,
-        sessionId = Id token,
-        sessionStartedAt = now
+        previous = Nothing
       }
 
 rotationCfg :: SessionRotationConfig
@@ -202,8 +209,12 @@ sessionPolicySpec = do
 
   describe "tokenVerdict with rotation" $ do
     let verdict now = tokenVerdict 365 (Just rotationCfg) (minute now)
-        -- A token minted at @minted@ in a session that started at @started@ (minutes).
-        tokenOf started minted = (session Nothing minted) {sessionStartedAt = minute started} :: RegistrationToken
+        -- A token minted at @minted@ in a login that started at @started@ (minutes): rotated, unless they are equal.
+        tokenOf started minted =
+          (session Nothing started)
+            { previous = if minted == started then Nothing else Just PreviousToken {token = "previous", rotatedAt = minute minted}
+            } ::
+            RegistrationToken
     it "accepts a young token until it is due for replacement" $
       verdict 10 (tokenOf 0 0) `shouldBe` TokenLive (minute 30)
     it "asks to replace a token past rotateAfter" $
@@ -217,6 +228,17 @@ sessionPolicySpec = do
       verdict 719 (tokenOf 0 670) `shouldBe` TokenLive (minute 720)
     it "still replaces a token whose lifetime ends before the cap" $
       verdict 670 (tokenOf 0 640) `shouldBe` TokenDueForRotation
+
+  describe "replacedVerdict" $ do
+    -- gracePeriod is 60 seconds.
+    let rotatedAt = minute 10
+        replaced = PreviousToken {token = "previous", rotatedAt}
+    it "resolves a token replaced within its grace period, for the rest of it" $
+      replacedVerdict (Just rotationCfg) (addUTCTime 15 rotatedAt) replaced `shouldBe` ReplacedWithinGrace 45
+    it "treats a replaced token presented after its grace period as reused" $
+      replacedVerdict (Just rotationCfg) (addUTCTime 60 rotatedAt) replaced `shouldBe` ReplacedTokenReused
+    it "has no grace period once rotation is turned off" $
+      replacedVerdict Nothing (addUTCTime 1 rotatedAt) replaced `shouldBe` ReplacedTokenReused
 
   describe "sessionRotationConfigErrors" $ do
     it "accepts a consistent config" $
@@ -311,8 +333,7 @@ session mbDeviceId minutes =
       userAgent = Just chromeWindows,
       isOtpSession = False,
       selectedFleetIds = Nothing,
-      sessionId = Id $ show minutes,
-      sessionStartedAt = minute minutes
+      previous = Nothing
     }
 
 -- | A distinct device id per number.
