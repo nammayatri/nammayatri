@@ -27,3 +27,10 @@ ALTER TABLE atlas_driver_offer_bpp.driver_identity_info ADD COLUMN address_state
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.driver_identity_info ADD COLUMN court_record json ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.driver_identity_info ADD COLUMN father_name text ;
+ALTER TABLE atlas_driver_offer_bpp.driver_identity_info ADD COLUMN address_pincode text ;
+ALTER TABLE atlas_driver_offer_bpp.driver_identity_info ADD COLUMN address_city text ;

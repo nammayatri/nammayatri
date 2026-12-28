@@ -16,11 +16,14 @@ import Tools.Beam.UtilsTH
 
 data DriverIdentityInfoT f = DriverIdentityInfoT
   { address :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    addressCity :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     addressDocumentType :: B.C f (Kernel.Prelude.Maybe Domain.Types.DriverInformation.AddressDocumentType),
+    addressPincode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     addressState :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.IndianState),
     courtRecord :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     driverId :: B.C f Kernel.Prelude.Text,
+    fatherName :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantId :: B.C f Kernel.Prelude.Text,
     merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
     nomineeDob :: B.C f (Kernel.Prelude.Maybe Data.Time.Day),

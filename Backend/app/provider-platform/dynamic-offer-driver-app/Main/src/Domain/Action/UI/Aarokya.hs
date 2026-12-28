@@ -92,7 +92,7 @@ generateToken (personId, merchantId, merchantOpCityId) = do
   -- then Driving License. All optional.
   let mbDob =
         (normalizeAadhaarDob =<< (validAadhaar >>= (.dateOfBirth)))
-          <|> ((T.pack . show . utctDay) <$> driverLicense.driverDob)
+          <|> (T.pack . show . utctDay <$> driverLicense.driverDob)
   let mbLastName = case catMaybes [person.middleName, person.lastName] of
         [] -> Nothing
         parts -> Just (T.unwords parts)
@@ -324,6 +324,9 @@ resolveDriverAddress personId merchantId merchantOpCityId person mbAadhaarAddres
               Nothing
               Nothing
               (Just address)
+              Nothing
+              Nothing
+              Nothing
               Nothing
               Nothing
       pure mbResolved

@@ -23,6 +23,7 @@ import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified SharedLogic.DriverGovtScheme as SGovtScheme
 import SharedLogic.DriverOnboarding (isFleetRole)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as OF
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
@@ -37,6 +38,7 @@ import qualified Storage.Queries.AadhaarOtpVerify as AadhaarOtp
 import qualified Storage.Queries.DailyStats as QDailyStats
 import qualified Storage.Queries.DocumentVersionMetadata as QDocumentVersionMetadata
 import qualified Storage.Queries.DriverBankAccount as QDBA
+import qualified Storage.Queries.DriverGovtScheme as QDriverGovtScheme
 import qualified Storage.Queries.DriverGstin as QDriverGstin
 import qualified Storage.Queries.DriverIdentityInfo as QDriverIdentityInfo
 import qualified Storage.Queries.DriverInformation as QDriverInfo
@@ -144,7 +146,9 @@ deleteDriver merchantShortId reqDriverId = do
           QDBA.deleteById person.id
           SSocialLogin.deleteSocialIdentities person.id
           SUniqueFields.releaseAllUniqueFieldValues person.id.getId
-          QPerson.deleteById person.id
+          SGovtScheme.withDriverGovtSchemeLock person.id $ do
+            QDriverGovtScheme.deleteByDriverId person.id
+            QPerson.deleteById person.id
           logTagInfo "deleteDriver : " (show reqDriverId)
         DP.OPERATOR -> do
           checkOperatorActiveAssociations person.id
