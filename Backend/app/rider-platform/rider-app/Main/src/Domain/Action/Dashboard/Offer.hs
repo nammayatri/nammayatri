@@ -170,7 +170,7 @@ validateFixedPriceOffer offer = do
   when (offer.discountType == DOffer.FIXED_PRICE) $ do
     when (offer.offerType /= DOffer.DISCOUNT) $ throwError (InvalidRequest "FIXED_PRICE offers must have offerType DISCOUNT")
     when (isNothing offer.driverRedemptionMethod) $ throwError (InvalidRequest "FIXED_PRICE offers need driverRedemptionMethod")
-    when (offer.discountValue <= 0) $ throwError (InvalidRequest "FIXED_PRICE offers need a discountValue above 0")
+    when (offer.discountValue < 0) $ throwError (InvalidRequest "A FIXED_PRICE discountValue can't be negative")
     when (maybe False (<= 0) offer.maxDiscount) $ throwError (InvalidRequest "A FIXED_PRICE maxDiscount, the most the company pays per ride, must be above 0")
     includedCharges <- fromMaybeM (InvalidRequest "FIXED_PRICE offers need fixedPriceIncludedCharges") offer.fixedPriceIncludedCharges
     let unknownCharges = filter (`notElem` FB.fixedPriceChargeCodes) includedCharges
