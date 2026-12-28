@@ -836,6 +836,8 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
         allLedgerEntries <- QLedgerExtra.findAllByReferenceId bookingIdStr
         -- Filter to wallet credit reference types only
         let walletCreditEntries = filter (\e -> e.referenceType `elem` FinanceWallet.walletCreditRefs) allLedgerEntries
+        -- A refund counts once it is settled, as in the driver's own wallet
+        let refundEntries = filter (\e -> e.referenceType `elem` FinanceWallet.walletRefundRefs && not (FinanceWallet.isUnsettledRefund e)) allLedgerEntries
         -- Determine the owner's wallet account for amount signing
         mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
         let (ownerCounterpartyType, ownerId) = case mbFinanceFleetOwnerId of
@@ -860,7 +862,7 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
               | otherwise = Nothing
         -- Driver payout view: only legs the owner is actually party to.
         let ownerEntries = case mbOwnerAccId of
-              Just ownerAccId -> mapMaybe (\e -> (e,) <$> signedAmount ownerAccId e) walletCreditEntries
+              Just ownerAccId -> mapMaybe (\e -> (e,) <$> signedAmount ownerAccId e) (walletCreditEntries <> refundEntries)
               Nothing -> []
         let walletTxns =
               map

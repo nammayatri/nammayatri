@@ -564,7 +564,7 @@ fetchWalletLedgerEntries accountIds mbConcernedIndividualId fromDate toDate = do
       Nothing
       Nothing
       mbConcernedIndividualId
-  pure $ filter (\e -> e.status /= FLedgerEntry.VOIDED && not (OfferPayout.isPendingOfferAmount e)) entries
+  pure $ filter (\e -> e.status /= FLedgerEntry.VOIDED && not (OfferPayout.isPendingOfferAmount e) && not (isUnsettledRefund e)) entries
 
 ledgerEntryToWalletRow :: FLedgerEntry.LedgerEntry -> CHLE.WalletEntryRow
 ledgerEntryToWalletRow e =
@@ -587,14 +587,15 @@ fetchWalletRowsFromCH ::
   m [CHLE.WalletEntryRow]
 fetchWalletRowsFromCH accountIds mbConcernedIndividualId fromDate toDate = do
   rows <- CHLE.findWalletEntries accountIds mbConcernedIndividualId fromDate toDate walletSummaryRefs
-  -- ClickHouse has no entry status, so rejected offer amounts are looked up in the ledger.
-  let offerAmountIds = nub [row.walletEntryId | row <- rows, row.walletReferenceType == walletReferenceOfferAmount]
-  rejectedIds <- map (.id) . filter OfferPayout.isRejectedOfferAmount <$> QLedgerEntry.findByIds offerAmountIds
-  pure $ filter ((`notElem` rejectedIds) . (.walletEntryId)) rows
+  -- ClickHouse has no entry status, so rejected offer amounts and unsettled refunds are looked up in the ledger.
+  let statusCheckedIds = nub [row.walletEntryId | row <- rows, row.walletReferenceType `elem` (walletReferenceOfferAmount : walletRefundRefs)]
+  excludedIds <- map (.id) . filter (\e -> OfferPayout.isRejectedOfferAmount e || isUnsettledRefund e) <$> QLedgerEntry.findByIds statusCheckedIds
+  pure $ filter ((`notElem` excludedIds) . (.walletEntryId)) rows
 
 walletSummaryRefs :: [Text]
 walletSummaryRefs =
   walletCreditRefs
+    <> walletRefundRefs
     <> [walletReferenceAirportCashWithdrawal, walletReferenceGateDriverFee, walletReferencePayout]
     <> [ WalletSubscription.walletReferenceSubscriptionFee,
          WalletSubscription.walletReferenceSubscriptionPenalty,

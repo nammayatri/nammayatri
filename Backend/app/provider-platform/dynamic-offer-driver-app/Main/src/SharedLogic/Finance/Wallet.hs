@@ -111,6 +111,8 @@ module SharedLogic.Finance.Wallet
     walletReferenceNudgePayout,
     walletReferenceOfferAmount,
     walletCreditRefs,
+    walletRefundRefs,
+    isUnsettledRefund,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
     getWalletAccountByOwner,
@@ -521,6 +523,34 @@ walletCreditRefs =
     walletReferencePGPayoutCharges,
     walletReferenceConnectAccountCharges
   ]
+
+-- | The wallet legs of a refund deducted from the driver: what the driver gives back and the commission
+--   returned on it. Kept out of 'walletCreditRefs', which also decides what a payout claims.
+walletRefundRefs :: [Text]
+walletRefundRefs =
+  [ walletReferenceRideFareRefund,
+    walletReferenceTollRefund,
+    walletReferenceParkingRefund,
+    walletReferenceCancellationFeeRefund,
+    walletReferenceDiscountsRefund,
+    walletReferenceRideFareRefundCommission,
+    walletReferenceCancellationRefundCommission
+  ]
+    <> [ taxRef regime
+         | taxRef <-
+             [ walletReferenceRideFareRefundTax,
+               walletReferenceTollRefundTax,
+               walletReferenceParkingRefundTax,
+               walletReferenceCancellationFeeRefundTax,
+               walletReferenceRideFareRefundCommissionTax,
+               walletReferenceCancellationRefundCommissionTax
+             ],
+           regime <- [Tax.GST, Tax.VAT]
+       ]
+
+-- | A refund leg still waiting for the gateway, or voided because the refund failed: it moved no wallet money.
+isUnsettledRefund :: Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> Bool
+isUnsettledRefund entry = entry.referenceType `elem` walletRefundRefs && entry.status /= Lib.Finance.Domain.Types.LedgerEntry.SETTLED
 
 -- | Wallet credits that are not earnings, so they are redeemable as soon as they are posted
 --   instead of waiting for the payout cut-off. A TDS reimbursement refunds tax the owner
