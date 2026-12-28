@@ -3,8 +3,9 @@
 --
 --   config       the city's rider_config.corporateShuttleConfig, the only config the planner goes by (its vehicles and
 --                its planner block: the base routes and each session's FR and DR)
---   maps         Google's routes, with the traffic, and walks for the base plan (getRouteAtDeparture); the city's OSRM for the
---                roads themselves and whenever Google cannot answer. Nothing is known about a city in code
+--   maps         the routes, with the traffic, and walks for the base plan from the provider the city's config names
+--                (getRouteAtDeparture: Google, Disha or OSRM; "Google" below is that provider); the city's OSRM for the roads
+--                themselves and whenever that one cannot answer. Nothing is known about a city in code
 --   candidates   where a shuttle may stop: the city's transit stops (its metro and bus GTFS feeds) and the roads a
 --                shuttle drives near the homes, a road's class told by the speed the road network holds for it
 --   caching      road points, their classes, snapped stops and driven routes are kept in Redis (road data barely changes)
