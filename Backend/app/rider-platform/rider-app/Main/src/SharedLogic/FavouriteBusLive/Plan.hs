@@ -25,11 +25,11 @@ import qualified Domain.Types.SavedReqLocation as DSRL
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Version (Device (..), DeviceType (..))
-import SharedLogic.FavouriteBusCard (CardBus (..), CardState, arrivingBuses, cardKey, isUrgent)
+import SharedLogic.FavouriteBusCard (CardBus (..), CardMode (..), CardState (..), arrivingBuses, cardKey, isUrgent)
 import SharedLogic.FavouriteBusLive.Types
 
-mkLiveRider :: DP.Person -> DSRL.SavedReqLocation -> UTCTime -> Int -> Maybe LiveRider
-mkLiveRider person row startedAt windowSecs = do
+mkLiveRider :: DP.Person -> DSRL.SavedReqLocation -> UTCTime -> Int -> CardMode -> Maybe LiveRider
+mkLiveRider person row startedAt windowSecs startMode = do
   stopCode <- row.fromStopCode
   platform <- (.deviceType) <$> person.clientDevice
   pure
@@ -45,7 +45,8 @@ mkLiveRider person row startedAt windowSecs = do
         activityToken = row.activityPushToken,
         hasPushToStart = isJust person.busEtaPushToStartToken,
         startedAt,
-        windowEnd = addUTCTime (fromIntegral windowSecs) startedAt
+        windowEnd = addUTCTime (fromIntegral windowSecs) startedAt,
+        startMode = Just startMode
       }
 
 data TickDecision = StopDuplicate | GoIdle | Proceed
@@ -76,7 +77,7 @@ parseBucket fields = (snaps, orphans)
 currentRun :: LiveRider -> Maybe Aeson.Value -> RunState
 currentRun rider value = case Aeson.fromJSON <$> value of
   Just (Aeson.Success run) | run.startedAt == rider.startedAt -> run
-  _ -> emptyRunState rider.startedAt
+  _ -> emptyRunState rider.startedAt rider.startMode
 
 data PlanConfig = PlanConfig
   { arrivalAlertSecs :: Integer,
@@ -96,7 +97,8 @@ data RiderAction = RiderAction
     update :: Bool,
     priority :: UpdatePriority,
     arriving :: Maybe CardBus,
-    secondPush :: Bool
+    secondPush :: Bool,
+    modeAlert :: Bool
   }
   deriving (Show, Eq)
 
@@ -124,9 +126,10 @@ planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = e
               && not runState.secondPushSent
               && diffUTCTime now rider.startedAt >= fromIntegral cfg.secondPushDelaySecs
           highDue = maybe True (\sentAt -> diffUTCTime now sentAt >= fromIntegral cfg.highPriorityEverySecs) runState.lastHighPriorityAt
-          priority = if isUrgent cfg.urgentEtaSecs card || highDue then HighPriority else LowPriority
+          modeAlert = update && runState.lastSentMode == Just SCHEDULED && card.mode == LIVE && isNothing arriving
+          priority = if modeAlert || isUrgent cfg.urgentEtaSecs card || highDue then HighPriority else LowPriority
       guard (update || isJust arriving || secondPush)
-      pure RiderAction {rider, runState, card, update, priority, arriving, secondPush}
+      pure RiderAction {rider, runState, card, update, priority, arriving, secondPush, modeAlert}
     canUpdate rider = case rider.platform of
       IOS -> isJust rider.activityToken
       ANDROID -> isJust rider.deviceToken
@@ -140,7 +143,8 @@ nextRunState now action updateSent arrivingSent secondSent =
       lastArrivingAlertAt = if arrivingSent then Just now else action.runState.lastArrivingAlertAt,
       secondPushSent = secondSent || action.runState.secondPushSent,
       startedAt = action.rider.startedAt,
-      lastHighPriorityAt = if updateSent && action.priority == HighPriority then Just now else action.runState.lastHighPriorityAt
+      lastHighPriorityAt = if updateSent && action.priority == HighPriority then Just now else action.runState.lastHighPriorityAt,
+      lastSentMode = if updateSent then Just action.card.mode else action.runState.lastSentMode
     }
 
 stillEnding :: UTCTime -> LiveRider -> Maybe LiveRider -> Bool

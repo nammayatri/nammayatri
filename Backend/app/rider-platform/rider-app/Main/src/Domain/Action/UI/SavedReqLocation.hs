@@ -167,6 +167,7 @@ buildSavedReqLocation CreateSavedReqLocationReq {..} lat' lon' tag' kind' routeC
         reminderScheduleVersion = Nothing,
         reminderWindowMins = Nothing,
         notifyOnce = Nothing,
+        notifyOnceDate = Nothing,
         liveShard = Nothing,
         ..
       }
