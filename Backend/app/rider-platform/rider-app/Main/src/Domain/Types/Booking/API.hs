@@ -26,6 +26,7 @@ import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import Data.Aeson (eitherDecode, encode)
 import qualified Data.HashMap.Strict as HM
+import Data.Hashable (hash)
 import Data.OpenApi (ToSchema (..), genericDeclareNamedSchema)
 import qualified Data.Text as T
 import Data.Time.Calendar (Day)
@@ -884,6 +885,9 @@ getCurrentRentalStops booking ride = do
 bookingStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Booking -> m (Maybe Int)
 bookingStopsVersion booking = case booking.bookingDetails of
   RentalDetails _ -> getRentalStopsVersion booking.id
+  -- a seat on a shared-route run: the run's stops as listed now, so a stop taken off the run (its only rider left) or
+  -- added to it (a rider joined there) changes the version the app's status poll compares
+  OneWayDetails details | hasSharedRouteTrip booking.tripCategory -> pure (Just (hash (map (.id.getId) details.stops)))
   _ -> pure Nothing
 
 getRentalStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Id Booking -> m (Maybe Int)

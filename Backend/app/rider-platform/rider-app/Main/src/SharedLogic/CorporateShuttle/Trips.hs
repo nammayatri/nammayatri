@@ -112,7 +112,7 @@ import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.ServiceTierType as DVST
-import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), seatLeftCancellationReason, sharedRunKey)
+import Domain.Types.SharedRoute (SharedRunSpec (..), SharedRunStop (..), runReplacedCancellationReason, seatLeftCancellationReason, sharedRunKey)
 import qualified Domain.Types.ShuttleTrip as DShuttleTrip
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleCategory as DVC
@@ -151,6 +151,7 @@ import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSR
 import Tools.Error
+import qualified Tools.Notifications as Notify
 
 -- Reads -----------------------------------------------------------------------------------------------------------------
 
@@ -491,7 +492,9 @@ reseat ctx trip sr = \case
   Nothing -> newSeat ctx trip sr Nothing
   Just Seat {quote, booking}
     | booking.status == DRB.COMPLETED -> logInfo $ "corporate shuttle: trip " <> trip.id.getId <> " rode already; not changed"
-    | Seats.seatEnded booking.status -> unless (trip.status == DShuttleTrip.CANCELLED) $ newSeat ctx trip sr Nothing
+    -- a seat that ended (its run dropped to be sent again, or the trip cancelled and back) is named as superseded by
+    -- the new one, so the rider's app moves from it to the new seat
+    | Seats.seatEnded booking.status -> unless (trip.status == DShuttleTrip.CANCELLED) $ newSeat ctx trip sr (Just booking)
     -- the driver platform holds the seat: cancelled by the rider when they cancelled the trip, else superseded by the
     -- seat on the trip's new run (another run, or the same run with another vehicle or stop), as a booking swapped for another
     -- is. A run is made with one vehicle: the new seat joins a run of the trip's vehicle, or its init is refused until
@@ -624,11 +627,15 @@ newSeat Ctx {..} trip sr mbReplaced = do
   QQuote.createQuote' quote
   QRB.createBooking booking
   QBPL.createMany parties
+  -- a seat the driver platform still holds ends here, superseded; one that ended already (its run was dropped to be
+  -- sent again, Trips.dropSessionRuns, or the rider cancelled and the trip is back) is only named as superseded
+  let supersede replaced
+        | Seats.seatEnded replaced.status = QRB.updateSupersededByBookingId replaced.id (Just booking.id)
+        | otherwise = Seats.supersedeSeat replaced booking.id
   whenJust mbReplaced $ \replaced -> case replacement of
-    -- the plan moved the rider while the driver platform held the seat: its run was dropped there already (a session's
-    -- runs go before its rows are written again), so the seat only ends here
-    Swapped -> Seats.supersedeSeat replaced booking.id
-    Moved -> Seats.supersedeSeat replaced booking.id
+    -- the plan moved the rider: to another run, or the same run sent again
+    Swapped -> supersede replaced
+    Moved -> supersede replaced
     -- the rider moved: the driver platform still holds the old seat on its run, so it leaves there too (one passenger
     -- off, or the run cancelled when it was the last). The seat ends here first, so the run's on_cancel, when one
     -- follows, finds it ended already.
@@ -881,7 +888,9 @@ sendRuns cityId date session driverOf rows = do
       -- with their init (SharedLogic.SharedRoute.Run.addMissingStops), so it is the run's here too
       whenJust (listToMaybe joining) $ \booking -> do
         codes <- mapMaybe Seats.stopCodeOf <$> Seats.runStops booking
-        unless (all ((`elem` codes) . (.code)) spec.stops) $ saveRunStops moc ("run:" <> key) spec
+        unless (all ((`elem` codes) . (.code)) spec.stops) $ do
+          saveRunStops moc ("run:" <> key) spec
+          tellRunChanged [b | b <- seats, isJust b.bppBookingId]
       pure (all (isNothing . (.bppBookingId)) seats)
 
 -- | A trip of the session as a run: its riders' stops in the order the shuttle reaches them and the office (last in the
@@ -1009,6 +1018,7 @@ tellRunSeatLeft moc booking mbRide runId joining = do
   void . withShortRetry $ CallBPP.cancelV2 merchant.id cancelRes.bppUrl =<< ACLCancel.buildSeatLeftReqV2 cancelRes emptyStops
   -- the driver platform took them off its run: they go here too, so both list the same stops
   Seats.removeStops booking emptyStops
+  unless (null emptyStops) $ tellRunChanged others
   if lastSeat
     then logInfo $ "corporate shuttle: seat " <> booking.id.getId <> " was the last on run " <> runId.getId <> ": the run is cancelled on the driver platform"
     else -- the cancel took the run's cancellation lock (the seats share the run's transaction) and no on_cancel follows to
@@ -1025,6 +1035,16 @@ tellRunSeatLeft moc booking mbRide runId joining = do
           blockOnCancellationRate = Nothing,
           abortPaytmEdc = Nothing
         }
+
+-- | The run's stops changed under the seats still on it (one taken off with its only rider, one added for a rider
+-- joining there): each rider is told their trip was updated, as of any change to a ride's stops, so their app reads the
+-- booking again; its stops version (Domain.Types.Booking.API.bookingStopsVersion) tells the app's status poll the same.
+-- One rider's push failing does not stop the others'.
+tellRunChanged :: [DRB.Booking] -> Flow ()
+tellRunChanged seats = forM_ seats $ \seat ->
+  withTryCatch "corporateShuttle:runChanged" (QRide.findActiveByRBId seat.id >>= \mbRide -> Notify.notifyOnTripUpdate seat mbRide Nothing) >>= \case
+    Left err -> logError $ "corporate shuttle: seat " <> seat.id.getId <> " was not told its run changed: " <> show err
+    Right () -> pure ()
 
 -- | The seats of these riders the driver platform holds, each with its ride.
 seatsOnRuns :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> Flow [(DRB.Booking, Maybe DRide.Ride)]
@@ -1057,8 +1077,9 @@ tellRunsSeatsLeft moc before tripIds = do
 
 -- | The runs of these trips on the date go: each run the driver platform holds a seat of is cancelled through the Beckn
 -- cancel of one of its seats, as a rider cancels a ride; the driver platform cancels the run for everyone on it and its
--- on_cancel cancels every seat here. Throws when a run could not be cancelled, so the caller does not go on as if
--- the runs were gone.
+-- on_cancel cancels every seat here. The cancel says the run is replaced ('runReplacedCancellationReason'): the seats
+-- end without a cancel push, and the seats written after name them as superseded, which the rider's app follows.
+-- Throws when a run could not be cancelled, so the caller does not go on as if the runs were gone.
 dropSessionRuns :: DMOC.MerchantOperatingCity -> Day -> [Text] -> Flow ()
 dropSessionRuns _ _ [] = pure ()
 dropSessionRuns moc date tripIds = do
@@ -1086,9 +1107,11 @@ dropSessionRuns moc date tripIds = do
   where
     dropRequest =
       DCancel.CancelReq
-        { reasonCode = CancellationReasonCode "OTHER",
+        { -- the run is replaced: its seats end without a cancel push (Domain.Action.Beckn.Common.cancellationTransaction),
+          -- for the seats written next, which name them as superseded ('newSeat')
+          reasonCode = CancellationReasonCode runReplacedCancellationReason,
           reasonStage = SCR.OnConfirm,
-          additionalInfo = Just "corporate shuttle: the run was dropped by ops",
+          additionalInfo = Just "corporate shuttle: the run was dropped by ops to be sent again",
           reallocate = Just False,
           blockOnCancellationRate = Nothing,
           abortPaytmEdc = Nothing
