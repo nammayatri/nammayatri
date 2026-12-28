@@ -30,6 +30,7 @@ import qualified API.Action.UI.DriverAreaPreference as DriverAreaPreference
 import qualified API.Action.UI.DriverCommunication as DriverCommunication
 import qualified API.Action.UI.DriverDocument as DriverDocument
 import qualified API.Action.UI.DriverFyEarnings as DriverFyEarnings
+import qualified API.Action.UI.DriverGovtScheme as DriverGovtScheme
 import qualified API.Action.UI.DriverIncentiveCoins as DriverIncentiveCoins
 import qualified API.Action.UI.DriverOnboardingV2 as DriverOnboardingV2
 import qualified API.Action.UI.DriverProfile as DriverProfile
@@ -196,6 +197,7 @@ type API =
            :<|> WMB.API
            :<|> OH.API
            :<|> Operator.API
+           :<|> DriverGovtScheme.API
            :<|> PickupInstructions.API
            :<|> CallFeedback.API
            :<|> Invoice.API
@@ -297,6 +299,7 @@ handler =
     :<|> WMB.handler
     :<|> OH.handler
     :<|> Operator.handler
+    :<|> DriverGovtScheme.handler
     :<|> PickupInstructions.handler
     :<|> CallFeedback.handler
     :<|> Invoice.handler

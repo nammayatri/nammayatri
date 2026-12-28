@@ -111,7 +111,6 @@ import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.Ride
-import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import Storage.CachedQueries.Merchant (findByShortId)
@@ -474,7 +473,7 @@ rideInfo merchantId mbLanguage reqRideId = do
   mbDriverPhoneNo <- getDriverMobileNumber ride
   let fareProductType = mkFareProductType booking.bookingDetails
   mbSos <- SafetyCQSos.findByRideId (cast ride.id)
-  let mbSosId = (cast @SafetyDSos.Sos @Dashboard.Common.Sos . (.id)) <$> mbSos
+  let mbSosId = cast @SafetyDSos.Sos @Dashboard.Common.Sos . (.id) <$> mbSos
   dashboardAgentName <- case booking.dashboardAgentId of
     Just agentId -> do
       result <- try $ runInDashboardDb $ QDashboardPerson.findById (Id agentId)

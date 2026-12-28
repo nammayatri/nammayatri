@@ -579,6 +579,10 @@ data UpdateDriverDataReq = UpdateDriverDataReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateDriverGovtSchemeReq = UpdateDriverGovtSchemeReq {pranNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text, panNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text, uanNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data UpdateDriverIdentityInfoReq = UpdateDriverIdentityInfoReq
   { nomineeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     nomineeRelationship :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -1000,6 +1004,12 @@ type PostDriverAssociationChange =
 
 type PostDriverMembershipFeeCreate = "membershipFee" :> "create" :> ReqBody '[JSON] MembershipFeeCreateReq :> Post '[JSON] Kernel.External.Payment.Interface.Types.CreateOrderResp
 
+type PostDriverGovtSchemeUpsert =
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "govtScheme" :> "upsert" :> ReqBody '[JSON] UpdateDriverGovtSchemeReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
+
 data DriverUserActionType
   = GET_DRIVER_DOCUMENTS_INFO
   | POST_DRIVER_PERSON_NUMBERS
@@ -1066,6 +1076,7 @@ data DriverUserActionType
   | GET_DRIVER_COURT_RECORD_REPORT
   | POST_DRIVER_ASSOCIATION_CHANGE
   | POST_DRIVER_MEMBERSHIP_FEE_CREATE
+  | POST_DRIVER_GOVT_SCHEME_UPSERT
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

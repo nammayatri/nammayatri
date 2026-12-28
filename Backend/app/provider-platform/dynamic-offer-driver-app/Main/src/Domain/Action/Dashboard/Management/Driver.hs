@@ -82,6 +82,7 @@ module Domain.Action.Dashboard.Management.Driver
     postDriverBulkBlock,
     postDriverBulkAirportBlock,
     postDriverMembershipFeeCreate,
+    postDriverGovtSchemeUpsert,
     castToCommon,
     castFromCommon,
   )
@@ -124,6 +125,7 @@ import qualified Domain.Types.DriverBlockReason as DBR
 import qualified Domain.Types.DriverBlockTransactions as DTDBT
 import Domain.Types.DriverFee as DDF
 import qualified Domain.Types.DriverFyEarnings as Fields
+import qualified Domain.Types.DriverGovtScheme as DGS
 import qualified Domain.Types.DriverIdentityInfo as Fields
 import qualified Domain.Types.DriverInformation as DrInfo
 import Domain.Types.DriverLicense
@@ -181,6 +183,7 @@ import qualified SharedLogic.DeleteDriver as DeleteDriver
 import SharedLogic.DriverFleetOperatorAssociation (checkDriverOperatorAssociation, checkFleetDriverAssociation, checkFleetOperatorAssociation, isAssociationBetweenTwoPerson)
 import qualified SharedLogic.DriverFleetOperatorAssociation as SA
 import qualified SharedLogic.DriverFyEarnings as SDFE
+import qualified SharedLogic.DriverGovtScheme as SGovtScheme
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding as SDO
@@ -212,6 +215,7 @@ import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.AadhaarCardExtra as QAadhaarCardExtra
 import qualified Storage.Queries.DailyStats as QDailyStats
 import qualified Storage.Queries.DriverBlockTransactions as QDBT
+import qualified Storage.Queries.DriverGovtScheme as QDriverGovtScheme
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDriverInfo
 import qualified Storage.Queries.DriverLicense as QDriverLicense
@@ -2308,7 +2312,62 @@ postDriverIdentityInfoUpdate merchantShortId opCity driverId requestorId req = d
         req.address
         (castFromCommon <$> req.addressDocumentType)
         req.addressState
+        Nothing
+        Nothing
+        Nothing
   pure Success
+
+postDriverGovtSchemeUpsert :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Common.UpdateDriverGovtSchemeReq -> Flow APISuccess
+postDriverGovtSchemeUpsert merchantShortId opCity reqDriverId req = do
+  runRequestValidation Common.validateUpdateDriverGovtSchemeReq req
+  let hasNpsNumbers = isJust req.pranNumber || isJust req.panNumber
+  when (hasNpsNumbers == isJust req.uanNumber) $
+    throwError (InvalidRequest "Send either pranNumber and panNumber, or uanNumber")
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  mbPranNumber <- traverse encrypt req.pranNumber
+  mbPanNumber <- traverse encrypt req.panNumber
+  mbUanNumber <- traverse encrypt req.uanNumber
+  let personId = cast @Common.Driver @DP.Person reqDriverId
+  SGovtScheme.withLockedDriver personId $ \driver -> do
+    unless (merchant.id == driver.merchantId && merchantOpCityId == driver.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
+    when hasNpsNumbers $ do
+      mbNpsScheme <- QDriverGovtScheme.findByDriverIdAndScheme personId DGS.NPS
+      case mbNpsScheme of
+        Just npsScheme -> do
+          when (npsScheme.consentStatus == Just DGS.DECLINED) $ throwError (InvalidRequest "Driver has rejected NPS consent")
+          QDriverGovtScheme.updateByPrimaryKey
+            npsScheme
+              { DGS.consentStatus = Just DGS.GIVEN,
+                DGS.pranNumber = mbPranNumber <|> npsScheme.pranNumber,
+                DGS.panNumber = mbPanNumber <|> npsScheme.panNumber
+              }
+        Nothing -> createGovtScheme driver DGS.NPS (Just DGS.GIVEN) mbPranNumber mbPanNumber Nothing
+    when (isJust mbUanNumber) $ do
+      mbEshramScheme <- QDriverGovtScheme.findByDriverIdAndScheme personId DGS.ESHRAM
+      case mbEshramScheme of
+        Just eshramScheme -> QDriverGovtScheme.updateByPrimaryKey eshramScheme {DGS.uanNumber = mbUanNumber}
+        Nothing -> createGovtScheme driver DGS.ESHRAM Nothing Nothing Nothing mbUanNumber
+  pure Success
+  where
+    createGovtScheme :: DP.Person -> DGS.GovtScheme -> Maybe DGS.SchemeConsentStatus -> Maybe (EncryptedHashed Text) -> Maybe (EncryptedHashed Text) -> Maybe (EncryptedHashed Text) -> Flow ()
+    createGovtScheme driver scheme consentStatus pranNumber panNumber uanNumber = do
+      now <- getCurrentTime
+      schemeId <- generateGUID
+      QDriverGovtScheme.create
+        DGS.DriverGovtScheme
+          { id = schemeId,
+            driverId = driver.id,
+            scheme = scheme,
+            consentStatus = consentStatus,
+            pranNumber = pranNumber,
+            uanNumber = uanNumber,
+            panNumber = panNumber,
+            merchantId = driver.merchantId,
+            merchantOperatingCityId = driver.merchantOperatingCityId,
+            createdAt = now,
+            updatedAt = now
+          }
 
 postDriverAssociationChange :: ShortId DM.Merchant -> Context.City -> Text -> Text -> Common.ChangeAssociationReq -> Flow APISuccess
 postDriverAssociationChange merchantShortId opCity requestorId subjectId req = do

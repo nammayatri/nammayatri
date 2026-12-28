@@ -4958,6 +4958,9 @@ validateUpdateDriverReq Common.UpdateDriverReq {..} =
     [ validateField "firstName" firstName $ InMaybe $ MinLength 3 `And` P.name,
       validateField "lastName" lastName $ InMaybe $ NotEmpty `And` P.name,
       validateField "nomineeName" nomineeName $ InMaybe $ NotEmpty `And` P.name,
+      validateField "fatherName" fatherName $ InMaybe $ NotEmpty `And` P.name,
+      validateField "addressCity" addressCity $ InMaybe $ NotEmpty `And` P.nameWithSymbols,
+      validateField "addressPincode" addressPincode $ InMaybe $ ExactLength 6 `And` star P.digit,
       validateField "email" email $ InMaybe P.email
     ]
 
@@ -4967,6 +4970,9 @@ validateUpdateDriverReqWithLooseCheck Common.UpdateDriverReq {..} =
     [ validateField "firstName" firstName $ InMaybe $ MinLength 3 `And` P.nameWithSymbols,
       validateField "lastName" lastName $ InMaybe $ NotEmpty `And` P.nameWithSymbols,
       validateField "nomineeName" nomineeName $ InMaybe $ NotEmpty `And` P.nameWithSymbols,
+      validateField "fatherName" fatherName $ InMaybe $ NotEmpty `And` P.nameWithSymbols,
+      validateField "addressCity" addressCity $ InMaybe $ NotEmpty `And` P.nameWithSymbols,
+      validateField "addressPincode" addressPincode $ InMaybe $ ExactLength 6 `And` star P.digit,
       validateField "email" email $ InMaybe P.email
     ]
 
@@ -5054,6 +5060,9 @@ postDriverFleetDriverUpdate merchantShortId opCity driverId requestorId req = do
         || isJust req.nomineeName
         || isJust req.nomineeRel
         || isJust req.addressState
+        || isJust req.addressCity
+        || isJust req.addressPincode
+        || isJust req.fatherName
     )
     $ do
       case driver.role of
@@ -5061,7 +5070,7 @@ postDriverFleetDriverUpdate merchantShortId opCity driverId requestorId req = do
           driverInfo <- QDriverInfo.findById personId >>= fromMaybeM DriverInfoNotFound
           Redis.withWaitAndLockRedis (DIInfo.driverIdentityInfoLockKey personId) 10 50000 $ do
             mbExisting <- QDII.findByDriverId personId
-            void $ DIInfo.upsertDriverIdentityInfo mbExisting personId driver.merchantId driver.merchantOperatingCityId driverInfo req.nomineeName req.nomineeRel req.nomineeDob req.address (DDriver.castFromCommon <$> req.addressDocumentType) req.addressState
+            void $ DIInfo.upsertDriverIdentityInfo mbExisting personId driver.merchantId driver.merchantOperatingCityId driverInfo req.nomineeName req.nomineeRel req.nomineeDob req.address (DDriver.castFromCommon <$> req.addressDocumentType) req.addressState req.addressCity req.addressPincode req.fatherName
           QDriverInfo.updateDriverAddress Nothing Nothing personId
           whenJust req.dob $ \reqDob ->
             withDocumentOperationLock "DL" personId.getId $ do

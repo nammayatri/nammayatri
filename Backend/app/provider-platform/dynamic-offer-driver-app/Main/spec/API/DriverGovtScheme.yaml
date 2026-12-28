@@ -1,0 +1,26 @@
+imports:
+  APISuccess: Kernel.Types.APISuccess
+
+module: DriverGovtScheme
+
+types:
+  NpsConsentReq:
+    consent: Bool
+
+  NpsConsentRes:
+    consentGiven: Maybe Bool
+
+apis:
+  - GET: # NPS consent of the driver; consentGiven is null when the driver has no NPS row
+      endpoint: /driver/nps/consent
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: NpsConsentRes
+
+  - POST: # Record the driver's consent to share their details for NPS
+      endpoint: /driver/nps/consent
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: NpsConsentReq
+      response:
+        type: APISuccess
