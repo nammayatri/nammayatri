@@ -45,9 +45,9 @@ data RegistrationTokenT f = RegistrationTokenT
     userAgent :: B.C f (Maybe Text),
     isOtpSession :: B.C f Bool,
     selectedFleetIds :: B.C f (Maybe [Text]),
-    -- NULL on rows minted before session rotation: read as the row's own id and createdAt.
-    sessionId :: B.C f (Maybe Text),
-    sessionStartedAt :: B.C f (Maybe Time.UTCTime)
+    -- Both NULL until the row's token is first replaced; then the token it replaced, and when.
+    prevToken :: B.C f (Maybe Text),
+    rotatedAt :: B.C f (Maybe Time.UTCTime)
   }
   deriving (Generic, B.Beamable)
 

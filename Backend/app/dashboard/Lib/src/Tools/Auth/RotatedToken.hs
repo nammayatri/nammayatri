@@ -26,6 +26,8 @@ import Network.Wai (Middleware, mapResponseHeaders, pathInfo, requestHeaders)
 rotatedTokenMiddleware :: (RegToken -> IO (Maybe RegToken)) -> Middleware
 rotatedTokenMiddleware lookupSuccessor application req respond =
   case (pathInfo req, lookup "token" (requestHeaders req)) of
+    -- Server-to-server routes never replace a token, and must not hand one out to a caller they refused.
+    ("direct-dashboard" : "internal" : _, _) -> application req respond
     ("direct-dashboard" : _, Just presented) ->
       application req $ \response -> do
         -- A failed lookup leaves the response as it is: the next request presents the token again.

@@ -970,8 +970,7 @@ verify2FASetup Verify2FASetupReq {..} = do
 generateToken ::
   ( BeamFlow m r,
     Redis.HedisFlow m r,
-    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text],
-    HasFlowEnv m r '["registrationTokenInactivityTimeout" ::: Maybe Seconds]
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   ) =>
   Bool ->
   DLD.LoginDevice ->
@@ -983,7 +982,6 @@ generateToken allowMultiSession device personId = do
     Auth.cleanCachedTokens personId
     QR.deleteAllByPersonId personId
   QR.create regToken
-  Auth.seedTokenActivity regToken.token
   pure regToken
 
 -- | 'generateToken' for the fleet OTP flows. The OTP only proves control of a phone number, so it is
@@ -1196,7 +1194,6 @@ buildRegistrationToken :: MonadFlow m => DLD.LoginDevice -> Id DP.Person -> m DR
 buildRegistrationToken device personId = do
   rtid <- generateGUID
   token <- generateGUID
-  sessionId <- generateGUID
   now <- getCurrentTime
   return $
     DR.RegistrationToken
@@ -1210,8 +1207,7 @@ buildRegistrationToken device personId = do
         userAgent = device.userAgent,
         isOtpSession = False,
         selectedFleetIds = Nothing,
-        sessionId = Id sessionId,
-        sessionStartedAt = now
+        previous = Nothing
       }
 
 registerFleetOwner ::
