@@ -606,9 +606,11 @@ servedTierSettings value servable selected = case value of
   AutoAssignTiers -> []
 
 -- | The tiers a 'ServedTiers' lock hides from the driver's tier screen: the ones it sets (see 'servedTierSettings', so a
--- lock that sets nothing hides nothing) whose entry says hidden.
+-- lock that sets nothing hides nothing) whose entry says hidden, and that the driver ends up with. 'selected' is the driver's
+-- tiers with the locks applied: a tier the wallet check kept off is not on there, so it stays visible.
 hiddenServedTiers :: PreferenceValue -> [ServiceTierType] -> [ServiceTierType] -> [ServiceTierType]
-hiddenServedTiers value servable selected = [setting.tier | setting <- servedTierSettings value servable selected, setting.hidden]
+hiddenServedTiers value servable selected =
+  [setting.tier | setting <- servedTierSettings value servable selected, setting.hidden, setting.tier `elem` selected]
 
 -- | The driver's selected and auto-accept tiers with these settings applied: a tier set off leaves both, a tier set on
 -- joins the selected ones, and an auto-assigned one joins auto-accept too.

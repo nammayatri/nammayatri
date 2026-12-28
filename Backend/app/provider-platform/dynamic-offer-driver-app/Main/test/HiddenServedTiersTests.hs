@@ -35,7 +35,9 @@ tests =
       testCase "a tier set only by allOn is not hidden" $
         map (.hidden) (servedTierSettings (servedTiers (Just True) []) [TAXI, SEDAN] [SEDAN]) @?= [False, False],
       testCase "the tier whose entry says hidden is hidden, the others are not" $
-        hiddenServedTiers (servedTiers (Just True) [TierSetting TAXI True False True]) [TAXI, SEDAN] [SEDAN] @?= [TAXI],
+        hiddenServedTiers (servedTiers (Just True) [TierSetting TAXI True False True]) [TAXI, SEDAN] [SEDAN, TAXI] @?= [TAXI],
+      testCase "a tier the wallet check kept off is not on after the locks, so it is not hidden" $
+        hiddenServedTiers (servedTiers (Just True) [TierSetting TAXI True True True]) [SEDAN, TAXI] [SEDAN] @?= [],
       testCase "a tier the vehicle cannot take is not hidden" $
         hiddenServedTiers (servedTiers (Just True) [TierSetting TAXI True False True]) [SEDAN] [SEDAN] @?= [],
       testCase "a lock that would leave the driver no tier on sets nothing, so it hides nothing" $
