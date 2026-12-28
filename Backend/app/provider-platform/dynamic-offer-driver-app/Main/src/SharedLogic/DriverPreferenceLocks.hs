@@ -49,6 +49,9 @@ module SharedLogic.DriverPreferenceLocks
     driverLockers,
     findCityLockRow,
     cityLockCacheKey,
+    campaignOnlyLocks,
+    campaignAutoAssignConfig,
+    inHoursAutoAssignConfig,
   )
 where
 
@@ -66,6 +69,7 @@ import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverPreferenceLock as DPL
 import Domain.Types.DriverPreferencePolicy
 import qualified Domain.Types.DriverStats as DDriverStats
+import qualified Domain.Types.FleetConfig as DFC
 import qualified Domain.Types.FleetDriverAssociation as DFDA
 import Domain.Types.Lockable (lockable, ownValue)
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
@@ -227,7 +231,9 @@ rowMap :: [DPL.DriverPreferenceLock] -> Map.Map (DPL.LockerType, Text) DPL.Drive
 rowMap rows = Map.fromList [((row.lockerType, row.lockerId), row) | row <- rows]
 
 campaignLockerIds :: CampaignLocks -> [Text]
-campaignLockerIds campaigns = map fst campaigns.openCampaigns <> map fst campaigns.nextOpenings
+campaignLockerIds campaigns =
+  map fst $
+    campaigns.openCampaigns <> campaigns.nextOpenings <> campaigns.autoAssignOpen <> campaigns.autoAssignNextOpenings
 
 activeFleetAssociation :: LockFlow m r => DP.Person -> Maybe DI.DriverInformation -> m (Maybe DFDA.FleetDriverAssociation)
 activeFleetAssociation driver mbDriverInfo
@@ -238,31 +244,69 @@ activeFleetAssociation driver mbDriverInfo
 resolveLocks :: LockInputs -> DriverPreferenceLocks
 resolveLocks inputs =
   let campaigns = inputs.campaigns
-      findLockRow lockerType lockerId = Map.lookup (lockerType, lockerId) inputs.rows
+      findLockRow lockerType lockerId =
+        withoutMovedAutoAssign lockerType <$> Map.lookup (lockerType, lockerId) inputs.rows
+      -- A Campaign row cached from before migration 0036 still has the AutoAssignTiers rule its CampaignAutoAssign row
+      -- now holds: drop it, or the tier lock would hold in either of the campaign's hours.
+      withoutMovedAutoAssign lockerType row
+        | lockerType == DPL.Campaign && Map.member (DPL.CampaignAutoAssign, row.lockerId) inputs.rows =
+          row {DPL.policy = withoutAutoAssignTiers row.policy}
+        | otherwise = row
       fleetRow = inputs.association >>= \assoc -> findLockRow DPL.Fleet assoc.fleetOwnerId
-      -- A campaign's CampaignAutoAssign row (written from the next release) applies with its Campaign row.
-      campaignRows (cjmId, _) = mapMaybe (`findLockRow` cjmId) [DPL.Campaign, DPL.CampaignAutoAssign]
-      openRows = concatMap campaignRows campaigns.openCampaigns
-      closedRows = concatMap campaignRows campaigns.nextOpenings
+      -- A campaign's Campaign row follows its preference hours and its CampaignAutoAssign row its auto-assign hours
+      -- (as silent assign does); each with when it next changes.
+      inHours lockerType windows =
+        [(row, changesAt) | (cjmId, changesAt) <- windows, Just row <- [findLockRow lockerType cjmId]]
+      -- A ServedTiers rule's auto-assign part follows the auto-assign hours too; its tiers on/off don't.
+      servedTiersInHours (row, changesAt)
+        | row.lockerId `elem` map fst campaigns.autoAssignOpen = (row, changesAt)
+        | otherwise = (row {DPL.policy = withoutAutoAssign row.policy}, changesAt)
+      -- A campaign's auto-assign row ranks as its campaign does: priority ties go by the campaign row's age.
+      asOldAsCampaign (row, changesAt) =
+        let ageOf campaignRow = row {DPL.createdAt = campaignRow.createdAt}
+         in (maybe row ageOf (findLockRow DPL.Campaign row.lockerId), changesAt)
+      openRows =
+        map servedTiersInHours (inHours DPL.Campaign campaigns.openCampaigns)
+          <> map asOldAsCampaign (inHours DPL.CampaignAutoAssign campaigns.autoAssignOpen)
+      closedRows =
+        inHours DPL.Campaign campaigns.nextOpenings <> inHours DPL.CampaignAutoAssign campaigns.autoAssignNextOpenings
       -- The city's cash ride rule is left out for a driver with an active fleet link, labelled or not.
       cityRowHere
         | isJust inputs.association || inputs.activeFleetLink = withoutCityCashRide <$> inputs.cityRow
         | otherwise = inputs.cityRow
-      rows = maybeToList fleetRow <> openRows <> maybeToList cityRowHere
-      locking found = [row.lockerId | row <- found, locksSomething row.policy]
+      rows = maybeToList fleetRow <> map fst openRows <> maybeToList cityRowHere
+      servedTiersAutoAssignEdges =
+        [ changesAt
+          | (row, changesAt) <- inHours DPL.Campaign (campaigns.autoAssignOpen <> campaigns.autoAssignNextOpenings),
+            withoutAutoAssign row.policy /= row.policy
+        ]
       changes =
-        [closesAt | (cjmId, closesAt) <- campaigns.openCampaigns, cjmId `elem` locking openRows]
-          <> [opensAt | (cjmId, opensAt) <- campaigns.nextOpenings, cjmId `elem` locking closedRows]
+        [changesAt | (row, changesAt) <- openRows <> closedRows, locksSomething row.policy]
+          <> servedTiersAutoAssignEdges
+      byCampaign = \case
+        DPL.Fleet -> False
+        DPL.Campaign -> True
+        DPL.CampaignAutoAssign -> True
+        DPL.City -> False
    in DriverPreferenceLocks
         { driverInfo = inputs.driverInfo,
           fleetAssociation = inputs.association,
           policy = mergeLocksByPriority (isJust inputs.association) rows,
-          campaignLocked = [rule.preference | (lockerType, rule) <- winningRules rows, lockerType `notElem` [DPL.Fleet, DPL.City]],
+          campaignLocked = [rule.preference | (lockerType, rule) <- winningRules rows, byCampaign lockerType],
           cityLocked =
             [rule.preference | (DPL.City, rule) <- winningRules rows]
-              <> [p | Just cityRow <- [inputs.cityRow], p <- cityRow.policy.hidden, p `notElem` concatMap (.policy.hidden) (maybeToList fleetRow <> openRows)],
+              <> [p | Just cityRow <- [inputs.cityRow], p <- cityRow.policy.hidden, p `notElem` concatMap (.policy.hidden) (maybeToList fleetRow <> map fst openRows)],
           recheckAt = if null changes then Nothing else Just (minimum changes)
         }
+  where
+    withoutAutoAssignTiers policy =
+      PreferencePolicy policy.hidden (filter ((/= Just AutoAssignTiers) . (.value)) policy.rules)
+    withoutAutoAssign policy = PreferencePolicy policy.hidden (map ruleWithoutAutoAssign policy.rules)
+    ruleWithoutAutoAssign PreferenceRule {..} = PreferenceRule {value = noAutoAssign <$> value, ..}
+    noAutoAssign value = case value of
+      ServedTiers {allOn, perTier} -> ServedTiers allOn False [TierSetting s.tier s.isOn False | s <- perTier]
+      ToggleValue _ -> value
+      AutoAssignTiers -> value
 
 -- | Whether a policy has anything that is applied when a driver is read (a lock, or a hidden preference), as opposed to only
 -- starting values, which are written once at sign-up. Saving a policy with nothing of this kind, over one with nothing of
@@ -316,7 +360,10 @@ data CampaignLocks = CampaignLocks
   { -- | The campaigns whose lock window is open now, each with when it closes (UTC).
     openCampaigns :: [(Text, UTCTime)],
     -- | When each of the driver's other campaigns next opens its lock window (UTC), for those that will.
-    nextOpenings :: [(Text, UTCTime)]
+    nextOpenings :: [(Text, UTCTime)],
+    -- | The same two for the campaigns' auto-assign hours.
+    autoAssignOpen :: [(Text, UTCTime)],
+    autoAssignNextOpenings :: [(Text, UTCTime)]
   }
 
 resolveCampaignLocks ::
@@ -332,7 +379,7 @@ resolveCampaignLocks cityId mbTags
     pure (campaignLocksFrom clock campaigns)
 
 noCampaignLocks :: CampaignLocks
-noCampaignLocks = CampaignLocks {openCampaigns = [], nextOpenings = []}
+noCampaignLocks = CampaignLocks [] [] [] []
 
 -- | Now, in UTC and in the city's local time (campaign windows are local).
 data CityClock = CityClock {now :: UTCTime, localNow :: UTCTime}
@@ -348,30 +395,65 @@ cityClock cityId = do
 campaignLocksFrom :: CityClock -> [CampaignControls] -> CampaignLocks
 campaignLocksFrom CityClock {now, localNow} campaigns =
   CampaignLocks
-    { openCampaigns = [(campaign.cjmId, toUtc (snd (campaignWindow localNow campaign))) | campaign <- open],
-      nextOpenings = [(campaign.cjmId, toUtc opensAt) | campaign <- closed, Just opensAt <- [nextOpening campaign]]
+    { openCampaigns = openIn (.preferencePolicyEnableIn),
+      nextOpenings = nextIn (.preferencePolicyEnableIn),
+      autoAssignOpen = openIn (.autoAssignEnableIn),
+      autoAssignNextOpenings = nextIn (.autoAssignEnableIn)
     }
   where
-    isOpen campaign =
-      campaign.campaignStartDate <= localNow
-        && Mg.isControlFeatureActive campaign.preferencePolicyEnableIn localNow campaign.timeBounds
-    (open, closed) = DL.partition isOpen campaigns
-    nextOpening campaign
+    isOpen enableIn campaign = MgCampaign.inCampaignHours localNow (enableIn campaign) campaign
+    openIn enableIn =
+      [ (campaign.cjmId, toUtc (snd (campaignWindow (enableIn campaign) localNow campaign)))
+        | campaign <- campaigns,
+          isOpen enableIn campaign
+      ]
+    nextIn enableIn =
+      [ (campaign.cjmId, toUtc opensAt)
+        | campaign <- campaigns,
+          not (isOpen enableIn campaign),
+          Just opensAt <- [nextOpening enableIn campaign]
+      ]
+    nextOpening enableIn campaign
       | campaign.campaignStartDate > localNow = Just campaign.campaignStartDate
-      | campaign.preferencePolicyEnableIn == Mg.TimeBound = campaign.timeBounds >>= Window.nextPeakStart localNow
+      | enableIn campaign == Mg.TimeBound = campaign.timeBounds >>= Window.nextPeakStart localNow
       | otherwise = Nothing
     toUtc = addUTCTime (diffUTCTime now localNow)
 
 -- | The peak a locking campaign is in. An all-day one gets the local day, so its locks are looked at again every
 -- midnight and end with the campaign.
-campaignWindow :: UTCTime -> CampaignControls -> (UTCTime, UTCTime)
-campaignWindow localNow campaign = (max start campaign.campaignStartDate, end)
+campaignWindow :: Mg.ControlFeatureEnableIn -> UTCTime -> CampaignControls -> (UTCTime, UTCTime)
+campaignWindow enableIn localNow campaign = (max start campaign.campaignStartDate, end)
   where
     today = utctDay localNow
     (start, end) = fromMaybe (UTCTime today 0, UTCTime (addDays 1 today) 0) $ do
-      guard (campaign.preferencePolicyEnableIn == Mg.TimeBound)
+      guard (enableIn == Mg.TimeBound)
       bounds <- campaign.timeBounds
       Window.currentPeak localNow bounds
+
+-- | The locks of a driver with no fleet, from campaigns only (no city row), at this UTC and city-local time (pure; for tests).
+campaignOnlyLocks :: UTCTime -> UTCTime -> [CampaignControls] -> [DPL.DriverPreferenceLock] -> DriverPreferenceLocks
+campaignOnlyLocks now localNow controls rows =
+  resolveLocks LockInputs {driverInfo = Nothing, association = Nothing, activeFleetLink = False, campaigns, rows = rowMap rows, cityRow = Nothing}
+  where
+    campaigns = campaignLocksFrom CityClock {now, localNow} controls
+
+-- | The auto-assign config locking a campaign member's auto-accept switch: only a campaign inside its auto-assign
+-- hours (when its CampaignAutoAssign row holds) has one in force.
+campaignAutoAssignConfig :: LockFlow m r => Id MerchantOperatingCity -> DP.Person -> m (Maybe DFC.AutoAssignConfig)
+campaignAutoAssignConfig cityId driver = do
+  clock <- cityClock cityId
+  campaigns <- MgCampaign.campaignControlsFromTags clock.now (fromMaybe [] driver.driverTag)
+  pure (inHoursAutoAssignConfig clock.localNow campaigns)
+
+-- | The first config of the campaigns inside their auto-assign hours at this city-local time (pure; for tests).
+inHoursAutoAssignConfig :: UTCTime -> [CampaignControls] -> Maybe DFC.AutoAssignConfig
+inHoursAutoAssignConfig localNow campaigns =
+  listToMaybe
+    [ config
+      | campaign <- campaigns,
+        MgCampaign.inCampaignHours localNow campaign.autoAssignEnableIn campaign,
+        A.Success config <- A.fromJSON <$> maybeToList campaign.autoAssign
+    ]
 
 hasCampaignTag :: Maybe [LYT.TagNameValueExpiry] -> Bool
 hasCampaignTag = maybe False (any MgCampaign.isIjCampaignTag)

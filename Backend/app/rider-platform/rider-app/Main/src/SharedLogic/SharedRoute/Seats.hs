@@ -34,6 +34,7 @@ module SharedLogic.SharedRoute.Seats
     seatsAtFirstStop,
     removeStops,
     stopsOnlyOf,
+    stopReached,
     seatsBoardingAt,
     seatRide,
     ridesOnRun,
@@ -150,6 +151,12 @@ stopsOnlyOf seat joining = do
   let stopsOf s = seatPickup s : maybeToList (seatDrop s)
       uses s stop = any (sameStop stop) (stopsOf s)
   pure [code | stop <- stops, uses seat stop, not (any (`uses` stop) others), stop.id `notElem` reached, Just code <- [stopCodeOf stop]]
+
+-- | The run has reached the stop the seat boards at.
+stopReached :: DRB.Booking -> Flow Bool
+stopReached seat = do
+  reached <- map DSI.stopId <$> QSI.findAllByRideId (cast (runBookingId seat))
+  any (\stop -> stop.id `elem` reached && seatBoardsAt stop seat) <$> runStops seat
 
 -- | Takes the stops with these codes off the run. The ones left keep their order numbers ('runStopOfOrder').
 removeStops :: DRB.Booking -> [Text] -> Flow ()

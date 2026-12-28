@@ -227,7 +227,7 @@ ownStopSpacing = 60 -- places nearer each other than this are one walk
 
 spotsTried, placesTried, ownStopWalks, ownStopChecks, trafficSamples, fillRounds :: Int
 spotsTried = 2 -- places on its shuttle's way a stop tries
-placesTried = 20 -- places tried for a stop by OSRM, the nearest its homes
+placesTried = 10 -- places tried for a stop by OSRM, the nearest its homes
 ownStopWalks = 8 -- places compared for one person's stop, by OSRM
 ownStopChecks = 3 -- of those, walks Google is asked for at most: the best one, the next only when it is too far
 trafficSamples = 6 -- drives Google is asked for to know how much the traffic slows a way down
@@ -269,7 +269,7 @@ pickupPoints known planner trafficFor merchantOperatingCity officeAt riders = do
             now <- walkDistances (googleUnitsKey trafficFor) merchantOperatingCity [(h, pk.pickupAt) | h <- far]
             pure (and (zipWith (<=) (filter (> walkMeters) there) now))
   -- a few homes at a time: each looks at many roads at once itself
-  stops <- fmap concat . forM (chunksOf 4 homes) . everyInParallel $ \(homeAt, rids) -> do
+  stops <- fmap concat . forM (chunksOf 8 homes) . everyInParallel $ \(homeAt, rids) -> do
     (road, atDoor) <- ownStop known planner trafficFor merchantOperatingCity officeAt homeAt
     pure (Pickup {pickupAt = road.siteAt, pickupEveningAt = road.siteAt, pickupRoad = road.siteRoad, pickupRiders = rids, pickupAtDoor = atDoor}, not atDoor && road.siteClass >= RP.mainRoadClass)
   merged <- mergeNear planner.rules canWalkTo stops
@@ -307,11 +307,14 @@ onTheWay :: KnownRoads -> RP.PlannerConfig -> (Bool -> Maybe Traffic) -> DMOC.Me
 onTheWay known planner trafficFor merchantOperatingCity nodes homesAt (waysBefore, placedBefore) ways = do
   asTheyWere <- flip everyInParallel toPlace $ \n -> (n,) . maximum . (walkMeters :) <$> walkDistances unitsKey merchantOperatingCity [(h, q) | Just q <- [placeOf nodes True n], h <- homesOf n]
   let allowedWalk = IntMap.fromList asTheyWere
-  settled <- settle allowedWalk (4 :: Int) toPlace startAt
+  settled <- settle allowedWalk startAt
   let stopSides = [(morning, n) | morning <- [True, False], n <- toPlace, or [way == morning && n `elem` ns | (way, ns) <- ways]]
-  -- twice: a stop's way changes when the stops beside it move
-  along <- sideBySide alongTheDrive settled (byRoutes (stopSides <> stopSides))
+  -- the drives between the stops are asked for at once, for alongTheDrive to find kept
+  forM_ [True, False] $ \morning -> whenJust (trafficFor morning) $ \t -> void $ trafficDrives t merchantOperatingCity (nubOrdOn (\(a, b) -> (placeKey a, placeKey b)) [leg | (way, ns) <- ways, way == morning, let pts = mapMaybe (placeOf settled morning) ns, leg <- zip pts (drop 1 pts)])
+  along <- sideBySide alongTheDrive settled (byRoutes stopSides)
   atHomes <- sideBySide nearTheHome along (byRoutes stopSides)
+  -- (their walks too are asked for at once)
+  void $ walkDistances unitsKey merchantOperatingCity [(h, q) | (morning, n) <- stopSides, Just q <- [placeOf atHomes morning n], Just before <- [placeOf nodes morning n], placeKey q /= placeKey before, morning || not (acrossFromMorning atHomes n q), h <- homesOf n]
   -- the evenings after the mornings: an evening's stop is looked at by where its morning's is
   foldM (\placed way -> sideBySide (backInReach allowedWalk) placed [[side] | side <- stopSides, fst side == way]) atHomes [True, False]
   where
@@ -335,13 +338,17 @@ onTheWay known planner trafficFor merchantOperatingCity nodes homesAt (waysBefor
     homesOf n = IntMap.findWithDefault [] n homesAt
     roadLineOf pts = (\(_, _, line) -> line) <$> routeThrough merchantOperatingCity pts
     linesOf placed = everyInParallel (\(morning, ns) -> roadLineOf (mapMaybe (placeOf placed morning) ns)) ways
-    -- every stop once, then again only those on a route a stop of which moved
-    settle allowedWalk rounds these placed = do
+    -- every stop once: those with no route in common at once, as where a stop goes depends on the others of its routes
+    settle allowedWalk placed = do
       routeLines <- linesOf placed
-      better <- foldM (placeStop allowedWalk routeLines) placed these
-      let moved = [n | n <- these, IntMap.lookup n better /= IntMap.lookup n placed]
-          again = [n | n <- toPlace, or [n `elem` ns && any (`elem` ns) moved | (_, ns) <- ways]]
-      if rounds <= 1 || null moved then pure better else settle allowedWalk (rounds - 1) again better
+      let placeSome soFar these = do
+            done <- everyInParallel (\n -> (n,) <$> placeStop allowedWalk routeLines soFar n) these
+            pure (foldl (\p (n, after) -> maybe p (\sides -> IntMap.insert n sides p) (IntMap.lookup n after)) soFar done)
+      foldM placeSome placed (concatMap (chunksOf 4) (foldl withoutMates [] toPlace))
+    withoutMates batches n = case break (all (not . sameRoute n)) batches of
+      (full, batch : rest) -> full <> ((batch <> [n]) : rest)
+      (full, []) -> full <> [[n]]
+    sameRoute n k = or [n `elem` ns && k `elem` ns | (_, ns) <- ways]
     -- the furthest anyone walks from the homes to each place
     furthestWalks mbUnitsKey homes places = do
       walks <- walkDistances mbUnitsKey merchantOperatingCity [(h, q) | q <- places, h <- homes]
@@ -811,8 +818,9 @@ ownStop known planner trafficFor merchantOperatingCity officeAt p = do
     -- (a line of two points is no road line: OSRM did not answer)
     Just _ -> (\(_, _, line) -> [line | length line > 2]) <$> routeThrough merchantOperatingCity [p, officeAt]
     Nothing -> pure []
-  alongDrives <- forM drives $ \line -> sitesAt known rules merchantOperatingCity (filter ((<= walkMeters) . away) (placesAlong [] (startOf line)))
   near <- mainRoadsNear known rules walkMeters merchantOperatingCity p
+  -- of those, the ones the drive to the office passes, in the order it does
+  let alongDrives = [[s | (_, s) <- sortOn fst [(ix, s) | s <- near, ix : _ <- [[i | (i, (a, b)) <- zip [0 :: Int ..] (zip line (drop 1 line)), RP.metersBetween s.siteAt (closestOn a b s.siteAt) <= onTheWayMeters]]]] | line <- map startOf drives]
   let found = spreadOut ownStopSpacing (sortOn atLeast (filter ((<= walkMeters) . away . (.siteAt)) (concatMap firstOnMainRoads (alongDrives <> [near]))))
   -- the far side of a divided road can be a long walk round: both sides are looked at
   withAcross <- flip everyInParallel found $ \s -> (\across -> s : [s {RP.siteAt = q} | q <- across]) <$> acrossTheRoad known rules merchantOperatingCity s
@@ -846,39 +854,53 @@ ownStop known planner trafficFor merchantOperatingCity officeAt p = do
     -- a drive as far as a pickup is looked for
     startOf line = map fst (takeWhile ((<= rules.farthestPickupMeters) . snd) (zip line (scanl (+) 0 (zipWith RP.metersBetween line (drop 1 line)))))
 
--- | The main roads round a home, nearest first: looked for ring by ring until no major road can be nearer, or the rings
--- cover the walk limit (nobody walks to a road further than that).
+-- | The main roads round a home within the walk limit, nearest first: the roads one look from the home gives, and from
+-- eight places round it when that does not reach the limit. The nearest are classed first, a few at a time, until one is a
+-- major road.
 mainRoadsNear :: KnownRoads -> RP.PlannerRules -> Double -> DMOC.MerchantOperatingCity -> Maps.LatLong -> Environment.Flow [RP.Site]
-mainRoadsNear roads rules walkMeters merchantOperatingCity p = go 0 []
+mainRoadsNear roads rules walkMeters merchantOperatingCity p = do
+  here <- look p
+  around <-
+    if null here || maximum (map (away . fst) here) >= walkMeters
+      then pure []
+      else concat <$> inParallel look [offsetBy p (0.65 * walkMeters) bearing | bearing <- [0, 45 .. 315]]
+  let found = sortOn (away . fst) (filter ((<= walkMeters) . away . fst) (here <> around))
+      -- every road right by the home, then a road once every so often along it
+      (beside, further) = splitAt nearestClassed (nubOrdOn (key . fst) found)
+  sortOn (away . (.siteAt)) . filter ((>= RP.mainRoadClass) . (.siteClass)) <$> classed (chunksOf classedAtOnce (beside <> take furtherClassed (foldl apart [] further)))
   where
-    furthest = min walkMeters rules.farthestPickupMeters
-    ringSpacing = 50
+    look q = roadsNear (Just roads) mostRoads (2 * walkMeters) merchantOperatingCity q
+    away = RP.metersBetween p
     key q = (round (q.lat * 1e4) :: Integer, round (q.lon * 1e4) :: Integer)
-    away s = RP.metersBetween p s.siteAt
-    ring :: Double -> [Maps.LatLong]
-    ring r
-      | r <= 0 = [p]
-      | otherwise = let n = max 8 (ceiling (2 * pi * r / ringSpacing)) :: Int in [offsetBy p r (360 * fromIntegral k / fromIntegral n) | k <- [0 .. n - 1]]
-    go :: Double -> [RP.Site] -> Environment.Flow [RP.Site]
-    go r known = do
-      found <- concat <$> inParallel (roadsNear (Just roads) 5 ringSpacing merchantOperatingCity) (ring r)
-      let knownKeys = Set.fromList (map (key . (.siteAt)) known)
-      fresh <- classifyRoads rules merchantOperatingCity (Map.elems (Map.fromList [(key q, x) | x@(q, _) <- found, Set.notMember (key q) knownKeys]))
-      let sites = known <> fresh
-          -- a ring finds the roads up to ringSpacing beyond it
-          decided = any (\s -> s.siteClass >= RP.majorRoadClass && r + ringSpacing >= away s) sites
-      if decided || r + ringSpacing > furthest
-        then pure (sortOn away (filter ((>= RP.mainRoadClass) . (.siteClass)) sites))
-        else go (r + ringSpacing) sites
+    apart taken road@(q, name) = if or [name == name' && RP.metersBetween q q' < 120 | (q', name') <- taken] then taken else taken <> [road]
+    classed = \case
+      [] -> pure []
+      some : rest -> do
+        sites <- classifyRoads rules merchantOperatingCity some
+        if any ((>= RP.majorRoadClass) . (.siteClass)) sites then pure sites else (sites <>) <$> classed rest
+    mostRoads = 100 -- the most the road network tells in one look
+    nearestClassed = 12
+    furtherClassed = 28
+    classedAtOnce = 8
 
 -- | The walk from each home to a place, in metres: Google's (asked for when there is a units key to count it under), else the
 -- shorter of OSRM's drives there and back.
 walkDistances :: Maybe Text -> DMOC.MerchantOperatingCity -> [(Maps.LatLong, Maps.LatLong)] -> Environment.Flow [Double]
 walkDistances mbUnitsKey merchantOperatingCity pairs = do
   walks <- googleRoutes ((<> ":walks") <$> mbUnitsKey) Nothing merchantOperatingCity pairs
-  flip inParallel (zip pairs walks) $ \((homeAt, place), walk) -> case walk of
-    Just (_, metres, _) -> pure (fromIntegral metres)
-    Nothing -> do
+  -- a home's walks to several places are asked for at once, there and back
+  let toAsk = Map.elems (Map.fromListWith (flip (<>)) [(placeKey homeAt, [pair]) | (pair@(homeAt, _), Nothing) <- zip pairs walks])
+      requests = [(homeAt, map snd some) | asked@((homeAt, _) : _ : _) <- map (nubOrdOn (placeKey . snd)) toAsk, some <- chunksOf 25 asked]
+  tables <- flip inParallel requests $ \(homeAt, places) -> do
+    there <- roadDistances merchantOperatingCity Maps.CAR [homeAt] places
+    back <- roadDistances merchantOperatingCity Maps.CAR places [homeAt]
+    let backOf = Map.fromList [(placeKey place, metres) | ((place, _), (_, metres)) <- back]
+    pure [((placeKey homeAt, placeKey place), min metres metresBack) | ((_, place), (_, metres)) <- there, Just metresBack <- [Map.lookup (placeKey place) backOf]]
+  let known = Map.fromList (concat tables)
+  flip inParallel (zip pairs walks) $ \((homeAt, place), walk) -> case (walk, Map.lookup (placeKey homeAt, placeKey place) known) of
+    (Just (_, metres, _), _) -> pure (fromIntegral metres)
+    (_, Just metres) -> pure (max (RP.metersBetween homeAt place) metres)
+    _ -> do
       (_, there, _) <- routeThrough merchantOperatingCity [homeAt, place]
       (_, back, _) <- routeThrough merchantOperatingCity [place, homeAt]
       pure (max (RP.metersBetween homeAt place) (fromIntegral (min there back)))

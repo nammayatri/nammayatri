@@ -69,6 +69,7 @@ module SharedLogic.CorporateShuttle.Trips
     tripsWithRuns,
     manualPlan,
     dayAndSession,
+    sessionWindow,
     seatFareOf,
     seatBookingIdOf,
   )
@@ -856,7 +857,13 @@ sendRuns cityId date session driverOf rows = do
           seats = [seat.booking | row <- riders, Just seat <- [row.seat], not (Seats.seatEnded seat.booking.status)]
       -- under "run:" + the run key: the run key alone is the driver platform's booking id, with its own stops under it
       when (all (isNothing . (.bppBookingId)) seats) $ saveRunStops moc ("run:" <> key) spec
-      forM_ [b | b <- seats, isNothing b.bppBookingId] $ \booking -> sendSeatInit moc merchant booking spec
+      let joining = [b | b <- seats, isNothing b.bppBookingId]
+      forM_ joining $ \booking -> sendSeatInit moc merchant booking spec
+      -- a rider joined the run at a stop it did not have (or no longer had): the driver platform took this list of stops
+      -- with their init (SharedLogic.SharedRoute.Run.addMissingStops), so it is the run's here too
+      whenJust (listToMaybe joining) $ \booking -> do
+        codes <- mapMaybe Seats.stopCodeOf <$> Seats.runStops booking
+        unless (all ((`elem` codes) . (.code)) spec.stops) $ saveRunStops moc ("run:" <> key) spec
       pure (all (isNothing . (.bppBookingId)) seats)
 
 -- | A trip of the session as a run: its riders' stops in the order the shuttle reaches them and the office (last in the
@@ -1051,6 +1058,9 @@ dropSessionRuns moc date tripIds = do
           cancelRes <- DCancel.cancel lead mbRide dropRequest SBCR.ByUser
           -- the driver platform's on_cancel of the run cancels every seat of it here (Domain.Action.Beckn.OnCancel)
           void . withShortRetry $ CallBPP.cancelV2 merchant.id cancelRes.bppUrl =<< ACLCancel.buildCancelReqV2 cancelRes (Just False)
+          -- the rider's next seat has the same transaction: its lock is released, or taking them off the new run within 30 s
+          -- is refused and the driver platform keeps their seat
+          SharedCancel.releaseCancellationLock lead.transactionId
         [] -> pure ()
   let failures = lefts results
   logInfo $ "corporate shuttle " <> show date <> ": " <> show (length runs - length failures) <> " runs dropped of " <> show (length tripIds) <> " trips"
