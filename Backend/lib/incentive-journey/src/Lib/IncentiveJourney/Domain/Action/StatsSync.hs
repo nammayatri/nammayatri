@@ -80,6 +80,9 @@ eventNameToMetricBase name
   | name == campaignMetricText DafCancel
       || name == campaignTickActionText CustomerCancellation =
     Just (campaignMetricText DafCancel)
+  | name == campaignMetricText NudgeCancel
+      || name == campaignTickActionText NudgeCancellation =
+    Just (campaignMetricText NudgeCancel)
   | otherwise = Nothing
 
 syncBehaviorMetricToStats ::

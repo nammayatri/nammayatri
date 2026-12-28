@@ -65,7 +65,8 @@ campaignBehaviorMetricBaseNames =
     "rrReceived",
     "rrAccepted",
     "dxCancel",
-    "dafCancel"
+    "dafCancel",
+    "nudgeCancel"
   ]
 
 metricInsideKey :: Text -> Text

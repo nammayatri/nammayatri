@@ -68,7 +68,9 @@ data ParsedControlFeatures = ParsedControlFeatures
     poolingEnableIn :: ControlFeatureEnableIn,
     preferencePolicy :: Maybe Value,
     preferencePolicyEnableIn :: ControlFeatureEnableIn,
-    showAssuredLabel :: Bool
+    showAssuredLabel :: Bool,
+    skipBookingOutsideGeo :: Bool,
+    skipBookingOutsideGeoEnableIn :: ControlFeatureEnableIn
   }
   deriving (Generic, Show, Eq)
 
@@ -83,7 +85,9 @@ defaultParsedControlFeatures =
       poolingEnableIn = TimeBound,
       preferencePolicy = Nothing,
       preferencePolicyEnableIn = TimeBound,
-      showAssuredLabel = False
+      showAssuredLabel = False,
+      skipBookingOutsideGeo = False,
+      skipBookingOutsideGeoEnableIn = TimeBound
     }
 
 data MgCampaignSnapshot = MgCampaignSnapshot
@@ -103,7 +107,9 @@ data MgCampaignSnapshot = MgCampaignSnapshot
     poolingEnableIn :: ControlFeatureEnableIn,
     preferencePolicy :: Maybe Value,
     preferencePolicyEnableIn :: ControlFeatureEnableIn,
-    showAssuredLabel :: Bool
+    showAssuredLabel :: Bool,
+    skipBookingOutsideGeo :: Bool,
+    skipBookingOutsideGeoEnableIn :: ControlFeatureEnableIn
   }
   deriving (Generic, Show, Eq)
 
@@ -123,7 +129,9 @@ instance ToJSON MgCampaignSnapshot where
         "poolingEnableIn" A..= poolingEnableIn,
         "preferencePolicy" A..= preferencePolicy,
         "preferencePolicyEnableIn" A..= preferencePolicyEnableIn,
-        "showAssuredLabel" A..= showAssuredLabel
+        "showAssuredLabel" A..= showAssuredLabel,
+        "skipBookingOutsideGeo" A..= skipBookingOutsideGeo,
+        "skipBookingOutsideGeoEnableIn" A..= skipBookingOutsideGeoEnableIn
       ]
 
 instance FromJSON MgCampaignSnapshot where
@@ -142,6 +150,8 @@ instance FromJSON MgCampaignSnapshot where
     preferencePolicy <- o A..:? "preferencePolicy"
     preferencePolicyEnableIn <- o A..:? "preferencePolicyEnableIn" A..!= TimeBound
     showAssuredLabel <- o A..:? "showAssuredLabel" A..!= False
+    skipBookingOutsideGeo <- o A..:? "skipBookingOutsideGeo" A..!= False
+    skipBookingOutsideGeoEnableIn <- o A..:? "skipBookingOutsideGeoEnableIn" A..!= TimeBound
     pure MgCampaignSnapshot {..}
 
 -- | ShowAssuredLabel and AreaPreference are not perks, so they don't occupy the one-campaign-with-perks slot.
@@ -182,7 +192,9 @@ mkSnapshotFromCjm journeyIdText cjm mbTimeBounds optedIn validTill =
           poolingEnableIn = parsed.poolingEnableIn,
           preferencePolicy = parsed.preferencePolicy,
           preferencePolicyEnableIn = parsed.preferencePolicyEnableIn,
-          showAssuredLabel = parsed.showAssuredLabel
+          showAssuredLabel = parsed.showAssuredLabel,
+          skipBookingOutsideGeo = parsed.skipBookingOutsideGeo,
+          skipBookingOutsideGeoEnableIn = parsed.skipBookingOutsideGeoEnableIn
         }
 
 parseEnableIn :: Maybe Value -> ControlFeatureEnableIn
@@ -240,6 +252,14 @@ parseControlFeatures = \case
                         Just (A.Object co) -> AKM.lookup (AKey.fromText "enabled") co == Just (A.Bool True)
                         _ -> False
                    in acc & field' @"showAssuredLabel" .~ showLabel
+                "SkipBookingOutsideGeo" ->
+                  let skip = case config of
+                        Just (A.Bool b) -> b
+                        Just (A.Object co) -> AKM.lookup (AKey.fromText "enabled") co == Just (A.Bool True)
+                        _ -> False
+                   in acc
+                        & field' @"skipBookingOutsideGeo" .~ skip
+                        & field' @"skipBookingOutsideGeoEnableIn" .~ enableIn
                 _ -> acc
         _ -> acc
 

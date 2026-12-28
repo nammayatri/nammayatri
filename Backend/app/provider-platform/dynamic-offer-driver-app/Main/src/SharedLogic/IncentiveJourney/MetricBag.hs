@@ -64,6 +64,7 @@ loadCampaignBehaviorCounts personId cjmId periodKey = do
   rrAcc <- BMRedis.getCampaignBehaviorMetrics BMRedis.RrAccepted personId cjmId periodKey tbKeys
   dxCancel <- BMRedis.getCampaignBehaviorMetrics BMRedis.DxCancel personId cjmId periodKey tbKeys
   dafCancel <- BMRedis.getCampaignBehaviorMetrics BMRedis.DafCancel personId cjmId periodKey tbKeys
+  nudgeCancel <- BMRedis.getCampaignBehaviorMetrics BMRedis.NudgeCancel personId cjmId periodKey tbKeys
   pure
     BM.MetricContext
       { vars =
@@ -72,6 +73,7 @@ loadCampaignBehaviorCounts personId cjmId periodKey = do
               (BM.varRrReceived, rrRecv),
               (BM.varRrAccepted, rrAcc),
               (BM.varDxCancel, dxCancel),
-              (BM.varDafCancel, dafCancel)
+              (BM.varDafCancel, dafCancel),
+              (BM.varNudgeCancel, nudgeCancel)
             ]
       }

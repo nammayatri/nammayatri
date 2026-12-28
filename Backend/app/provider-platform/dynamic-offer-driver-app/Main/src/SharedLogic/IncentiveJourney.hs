@@ -1351,6 +1351,7 @@ parseCampaignMetric name
   | name == BTQuote.quoteAcceptBump.metric = Just BMRedis.RrAccepted
   | name == BTCancel.driverCancelBump.metric = Just BMRedis.DxCancel
   | name == BTCancel.customerCancelBump.metric = Just BMRedis.DafCancel
+  | name == BTCancel.nudgeCancelBump.metric = Just BMRedis.NudgeCancel
   | otherwise = Nothing
 
 -- | Accumulate rrReceived for stats sync. Returns Just flushedDelta when Kafka should fire.

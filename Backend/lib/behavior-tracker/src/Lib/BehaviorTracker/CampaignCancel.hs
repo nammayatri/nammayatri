@@ -17,6 +17,7 @@ module Lib.BehaviorTracker.CampaignCancel
     driverCancelBump,
     customerCancelBump,
     otherCancelBump,
+    nudgeCancelBump,
     resolveCampaignCancelBumps,
   )
 where
@@ -66,6 +67,14 @@ otherCancelBump =
   CampaignCancelBump
     { metric = campaignMetricText DafCancel,
       actionType = campaignTickActionText RideCancellation
+    }
+
+-- | Driver declines a nudge overlay → nudgeCancel tick.
+nudgeCancelBump :: CampaignCancelBump
+nudgeCancelBump =
+  CampaignCancelBump
+    { metric = campaignMetricText NudgeCancel,
+      actionType = campaignTickActionText NudgeCancellation
     }
 
 -- | Independent campaign cancel bumps (0–2 per event). Both may fire together.

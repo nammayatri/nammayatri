@@ -384,5 +384,6 @@ resolveMinPercent scope mbMetrics percentRules violationSlabs violationNames =
 violationMetricNamesPlaceholder :: [Text]
 violationMetricNamesPlaceholder =
   [ "dxCancel",
-    "dafCancel"
+    "dafCancel",
+    "nudgeCancel"
   ]

@@ -59,7 +59,9 @@ data CampaignControls = CampaignControls
     poolingEnableIn :: Mg.ControlFeatureEnableIn,
     preferencePolicy :: Maybe A.Value,
     preferencePolicyEnableIn :: Mg.ControlFeatureEnableIn,
-    showAssuredLabel :: Bool
+    showAssuredLabel :: Bool,
+    skipBookingOutsideGeo :: Bool,
+    skipBookingOutsideGeoEnableIn :: Mg.ControlFeatureEnableIn
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
@@ -128,5 +130,7 @@ toControls cjm milestones journeyType =
           poolingEnableIn = parsed.poolingEnableIn,
           preferencePolicy = parsed.preferencePolicy,
           preferencePolicyEnableIn = parsed.preferencePolicyEnableIn,
-          showAssuredLabel = parsed.showAssuredLabel
+          showAssuredLabel = parsed.showAssuredLabel,
+          skipBookingOutsideGeo = parsed.skipBookingOutsideGeo,
+          skipBookingOutsideGeoEnableIn = parsed.skipBookingOutsideGeoEnableIn
         }
