@@ -31,3 +31,8 @@ ALTER TABLE atlas_app.ride_related_notification_config ADD COLUMN event_time tex
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.ride_related_notification_config DROP COLUMN only_if_offline;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.ride_related_notification_config ADD COLUMN trip_category text ;

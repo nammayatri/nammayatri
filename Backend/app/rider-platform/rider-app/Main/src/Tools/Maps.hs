@@ -27,6 +27,7 @@ module Tools.Maps
     getTripRoutes,
     getDistanceForCancelRide,
     getDistanceForScheduledRides,
+    getRoutesForScheduledRides,
     getDistanceViaOSRM,
     getMerchantOperatingCityId,
     getMultimodalWalkDistance,
@@ -133,6 +134,11 @@ getDistanceForScheduledRides ::
   GetDistanceReq a b ->
   m (GetDistanceResp a b)
 getDistanceForScheduledRides = runWithServiceConfig Maps.getDistance (.getDistancesForScheduledRides)
+
+getRoutesForScheduledRides :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
+getRoutesForScheduledRides merchantId merchantOperatingCityId entityId req = do
+  merchant <- SMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+  runWithServiceConfig (callGetRoutesWrapper merchant.isAvoidToll) (.getDistancesForScheduledRides) merchantId merchantOperatingCityId entityId req
 
 getDistances ::
   ( ServiceFlow m r,
