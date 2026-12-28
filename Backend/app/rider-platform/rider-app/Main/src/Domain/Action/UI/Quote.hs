@@ -613,7 +613,7 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFa
       then
         withTryCatch
           "getOffers:offerListWithBasket"
-          (SOffer.offerListWithBasket searchReq.merchantId searchReq.riderId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just searchReq) Nothing)
+          (SOffer.offerListWithBasket searchReq.merchantId searchReq.riderId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just (SOffer.SearchOf searchReq)) Nothing)
           >>= \case
             Left _ -> pure []
             Right r -> pure r
@@ -678,7 +678,7 @@ getEstimates searchRequest _enableRideHailingOffers isReferredRide providerLooku
       then
         withTryCatch
           "getEstimates:offerListWithBasket"
-          (SOffer.offerListWithBasket searchRequest.merchantId searchRequest.riderId searchRequest.merchantOperatingCityId DOrder.RideHailing products sortedEstimates [] Nothing Nothing (Just searchRequest) Nothing)
+          (SOffer.offerListWithBasket searchRequest.merchantId searchRequest.riderId searchRequest.merchantOperatingCityId DOrder.RideHailing products sortedEstimates [] Nothing Nothing (Just (SOffer.SearchOf searchRequest)) Nothing)
           >>= \case
             Left _ -> pure []
             Right r -> pure r

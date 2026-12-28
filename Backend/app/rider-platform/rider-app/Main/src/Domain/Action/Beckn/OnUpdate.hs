@@ -132,6 +132,7 @@ import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.JobScheduler
 import qualified SharedLogic.LocationMapping as SLM
+import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.PickupEtaNotification as PickupEta
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
@@ -554,6 +555,7 @@ data ChangeServiceTierReq = ChangeServiceTierReq
     newEstimatedFare :: Maybe HighPrecMoney,
     newQuoteId :: Maybe Text,
     fareBreakups :: [Common.DFareBreakup],
+    finalDiscountAmount :: Maybe HighPrecMoney,
     transactionId :: Text
   }
 
@@ -562,7 +564,8 @@ data ValidatedChangeServiceTierReq = ValidatedChangeServiceTierReq
     newVehicleServiceTier :: Domain.Types.ServiceTierType.ServiceTierType,
     newEstimatedFare :: Maybe HighPrecMoney,
     newQuoteId :: Maybe Text,
-    fareBreakups :: [Common.DFareBreakup]
+    fareBreakups :: [Common.DFareBreakup],
+    finalDiscountAmount :: Maybe HighPrecMoney
   }
 
 data AddBaggageReq = AddBaggageReq
@@ -951,7 +954,8 @@ onUpdate' = \case
       let allBookingPartyIds = map (.partyId) allBookingParty
       allParty <- catMaybes <$> mapM QPerson.findById (nub $ booking.riderId : allBookingPartyIds)
       Notify.notifyToAllBookingParties allParty booking.tripCategory RiderPush_Parcel_ImageUploaded
-  OUValidatedChangeServiceTierReq ValidatedChangeServiceTierReq {..} -> do
+  -- Tier changes of a booking with an offer apply one at a time, so its tier, fare and offer come from the same change.
+  OUValidatedChangeServiceTierReq ValidatedChangeServiceTierReq {..} -> (if isJust booking.selectedOfferId then Hedis.withWaitAndLockRedis ("ChangeServiceTier:OnUpdate:BookingId-" <> booking.id.getId) 10 50000 else identity) $ do
     logInfo $ "Change service tier confirmed for booking: " <> booking.id.getId <> " to tier: " <> show newVehicleServiceTier
     -- Find the BAP quote matching the new tier from the same search request
     mbCurrentQuote <- maybe (pure Nothing) (runInReplica . SQQ.findById) booking.quoteId
@@ -972,6 +976,30 @@ onUpdate' = \case
     unless (null fareBreakups) $ do
       newBreakups <- traverse (Common.buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) fareBreakups
       SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) newBreakups
+    -- The offer carries the discount the driver side applied on the new tier. A zero discount keeps it only when the new
+    -- tier takes it, as a cashback-only offer does; an older driver side sends no discount, so the offer is kept as it was.
+    whenJust booking.selectedOfferId $ \offerId -> case finalDiscountAmount of
+      Nothing -> logInfo $ "Offer " <> offerId <> " kept on booking " <> booking.id.getId <> ": no applied discount sent for tier " <> show newVehicleServiceTier
+      Just discount -> do
+        let newFare = mkPrice (Just booking.estimatedTotalFare.currency) (fromMaybe booking.estimatedTotalFare.amount newEstimatedFare)
+        takesOffer <-
+          if discount > 0
+            then pure True
+            else
+              withTryCatch "offerTakenByTier" (SOffer.offerTakenByTier booking offerId newVehicleServiceTier newFare) >>= \case
+                Left err -> True <$ logError ("Offer " <> offerId <> " kept on booking " <> booking.id.getId <> ": could not check tier " <> show newVehicleServiceTier <> ": " <> show err)
+                Right takes -> pure takes
+        if takesOffer
+          then
+            QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
+              >>= mapM_
+                ( \bookingOffer ->
+                    let postOfferAmount = maybe (bookingOffer.postOfferAmount + bookingOffer.discountAmount - discount) (subtract discount) newEstimatedFare
+                     in QOfferEntity.updateOfferAmounts discount bookingOffer.payoutAmount (discount + bookingOffer.payoutAmount) (max 0 postOfferAmount) bookingOffer.id
+                )
+          else do
+            logInfo $ "Offer " <> offerId <> " dropped from booking " <> booking.id.getId <> ": tier " <> show newVehicleServiceTier <> " does not take it"
+            QEBooking.updateSelectedOfferId Nothing booking.id
     Notify.notifyOnServiceTierChange booking newVehicleServiceTier mbServiceTierName
   OUValidatedAcUpgradeUpdateReq ValidatedAcUpgradeUpdateReq {..} ->
     withAcUpgradeLock booking.id $ do

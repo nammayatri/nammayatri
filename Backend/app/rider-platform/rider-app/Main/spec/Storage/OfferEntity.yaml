@@ -66,6 +66,10 @@ OfferEntity:
       kvFunction: findOneWithKV
       where:
         and: [entityId, entityType]
+    updateOfferAmounts: # a booking's offer re-priced when its tier changes
+      kvFunction: updateOneWithKV
+      params: [discountAmount, payoutAmount, amountSaved, postOfferAmount]
+      where: id
 
   extraIndexes:
     - columns: [entityId, entityType]

@@ -453,6 +453,7 @@ parseChangeServiceTierEvent transactionId order = do
   -- The BPP quote ID can be used by BAP to look up the corresponding BAP-side quote
   let newQuoteId = order.orderItems >>= listToMaybe >>= (.itemId)
   let fareBreakups = maybe [] (mapMaybe Common.mkDFareBreakup) (order.orderQuote >>= (.quotationBreakup))
+      finalDiscountAmount = Utils.getTag Tag.DISCOUNT_AMOUNT order.orderTags >>= decodeFromText
   return $
     DOnUpdate.OUChangeServiceTierReq
       DOnUpdate.ChangeServiceTierReq
@@ -461,6 +462,7 @@ parseChangeServiceTierEvent transactionId order = do
           newEstimatedFare,
           newQuoteId,
           fareBreakups,
+          finalDiscountAmount,
           transactionId
         }
 

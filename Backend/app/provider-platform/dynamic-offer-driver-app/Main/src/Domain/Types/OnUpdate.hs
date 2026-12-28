@@ -136,7 +136,8 @@ data DChangeServiceTierReq = DChangeServiceTierReq
     newVehicleServiceTier :: DVST.ServiceTierType,
     newEstimatedFare :: HighPrecMoney,
     bppQuoteId :: Text,
-    fareParams :: DFParams.FareParameters
+    fareParams :: DFParams.FareParameters,
+    discountAmount :: Maybe HighPrecMoney
   }
 
 data DAddBaggageReq = DAddBaggageReq

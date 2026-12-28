@@ -16,6 +16,7 @@ import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Estimate as DEstimate
 import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Location as DLoc
+import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.OfferEntity as DOfferEntity
@@ -25,6 +26,7 @@ import qualified Domain.Types.PersonStats as DPS
 import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SearchRequest as SSR
+import qualified Domain.Types.ServiceTierType as DVST
 import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.VehicleVariant as DV
@@ -44,6 +46,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator (withTime)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.IncentiveJourney.JsonLogic (collectVarNames)
 import qualified Lib.JourneyModule.Types as JL
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
@@ -72,6 +75,8 @@ import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.PayoutConfig (PayoutConfigDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.BookingExtra as QBooking
+import qualified Storage.Queries.Location as QL
+import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.OfferEntity as QOfferEntity
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PersonStats as QPersonStats
@@ -361,7 +366,7 @@ getSelectedOfferDetailsWithBasket ::
   OfferFareCtx ->
   Maybe DRide.Ride ->
   Maybe DRB.Booking ->
-  Maybe SSR.SearchRequest ->
+  Maybe OfferSearch ->
   m (Maybe (OfferRespAPIEntity, DPayment.ComputedOfferAmount))
 getSelectedOfferDetailsWithBasket merchantId personId merchantOperatingCityId paymentServiceType productId price offerId includedCharges mbFareCtx mbRide mbBooking mbSearchReq = do
   productOffers <- offerListWithBasket merchantId personId merchantOperatingCityId paymentServiceType [(productId, price, chargesOutsideOffer mbFareCtx)] [] [] mbRide mbBooking mbSearchReq ((offerId,) <$> includedCharges)
@@ -380,6 +385,16 @@ bookedFixedPriceOffer :: (PaymentBeamFlow.BeamFlow m r) => Text -> [Text] -> Pri
 bookedFixedPriceOffer offerId bookedCharges price mbFareCtx = do
   mbOffer <- mfilter ((== DOffer.FIXED_PRICE) . (.discountType)) <$> QOffer.findById (Id offerId)
   pure $ wholeDiscount price.currency <$> (mbOffer >>= \offer -> listToMaybe (DPayment.buildDomainOfferList price.amount (chargesOutsideOffer mbFareCtx) [(offer {DOffer.fixedPriceIncludedCharges = Just bookedCharges}, Nothing)]).offerResp)
+
+-- | The fixed price a booking was shown at select, whatever the offer's state now, so the rider keeps the price they
+--   confirmed on.
+shownFixedPriceOfferDetails :: (MonadFlow m, PaymentBeamFlow.BeamFlow m r) => Text -> [Text] -> Price -> OfferFareCtx -> m (Maybe (OfferRespAPIEntity, DPayment.ComputedOfferAmount))
+shownFixedPriceOfferDetails offerId pinnedCharges price mbFareCtx = do
+  mbOffer <- bookedFixedPriceOffer offerId pinnedCharges price mbFareCtx
+  forM mbOffer $ \offer -> do
+    entity <- mkOfferRespAPIEntity (Just pinnedCharges) mbFareCtx offer
+    computed <- deriveComputedOfferAmount (Just pinnedCharges) mbFareCtx offer
+    pure (entity, computed)
 
 deriveComputedOfferAmount ::
   (MonadFlow m) =>
@@ -400,7 +415,11 @@ deriveComputedOfferAmount includedCharges mbFareCtx offer = do
 data FixedPriceTerms = FixedPriceTerms
   { includedCharges :: [Text],
     driverRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
-    driverMessages :: Maybe A.Value
+    driverMessages :: Maybe A.Value,
+    -- | The rule reads the drop special location, so the ride must end inside the one it was booked to.
+    ruleChecksDropZone :: Bool,
+    -- | The rule reads the pickup or drop special location and no other search field.
+    ruleReadsOnlyZones :: Bool
   }
   deriving (Generic, ToJSON)
 
@@ -415,7 +434,9 @@ fixedPriceTerms offerId =
       FixedPriceTerms
         { includedCharges = fromMaybe [] offer.fixedPriceIncludedCharges,
           driverRedemptionMethod = offer.driverRedemptionMethod,
-          driverMessages = offer.driverMessages
+          driverMessages = offer.driverMessages,
+          ruleChecksDropZone = maybe False ruleReadsDropZone offer.offerEligibilityJsonLogic,
+          ruleReadsOnlyZones = maybe False ruleReadsOnlySearchZones offer.offerEligibilityJsonLogic
         }
 
 -- | The charges a fixed-price offer also pays for, by charge code, or Nothing for any other offer.
@@ -436,36 +457,145 @@ listedOfferIncludedCharges mbFareCtx offer = case mbFareCtx of
 
 -- | The charges a fixed-price offer included when the booking was made, so the ride settles on the list the
 --   driver side holds. The booking's offer record is read only for a fixed price.
-bookingIncludedCharges :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, PaymentBeamFlow.BeamFlow m r) => DRB.Booking -> Text -> m (Maybe [Text])
-bookingIncludedCharges booking offerId = fixedPriceTerms offerId >>= bookingIncludedChargesOf booking
-
 bookingIncludedChargesOf :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> Maybe FixedPriceTerms -> m (Maybe [Text])
 bookingIncludedChargesOf booking = \case
   Nothing -> pure Nothing
   Just terms -> Just . fromMaybe terms.includedCharges . (>>= (.fixedPriceIncludedCharges)) <$> QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
 
--- | The search request a fixed price's eligibility rule reads, such as an airport drop; none for any other offer.
-fixedPriceSearchRequest :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> Maybe [Text] -> m (Maybe SSR.SearchRequest)
-fixedPriceSearchRequest booking includedCharges
-  | isNothing includedCharges = pure Nothing
-  | otherwise = do
-    mbSearchRequest <- QSearchRequest.findById (Id booking.transactionId)
-    when (isNothing mbSearchRequest) $ logError $ "Search request " <> booking.transactionId <> " not found for the fixed-price offer of booking " <> booking.id.getId
-    pure mbSearchRequest
+-- | Whether an offer rule reads search request fields and all of them are the pickup or drop special location; a bare
+--   @searchReq@ only tells whether there is one.
+ruleReadsOnlySearchZones :: A.Value -> Bool
+ruleReadsOnlySearchZones logic = not (null searchFields) && all (`elem` ["searchReq.discoveredSpecialLocationId", "searchReq.discoveredDropSpecialLocationId"]) searchFields
+  where
+    searchFields = filter ("searchReq." `T.isPrefixOf`) (collectVarNames logic)
 
--- | A fixed price holds only for a ride that ended inside the special location it was booked to, such as an airport, so
---   a ride ended elsewhere, after a changed destination or an early end, is priced without it. A ride with no end point
---   yet, or not booked to a special location, keeps it.
-isInBookedDropZone :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => Maybe SSR.SearchRequest -> Maybe LatLong -> m Bool
-isInBookedDropZone mbSearchRequest mbTripEndLocation = case (mbSearchRequest >>= (.discoveredDropSpecialLocationId), mbTripEndLocation) of
-  (Just bookedDropId, Just tripEndLocation) -> (== Just bookedDropId) . fmap (.id.getId) <$> QSpecialLocation.findSpecialLocationByLatLong' tripEndLocation
-  _ -> pure True
+-- | Whether an offer rule reads the search's drop special location.
+ruleReadsDropZone :: A.Value -> Bool
+ruleReadsDropZone = any (`elem` ["searchReq.discoveredDropSpecialLocationId", "searchReq.toSpecialLocationId"]) . collectVarNames
+
+-- | What a booked fixed price's rule reads of its search, taken from the booking as the search request is not kept once
+--   booked: the special locations of the pickup and drop it was booked to. None for any other offer, and for a rule that
+--   reads any other search field, or none, so a rule that tells the search apart from the ride end by whether a search
+--   request is present keeps working.
+bookingSearchRequestData :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r, PaymentBeamFlow.BeamFlow m r) => DRB.Booking -> Text -> m (Maybe Y.SearchRequestData)
+bookingSearchRequestData booking offerId = do
+  readsOnlyZones <- maybe False (.ruleReadsOnlyZones) <$> fixedPriceTerms offerId
+  if not readsOnlyZones
+    then pure Nothing
+    else do
+      mbPickupZoneId <- bookedPickupZoneId booking
+      mbDropZoneId <- bookedDropZoneId booking
+      pure $
+        Just
+          Y.SearchRequestData
+            { id = booking.transactionId,
+              startTime = booking.startTime,
+              returnTime = Nothing,
+              roundTrip = Nothing,
+              validTill = booking.startTime,
+              hasStops = Nothing,
+              riderId = booking.riderId.getId,
+              clientId = Nothing,
+              fromLocationId = booking.fromLocation.id.getId,
+              toLocationId = Nothing,
+              stopsCount = 0,
+              distance = Nothing,
+              maxDistance = Nothing,
+              distanceUnit = booking.distanceUnit,
+              estimatedRideDuration = Nothing,
+              estimatedRideStaticDuration = Nothing,
+              device = Nothing,
+              merchantId = booking.merchantId.getId,
+              merchantOperatingCityId = booking.merchantOperatingCityId.getId,
+              disabilityTag = Nothing,
+              customerExtraFee = Nothing,
+              isPetRide = Nothing,
+              autoAssignEnabled = Nothing,
+              autoAssignEnabledV2 = Nothing,
+              selectedPaymentMethodId = Nothing,
+              selectedPaymentInstrument = Nothing,
+              riderPreferredOption = "",
+              createdAt = booking.createdAt,
+              clientBundleVersion = Nothing,
+              clientSdkVersion = Nothing,
+              clientConfigVersion = Nothing,
+              cloudType = Nothing,
+              clientReactNativeVersion = Nothing,
+              backendConfigVersion = Nothing,
+              backendAppVersion = Nothing,
+              totalRidesCount = Nothing,
+              isAdvanceBookingEnabled = Nothing,
+              isMeterRideSearch = Nothing,
+              isDashboardRequest = Nothing,
+              placeNameSource = Nothing,
+              initiatedBy = Nothing,
+              onSearchFailed = Nothing,
+              hasMultimodalSearch = Nothing,
+              routeCode = Nothing,
+              originStopCode = Nothing,
+              destinationStopCode = Nothing,
+              vehicleCategory = Nothing,
+              allJourneysLoaded = Nothing,
+              searchMode = Nothing,
+              isMultimodalSearch = Nothing,
+              multimodalSearchRequestId = Nothing,
+              fromSpecialLocationId = Nothing,
+              toSpecialLocationId = Nothing,
+              discoveredSpecialLocationId = mbPickupZoneId,
+              discoveredDropSpecialLocationId = mbDropZoneId,
+              fromLocation = Nothing,
+              toLocation = Nothing
+            }
+
+-- | The special location a booking's pickup was booked at, found as the search finds it.
+bookedPickupZoneId :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> m (Maybe Text)
+bookedPickupZoneId booking = do
+  mbPickupMapping <- QLM.getLatestStartByEntityId booking.id.getId
+  bookedZoneId booking mbPickupMapping (Just LatLong {lat = booking.fromLocation.lat, lon = booking.fromLocation.lon})
+
+-- | The special location a booking's drop was booked to.
+bookedDropZoneId :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> m (Maybe Text)
+bookedDropZoneId booking = do
+  mbDropMapping <- QLM.getLatestEndByEntityId booking.id.getId
+  bookedZoneId booking mbDropMapping (bookingDropLatLong booking)
+
+-- | The special location of a booking's point at booking. An edit keeps that point as the first earlier version of its
+--   location mapping.
+bookedZoneId :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> Maybe DLM.LocationMapping -> Maybe LatLong -> m (Maybe Text)
+bookedZoneId booking mbLatestMapping mbCurrentPoint = do
+  mbBookedMapping <- forM mbLatestMapping $ \latestMapping -> fromMaybe latestMapping . find ((== ("v-1" :: Text)) . (.version)) <$> QLM.findAllByEntityIdAndOrder booking.id.getId latestMapping.order
+  mbBookedLocation <- maybe (pure Nothing) (QL.findById . (.locationId)) mbBookedMapping
+  let mbBookedPoint = ((\location -> LatLong {lat = location.lat, lon = location.lon}) <$> mbBookedLocation) <|> mbCurrentPoint
+  maybe (pure Nothing) (fmap (fmap (.id.getId)) . QSpecialLocation.findSpecialLocationByLatLong') mbBookedPoint
+
+-- | A fixed price whose rule reads the drop special location holds only for a ride that ended inside the special
+--   location it was booked to, so a ride ended elsewhere, after a changed destination or an early end, is priced
+--   without it. A ride with no end point yet, or not booked to a special location, keeps it.
+isInBookedDropZone :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> Maybe FixedPriceTerms -> Maybe LatLong -> m Bool
+isInBookedDropZone booking mbTerms mbTripEndLocation
+  | not (maybe False (.ruleChecksDropZone) mbTerms) = pure True
+  | otherwise = do
+    mbBookedDropId <- bookedDropZoneId booking
+    case (mbBookedDropId, mbTripEndLocation) of
+      (Just bookedDropId, Just tripEndLocation) -> (== Just bookedDropId) . fmap (.id.getId) <$> QSpecialLocation.findSpecialLocationByLatLong' tripEndLocation
+      _ -> pure True
 
 -- | Whether a fixed-price booking's drop, after any destination edit, is still inside the special location it was booked to.
-bookingDropInBookedZone :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> [Text] -> m Bool
-bookingDropInBookedZone booking includedCharges = do
-  mbSearchRequest <- fixedPriceSearchRequest booking (Just includedCharges)
-  isInBookedDropZone mbSearchRequest (bookingDropLatLong booking)
+bookingDropInBookedZone :: (EsqDBFlow m r, EsqDBReplicaFlow m r, MonadFlow m, CacheFlow m r, PaymentBeamFlow.BeamFlow m r) => DRB.Booking -> [Text] -> m Bool
+bookingDropInBookedZone booking _ = do
+  mbTerms <- maybe (pure Nothing) fixedPriceTerms booking.selectedOfferId
+  isInBookedDropZone booking mbTerms (bookingDropLatLong booking)
+
+-- | Whether a booking's offer is listed for another service tier at the given fare, as its rule and the booking's
+--   search see it.
+offerTakenByTier :: (MonadFlow m, CacheFlow m r, EncFlow m r, ServiceFlow m r, EsqDBReplicaFlow m r, EsqDBFlow m r, BeamFlow m r) => DRB.Booking -> Text -> DVST.ServiceTierType -> Price -> m Bool
+offerTakenByTier booking offerId serviceTier price = do
+  mbFixedPriceTerms <- fixedPriceTerms offerId
+  includedCharges <- bookingIncludedChargesOf booking mbFixedPriceTerms
+  mbSearchRequestData <- bookingSearchRequestData booking offerId
+  let productId = show serviceTier
+  productOffers <- offerListWithBasket booking.merchantId booking.riderId booking.merchantOperatingCityId DOrder.RideHailing [(productId, price, [])] [] [] Nothing (Just booking {DRB.vehicleServiceTierType = serviceTier}) (BookedSearchOf <$> mbSearchRequestData) ((offerId,) <$> includedCharges)
+  pure $ any (\(pid, resp) -> pid == productId && any ((== offerId) . (.offerId)) resp.offerResp) productOffers
 
 -- | The booking's drop, after any destination edit.
 bookingDropLatLong :: DRB.Booking -> Maybe LatLong
@@ -524,12 +654,13 @@ processRideOffer mbOfferStatsInput booking person ride offerBasePrice mbFareCtx 
   mbRideOfferEntity <-
     case booking.selectedOfferId of
       Just offerId -> do
-        includedCharges <- bookingIncludedCharges booking offerId
-        mbSearchRequest <- fixedPriceSearchRequest booking includedCharges
-        rideEndedAtBookedDrop <- isInBookedDropZone mbSearchRequest mbTripEndLocation
+        mbFixedPriceTerms <- fixedPriceTerms offerId
+        includedCharges <- bookingIncludedChargesOf booking mbFixedPriceTerms
+        mbSearchRequestData <- bookingSearchRequestData booking offerId
+        rideEndedAtBookedDrop <- isInBookedDropZone booking mbFixedPriceTerms mbTripEndLocation
         mbOfferDetails <-
           if rideEndedAtBookedDrop
-            then getSelectedOfferDetailsWithBasket booking.merchantId person.id booking.merchantOperatingCityId DOrder.RideHailing (show booking.vehicleServiceTierType) offerBasePrice offerId includedCharges mbFareCtx (Just ride) (Just booking) mbSearchRequest
+            then getSelectedOfferDetailsWithBasket booking.merchantId person.id booking.merchantOperatingCityId DOrder.RideHailing (show booking.vehicleServiceTierType) offerBasePrice offerId includedCharges mbFareCtx (Just ride) (Just booking) (BookedSearchOf <$> mbSearchRequestData)
             else do
               logInfo $ "Fixed-price offer " <> offerId <> " not applied to ride " <> ride.id.getId <> ": the ride ended outside its booked drop special location"
               pure Nothing
@@ -1072,7 +1203,7 @@ offerListWithBasket ::
   [DQuote.Quote] -> -- matched to products by service tier
   Maybe DRide.Ride ->
   Maybe DRB.Booking ->
-  Maybe SSR.SearchRequest ->
+  Maybe OfferSearch ->
   Maybe (Text, [Text]) -> -- (offer id, charge codes): the charges a fixed-price offer includes, as fixed at select or booking
   m [(Text, Payment.OfferListResp)]
 offerListWithBasket = offerListWithBasket' Nothing
@@ -1090,10 +1221,11 @@ offerListWithBasket' ::
   [DQuote.Quote] -> -- matched to products by service tier
   Maybe DRide.Ride ->
   Maybe DRB.Booking ->
-  Maybe SSR.SearchRequest ->
+  Maybe OfferSearch ->
   Maybe (Text, [Text]) -> -- (offer id, charge codes): the charges a fixed-price offer includes, as fixed at select or booking
   m [(Text, Payment.OfferListResp)]
-offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paymentServiceType products estimates quotes mbRide mbBooking mbSearchReq mbFixedIncludedCharges = do
+offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paymentServiceType products estimates quotes mbRide mbBooking mbOfferSearch mbFixedIncludedCharges = do
+  let mbSearchReq = mbOfferSearch >>= offerSearchRequest
   -- Confirm also passes a search request, so a booking marks it as not being the quote flow.
   let isQuoteFlow = isJust mbSearchReq && isNothing mbBooking && isNothing (mbSearchReq >>= (.parentSearchRequestId))
   (person, personOfferStats, mbPersonStats) <- timeQuoteOfferStep isQuoteFlow "quotesOfferSetupReads" $ do
@@ -1105,7 +1237,7 @@ offerListWithBasket' mbLanguage merchantId personId merchantOperatingCityId paym
   useDomainOffers <- TPayment.useDomainOffers merchantId merchantOperatingCityId Nothing paymentServiceType
   autoApplyOfferCodes <- getAutoApplyOfferCodes person.customerNammaTags
   eligibilityTags <- offerEligibilityTags person.customerNammaTags
-  let mbSearchReqData = mkSearchRequestData <$> mbSearchReq
+  let mbSearchReqData = offerSearchRequestData <$> mbOfferSearch
   productOffers <-
     if useDomainOffers
       then do
@@ -1291,6 +1423,19 @@ mkQuoteData DQuote.Quote {..} =
       fareSettlementType = show <$> fareSettlementType,
       ..
     }
+
+-- | The search an offer's rule reads: the search request before a booking, then what the booking keeps of it.
+data OfferSearch = SearchOf SSR.SearchRequest | BookedSearchOf Y.SearchRequestData
+
+offerSearchRequest :: OfferSearch -> Maybe SSR.SearchRequest
+offerSearchRequest = \case
+  SearchOf searchRequest -> Just searchRequest
+  BookedSearchOf _ -> Nothing
+
+offerSearchRequestData :: OfferSearch -> Y.SearchRequestData
+offerSearchRequestData = \case
+  SearchOf searchRequest -> mkSearchRequestData searchRequest
+  BookedSearchOf searchRequestData -> searchRequestData
 
 mkSearchRequestData :: SSR.SearchRequest -> Y.SearchRequestData
 mkSearchRequestData SSR.SearchRequest {..} =

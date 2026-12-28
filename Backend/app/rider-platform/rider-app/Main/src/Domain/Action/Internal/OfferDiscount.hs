@@ -113,16 +113,16 @@ offerDiscountOf req booking = do
       mbRide <- B.runInReplica $ QRide.findOneByBookingId booking.id
       mbFixedPriceTerms <- SOffer.fixedPriceTerms offerId
       includedCharges <- SOffer.bookingIncludedChargesOf booking mbFixedPriceTerms
-      mbSearchRequest <- SOffer.fixedPriceSearchRequest booking includedCharges
-      inBookedDropZone <- SOffer.isInBookedDropZone mbSearchRequest (req.tripEndLocation <|> SOffer.bookingDropLatLong booking)
+      mbSearchRequestData <- SOffer.bookingSearchRequestData booking offerId
+      inBookedDropZone <- SOffer.isInBookedDropZone booking mbFixedPriceTerms (req.tripEndLocation <|> SOffer.bookingDropLatLong booking)
       unless inBookedDropZone $ logInfo $ "Fixed-price offer " <> offerId <> " not applied to booking " <> booking.id.getId <> ": the trip does not end inside its booked drop special location"
-      productOffers <- SOffer.offerListWithBasket booking.merchantId booking.riderId booking.merchantOperatingCityId DOrder.RideHailing [(productId, price, SOffer.chargesOutsideOffer fareCtx)] [] [] mbRide (Just offerBooking) mbSearchRequest ((offerId,) <$> includedCharges)
+      productOffers <- SOffer.offerListWithBasket booking.merchantId booking.riderId booking.merchantOperatingCityId DOrder.RideHailing [(productId, price, SOffer.chargesOutsideOffer fareCtx)] [] [] mbRide (Just offerBooking) (SOffer.BookedSearchOf <$> mbSearchRequestData) ((offerId,) <$> includedCharges)
       let mbListedOffer = find (\(pid, _) -> pid == productId) productOffers >>= find (\o -> o.offerId == offerId) . (.offerResp) . snd
       -- A booked fixed price is kept even when the offer was switched off, ended or stopped passing its rule, but only
-      -- for a ride that ended at the drop it was booked to.
+      -- for a ride that ended at the drop it was booked to, and on a tier change only when the new tier takes it.
       mbEligibleOffer <- case (mbListedOffer, includedCharges) of
         _ | not inBookedDropZone -> pure Nothing
-        (Nothing, Just bookedCharges) -> SOffer.bookedFixedPriceOffer offerId bookedCharges price fareCtx
+        (Nothing, Just bookedCharges) | isNothing req.serviceTier -> SOffer.bookedFixedPriceOffer offerId bookedCharges price fareCtx
         _ -> pure mbListedOffer
       let mbDiscount = (.discountAmount) <$> mbEligibleOffer
           mbDriverMessages = (mbFixedPriceTerms >>= (.driverMessages)) <* mfilter (> 0) mbDiscount
