@@ -517,15 +517,12 @@ kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now load
         case userData of
           A.Object userDataObj -> pure . first A.Object $ Parse.appendDefaultValues userId userDataObj defaultUserDataMap
           _ -> Left $ "Object expected in user data: " <> show userData -- should never occur because appendUserDataValue always returns Object
-  mbOldTagsText <- case M.lookup userId loadedUsers.oldTags of
-    Just tags -> pure $ Just tags
-    Nothing -> withRetries "Reading user tags" $ h.getUserTags userId
-  case eUserData of
+  (userDataValue, tagValuesTuple) <- case eUserData of
     Right (userDataValue, accQueries) -> do
       unless (null accQueries) $ do
         logDebug $ "Used default objects for userId: " <> show userId <> "; query names: " <> show accQueries
 
-      logDebug $ "Processing tags for userId: " <> show userId <> "; userData: " <> show userDataValue <> "; oldTags: " <> show mbOldTagsText
+      logDebug $ "Processing tags for userId: " <> show userId <> "; userData: " <> show userDataValue
 
       let eTagValuesTuple = applyRule userId userDataValue <$> filteredTags
       -- Skip current tag for current user instead of throwing error
@@ -538,29 +535,41 @@ kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now load
             logDebug $ "User " <> show userId <> ": Tag Rule Failed -> " <> err
             logError err
             pure Nothing
-
-      case tagValuesTuple of
-        [] -> do
-          logDebug ("No tags should be applied for current user: " <> show userId)
-          finalTagsText <- updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
-          pure $ mkRunKaalChakraJobResForUser userId userDataValue mbOldTagsText finalTagsText
-        _ -> do
-          -- Skip current user instead of throwing error
-          case updateUserTagValues userId tagValuesTuple mbOldTagsText now of
-            Right (updTagsText, actionDataList) -> do
-              logDebug $ "User " <> show userId <> ": Final New Tags List -> " <> show updTagsText
-              finalTagsText <- updateUserTagsWithExtraAction h userId now mbAllTags mbOldTagsText (Just updTagsText) $ do
-                forM_ actionDataList $ \actionData -> do
-                  runTagAction h userId actionData
-              pure $ mkRunKaalChakraJobResForUser userId userDataValue mbOldTagsText finalTagsText
-            Left err -> do
-              logError err
-              finalTagsText <- updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
-              pure $ mkRunKaalChakraJobResForUser userId userDataValue mbOldTagsText finalTagsText
+      pure (userDataValue, tagValuesTuple)
     Left err -> do
       logError err
-      finalTagsText <- updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
-      pure $ mkRunKaalChakraJobResForUser userId (A.Object A.empty) mbOldTagsText finalTagsText
+      pure (A.Object A.empty, [])
+
+  -- The new tags and their actions for the given old tags. Nothing: no tag got a value, so only the expiry is updated.
+  let calculateTags mbTags
+        | null tagValuesTuple = Right Nothing
+        | otherwise = Just <$> updateUserTagValues userId tagValuesTuple mbTags now
+      wouldSave mbTags =
+        let mbNewTags = case calculateTags mbTags of
+              Right (Just (newTags, _)) -> Just newTags
+              _ -> mbAllTags >> mbTags
+         in maybe False (\newTags -> Just (showRawTags $ mkFinalTags now mbAllTags newTags) /= (showRawTags <$> mbTags)) mbNewTags
+  -- The group read can be minutes old. If it leads to a write, the tags are read again, so that the write does not undo
+  -- a change made in between, like NewUser#No.
+  mbOldTagsText <- case M.lookup userId loadedUsers.oldTags of
+    Just tags | not (wouldSave (Just tags)) -> pure $ Just tags
+    _ -> withRetries "Reading user tags" $ h.getUserTags userId
+  logDebug $ "Old tags of userId: " <> show userId <> ": " <> show mbOldTagsText
+
+  finalTagsText <- case calculateTags mbOldTagsText of
+    Right (Just (updTagsText, actionDataList)) -> do
+      logDebug $ "User " <> show userId <> ": Final New Tags List -> " <> show updTagsText
+      updateUserTagsWithExtraAction h userId now mbAllTags mbOldTagsText (Just updTagsText) $ do
+        forM_ actionDataList $ \actionData -> do
+          runTagAction h userId actionData
+    Right Nothing -> do
+      logDebug ("No tags should be applied for current user: " <> show userId)
+      updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
+    -- Skip current user instead of throwing error
+    Left err -> do
+      logError err
+      updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
+  pure $ mkRunKaalChakraJobResForUser userId userDataValue mbOldTagsText finalTagsText
 
 updateUserTagsExpiry ::
   MonadFlow m =>
@@ -587,7 +596,7 @@ updateUserTagsWithExtraAction ::
 updateUserTagsWithExtraAction h userId now mbAllTags mbOldTagsText mbNewTagsText extraAction = do
   when (isNothing mbAllTags) $ do
     logDebug "User tags expiry updated only in DailyUpdateTag job"
-  let mbFinalTagsText = addExpiryIfNotPresent now mbAllTags . filterExpiredTags' now <$> mbNewTagsText
+  let mbFinalTagsText = mkFinalTags now mbAllTags <$> mbNewTagsText
   -- compare raw String, because we need to update changed value in db, even if only expiry changed
   if (showRawTags <$> mbFinalTagsText) /= (showRawTags <$> mbOldTagsText)
     then do
@@ -598,6 +607,14 @@ updateUserTagsWithExtraAction h userId now mbAllTags mbOldTagsText mbNewTagsText
         extraAction
     else logDebug $ "Tags did not changed for current user: " <> show userId
   pure mbFinalTagsText
+
+-- The tags as they are saved: without the expired ones, and with an expiry where one is missing
+mkFinalTags ::
+  UTCTime ->
+  Maybe [DNTv2.NammaTagV2] ->
+  [Yudhishthira.TagNameValueExpiry] ->
+  [Yudhishthira.TagNameValueExpiry]
+mkFinalTags now mbAllTags = addExpiryIfNotPresent now mbAllTags . filterExpiredTags' now
 
 -- backfilling: here we make sure that expiry is present for all tags, and add it if not present
 -- it will work for all users with userData in DailyUpdateTag job

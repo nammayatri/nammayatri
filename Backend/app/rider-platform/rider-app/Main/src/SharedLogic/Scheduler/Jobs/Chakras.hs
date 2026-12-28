@@ -142,7 +142,7 @@ createFetchUserDataJob ::
   m ()
 createFetchUserDataJob merchantId merchantOperatingCityId chakra jobData scheduledTime = do
   now <- getCurrentTime
-  jobs :: [AnyJob RiderJobType] <- QAllJ.getJobByTypeAndScheduleTime (show chakra) (getId <$> merchantOperatingCityId) (addUTCTime 3600 now) (addUTCTime 3600 scheduledTime)
+  jobs :: [AnyJob RiderJobType] <- QAllJ.getJobByTypeAndScheduleTime (show chakra) (getId <$> merchantOperatingCityId) now (addUTCTime 3600 scheduledTime) -- from now, so a job due soon counts and the running one does not
   when (length jobs == 0) $
     case chakra of
       LYT.Daily -> QAllJ.createJobByTime @_ @'Daily merchantId merchantOperatingCityId scheduledTime updJobData
