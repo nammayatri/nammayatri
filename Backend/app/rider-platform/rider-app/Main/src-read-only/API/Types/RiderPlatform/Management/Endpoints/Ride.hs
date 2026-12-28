@@ -243,6 +243,7 @@ data RideInfoRes = RideInfoRes
     customerId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Customer),
     paymentStatus :: Kernel.Prelude.Maybe Domain.Types.Ride.PaymentStatus,
     cardInfo :: Kernel.Prelude.Maybe RideCardDetails,
+    bppRideId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     isDashboardRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     dashboardAgentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     dashboardAgentName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
