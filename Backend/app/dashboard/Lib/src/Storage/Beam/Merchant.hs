@@ -42,7 +42,8 @@ data MerchantT f = MerchantT
     singleActiveSessionOnly :: B.C f (Maybe Bool),
     trackLoginLogoutForRoles :: B.C f [Text],
     adminEmailDomains :: B.C f [Text],
-    fleetScopeMode :: B.C f DFSM.FleetScopeMode
+    fleetScopeMode :: B.C f DFSM.FleetScopeMode,
+    passwordPolicy :: B.C f (Maybe Text)
   }
   deriving (Generic, B.Beamable)
 

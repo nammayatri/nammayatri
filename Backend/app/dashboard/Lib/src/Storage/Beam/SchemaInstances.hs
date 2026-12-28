@@ -41,6 +41,7 @@ import qualified Storage.Beam.Merchant as BeamM
 import qualified Storage.Beam.MerchantAccess as BeamMA
 import qualified Storage.Beam.MerchantPair as BeamMPair
 import qualified Storage.Beam.PasskeyCredential as BeamPK
+import qualified Storage.Beam.PasswordHistory as BeamPH
 import qualified Storage.Beam.Person as BeamP
 import qualified Storage.Beam.PersonCapability as BeamPC
 import qualified Storage.Beam.PersonResourceAccess as BeamPRA
@@ -94,6 +95,8 @@ instance HasSchemaName BeamRC.RoleCapabilityT where schemaName _ = dashboardSche
 instance HasSchemaName BeamS2SC.S2sClientT where schemaName _ = dashboardSchema
 
 instance HasSchemaName BeamS2SK.S2sApiKeyT where schemaName _ = dashboardSchema
+
+instance HasSchemaName BeamPH.PasswordHistoryT where schemaName _ = dashboardSchema
 
 instance HasSchemaName BeamT.TransactionT where schemaName _ = dashboardSchema
 

@@ -16,7 +16,6 @@
 module Domain.Action.Dashboard.Person where
 
 import Dashboard.Common
-import Data.Char (isDigit, isLower, isUpper)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (partitionEithers)
 import qualified Data.HashMap.Strict as HM
@@ -63,6 +62,7 @@ import Kernel.Utils.Common
 import qualified Kernel.Utils.Predicates as P
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Kernel.Utils.Validation
+import qualified SharedLogic.Password as SPassword
 import qualified SharedLogic.Transaction as STransaction
 import Storage.Beam.BeamFlow
 import qualified Storage.Queries.DeletedUser as QDeletedUser
@@ -494,7 +494,6 @@ createPerson ::
   m CreatePersonRes
 createPerson tokenInfo personEntity = do
   runRequestValidation validateCreatePerson personEntity
-  validateStrongPassword personEntity.password
   unlessM
     ( isNothing
         <$> DPT.withDashboardType personEntity.dashboardType
@@ -514,6 +513,7 @@ createPerson tokenInfo personEntity = do
   merchant <- QMerchant.findByShortId personEntity.merchantId >>= fromMaybeM (MerchantDoesNotExist personEntity.merchantId.getShortId)
   assertMayGrantAccessToMerchant tokenInfo merchant.id
   assertAdminEmailDomain merchant.id role (Just personEntity.email)
+  SPassword.validatePassword (Just merchant.id) Nothing Nothing (Just personEntity.email) (Just personEntity.firstName) personEntity.password
   -- Admin tiering (existence-guarded): once a SUPER_ADMIN is seeded, only a
   -- SUPER_ADMIN can create admin-tier persons. Legacy behavior until then.
   DCap.guardAdminMutation tokenInfo.personId role.dashboardAccessType
@@ -538,6 +538,7 @@ createPerson tokenInfo personEntity = do
   decPerson <- decrypt person
   let personAPIEntity = AP.makePersonAPIEntity decPerson role [] Nothing [] Nothing
   QP.create person
+  whenJust person.passwordHash $ \h -> SPassword.recordPasswordHistory (Just merchant.id) person.id h
   resetPasswordLink <- issueResetLink welcomeResetLinkTtlInSecs person.id
   sendWelcomeEmail merchant role personEntity resetPasswordLink
   AssignSync.syncPersonAssignments personId
@@ -1042,7 +1043,7 @@ changePassword ::
   m APISuccess
 changePassword tokenInfo req = do
   encPerson <- QP.findById tokenInfo.personId >>= fromMaybeM (PersonNotFound tokenInfo.personId.getId)
-  validateStrongPassword req.newPassword
+  SPassword.validatePassword encPerson.merchantId (Just tokenInfo.personId) encPerson.passwordHash Nothing (Just encPerson.firstName) req.newPassword
 
   newHash <- getDbHash req.newPassword
   let oldActual = encPerson.passwordHash
@@ -1054,6 +1055,7 @@ changePassword tokenInfo req = do
   -- to enforce re-authentication after a password change.
   Auth.cleanCachedTokens tokenInfo.personId
   QReg.deleteAllByPersonId tokenInfo.personId
+  SPassword.recordPasswordHistory encPerson.merchantId tokenInfo.personId newHash
   pure Success
 
 -- | Rate-limit bucket keyed on email. Deliberately shared with login (Registration.login) so an
@@ -1091,32 +1093,15 @@ changePasswordAfterExpiry req = do
   -- forced reset could be satisfied by "changing" to the same secret.
   when (req.newPassword == req.oldPassword) $
     throwError $ InvalidRequest "New password must be different from the current password."
-  validateStrongPassword req.newPassword
+  SPassword.validatePassword encPerson.merchantId (Just encPerson.id) encPerson.passwordHash Nothing (Just encPerson.firstName) req.newPassword
   newHash <- getDbHash req.newPassword
   QP.updatePersonPassword encPerson.id newHash
   cancelResetLink encPerson.id
+  SPassword.recordPasswordHistory encPerson.merchantId encPerson.id newHash
   pure Success
 
-validateStrongPassword :: (BeamFlow m r) => Text -> m ()
-validateStrongPassword password = do
-  let pwd = T.unpack password
-      specialChars :: [Char]
-      specialChars = "!@#$%^&*()-_=+[]{}|;:',.<>?/`~"
-
-  unless (length pwd >= 10) $
-    throwError $ InvalidRequest "Password must be at least 10 characters long."
-
-  unless (any isUpper pwd) $
-    throwError $ InvalidRequest "Password must contain at least one uppercase letter."
-
-  unless (any isLower pwd) $
-    throwError $ InvalidRequest "Password must contain at least one lowercase letter."
-
-  unless (any isDigit pwd) $
-    throwError $ InvalidRequest "Password must contain at least one number."
-
-  unless (any (`elem` specialChars) pwd) $
-    throwError $ InvalidRequest "Password must contain at least one special character."
+validateStrongPassword :: (BeamFlow m r, EncFlow m r) => Text -> m ()
+validateStrongPassword = SPassword.validateStrongPassword
 
 buildMerchantAccess :: BeamFlow m r => Id DP.Person -> Id DMerchant.Merchant -> ShortId DMerchant.Merchant -> City.City -> m DAccess.MerchantAccess
 buildMerchantAccess personId merchantId merchantShortId city = do
@@ -1211,7 +1196,7 @@ changePasswordByAdmin ::
 changePasswordByAdmin tokenInfo personId req = do
   target <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   assertMayManagePerson tokenInfo target
-  validateStrongPassword req.newPassword
+  SPassword.validatePassword target.merchantId (Just personId) target.passwordHash Nothing (Just target.firstName) req.newPassword
   newHash <- getDbHash req.newPassword
   QP.updatePersonPasswordByAdmin personId newHash
   cancelResetLink personId
@@ -1221,6 +1206,7 @@ changePasswordByAdmin tokenInfo personId req = do
   Auth.cleanCachedTokens personId
   QReg.deleteAllByPersonId personId
   disableS2sClientForPerson personId
+  SPassword.recordPasswordHistory target.merchantId personId newHash
   pure Success
 
 -- | SUPER_ADMIN only (DashboardAuth has no tier for it, so it is checked here). Forces the selected

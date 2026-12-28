@@ -14,6 +14,7 @@
 
 module Tools.Auth.Common (verifyPerson, cacheVerifiedToken, cacheSeconds, cleanCachedTokens, cleanCachedToken, clearTokenCache, filterActiveTokens, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
 
+import qualified Domain.Types.PasswordPolicy as DPP
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RegistrationToken as DR
 import Kernel.Prelude
@@ -24,6 +25,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Kernel.Utils.Common as Utils
 import Storage.Beam.BeamFlow
+import qualified Storage.CachedQueries.Merchant as CQMerchant
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.RegistrationToken as QR
 import Tools.Error
@@ -287,7 +289,9 @@ checkPasswordExpiry ::
 checkPasswordExpiry person = do
   when (isJust person.passwordHash) $ do
     now <- getCurrentTime
-    passwordExpiryDays <- asks (.passwordExpiryDays)
+    envExpiryDays <- asks (.passwordExpiryDays)
+    (mbPolicy :: Maybe DPP.PasswordPolicy) <- maybe (pure Nothing) CQMerchant.getPasswordPolicy person.merchantId
+    let passwordExpiryDays = maybe envExpiryDays Just (mbPolicy >>= (.expiryDays))
     whenJust passwordExpiryDays $ \days -> do
       when (isNothing person.passwordUpdatedAt) $
         QPerson.updatePersonPasswordUpdatedAt person.id

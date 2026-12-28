@@ -122,7 +122,8 @@ processMerchantCreateRequest merchantShortId opCity canCreateMerchant req@Dashbo
           trackLoginLogoutForRoles = baseMerchant.trackLoginLogoutForRoles,
           adminEmailDomains = baseMerchant.adminEmailDomains,
           -- A new merchant starts with assignments switched off, whatever its base merchant has.
-          fleetScopeMode = DFSM.OFF
+          fleetScopeMode = DFSM.OFF,
+          passwordPolicy = Nothing
         }
 
 -- | @\/specialLocation\/upsert@: the KML file is optional here; only convert one

@@ -33,6 +33,7 @@ import qualified API.Dashboard.EmailVerification as EmailVerification
 import qualified API.Dashboard.Entity as Entity
 import qualified API.Dashboard.FleetAssignment as FleetAssignment
 import qualified API.Dashboard.Merchant as Merchant
+import qualified API.Dashboard.PasswordPolicy as PasswordPolicy
 import qualified API.Dashboard.Person as Person
 import qualified API.Dashboard.PersonBulk as PersonBulk
 import qualified API.Dashboard.Registration as Registration
@@ -57,6 +58,7 @@ type API =
     :<|> PersonBulk.API
     :<|> S2SKey.API
     :<|> FleetAssignment.API
+    :<|> PasswordPolicy.API
 
 handler :: DashboardLoginFlow r => FlowServerR r API
 handler =
@@ -72,3 +74,4 @@ handler =
     :<|> PersonBulk.handler
     :<|> S2SKey.handler
     :<|> FleetAssignment.handler
+    :<|> PasswordPolicy.handler

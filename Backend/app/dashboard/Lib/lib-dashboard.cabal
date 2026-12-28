@@ -33,6 +33,7 @@ library
       API.Dashboard.FleetAssignment
       API.Dashboard.Merchant
       API.Dashboard.MerchantCityList
+      API.Dashboard.PasswordPolicy
       API.Dashboard.Person
       API.Dashboard.PersonBulk
       API.Dashboard.Registration
@@ -70,6 +71,7 @@ library
       Domain.Action.Dashboard.Merchant
       Domain.Action.Dashboard.Passkey
       Domain.Action.Dashboard.PasswordEmail
+      Domain.Action.Dashboard.PasswordPolicy
       Domain.Action.Dashboard.Person
       Domain.Action.Dashboard.Registration
       Domain.Action.Dashboard.ResetLink
@@ -89,6 +91,8 @@ library
       Domain.Types.MerchantCityList
       Domain.Types.MerchantPair
       Domain.Types.PasskeyCredential
+      Domain.Types.PasswordHistory
+      Domain.Types.PasswordPolicy
       Domain.Types.Person
       Domain.Types.Person.API
       Domain.Types.Person.Type
@@ -102,6 +106,9 @@ library
       Domain.Types.Transaction
       Domain.Types.TransactionView
       Environment
+      SharedLogic.CommonPasswords
+      SharedLogic.Password
+      SharedLogic.PasswordValidation
       SharedLogic.Transaction
       Storage.Beam.AccessAudit
       Storage.Beam.BeamFlow
@@ -115,6 +122,7 @@ library
       Storage.Beam.MerchantAccess
       Storage.Beam.MerchantPair
       Storage.Beam.PasskeyCredential
+      Storage.Beam.PasswordHistory
       Storage.Beam.Person
       Storage.Beam.PersonCapability
       Storage.Beam.PersonResourceAccess
@@ -130,6 +138,7 @@ library
       Storage.Beam.Transaction
       Storage.CachedQueries.Auth
       Storage.CachedQueries.AuthKeys
+      Storage.CachedQueries.Merchant
       Storage.Queries.AccessAudit
       Storage.Queries.AuditTransaction
       Storage.Queries.Capability
@@ -141,6 +150,7 @@ library
       Storage.Queries.MerchantAccess
       Storage.Queries.MerchantPair
       Storage.Queries.PasskeyCredential
+      Storage.Queries.PasswordHistory
       Storage.Queries.Person
       Storage.Queries.PersonCapability
       Storage.Queries.PersonResourceAccess
@@ -233,6 +243,7 @@ library
     , esqueleto
     , euler-hs
     , extra
+    , file-embed
     , hashable
     , hourglass
     , http-types
@@ -334,6 +345,7 @@ test-suite lib-dashboard-tests
     , esqueleto
     , euler-hs
     , extra
+    , file-embed
     , hashable
     , hourglass
     , hspec
