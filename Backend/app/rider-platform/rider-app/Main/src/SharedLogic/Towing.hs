@@ -52,8 +52,6 @@ import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RiderConfig as DRC
 import qualified "this" Domain.Types.TicketBooking as DTTB
 import qualified Domain.Types.TicketPlace as DTP
-import Domain.Types.TranslationKey (translatedTextWithFallback)
-import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import qualified IssueManagement.Domain.Types.MediaFile as DMF
 import qualified IssueManagement.Storage.Queries.MediaFile as QMediaFile
@@ -81,7 +79,6 @@ import Storage.Beam.Payment ()
 import Storage.Beam.VehicleRecovery ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.TicketPlace as QTP
@@ -237,6 +234,9 @@ toSummary recovery =
       paymentStatus = recovery.paymentStatus,
       createdAt = recovery.createdAt,
       deliveredAt = recovery.deliveredAt,
+      updatedAt = recovery.updatedAt,
+      paidAt = recovery.paidAt,
+      closedAt = recovery.closedAt,
       ticketPlaceId = recovery.ticketPlaceId,
       placeName = Nothing
     }
@@ -266,7 +266,6 @@ detail recovery = do
           capturedAt = photo.capturedAt
         }
   release' <- releaseView recovery
-  timeline <- timelineOf recovery
   violation <- traverse PV.withTowing . (>>= PV.toView) =<< QDA.findByPrimaryKey (Id recovery.sourceId)
   let feeRunning = recovery.status == feeDueStatus recovery.recoveryType && recovery.paymentStatus == DVR.Unpaid
   pure
@@ -291,29 +290,8 @@ detail recovery = do
             },
         photoViews = photoViews,
         release = release',
-        timeline = timeline,
         violation = violation
       }
-
--- | The entries of a recovery's timeline, oldest first; each label comes from a translation key, the English word being the fallback.
-timelineOf :: DVR.VehicleRecovery -> Flow [API.RecoveryTimelineEntry]
-timelineOf recovery = do
-  let cityId = cast recovery.merchantOperatingCityId
-      entry key english time = (\label -> API.RecoveryTimelineEntry {label = label, time = time}) <$> (translatedTextWithFallback english <$> CQTranslations.findTextByKey cityId Nothing key)
-      photoKey photoStage = case photoStage of
-        "Pickup" -> Towing_Timeline_Photo_Pickup
-        "Yard" -> Towing_Timeline_Photo_Yard
-        "Clamp" -> Towing_Timeline_Photo_Clamp
-        "ReleaseVehicle" -> Towing_Timeline_Photo_ReleaseVehicle
-        _ -> Towing_Timeline_Photo_Other
-  requested <- entry Towing_Timeline_Requested "Requested" recovery.createdAt
-  accepted <- forM recovery.acceptedAt $ entry Towing_Timeline_Accepted "Accepted"
-  assigned <- forM recovery.assignedAt $ entry Towing_Timeline_Assigned "Assigned"
-  delivered <- forM recovery.deliveredAt $ entry Towing_Timeline_Delivered "Delivered"
-  closed <- forM recovery.closedAt $ entry Towing_Timeline_Closed "Closed"
-  cancelled <- forM recovery.cancelledAt $ entry Towing_Timeline_Cancelled "Cancelled"
-  photos <- forM recovery.photos $ \photo -> entry (photoKey photo.stage) ("Photo: " <> photo.stage) photo.capturedAt
-  pure . L.sortOn (.time) $ requested : catMaybes [accepted, assigned, delivered, closed, cancelled] <> photos
 
 releaseView :: DVR.VehicleRecovery -> Flow (Maybe API.RecoveryReleaseView)
 releaseView recovery = forM recovery.releasedToName $ \name -> do

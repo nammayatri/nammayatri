@@ -23,7 +23,6 @@ import qualified "this" Domain.Types.TicketMerchantDetails
 import qualified "this" Domain.Types.TicketPlace
 import qualified "this" Domain.Types.TicketService
 import qualified Domain.Types.TicketSubPlace
-import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified "shared-services" IssueManagement.Common.UI.Issue
 import qualified "shared-services" IssueManagement.Domain.Types.MediaFile
@@ -212,7 +211,6 @@ data RecoveryDetail = RecoveryDetail
     pickupLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
     release :: Kernel.Prelude.Maybe RecoveryReleaseView,
     request :: RecoverySummary,
-    timeline :: [RecoveryTimelineEntry],
     violation :: Kernel.Prelude.Maybe ParkingViolation
   }
   deriving stock (Generic)
@@ -339,10 +337,12 @@ data RecoveryResp = RecoveryResp {request :: RecoverySummary}
 data RecoverySummary = RecoverySummary
   { agencyId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     agentId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    closedAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     createdAt :: Kernel.Prelude.UTCTime,
     deliveredAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     destinationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery,
+    paidAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     paymentStatus :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryPaymentStatus,
     placeName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     recoveryType :: VehicleRecovery.Domain.Types.VehicleRecovery.RecoveryType,
@@ -350,13 +350,10 @@ data RecoverySummary = RecoverySummary
     ticketPlaceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     totalFee :: Kernel.Types.Common.HighPrecMoney,
     truckRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    updatedAt :: Kernel.Prelude.UTCTime,
     vehicleNumber :: Kernel.Prelude.Text,
     vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data RecoveryTimelineEntry = RecoveryTimelineEntry {label :: Domain.Types.TranslationKey.TranslatedText, time :: Kernel.Prelude.UTCTime}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
