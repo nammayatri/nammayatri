@@ -280,7 +280,9 @@ afterOutcome effects req before after = do
   let newStatus = requestStatusOf after.status
       refundsId = (Id <$> after.railOrderId) <|> req.refundsId
       transitioned = before.status /= after.status
-  when (req.status /= newStatus || refundsId /= req.refundsId) $
+      -- a repeated answer for an earlier attempt says nothing about the one in flight
+      isLatestAttempt = after.referenceId == attemptReference req
+  when ((transitioned || isLatestAttempt) && (req.status /= newStatus || refundsId /= req.refundsId)) $
     QRefundRequest.updateRefundIdAndStatus refundsId newStatus req.id
   when (isChargeRefund after && transitioned) $ do
     let req' = req {DRefundRequest.status = newStatus, DRefundRequest.refundsId = refundsId}

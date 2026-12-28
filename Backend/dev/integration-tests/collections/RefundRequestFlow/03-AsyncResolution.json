@@ -1651,7 +1651,7 @@
               "if (d.totalAmount && d.totalAmount.currency) { pm.environment.set('currency', d.totalAmount.currency); }",
               "if (cap > 0) {",
               "  pm.environment.set('rf1', String(_r2(cap * 0.5)));",
-              "  pm.environment.set('rf2', String(_r2(cap * 0.25)));",
+              "  pm.environment.set('rf2', String(_r2(cap * 0.4)));",
               "  pm.environment.set('rf3', String(_r2(cap * 0.5)));",
               "}",
               "console.log('fareBreakup', JSON.stringify(comps), 'total', total, '| rf1', pm.environment.get('rf1'), 'rf2', pm.environment.get('rf2'));",
@@ -2937,7 +2937,7 @@
       "response": []
     },
     {
-      "name": "[AsyncFail] Raise Refund rf2 = cap/4 (Customer)",
+      "name": "[AsyncFail] Raise Refund rf2 = 0.4 cap (Customer)",
       "event": [
         {
           "listen": "test",
@@ -3691,6 +3691,75 @@
       "response": []
     },
     {
+      "name": "[NetEarnings] Driver net earnings count the settled refund and not the voided one",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('ledger_from', new Date(Date.now() - 2*3600*1000).toISOString());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function _u(t){ return pm.variables.replaceIn(t).replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
+              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_namma_P}}/wallet/transactions?fromDate={{ledger_from}}&fetchEarnings=true\"), method:'GET', header:{'token': pm.environment.get('driver_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
+              "function _r2(x){ return Math.round(x * 100) / 100; }",
+              "var R = Number(pm.environment.get('rf1'));",
+              "var comm = _r2(R * Number(pm.environment.get('bpp_commission')) / Number(pm.environment.get('rideFareCap')));",
+              "var _fareRefs = ['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','WALLET_FARE_REFUND'], _commRefs = ['RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_COMMISSION_REFUND'];",
+              "function _sum(g, refs){ return ((g && g.items) || []).filter(function(i){ return refs.indexOf(i.itemReference) >= 0; }).reduce(function(a, i){ return a + Number(i.itemValue); }, 0); }",
+              "function _ok(d){ return Math.abs(_sum(d.deductions, _fareRefs) - R) < 0.03; }",
+              "function _done(d, code){",
+              "  console.log('driver wallet summary:', JSON.stringify({net:d.netEarningsBalance, add:d.additions, ded:d.deductions}));",
+              "  pm.test('wallet summary 200', function(){ pm.expect(code).to.eql(200); });",
+              "  pm.test('deductions hold rf1 only: rf2 failed', function(){ pm.expect(_sum(d.deductions, _fareRefs)).to.be.closeTo(R, 0.03); });",
+              "  pm.test('the commission on the refunded fare comes back as an addition', function(){ pm.expect(_sum(d.additions, _commRefs)).to.be.closeTo(comm, 0.03); });",
+              "  pm.test('net earnings = additions - deductions', function(){ pm.expect(Number(d.netEarningsBalance)).to.be.closeTo(Number(d.additions.totalAmount) - Number(d.deductions.totalAmount), 0.011); });",
+              "}",
+              "var _d0={}; try{ _d0=pm.response.json(); }catch(e){}",
+              "if(_ok(_d0)){ _done(_d0, pm.response.code); } else { _get(10); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/wallet/transactions?fromDate={{ledger_from}}&fetchEarnings=true",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "wallet",
+            "transactions"
+          ],
+          "query": [
+            {
+              "key": "fromDate",
+              "value": "{{ledger_from}}"
+            },
+            {
+              "key": "fetchEarnings",
+              "value": "true"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
       "name": "[AsyncFail] No refund invoice for the failed refund (still ONE Paid)",
       "event": [
         {
@@ -3749,6 +3818,172 @@
             {
               "key": "offset",
               "value": "0"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "[AsyncRetry] Retry with another amount is refused (the failed attempt's credit is still in the wallet)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('retry for a different amount -> 400', function () { pm.expect(pm.response.code, pm.response.text()).to.eql(400); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{bap_dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/payment/refundRequest/{{refundRequestId}}/respond",
+          "host": [
+            "{{bap_dashboard_url}}"
+          ],
+          "path": [
+            "{{bap_short_id}}",
+            "{{dashboard_city}}",
+            "payment",
+            "refundRequest",
+            "{{refundRequestId}}",
+            "respond"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"approve\":true,\"responseDescription\":\"retry with another amount\",\"retryRefunds\":true,\"deductFromDriver\":true,\"refundComponents\":[{\"component\":\"RIDE_FARE\",\"amount\":{\"amount\":1,\"currency\":\"{{currency}}\"}}]}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "[AsyncRetry] Retry after the async failure -> REFUNDED (above half the cap with rf1)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('retry of a refund Stripe accepted and later failed -> REFUNDED', function () {",
+              "  pm.expect(pm.response.code, pm.response.text()).to.be.oneOf([200,201]);",
+              "  var d = pm.response.json();",
+              "  pm.expect(d.status).to.eql('REFUNDED');",
+              "  pm.expect(d.refundStatus).to.eql('SUCCESS');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{bap_dashboard_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{bap_dashboard_url}}/{{bap_short_id}}/{{dashboard_city}}/payment/refundRequest/{{refundRequestId}}/respond",
+          "host": [
+            "{{bap_dashboard_url}}"
+          ],
+          "path": [
+            "{{bap_short_id}}",
+            "{{dashboard_city}}",
+            "payment",
+            "refundRequest",
+            "{{refundRequestId}}",
+            "respond"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"approve\":true,\"responseDescription\":\"retry after an async failure\",\"retryRefunds\":true,\"deductFromDriver\":true}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "[AsyncRetry] Driver net earnings count both refunds once",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('ledger_from', new Date(Date.now() - 2*3600*1000).toISOString());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function _u(t){ return pm.variables.replaceIn(t).replace(/\\$\\{[^:}]*:?([^}]*)\\}/g,'$1'); }",
+              "function _get(n){ pm.sendRequest({ url:_u(\"{{baseURL_namma_P}}/wallet/transactions?fromDate={{ledger_from}}&fetchEarnings=true\"), method:'GET', header:{'token': pm.environment.get('driver_token')} }, function(err,res){ var d={}; try{ d=res.json(); }catch(e){} if(_ok(d)||n<=0){ _done(d, res ? res.code : 0); } else { setTimeout(function(){ _get(n-1); }, 3000); } }); }",
+              "function _r2(x){ return Math.round(x * 100) / 100; }",
+              "var R = _r2(Number(pm.environment.get('rf1')) + Number(pm.environment.get('rf2')));",
+              "var comm = _r2(R * Number(pm.environment.get('bpp_commission')) / Number(pm.environment.get('rideFareCap')));",
+              "var _fareRefs = ['RideFareRefund','RideFareRefundVAT','RideFareRefundGST','WALLET_FARE_REFUND'], _commRefs = ['RideFareRefundCommission','RideFareRefundCommissionVAT','RideFareRefundCommissionGST','WALLET_COMMISSION_REFUND'];",
+              "function _sum(g, refs){ return ((g && g.items) || []).filter(function(i){ return refs.indexOf(i.itemReference) >= 0; }).reduce(function(a, i){ return a + Number(i.itemValue); }, 0); }",
+              "function _ok(d){ return Math.abs(_sum(d.deductions, _fareRefs) - R) < 0.03; }",
+              "function _done(d, code){",
+              "  console.log('driver wallet summary:', JSON.stringify({net:d.netEarningsBalance, add:d.additions, ded:d.deductions}));",
+              "  pm.test('wallet summary 200', function(){ pm.expect(code).to.eql(200); });",
+              "  pm.test('deductions hold rf1 + rf2, each once', function(){ pm.expect(_sum(d.deductions, _fareRefs)).to.be.closeTo(R, 0.03); });",
+              "  pm.test('the commission on the refunded fare comes back as an addition', function(){ pm.expect(_sum(d.additions, _commRefs)).to.be.closeTo(comm, 0.03); });",
+              "  pm.test('net earnings = additions - deductions', function(){ pm.expect(Number(d.netEarningsBalance)).to.be.closeTo(Number(d.additions.totalAmount) - Number(d.deductions.totalAmount), 0.011); });",
+              "}",
+              "var _d0={}; try{ _d0=pm.response.json(); }catch(e){}",
+              "if(_ok(_d0)){ _done(_d0, pm.response.code); } else { _get(10); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{driver_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseURL_namma_P}}/wallet/transactions?fromDate={{ledger_from}}&fetchEarnings=true",
+          "host": [
+            "{{baseURL_namma_P}}"
+          ],
+          "path": [
+            "wallet",
+            "transactions"
+          ],
+          "query": [
+            {
+              "key": "fromDate",
+              "value": "{{ledger_from}}"
+            },
+            {
+              "key": "fetchEarnings",
+              "value": "true"
             }
           ]
         }
