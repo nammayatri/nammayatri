@@ -7,8 +7,10 @@
 module CollectPaymentTollTests (tests) where
 
 import Data.Time (addUTCTime)
+import qualified Domain.Types as DTC
 import Kernel.Prelude
 import Kernel.Types.Common (HighPrecMoney)
+import Kernel.Types.Confidence (Confidence (..))
 import SharedLogic.ManualTollCharge
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -47,7 +49,10 @@ preview :: Maybe TollChargeState -> (Maybe ManualTollChargeResolution, Bool)
 preview = previewManualTollChargeResolution maxAmount maxAttempts now
 
 tests :: TestTree
-tests =
+tests = testGroup "Manual toll charge" [previewTests, billedAtEndRideTests]
+
+previewTests :: TestTree
+previewTests =
   testGroup
     "CollectPayment manual toll preview"
     [ testCase "no request yet -> automatic toll, confirmation pending" $
@@ -75,3 +80,29 @@ tests =
         previewManualTollChargeResolution 50 maxAttempts now (Just (record TOLL_CHARGE_REJECTED_BY_CUSTOMER) {rejectionCount = maxAttempts, rejectedAmounts = [75, 70, 65]})
           @?= (Nothing, True)
     ]
+
+-- | End ride resolves the declared toll before the ride's GPS points are used
+-- ('resolveDeclaredManualTollChargeBeforeEndRide'), then decides here, from the final toll evidence,
+-- whether that resolution or the automatic toll decision is billed. This step can't refuse the end ride.
+billedAtEndRideTests :: TestTree
+billedAtEndRideTests =
+  testGroup
+    "End ride: declared manual toll billed or automatic toll"
+    [ testCase "toll trip with no automatic toll confidence -> automatic toll, declaration dropped" $
+        billed oneWay DTC.SEDAN (signal Nothing True) declared @?= Nothing,
+      testCase "unsure automatic toll -> the declared toll is billed" $
+        billed oneWay DTC.SEDAN (signal (Just Unsure) False) declared @?= declared,
+      testCase "sure automatic toll with evidence -> automatic toll, declaration dropped" $
+        billed oneWay DTC.SEDAN (signal (Just Sure) False) declared @?= Nothing,
+      testCase "sure only as a fallback from the estimate -> the declared toll is billed" $
+        billed oneWay DTC.SEDAN (signal (Just Sure) True) declared @?= declared,
+      testCase "trip category without automatic tolls and no confidence -> the declared toll is billed" $
+        billed (DTC.Rental DTC.OnDemandStaticOffer) DTC.SEDAN (signal Nothing True) declared @?= declared,
+      testCase "no declaration -> automatic toll whatever the evidence" $
+        billed oneWay DTC.SEDAN (signal (Just Unsure) False) Nothing @?= Nothing
+    ]
+  where
+    billed = manualTollChargeBilledAtEndRide
+    oneWay = DTC.OneWay DTC.OneWayOnDemandDynamicOffer
+    signal tollConfidence hasNoTollEvidence = ManualTollChargeSignal {tollConfidence, hasNoTollEvidence}
+    declared = resolution 75 ConfirmedByCustomer []

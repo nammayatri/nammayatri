@@ -21,7 +21,9 @@ module Domain.Action.UI.Ride.EndRide
     EndRideResp (..),
     EndRideFlow,
     RideInterpolationData (..),
+    EndRideReq (..),
     callBasedEndRide,
+    endRideHandler,
     buildEndRideHandle,
     driverEndRide,
     dashboardEndRide,
@@ -209,6 +211,9 @@ data ServiceHandle m = ServiceHandle
     getInterpolatedPoints :: Id DP.Person -> m [LatLong],
     clearInterpolatedPoints :: Id DP.Person -> m (),
     findConfig :: m (Maybe DTConf.TransporterConfig),
+    -- | Tells the location service the ride is over and takes the ride's GPS points from it. They can't be put back,
+    -- so anything that may refuse the end ride has to run before this.
+    locationServiceRideEnd :: Id DRide.Ride -> LatLong -> Id DM.Merchant -> Id DP.Person -> Maybe (Id DRide.Ride) -> Int64 -> m LT.EndRideRes,
     whenWithLocationUpdatesLock :: forall a. Id DP.Person -> m a -> m a,
     getRouteAndDistanceBetweenPoints :: Maybe Text -> LatLong -> LatLong -> [LatLong] -> Meters -> m ([LatLong], Meters),
     findPaymentMethodByIdAndMerchantId :: Id DMPM.MerchantPaymentMethod -> Id DMOC.MerchantOperatingCity -> m (Maybe DMPM.MerchantPaymentMethod),
@@ -251,6 +256,7 @@ buildEndRideHandle merchantId merchantOpCityId rideId allowSnapshotVehicleFallba
         getInterpolatedPoints = LocUpd.getInterpolatedPoints defaultRideInterpolationHandler,
         clearInterpolatedPoints = LocUpd.clearInterpolatedPoints defaultRideInterpolationHandler,
         findConfig = getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing,
+        locationServiceRideEnd = \endedRideId endPoint providerId driverId mbNextRideId endedAt -> LF.rideEnd endedRideId endPoint.lat endPoint.lon providerId driverId mbNextRideId Nothing (Just endedAt),
         whenWithLocationUpdatesLock = LocUpd.whenWithLocationUpdatesLock,
         getRouteAndDistanceBetweenPoints = RideEndInt.getRouteAndDistanceBetweenPoints merchantId merchantOpCityId,
         findPaymentMethodByIdAndMerchantId = CQMPM.findByIdAndMerchantOpCityId,
@@ -419,6 +425,18 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
 
   unless (rideOld.status == DRide.INPROGRESS) $ throwError $ RideInvalidStatus ("This ride cannot be ended" <> Text.pack (show rideOld.status))
 
+  -- The driver-declared manual toll is settled here, before anything that can't be undone: the
+  -- no-show seats and go-home request below, and the location service being told the ride is over.
+  -- A declaration the rider has not approved yet (or has rejected) refuses the end ride, and that
+  -- has to leave the ride's GPS points untouched so the retry bills the real distance. Only the
+  -- tracked-distance branch below bills a manual toll, so an odometer ride is not checked.
+  mbDeclaredManualToll <- case req of
+    DriverReq DriverEndRideReq {manualTollCharge = Just declaredAmount}
+      | not (DTC.isOdometerReadingsRequired booking0.tripCategory) -> do
+        transporterConfig <- findConfig >>= fromMaybeM (InternalError "TransportConfigNotFound")
+        ManualTollCharge.resolveDeclaredManualTollChargeBeforeEndRide transporterConfig rideOld booking0.tripCategory booking0.vehicleServiceTier declaredAmount
+    _ -> pure Nothing
+
   -- a shared-route run's no-shows leave its occupancy before the fare is settled on it; the rider platform is told in
   -- the background, as of any other stop: the seats the driver unticked are cancelled, everyone else on board alights
   booking <- case req of
@@ -494,7 +512,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
     advanceRide <- runInMasterDbAndRedis $ QRide.getActiveAdvancedRideByDriverId driverId
     (allTripEndPoints, accTripEndPoints) <- do
       let mbAdvanceRideId = (.id) <$> advanceRide
-      res <- withTimeAPI "endRide" "locationServiceRideEnd" $ LF.rideEnd rideId tripEndPoint.lat tripEndPoint.lon booking.providerId driverId mbAdvanceRideId Nothing (Just $ floor $ utcTimeToPOSIXSeconds now)
+      res <- withTimeAPI "endRide" "locationServiceRideEnd" $ locationServiceRideEnd rideId tripEndPoint booking.providerId driverId mbAdvanceRideId (floor $ utcTimeToPOSIXSeconds now)
       let nowTs = floor $ utcTimeToPOSIXSeconds now
           mkPoint locUpd = (LatLong locUpd.lat locUpd.lon, fromMaybe nowTs locUpd.ts)
           accLoc = NE.filter (\locUpd -> maybe True (< 50) locUpd.acc) res.loc
@@ -536,11 +554,15 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
 
                 updRide <- runInMasterDbAndRedis $ findRideById (cast rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
                 -- Toll reconciliation + distance-branch selection, shared with the collect-payment preview.
-                -- End ride resolves the driver-declared manual toll (which throws while the rider's
-                -- approval is pending/rejected), so it never reports a pending confirmation.
-                let resolveManualToll signal = case req of
-                      DriverReq driverReq -> (,False) . join <$> forM driverReq.manualTollCharge (ManualTollCharge.resolveManualTollChargeForEndRide thresholdConfig rideOld booking.tripCategory booking.vehicleServiceTier signal)
-                      _ -> pure (Nothing, False)
+                -- The driver-declared manual toll was already resolved above, before the ride's GPS
+                -- points were used (it throws while the rider's approval is pending/rejected), so end
+                -- ride never reports a pending confirmation. Here it is only decided whether that
+                -- resolution or the automatic toll decision is billed.
+                let resolveManualToll signal = do
+                      let mbBilledManualToll = ManualTollCharge.manualTollChargeBilledAtEndRide booking.tripCategory booking.vehicleServiceTier signal mbDeclaredManualToll
+                      when (isJust mbDeclaredManualToll && isNothing mbBilledManualToll) $
+                        logWarning $ "Manual toll charge no longer eligible at end ride, billing automatically. RideId: " <> rideOld.id.getId
+                      pure (mbBilledManualToll, False)
                 fst <$> withTimeAPI "endRide" "computeFare" (computeTrackedDistanceFare EndRideMode handle booking updRide tripEndPoint thresholdConfig pickupDropOutsideOfThreshold resolveManualToll)
     -- Discount, commission and payment charge on top of the computed fare (shared with the collect-payment preview).
     FinalisedRideFare {baseFareParams, discountAmount, offerDiscountResp, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
