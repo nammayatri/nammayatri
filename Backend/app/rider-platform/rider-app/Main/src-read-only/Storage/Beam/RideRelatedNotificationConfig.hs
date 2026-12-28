@@ -7,6 +7,7 @@ import qualified Database.Beam as B
 import qualified Domain.Types.BookingStatus
 import Domain.Types.Common ()
 import qualified Domain.Types.RideRelatedNotificationConfig
+import qualified Domain.Types.Trip
 import qualified Domain.Types.UtilsTH
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -25,6 +26,7 @@ data RideRelatedNotificationConfigT f = RideRelatedNotificationConfigT
     onScheduledBooking :: B.C f Kernel.Prelude.Bool,
     timeDiff :: B.C f Kernel.Types.Common.Seconds,
     timeDiffEvent :: B.C f Domain.Types.RideRelatedNotificationConfig.TimeDiffEvent,
+    tripCategory :: B.C f (Kernel.Prelude.Maybe Domain.Types.Trip.TripCategory),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     updatedAt :: B.C f Kernel.Prelude.UTCTime
   }

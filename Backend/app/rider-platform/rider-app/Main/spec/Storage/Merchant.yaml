@@ -634,7 +634,7 @@ RideRelatedNotificationConfig:
     NotificationType:
       enum: "SMS,PN,WHATSAPP,CALL"
     TimeDiffEvent:
-      enum: "RIDE_ASSIGNED,PICKUP_TIME,START_TIME,END_TIME"
+      enum: "RIDE_ASSIGNED,PICKUP_TIME,START_TIME,END_TIME,PICKUP_ETA" # PICKUP_ETA: timeDiff is the driver's ETA to the pickup
     EventTime:
       enum: "PreEvent,PostEvent,OnEvent"
   fields:
@@ -648,6 +648,7 @@ RideRelatedNotificationConfig:
     eventTime: EventTime
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
+    tripCategory: Maybe TripCategory # rows for a trip category replace the rows without one
   beamType:
     timeDiff: Seconds
   toTType:
