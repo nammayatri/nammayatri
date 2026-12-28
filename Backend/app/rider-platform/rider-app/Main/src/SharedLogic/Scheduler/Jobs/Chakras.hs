@@ -49,6 +49,9 @@ mkKaalChakraHandle merchantId merchantOperatingCityId =
     { getUserTags = \userId -> do
         mbRider <- QPerson.findById $ cast @LYT.User @DPerson.Person userId
         pure $ mbRider <&> (\rider -> fromMaybe [] rider.customerNammaTags),
+      getUserTagsBatch = \userIds -> do
+        riders <- QPerson.findAllByIds $ cast @LYT.User @DPerson.Person <$> userIds
+        pure $ riders <&> (\rider -> (cast @DPerson.Person @LYT.User rider.id, fromMaybe [] rider.customerNammaTags)),
       updateUserTags = \userId customerTags -> CQPerson.updateCustomerTags (Just customerTags) (cast @LYT.User @DPerson.Person userId),
       action = Actions.kaalChakraAction merchantOperatingCityId . cast @LYT.User @DPerson.Person,
       createFetchUserDataJob = createFetchUserDataJob merchantId merchantOperatingCityId,

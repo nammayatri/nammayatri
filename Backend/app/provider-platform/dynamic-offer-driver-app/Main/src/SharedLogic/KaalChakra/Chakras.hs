@@ -54,6 +54,9 @@ mkKaalChakraHandle merchantId merchantOperatingCityId =
     { getUserTags = \userId -> do
         mbDriver <- QPerson.findById $ cast @LYT.User @DPerson.Person userId
         pure $ mbDriver <&> (\driver -> fromMaybe [] driver.driverTag),
+      getUserTagsBatch = \userIds -> do
+        drivers <- QPerson.getDriversByIdInBatch $ cast @LYT.User @DPerson.Person <$> userIds
+        pure $ drivers <&> (\driver -> (cast @DPerson.Person @LYT.User driver.id, fromMaybe [] driver.driverTag)),
       updateUserTags = \userId driverTags -> QPerson.updateDriverTag (Just driverTags) (cast @LYT.User @DPerson.Person userId),
       action = Actions.kaalChakraAction merchantOperatingCityId . cast @LYT.User @DPerson.Person,
       createFetchUserDataJob = createFetchUserDataJob merchantId merchantOperatingCityId,
