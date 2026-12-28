@@ -129,10 +129,10 @@ import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.JobScheduler
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Person as SLP
+import qualified SharedLogic.PickupEtaNotification as PickupEta
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import qualified SharedLogic.SharedRoute.Seats as Seats
-import qualified SharedLogic.SharedRoute.StopEta as StopEta
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import qualified Storage.CachedQueries.Merchant as QCM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
@@ -603,7 +603,12 @@ onUpdate ::
   ValidatedOnUpdateReq ->
   m ()
 onUpdate validated
-  | not (Seats.isSeat booking) = onUpdate' validated
+  | not (Seats.isSeat booking) = do
+    onUpdate' validated
+    case validated of
+      OUValidatedScheduledRideAssignedReq req | req.isScheduledRideActivated -> startEtaJob req
+      OUValidatedRideAssignedReq req | req.isScheduledRideActivated -> startEtaJob req
+      _ -> pure ()
   -- a shared-route run's callback (one BPP booking and ride; a booking and ride per seat here) reaches every seat it
   -- concerns, each seat's request being the run's retargeted, and then does what the run itself owes
   | otherwise = case runDispatch booking validated of
@@ -614,6 +619,10 @@ onUpdate validated
     NotForSeats why -> logInfo $ "shared-route run " <> Seats.runKey booking <> ": " <> why
   where
     booking = validatedBooking validated
+    startEtaJob req =
+      withTryCatch "PickupEta:start" (PickupEta.startPickupEtaJob booking req.bookingDetails.bppRideId) >>= \case
+        Left err -> logError $ "pickup ETA: job not started for booking " <> booking.id.getId <> ": " <> show err
+        Right () -> pure ()
 
 onUpdate' ::
   ( HasFlowEnv m r '["nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig],
@@ -1006,7 +1015,7 @@ runDispatch booking = \case
     rideAssigned :: Common.ValidatedRideAssignedReq -> RunDispatch
     rideAssigned req =
       ToSeats (Seats.Unassigned req.isScheduledRideActivated) $
-        when req.isScheduledRideActivated $ Seats.safely "stops ETA job" (StopEta.startStopEtaJob booking req.bookingDetails.bppRideId)
+        when req.isScheduledRideActivated $ Seats.safely "pickup ETA job" (PickupEta.startPickupEtaJob booking req.bookingDetails.bppRideId)
 
 -- | The ride a callback was validated with, and the BPP ride it names.
 validatedRide :: ValidatedOnUpdateReq -> (Maybe DRide.Ride, Maybe (Id DRide.BPPRide))

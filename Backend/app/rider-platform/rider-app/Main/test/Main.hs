@@ -22,9 +22,9 @@ import Kernel.Utils.Dhall
 import Kernel.Utils.FlowLogging
 import OpenMeter.TransitionsSpec (openMeterTransitionsTests)
 import qualified PartnerOfferEnrollmentConfigTests
+import qualified PickupEtaNotificationTests
 import qualified RiderPaymentTests
 import qualified SpecialRideTests
-import qualified StopEtaTests
 import qualified SupportRefundPolicyTests
 import System.Environment (lookupEnv)
 import System.Environment as Env (setEnv)
@@ -47,4 +47,4 @@ main = do
 
   -- -- Let the Logs be flushed
   -- threadDelaySec (Seconds 10)
-  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests, PartnerOfferEnrollmentConfigTests.tests, RiderPaymentTests.tests, SpecialRideTests.tests, SupportRefundPolicyTests.tests, StopEtaTests.tests]
+  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests, PartnerOfferEnrollmentConfigTests.tests, RiderPaymentTests.tests, SpecialRideTests.tests, SupportRefundPolicyTests.tests, PickupEtaNotificationTests.tests]
