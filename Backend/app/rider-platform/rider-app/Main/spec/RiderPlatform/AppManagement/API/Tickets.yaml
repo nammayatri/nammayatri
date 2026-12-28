@@ -1039,6 +1039,9 @@ types:
     paymentStatus: RecoveryPaymentStatus
     createdAt: UTCTime
     deliveredAt: Maybe UTCTime
+    updatedAt: UTCTime # the last status or payment change
+    paidAt: Maybe UTCTime
+    closedAt: Maybe UTCTime # released, or cancelled
     ticketPlaceId: "Maybe !Text"
     placeName: "Maybe !Text" # filled in lists only; a towing role may not read places
 
@@ -1073,10 +1076,6 @@ types:
     lon: Maybe Double
     capturedBy: "!Text"
     capturedAt: UTCTime
-
-  RecoveryTimelineEntry:
-    label: TranslatedText
-    time: UTCTime
 
   RecoveryFeeView:
     towingFee: HighPrecMoney
@@ -1113,7 +1112,6 @@ types:
     payment: RecoveryPaymentView
     photoViews: "[RecoveryPhotoView]"
     release: Maybe RecoveryReleaseView
-    timeline: "[RecoveryTimelineEntry]"
     violation: Maybe ParkingViolation
 
   TicketServiceOccupancyResp:
