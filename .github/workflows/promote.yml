@@ -1,0 +1,79 @@
+name: Promote to master
+# Moves the branch that System Control Centre watches (master) to a commit on main. SCC sees the new head, builds
+# and releases it, and uses whoever ran this workflow as the release manager: that name is recorded in an
+# annotated tag (scc-promote/<sha7>/<run>) pushed BEFORE the branch moves.
+run-name: Promote ${{ inputs.commit || 'latest main' }} to ${{ inputs.branch }} (run by ${{ github.actor }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit on main to release (empty = latest main)
+        required: false
+      branch:
+        description: Branch SCC watches
+        required: true
+        default: master
+
+permissions:
+  contents: write
+
+# one promotion at a time per branch, queued rather than cancelled
+concurrency:
+  group: promote-${{ inputs.branch }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    # only the copy of this file on main may run, never one from another branch
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Settings > Environments > system-control-center: required reviewers and "main only" decide who can promote
+    environment: system-control-center
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move the branch to the commit
+        env:
+          INPUT_COMMIT: ${{ inputs.commit }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          BRANCH="$(echo "${INPUT_BRANCH:-master}" | tr -d '[:space:]')"
+          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "bad branch name: $BRANCH"; exit 1; }
+          [ "$BRANCH" != "main" ] || { echo "refusing to move main"; exit 1; }
+
+          git fetch origin main
+          WANT="$(echo "${INPUT_COMMIT:-}" | tr -d '[:space:]')"
+          [ -n "$WANT" ] || WANT="origin/main"
+          COMMIT="$(git rev-parse --verify "${WANT}^{commit}")"
+          git merge-base --is-ancestor "$COMMIT" origin/main || { echo "$COMMIT is not on main"; exit 1; }
+
+          CURRENT=""
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            git fetch origin "$BRANCH"
+            CURRENT="$(git rev-parse FETCH_HEAD)"
+            # never lose commits that only exist on the branch
+            git merge-base --is-ancestor "$CURRENT" "$COMMIT" || {
+              echo "origin/$BRANCH has commits that $COMMIT does not contain; rebase them onto main first"; exit 1; }
+          fi
+          if [ "$CURRENT" = "$COMMIT" ]; then
+            echo "$BRANCH is already at $COMMIT"
+            echo "### $BRANCH is already at $COMMIT" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "Moving $BRANCH to $COMMIT (was: ${CURRENT:-none})"
+          # who ran this, for SCC: an annotated tag, pushed BEFORE the branch moves so it is there when SCC sees the new head
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TAG="scc-promote/${COMMIT:0:7}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          MSG="$(printf 'promoted-by: %s\nbranch: %s\nrun: %s\nat: %s\n' "$ACTOR" "$BRANCH" "$RUN_URL" "$(date -u +%FT%TZ)")"
+          git tag -a "$TAG" "$COMMIT" -m "$MSG"
+          git push origin "$TAG"
+          # a fast-forward only: no force
+          git push origin "$COMMIT:refs/heads/$BRANCH"
+          echo "### $BRANCH is now $COMMIT (promoted by $ACTOR)" >> "$GITHUB_STEP_SUMMARY"
