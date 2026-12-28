@@ -132,7 +132,7 @@ data ShuttleLeave = ShuttleLeave {fromDate :: Data.Time.Day, personId :: Kernel.
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleManualRider = ShuttleManualRider {mobileNumber :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text}
+data ShuttleManualRider = ShuttleManualRider {mobileNumber :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, personId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person)}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

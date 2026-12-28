@@ -395,7 +395,8 @@ types:
 
   ShuttleManualRider:
     name: "!Text"
-    mobileNumber: "!Text" # a number with no rider app account gets one, under this name
+    personId: "Maybe (Id Person)" # the rider, picked from the requests; without it they are found by their number
+    mobileNumber: "!Text" # empty with a personId
 
   ShuttleManualRunsResp:
     trips: "[ShuttleManualTrip]"
