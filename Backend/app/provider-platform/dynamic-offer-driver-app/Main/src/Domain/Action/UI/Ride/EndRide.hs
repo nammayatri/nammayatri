@@ -21,7 +21,9 @@ module Domain.Action.UI.Ride.EndRide
     EndRideResp (..),
     EndRideFlow,
     RideInterpolationData (..),
+    EndRideReq (..),
     callBasedEndRide,
+    endRideHandler,
     buildEndRideHandle,
     driverEndRide,
     dashboardEndRide,
@@ -209,6 +211,9 @@ data ServiceHandle m = ServiceHandle
     getInterpolatedPoints :: Id DP.Person -> m [LatLong],
     clearInterpolatedPoints :: Id DP.Person -> m (),
     findConfig :: m (Maybe DTConf.TransporterConfig),
+    -- | Tells the location service the ride is over and takes the ride's GPS points from it. They can't be put back,
+    -- so anything that may refuse the end ride has to run before this.
+    locationServiceRideEnd :: Id DRide.Ride -> LatLong -> Id DM.Merchant -> Id DP.Person -> Maybe (Id DRide.Ride) -> Int64 -> m LT.EndRideRes,
     whenWithLocationUpdatesLock :: forall a. Id DP.Person -> m a -> m a,
     getRouteAndDistanceBetweenPoints :: Maybe Text -> LatLong -> LatLong -> [LatLong] -> Meters -> m ([LatLong], Meters),
     findPaymentMethodByIdAndMerchantId :: Id DMPM.MerchantPaymentMethod -> Id DMOC.MerchantOperatingCity -> m (Maybe DMPM.MerchantPaymentMethod),
@@ -251,6 +256,7 @@ buildEndRideHandle merchantId merchantOpCityId rideId allowSnapshotVehicleFallba
         getInterpolatedPoints = LocUpd.getInterpolatedPoints defaultRideInterpolationHandler,
         clearInterpolatedPoints = LocUpd.clearInterpolatedPoints defaultRideInterpolationHandler,
         findConfig = getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing,
+        locationServiceRideEnd = \endedRideId endPoint providerId driverId mbNextRideId endedAt -> LF.rideEnd endedRideId endPoint.lat endPoint.lon providerId driverId mbNextRideId Nothing (Just endedAt),
         whenWithLocationUpdatesLock = LocUpd.whenWithLocationUpdatesLock,
         getRouteAndDistanceBetweenPoints = RideEndInt.getRouteAndDistanceBetweenPoints merchantId merchantOpCityId,
         findPaymentMethodByIdAndMerchantId = CQMPM.findByIdAndMerchantOpCityId,
@@ -506,7 +512,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
     advanceRide <- runInMasterDbAndRedis $ QRide.getActiveAdvancedRideByDriverId driverId
     (allTripEndPoints, accTripEndPoints) <- do
       let mbAdvanceRideId = (.id) <$> advanceRide
-      res <- withTimeAPI "endRide" "locationServiceRideEnd" $ LF.rideEnd rideId tripEndPoint.lat tripEndPoint.lon booking.providerId driverId mbAdvanceRideId Nothing (Just $ floor $ utcTimeToPOSIXSeconds now)
+      res <- withTimeAPI "endRide" "locationServiceRideEnd" $ locationServiceRideEnd rideId tripEndPoint booking.providerId driverId mbAdvanceRideId (floor $ utcTimeToPOSIXSeconds now)
       let nowTs = floor $ utcTimeToPOSIXSeconds now
           mkPoint locUpd = (LatLong locUpd.lat locUpd.lon, fromMaybe nowTs locUpd.ts)
           accLoc = NE.filter (\locUpd -> maybe True (< 50) locUpd.acc) res.loc

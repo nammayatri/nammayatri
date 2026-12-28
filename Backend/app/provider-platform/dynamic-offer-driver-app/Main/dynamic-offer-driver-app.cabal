@@ -2804,6 +2804,7 @@ test-suite driver-app-test
       ClientFeaturesTests
       CollectPaymentTests
       EmergencyContactAddedTests
+      EndRideManualTollOrderTests
       FinanceAccountConfigRulesTests
       GstBreakdownTests
       MgMetricsTimeWindowTests
