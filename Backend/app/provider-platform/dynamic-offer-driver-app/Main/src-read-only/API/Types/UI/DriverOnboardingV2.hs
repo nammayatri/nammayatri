@@ -11,6 +11,7 @@ import qualified Domain.Types.DocumentOnboardingStage
 import qualified Domain.Types.DocumentVerificationConfig
 import qualified Domain.Types.DriverInformation
 import qualified Domain.Types.DriverPanCard
+import qualified Domain.Types.DriverPreferencePolicy
 import qualified Domain.Types.Extra.MerchantPaymentMethod
 import qualified Domain.Types.FareParameters
 import qualified Domain.Types.FarePolicy
@@ -93,6 +94,20 @@ data CommonDocumentReq = CommonDocumentReq
     documentType :: Domain.Types.DocumentVerificationConfig.DocumentType,
     imageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image),
     registrationNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data DLTakeoverReq = DLTakeoverReq
+  { dateOfIssue :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    dlImageId1 :: Kernel.Types.Id.Id Domain.Types.Image.Image,
+    dlImageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image),
+    driverDateOfBirth :: Kernel.Prelude.UTCTime,
+    driverLicenseNumber :: Kernel.Prelude.Text,
+    selfieFileExtension :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    selfieImage :: Kernel.Prelude.Text,
+    selfieTransactionId :: Kernel.Prelude.Text,
+    vehicleCategory :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -218,6 +233,7 @@ data DriverVehicleServiceTiers = DriverVehicleServiceTiers
     canSwitchToIntraCity :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     canSwitchToRental :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableForAirport :: Domain.Types.DriverInformation.AirportRestrictionType,
+    preferenceControls :: Kernel.Prelude.Maybe [Domain.Types.DriverPreferencePolicy.PreferenceControl],
     tiers :: [DriverVehicleServiceTier]
   }
   deriving stock (Generic)
@@ -314,7 +330,8 @@ data OnboardingFlowAPIEntity = OnboardingFlowAPIEntity
     onboardingType :: Domain.Types.FleetOwnership.OnboardingType,
     order :: Kernel.Prelude.Int,
     title :: Domain.Types.TranslationKey.TranslatedText,
-    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory
+    vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory,
+    vehicleType :: Domain.Types.FleetOwnership.VehicleType
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -347,7 +364,7 @@ data RCTakeoverPhotoScores = RCTakeoverPhotoScores {isRealPhoto :: Kernel.Prelud
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data RateCardItem = RateCardItem {price :: Kernel.Types.Common.Money, priceWithCurrency :: Kernel.Types.Common.PriceAPIEntity, title :: Kernel.Prelude.Text}
+data RateCardItem = RateCardItem {price :: Kernel.Types.Common.Money, priceWithCurrency :: Kernel.Types.Common.PriceItemAPIEntity, title :: Kernel.Prelude.Text}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

@@ -9,22 +9,11 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified "this" Domain.Types.Ride
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
-type API = ("meterRide" :> GetMeterRidePrice)
-
-type GetMeterRidePrice = ("price" :> MandatoryQueryParam "rideId" (Kernel.Types.Id.Id Domain.Types.Ride.Ride) :> Get '[JSON] API.Types.UI.PriceBreakup.MeterRidePriceRes)
-
-newtype MeterRideAPIs = MeterRideAPIs {getMeterRidePrice :: Kernel.Types.Id.Id Domain.Types.Ride.Ride -> EulerHS.Types.EulerClient API.Types.UI.PriceBreakup.MeterRidePriceRes}
-
-mkMeterRideAPIs :: (Client EulerHS.Types.EulerClient API -> MeterRideAPIs)
-mkMeterRideAPIs meterRideClient = (MeterRideAPIs {..})
-  where
-    getMeterRidePrice = meterRideClient
+type GetMeterRidePrice = "price" :> MandatoryQueryParam "rideId" (Kernel.Types.Id.Id Domain.Types.Ride.Ride) :> Get '[JSON] API.Types.UI.PriceBreakup.MeterRidePriceRes
 
 data MeterRideUserActionType
   = GET_METER_RIDE_PRICE

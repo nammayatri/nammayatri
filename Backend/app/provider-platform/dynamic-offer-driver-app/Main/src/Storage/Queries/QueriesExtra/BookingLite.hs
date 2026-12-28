@@ -128,12 +128,14 @@ data BookingLite = BookingLite
     startTime :: Kernel.Prelude.UTCTime,
     isScheduled :: Kernel.Prelude.Bool,
     createdAt :: Kernel.Prelude.UTCTime,
+    updatedAt :: Kernel.Prelude.UTCTime,
     configInExperimentVersions :: [Lib.Yudhishthira.Types.ConfigVersionMap],
     area :: Kernel.Prelude.Maybe Lib.Types.SpecialLocation.Area,
     specialLocationTag :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     numberOfPassengers :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     numberOfCheckInBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    numberOfCabinBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+    numberOfCabinBags :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    fromLocationId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -161,10 +163,12 @@ instance FromTType' BookingLiteTable BookingLite where
             startTime = startTime,
             isScheduled = fromMaybe False isScheduled,
             createdAt = createdAt,
+            updatedAt = updatedAt,
             configInExperimentVersions = fromMaybe [] (Kernel.Utils.JSON.valueToMaybe =<< configInExperimentVersions),
             area = area,
             specialLocationTag = specialLocationTag,
             numberOfPassengers = numberOfPassengers,
             numberOfCheckInBags = numberOfCheckInBags,
-            numberOfCabinBags = numberOfCabinBags
+            numberOfCabinBags = numberOfCabinBags,
+            fromLocationId = fromLocationId
           }

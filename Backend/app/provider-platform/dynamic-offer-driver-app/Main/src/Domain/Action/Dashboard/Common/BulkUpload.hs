@@ -148,7 +148,7 @@ addIndividualOrFleetSeekerDrivers merchantShortId opCity onboardingAs file = do
       SOnboardingComms.chooseOnboardingAs transporterConfig SGuard.None person (castCommonOnboardingAsToDomain onboardingAs)
       fork "Sending onboarding link SMS to Driver" $
         SOnbCommon.sendOnboardingLinkSms merchantOpCity transporterConfig person Nothing
-      pure person.id
+      pure (person.id, Nothing)
   pure $
     DRegCommon.AddDriversResp
       { processedDrivers = map (\p -> DRegCommon.ProcessedDriverInfo {driverId = p.driverId, phoneNo = p.phoneNo}) processedDrivers,
@@ -164,7 +164,8 @@ readDriversCsv transporterConfig file = do
     throwError (InvalidRequest "No valid mobile numbers found in the uploaded file. Please check the file format.")
   pure driverDetails
 
-processDriverRows :: Text -> [DriverDetails] -> (Text -> Text -> Text) -> (DriverDetails -> Flow (Id DP.Person)) -> Flow ([Common.ProcessedDriverInfo], [Text])
+-- | Each row's driver and, for a fleet row, what adding it did to the driver's link with the fleet.
+processDriverRows :: Text -> [DriverDetails] -> (Text -> Text -> Text) -> (DriverDetails -> Flow (Id DP.Person, Maybe Common.DriverFleetLinkOutcome)) -> Flow ([Common.ProcessedDriverInfo], [Text])
 processDriverRows tag driverDetails mkFailure func =
   foldlM
     ( \(processed, unprocessed) driverDetail ->
@@ -176,8 +177,8 @@ processDriverRows tag driverDetails mkFailure func =
               (func driverDetail)
               >>= \case
                 Left err -> return (processed, unprocessed <> [mkFailure driverDetail.driverPhoneNumber (rowErrorMessage err)])
-                Right driverPersonId ->
-                  return (processed <> [Common.ProcessedDriverInfo {driverId = cast @DP.Person @Common.Driver driverPersonId, phoneNo = driverDetail.driverPhoneNumber}], unprocessed)
+                Right (driverPersonId, fleetLink) ->
+                  return (processed <> [Common.ProcessedDriverInfo {driverId = cast @DP.Person @Common.Driver driverPersonId, phoneNo = driverDetail.driverPhoneNumber, fleetLink = fleetLink}], unprocessed)
     )
     ([], [])
     driverDetails

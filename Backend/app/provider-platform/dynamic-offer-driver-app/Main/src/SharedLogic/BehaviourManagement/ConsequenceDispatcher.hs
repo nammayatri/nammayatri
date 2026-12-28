@@ -34,6 +34,7 @@ import qualified Data.Text.Encoding as TE
 import qualified Domain.Types.Common as DriverInfo
 import qualified Domain.Types.DriverBlockTransactions as DTDBT
 import qualified Domain.Types.DriverInformation as DI
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -425,8 +426,8 @@ dispatchConsequence ctx driverId = \case
       mbVehicle <- QVehicle.findById driverId
       whenJust mbVehicle $ \(vehicle :: DVeh.Vehicle) -> do
         cityServiceTiers <- CQVST.findAllByMerchantOpCityId ctx.merchantOperatingCityId Nothing
-        let remainingServiceTiers = filter (`notElem` autoAcceptOnlyTierTypes cityServiceTiers) vehicle.selectedServiceTiers
-        when (not (null (fromMaybe [] vehicle.selectedAutoAcceptTiers)) || remainingServiceTiers /= vehicle.selectedServiceTiers) $
+        let remainingServiceTiers = filter (`notElem` autoAcceptOnlyTierTypes cityServiceTiers) (ownValue vehicle.selectedServiceTiers)
+        when (not (null (fromMaybe [] (ownValue vehicle.selectedAutoAcceptTiers))) || remainingServiceTiers /= ownValue vehicle.selectedServiceTiers) $
           QVehicle.updateSelectedServiceTiersAndAutoAcceptTiers remainingServiceTiers [] driverId
     pure ActionDone
 

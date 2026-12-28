@@ -10,13 +10,13 @@ import Domain.Types.Extra.TransporterConfig (FareBreakupNode)
 import Domain.Types.FareParameters
 import Domain.Types.FarePolicy (FareChargeComponent (..))
 import Kernel.Prelude
-import Kernel.Types.Common (Currency, HighPrecMoney)
+import Kernel.Types.Common (HighPrecMoney)
 import qualified Lib.Types.SpecialLocation as SL
 import SharedLogic.FareCalculator (buildComponentMap)
 
-computeFareBreakup :: Currency -> [FareBreakupNode] -> FareParameters -> [FareBreakupLine]
-computeFareBreakup currency configuredSubItems fareParams =
-  computeFareBreakupLines currency configuredSubItems (breakupComponentAmounts fareParams)
+computeFareBreakup :: [FareBreakupNode] -> FareParameters -> [FareBreakupLine]
+computeFareBreakup configuredSubItems fareParams =
+  computeFareBreakupLines configuredSubItems (breakupComponentAmounts fareParams)
 
 breakupComponentAmounts :: FareParameters -> Map.Map FareChargeComponent HighPrecMoney
 breakupComponentAmounts fareParams =

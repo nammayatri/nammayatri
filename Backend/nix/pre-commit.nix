@@ -139,7 +139,7 @@
     translation-keys-only = {
       enable = true;
       name = "translation-keys-only";
-      description = "User-visible text is read by a translation key through Storage.CachedQueries.Translations; the raw translations modules (queries, Beam, config-pilot config) may be imported only by that gateway, the dashboard translation editors and config tooling, and the typed push/SMS content escapes never take a string literal";
+      description = "User-visible text is read by a translation key through Storage.CachedQueries.Translations; the raw translations modules (queries, Beam, config-pilot config) may be imported only by that gateway, the dashboard translation editors and config tooling, and the typed push/SMS content escapes and the untyped key constructors never take a string literal";
       types = [ "file" ];
       pass_filenames = true;
       # Hand-written sources of the three apps that send user text; src-read-only is generated.
@@ -153,10 +153,12 @@
           bpp=Backend/app/provider-platform/dynamic-offer-driver-app/Main/src
           bap=Backend/app/rider-platform/rider-app/Main/src
           raw_import='^import[[:space:]]+(qualified[[:space:]]+)?("[^"]+"[[:space:]]+)?(qualified[[:space:]]+)?(Storage\.Queries\.Translations(Extra)?|Storage\.ConfigPilot\.Config\.Translation|Storage\.Beam\.Translations)([[:space:]]|$)'
-          # A string literal handed to the escape that bypasses PushContent / SmsBody construction from a row.
-          literal_escape='(prebuiltPushContent|prebuiltSmsBody|textAsReceived)[[:space:]]*(\$[[:space:]]*)?\(?[[:space:]]*"|prebuiltPushContent[[:space:]]+[A-Za-z_][A-Za-z0-9_.'"'"']*[[:space:]]+\(?"'
-          # The constructor of TranslatedText (the translatable text of an API field), kept to the two gateways that read it by key.
-          text_read_by_key='(^|[^A-Za-z0-9_'"'"'])textReadByKey($|[^A-Za-z0-9_'"'"'])'
+          # A string literal handed to the escape that bypasses PushContent / SmsBody construction from a row, or to an untyped key
+          # constructor, which would name a text or a push without a code-owned key.
+          literal_escape='(prebuiltPushContent|prebuiltSmsBody|textAsReceived|Untyped_Key|DriverPush_Untyped|RiderPush_Untyped)[[:space:]]*(\$[[:space:]]*)?\(?[[:space:]]*"|prebuiltPushContent[[:space:]]+[A-Za-z_][A-Za-z0-9_.'"'"']*[[:space:]]+\(?"'
+          # The constructor of KeyText (what a read of a key found, which the translatable text of an API field is built from),
+          # kept to the two gateways that read by key.
+          mk_key_text='(^|[^A-Za-z0-9_'"'"'])mkKeyText($|[^A-Za-z0-9_'"'"'])'
           allowed="
           $bpp/Storage/CachedQueries/Translations.hs
           $bpp/Storage/Queries/TranslationsExtra.hs
@@ -179,25 +181,93 @@
               echo "ERROR: $f imports the raw translations query outside the gateway (shown above)."
               fail=1
             fi
-            if [ "$f" != "$bpp/Storage/CachedQueries/Translations.hs" ] && [ "$f" != "$bap/Storage/CachedQueries/Translations.hs" ] && grep -nE -- "$text_read_by_key" "$f"; then
-              echo "ERROR: $f builds a TranslatedText with textReadByKey outside the gateway (shown above)."
+            if [ "$f" != "$bpp/Storage/CachedQueries/Translations.hs" ] && [ "$f" != "$bap/Storage/CachedQueries/Translations.hs" ] && grep -nE -- "$mk_key_text" "$f"; then
+              echo "ERROR: $f builds a KeyText with mkKeyText outside the gateway (shown above)."
               fail=1
             fi
-            if grep -nE -- "$literal_escape" "$f"; then
-              echo "ERROR: $f passes a string literal to prebuiltPushContent / prebuiltSmsBody / textAsReceived (shown above)."
+            # The same check over each line joined with the next one: ormolu keeps a literal on the line after the call.
+            if grep -nE -- "$literal_escape" "$f" ||
+              LITERAL_ESCAPE="$literal_escape" awk 'BEGIN { re = ENVIRON["LITERAL_ESCAPE"] } NR > 1 && prev !~ re && $0 !~ re && (prev " " $0) ~ re { printf "%d-%d: %s\n", NR - 1, NR, prev; found = 1 } { prev = $0 } END { exit !found }' "$f"; then
+              echo "ERROR: $f passes a string literal to prebuiltPushContent / prebuiltSmsBody / textAsReceived / an untyped key constructor (shown above)."
               fail=1
             fi
           done
           if [ "$fail" -ne 0 ]; then
             echo
             echo "User-visible text is read by key so the translations page can show and translate it:"
-            echo "  • add a constructor in Domain/Types/TranslationKeys.hs and read it with Storage.CachedQueries.Translations.findTextByKey"
-            echo "  • keys that ops type into config rows: Storage.CachedQueries.Translations.findByOpsKey"
-            echo "  • an API field typed TranslatedText is filled by a findTranslatedText* reader of Storage.CachedQueries.Translations, never textReadByKey;"
+            echo "  • add a constructor in Domain/Types/TranslationKeys.hs and read it with Storage.CachedQueries.Translations.findTextByKey;"
+            echo "    the caller takes what it needs from the result: storedText, translatedTextWithFallback english, optionalTranslatedText"
+            echo "  • untyped keys, the names a config row holds or builds or another service sends: the same readers with Untyped_Key name"
+            echo "    (pushes: DriverPush_Untyped / RiderPush_Untyped), never with a string literal"
+            echo "  • an API field typed TranslatedText is filled with translatedTextWithFallback / optionalTranslatedText from a findTextByKey read, never mkKeyText;"
             echo "    textAsReceived is only for text typed by ops or a user, or sent by another service"
             echo "  • pushes take PushContent (buildMerchantPNContentWithFallback / pushContentOfRow) and SMS take SmsBody (the MessageBuilder build* functions);"
             echo "    prebuiltPushContent / prebuiltSmsBody are only for text that is final already (typed by ops, sent by another service, never displayed)"
+            echo "  • a push row is looked up by a key's names (createKeyedNotificationReq, findMatchingMerchantPNByKey)"
             echo "Only a translations editor or config tool may touch the raw query; add its path to the allowlist in Backend/nix/pre-commit.nix."
+            exit 1
+          fi
+        '';
+      });
+    };
+
+    driver-preference-locks = {
+      enable = true;
+      name = "driver-preference-locks";
+      description = "Driver preference columns and tags can be locked by a fleet or campaign, so code reads them through SharedLogic.DriverPreferenceLocks and a driver's own change is checked by enforcePreferenceLocks";
+      types = [ "file" ];
+      pass_filenames = true;
+      files = "Backend/app/provider-platform/dynamic-offer-driver-app/Main/src/(Domain|SharedLogic)/.*\\.hs$";
+      entry = lib.getExe (pkgs.writeShellApplication {
+        name = "driver-preference-locks";
+        text = ''
+          src=Backend/app/provider-platform/dynamic-offer-driver-app/Main/src
+          # The compiler stops a plain read of a preference column (Domain.Types.Lockable). Left to check: taking the value out
+          # of that type on purpose, a query that writes one, and a preference tag by name.
+          direct_use='(^|[^A-Za-z0-9_])(ownValue|lockable)([^A-Za-z0-9_]|$)|update(SelectedServiceTiers|SelectedAutoAcceptTiers|AutoAcceptTiers|RentalInterCityAndIntraCitySwitch|EnableCashRide)|[uU]pdateAirConditioned|updateDriverInformation[[:space:]]|"(AutoAssign|AreaPreferenceEnabled|DistancePreferenceEnabled)"|(autoAssign|areaPreferenceEnabled|distancePreferenceEnabled)TagName'
+          # How many lines of a file may use them directly, and why. Uses that decide or show something don't belong here.
+          allowed="
+          SharedLogic/DriverPreferenceLocks.hs any applies the locks
+          SharedLogic/DriverPreferencePolicy.hs any checks changes against the locks, writes join defaults
+          SharedLogic/DriverPool/DriverPoolDataBuilder.hs any puts the locks into the pool data
+          SharedLogic/DriverPool/LTSDataSync.hs any syncs the pool data
+          SharedLogic/DriverPool/DriverPoolMigrations.hs any backfills the pool data
+          SharedLogic/DriverPool/AreaPreference.hs any defines the area and distance tags
+          Domain/Action/Dashboard/Fleet/Driver.hs 4 ops: the fleet's own settings
+          Domain/Action/Dashboard/Management/Driver.hs 6 ops: changes to a driver
+          Domain/Action/Dashboard/RideBooking/Driver.hs 5 backfills an empty tier list, locked association
+          Domain/Action/UI/Driver.hs 14 saves the driver's own changes after the check
+          Domain/Action/UI/DriverAreaPreference.hs 2 saves the driver's own changes after the check
+          Domain/Action/UI/DriverOnboardingV2.hs 15 locked rows in the GET, saves the driver's own changes after the check, keeps own tiers a lock added
+          Domain/Action/UI/Registration.hs 4 a new driver's row
+          Domain/Types/Lockable.hs 6 defines the type
+          SharedLogic/Allocator/Jobs/SendSearchRequestToDrivers/Handle/Internal/DriverPoolUnified.hs 1 reads the pool data
+          SharedLogic/BehaviourManagement/ConsequenceDispatcher.hs 4 system: auto-accept penalty
+          SharedLogic/CallBAP.hs 3 a vehicle built from a ride
+          SharedLogic/DriverOnboarding.hs 9 a new vehicle's row, writes AC after the caller's check
+          SharedLogic/FleetDriverSettings.hs 17 system: the fleet's auto-assign settings
+          SharedLogic/VehicleServiceTier.hs 11 system: recomputes tiers, low-wallet removal
+          "
+          fail=0
+          for f in "$@"; do
+            budget=$(printf '%s\n' "$allowed" | awk -v f="''${f#"$src"/}" '$1 == f { print $2 }')
+            if [ "$budget" = any ]; then continue; fi
+            hits=$(grep -nE -- "$direct_use" "$f" | grep -vE '^[0-9]+:[[:space:]]*(--|import[[:space:]])' || true)
+            if [ -z "$hits" ]; then continue; fi
+            count=$(printf '%s\n' "$hits" | wc -l)
+            if [ "$count" -gt "''${budget:-0}" ]; then
+              echo "ERROR: $f uses driver preferences directly on $((count)) lines, ''${budget:-0} allowed:"
+              echo "$hits"
+              fail=1
+            fi
+          done
+          if [ "$fail" -ne 0 ]; then
+            echo
+            echo "A fleet or campaign may lock these preferences, so the driver's own row can be wrong:"
+            echo "  • to show or decide something, read through SharedLogic.DriverPreferenceLocks (findWithPreferenceLocks / withPreferenceLocks / hasTierSelected), not ownValue"
+            echo "  • before saving a driver's own change, call SharedLogic.DriverPreferencePolicy.enforcePreferenceLocks"
+            echo "  • to write back to the DB, or for a change by ops or the system, use the plain row and raise the file's number,"
+            echo "    with the reason, in the driver-preference-locks hook of Backend/nix/pre-commit.nix"
             exit 1
           fi
         '';

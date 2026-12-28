@@ -143,7 +143,6 @@ import Tools.Maps as Maps
 import qualified Tools.Metrics as Metrics
 import Tools.Metrics.BAPMetrics.Types (HasBAPMetrics)
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as TWallet
 
 frfsGtfsCacheKey :: Text -> Text
 frfsGtfsCacheKey ibcId = "frfs:gtfs:" <> ibcId
@@ -1349,11 +1348,10 @@ createPaymentOrder bookings merchantOperatingCityId merchantId amount person pay
     let createOrderCall = Payment.createOrderWithGatewayReferenceId mbGatewayReferenceId merchantId mocId Nothing paymentType (Just person.id.getId) person.clientSdkVersion (Just isMockPayment)
     mbPaymentOrderValidTill <- Payment.getPaymentOrderValidity merchantId merchantOperatingCityId Nothing paymentType
     isMetroTestTransaction <- asks (.isMetroTestTransaction)
-    let createWalletCall = TWallet.createWallet merchantId merchantOperatingCityId
-        groupId = listToMaybe $ sort (bookings <&> (.id.getId))
+    let groupId = listToMaybe $ sort (bookings <&> (.id.getId))
     -- The rows above are created either way. All that skipCreateOrderCall changes is who opens the
     -- order on the gateway: with it set, another system opens it under this same order short id.
-    orderResp <- DPayment.createOrderService commonMerchantId (Just $ cast mocId) commonPersonId mbPaymentOrderValidTill Nothing paymentType isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) isMockPayment groupId skipCreateOrderCall
+    orderResp <- DPayment.createOrderService commonMerchantId (Just $ cast mocId) commonPersonId mbPaymentOrderValidTill Nothing paymentType isMetroTestTransaction createOrderReq createOrderCall isMockPayment groupId skipCreateOrderCall
     if skipCreateOrderCall
       then do
         -- No session, so no response to rebuild from: the row createOrderService wrote is the result.
@@ -1432,6 +1430,12 @@ createPaymentOrder bookings merchantOperatingCityId merchantId amount person pay
 
 makecancelledTtlKey :: Id DFRFSTicketBooking.FRFSTicketBooking -> Text
 makecancelledTtlKey bookingId = "FRFS:OnConfirm:CancelledTTL:bookingId-" <> bookingId.getId
+
+-- | Carries `isDashboard` across the ONDC async on_cancel/on_update callback boundary, which runs in
+-- a fresh Flow with no trace of the original caller. Set only when forking an ONDC cancel request;
+-- the callback treats a missing/expired key as a rider-initiated (non-dashboard) cancel.
+makeDashboardOriginTtlKey :: Id DFRFSTicketBooking.FRFSTicketBooking -> Text
+makeDashboardOriginTtlKey bookingId = "FRFS:OnCancel:DashboardOrigin:bookingId-" <> bookingId.getId
 
 -- | A rider's cancellation allowance in one operating city.
 -- Design notes: scripts/testing/cancel/DESIGN.md
@@ -2095,9 +2099,6 @@ getServiceTierTypeFromRouteStationsJson mbJson = do
   firstRoute <- listToMaybe routeStations
   vst <- firstRoute.vehicleServiceTier
   Just vst._type
-
-riderSpendKey :: Id DP.Person -> Text
-riderSpendKey personId = "rider:spend:" <> personId.getId
 
 -- Single place a booking's status is written, so frfs_booking_count cannot drift away from the write
 -- it is meant to count. `reason` is a fixed string per call site (bounded cardinality) naming the

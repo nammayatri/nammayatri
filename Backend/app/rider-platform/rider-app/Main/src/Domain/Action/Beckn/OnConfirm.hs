@@ -14,6 +14,7 @@
 
 module Domain.Action.Beckn.OnConfirm
   ( onConfirm,
+    onConfirmLockScope,
     validateRequest,
     OnConfirmReq (..),
     RideAssignedInfo (..),
@@ -30,6 +31,8 @@ import qualified Domain.Action.Beckn.Common as DCommon
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.Ride as DRide
+import Domain.Types.SharedRoute (perSeatKey)
+import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DVeh
 import Environment
 import EulerHS.Prelude hiding (id, whenJust)
@@ -53,11 +56,13 @@ import Lib.SessionizerMetrics.Types.Event
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Reschedule as SReschedule
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingExtra as QRBE
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.Metrics (HasBAPMetrics)
@@ -212,14 +217,34 @@ onConfirmBooking (ValidatedRideAssigned req) = DCommon.rideAssignedReqHandler re
 
 -- TODO: Make sure booking status is new here.
 validateRequest :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, EsqDBReplicaFlow m r, HasHttpClientOptions r c, HasLongDurationRetryCfg r c, HasField "minTripDistanceForReferralCfg" r (Maybe Distance)) => OnConfirmReq -> Text -> Bool -> m ValidatedOnConfirmReq
-validateRequest (BookingConfirmed BookingConfirmedInfo {..}) _txnId _isValueAddNP = do
-  booking <- runInReplica $ QRB.findByBPPBookingId bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId-" <> bppBookingId.getId)
+
+-- | What an on_confirm's locks are scoped to: the BPP booking; on a shared-route run, one BPP booking confirmed once per
+-- seat, each with its own transaction, so a seat's locks are its own. Read before the lock is taken (the scope decides
+-- the lock), which is why validation reads the booking again under it.
+onConfirmLockScope :: (CacheFlow m r, EsqDBFlow m r) => Id DRB.BPPBooking -> Text -> m Text
+onConfirmLockScope bppBookingId transactionId = do
+  isSharedRun <- maybe False (Trip.hasSharedRouteTrip . (.tripCategory)) <$> QBookingLite.findByBPPBookingIdLite bppBookingId
+  pure (perSeatKey isSharedRun bppBookingId.getId transactionId)
+
+-- | The booking a message about a BPP booking is for: the one with that BPP booking id, as ever. A shared-route run is
+-- one BPP booking with a booking per seat here, so when that lookup lands on a seat, the message's transaction (the
+-- seat's own) names the seat it is for; a message in the run's own transaction is for any seat still on the run
+-- (SharedLogic.SharedRoute.Passengers.runSeatFor).
+bookingOf :: (CacheFlow m r, EsqDBFlow m r) => Text -> Id DRB.BPPBooking -> m (Maybe DRB.Booking)
+bookingOf transactionId bppBookingId = do
+  byBppBooking <- QRB.findByBPPBookingId bppBookingId
+  case byBppBooking of
+    Just booking | Trip.hasSharedRouteTrip booking.tripCategory -> QRB.findByTransactionId transactionId >>= maybe (Passengers.runSeatFor bppBookingId (not . Passengers.seatEnded . (.status))) (pure . Just)
+    _ -> pure byBppBooking
+
+validateRequest (BookingConfirmed BookingConfirmedInfo {..}) txnId _isValueAddNP = do
+  booking <- runInReplica (bookingOf txnId bppBookingId) >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId-" <> bppBookingId.getId)
   return $ ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}
 validateRequest (RideAssigned RideAssignedInfo {..}) transactionId isValueAddNP = do
   let bookingDetails = DCommon.BookingDetails {otp = rideOtp, isInitiatedByCronJob = False, isBetterDriverSwap = False, ..}
   booking <-
     if isValueAddNP
-      then QRB.findByBPPBookingId bppBookingId |<|>| QRB.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
+      then bookingOf transactionId bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
       else QRB.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
   mbMerchant <- CQM.findById booking.merchantId
   let onlinePayment = SPayment.isOnlinePayment mbMerchant booking

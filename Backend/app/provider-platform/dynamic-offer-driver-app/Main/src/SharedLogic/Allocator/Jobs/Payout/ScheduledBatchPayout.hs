@@ -54,8 +54,10 @@ import qualified Lib.Finance.Transfer.Scheduled as KernelSweep
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
 import qualified Lib.Payment.Domain.Types.PayoutRequest as PR
+import Lib.Payment.Payout.Retry (payoutRetryInterval)
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import Lib.Scheduler
+import Lib.Scheduler.JobStorageType.SchedulerType (createJobInWithCheck)
 import SharedLogic.Allocator
 import SharedLogic.Finance.PostActions (PostActionsEnv)
 import SharedLogic.Finance.WalletPayout (PayoutContext (..), WalletPayoutParams (..), runWalletPayout)
@@ -203,6 +205,17 @@ processWalletPayouts config jobData = do
       -- Process drivers
       mbLastDriverId <- Redis.get driverCursorKey
       (payoutServiceFlow, payoutServiceName) <- TPayout.getPayoutServiceFlowForMerchant (.createPayoutOrder) (TPayout.SubscriptionConfigOption PREPAID_SUBSCRIPTION) DEMSC.PayoutService merchantOpCityId
+      when (payoutServiceFlow /= Payout.BulkFlow) $ do
+        now <- getCurrentTime
+        createJobInWithCheck @_ @'WalletPayoutRetry
+          (Just merchantId)
+          (Just merchantOpCityId)
+          (payoutRetryInterval (Just kernelRule))
+          (addUTCTime (-86400) now)
+          (addUTCTime (366 * 86400) now)
+          "WalletPayoutRetry"
+          (Just 1)
+          WalletPayoutRetryJobData {merchantId, merchantOperatingCityId = merchantOpCityId}
       let isPayoutVpaRequired = case payoutServiceFlow of
             Payout.JuspayFlow -> True
             Payout.StripeFlow -> False
@@ -287,7 +300,7 @@ processWalletPayouts config jobData = do
         Left (e :: SomeException) -> do
           -- Cursors stay on this page for the retry. Anyone already claimed has their money held,
           -- so the retry cannot pay them twice.
-          failures <- Redis.incr bulkFailuresKey
+          failures <- Redis.incr Redis.ApproxCounter bulkFailuresKey
           Redis.expire bulkFailuresKey 86400
           let retryInSeconds = min 3600 (30 * 2 ^ min 7 (failures - 1)) :: Integer
           logError $
@@ -356,7 +369,8 @@ processOneWalletPayout transporterConfig merchantId merchantOpCityId personId mb
               { payoutType = PR.SCHEDULED,
                 -- the sweep's rule/config floor; the class minimum applies when absent
                 mbMinimumPayoutOverride = Just minPayoutAmount,
-                throwOnBelowMinimum = False
+                throwOnBelowMinimum = False,
+                mbEntryPayout = Nothing
               }
       runWalletPayout ctx params
   case result of

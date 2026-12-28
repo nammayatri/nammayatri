@@ -150,12 +150,11 @@ updateVerifiedAndApprovedState :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
 updateVerifiedAndApprovedState driverId isVerified isApproved = do
   now <- getCurrentTime
   updateOneWithKV
-    ( [ Se.Set BeamDI.verified isVerified,
-        Se.Set BeamDI.updatedAt now,
-        Se.Set BeamDI.approved isApproved,
-        Se.Set BeamDI.docsVerificationStatusUpdatedAt (Just now)
-      ]
-    )
+    [ Se.Set BeamDI.verified isVerified,
+      Se.Set BeamDI.updatedAt now,
+      Se.Set BeamDI.approved isApproved,
+      Se.Set BeamDI.docsVerificationStatusUpdatedAt (Just now)
+    ]
     [Se.Is BeamDI.driverId (Se.Eq driverId.getId)]
   updateFleetDriverAssociationDocsVerificationStatusUpdatedAtByDriverId driverId now
   when isVerified $ stampFirstVerifiedAtIfNull driverId
@@ -835,6 +834,13 @@ updateOnRide onRide driverId = do
   updateOneWithKV [Se.Set BeamDI.onRide onRide, Se.Set BeamDI.updatedAt now] [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
   LTSSync.syncDriverPoolDataToLTS (cast driverId) $
     LTSSync.emptyUpdate {LTSSync.onRide = LTSSync.Set onRide}
+
+updateOnNudgeRide :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) => Maybe Bool -> Id Person.Person -> m ()
+updateOnNudgeRide onNudgeRide driverId = do
+  now <- getCurrentTime
+  updateOneWithKV [Se.Set BeamDI.onNudgeRide onNudgeRide, Se.Set BeamDI.updatedAt now] [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
+  LTSSync.syncDriverPoolDataToLTS (cast driverId) $
+    LTSSync.emptyUpdate {LTSSync.onNudgeRide = LTSSync.Set onNudgeRide}
 
 updateOnRideAndLatestScheduledBookingAndPickup ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) =>

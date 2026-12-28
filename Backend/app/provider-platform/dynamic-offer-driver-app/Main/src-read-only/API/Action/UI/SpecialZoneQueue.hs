@@ -30,60 +30,57 @@ type API =
       :> Get
            '[JSON]
            API.Types.UI.SpecialZoneQueue.SpecialZoneQueueRequestListRes
-      :<|> TokenAuth
-      :> "specialZoneQueue"
-      :> "request"
-      :> Capture
-           "requestId"
-           (Kernel.Types.Id.Id Domain.Types.SpecialZoneQueueRequest.SpecialZoneQueueRequest)
-      :> "respond"
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.SpecialZoneQueue.SpecialZoneQueueRespondReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-      :<|> TokenAuth
-      :> "specialZoneQueue"
-      :> "request"
-      :> Capture
-           "requestId"
-           (Kernel.Types.Id.Id Domain.Types.SpecialZoneQueueRequest.SpecialZoneQueueRequest)
-      :> "cancel"
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
   )
+    :<|> TokenAuth
+    :> "specialZoneQueue"
+    :> "request"
+    :> Capture
+         "requestId"
+         (Kernel.Types.Id.Id Domain.Types.SpecialZoneQueueRequest.SpecialZoneQueueRequest)
+    :> "respond"
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.SpecialZoneQueue.SpecialZoneQueueRespondReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
+    :<|> TokenAuth
+    :> "specialZoneQueue"
+    :> "request"
+    :> Capture
+         "requestId"
+         (Kernel.Types.Id.Id Domain.Types.SpecialZoneQueueRequest.SpecialZoneQueueRequest)
+    :> "cancel"
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 handler :: Environment.FlowServer API
 handler = getSpecialZoneQueueRequest :<|> postSpecialZoneQueueRequestRespond :<|> postSpecialZoneQueueRequestCancel
 
 getSpecialZoneQueueRequest ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Environment.FlowHandler API.Types.UI.SpecialZoneQueue.SpecialZoneQueueRequestListRes
-  )
-getSpecialZoneQueueRequest a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a1) $ Domain.Action.UI.SpecialZoneQueue.getSpecialZoneQueueRequest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a1)
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Environment.FlowHandler API.Types.UI.SpecialZoneQueue.SpecialZoneQueueRequestListRes
+getSpecialZoneQueueRequest auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SpecialZoneQueue.getSpecialZoneQueueRequest (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
 
 postSpecialZoneQueueRequestRespond ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.SpecialZoneQueueRequest.SpecialZoneQueueRequest ->
-    API.Types.UI.SpecialZoneQueue.SpecialZoneQueueRespondReq ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
-postSpecialZoneQueueRequestRespond a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.SpecialZoneQueue.postSpecialZoneQueueRequestRespond (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.SpecialZoneQueueRequest.SpecialZoneQueueRequest ->
+  API.Types.UI.SpecialZoneQueue.SpecialZoneQueueRespondReq ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postSpecialZoneQueueRequestRespond auth requestId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SpecialZoneQueue.postSpecialZoneQueueRequestRespond (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) requestId req
 
 postSpecialZoneQueueRequestCancel ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.SpecialZoneQueueRequest.SpecialZoneQueueRequest ->
-    Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
-  )
-postSpecialZoneQueueRequestCancel a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SpecialZoneQueue.postSpecialZoneQueueRequestCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.SpecialZoneQueueRequest.SpecialZoneQueueRequest ->
+  Environment.FlowHandler Kernel.Types.APISuccess.APISuccess
+postSpecialZoneQueueRequestCancel auth requestId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SpecialZoneQueue.postSpecialZoneQueueRequestCancel (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) requestId

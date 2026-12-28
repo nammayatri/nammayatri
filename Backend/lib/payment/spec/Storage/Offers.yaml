@@ -40,6 +40,8 @@ Offer:
     fixedPriceIncludedCharges: Maybe [Text]
     driverRedemptionMethod: Maybe DriverRedemptionMethod
     driverMessages: Maybe Value
+    minAppVersions: Maybe MinAppVersions
+    budgetAmount: Maybe HighPrecMoney
     merchantId: Text
     merchantOperatingCityId: Text
     createdAt: UTCTime
@@ -54,10 +56,26 @@ Offer:
       enum: "HOURLY, DAILY, WEEKLY, MONTHLY"
     DriverRedemptionMethod:
       enum: "CREDIT_TO_WALLET, MANUAL_REDEMPTION"
+    MinAppVersions:
+      androidSdkVersion: Maybe Text
+      androidBundleVersion: Maybe Text
+      iosSdkVersion: Maybe Text
+      iosBundleVersion: Maybe Text
+      derive: Eq
 
   sqlType:
     offerEligibilityJsonLogic: json
     driverMessages: json
+    minAppVersions: json
+
+  beamType:
+    minAppVersions: Maybe Value
+
+  fromTType:
+    minAppVersions: minAppVersions >>= Kernel.Utils.JSON.valueToMaybe|E
+
+  toTType:
+    minAppVersions: Data.Aeson.toJSON <$> minAppVersions|E
 
   constraints:
     id: PrimaryKey
@@ -146,6 +164,12 @@ OfferStats:
       kvFunction: findAllWithKV
       where:
         and: [entityId, entityType]
+    findAllByEntityIdsAndEntityType:
+      kvFunction: findAllWithKV
+      where:
+        and:
+          - in: [entityId]
+          - eq: [entityType]
 
   defaultQueryTypeConstraint: "(Lib.Payment.Storage.Beam.BeamFlow.BeamFlow m r)"
   beamInstance: MakeTableInstancesGenericSchema

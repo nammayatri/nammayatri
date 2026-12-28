@@ -8,14 +8,12 @@ import Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import Kernel.Utils.TH
 import Servant
-import Servant.Client
 
 data BillingCategory
   = PERSONAL
@@ -59,24 +57,11 @@ data DomainDiscountConfigRes = DomainDiscountConfigRes
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("domainDiscountConfig" :> (PostDomainDiscountConfigCreate :<|> GetDomainDiscountConfigList :<|> DeleteDomainDiscountConfigDelete))
+type PostDomainDiscountConfigCreate = "create" :> ReqBody '[JSON] CreateDomainDiscountConfigReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostDomainDiscountConfigCreate = ("create" :> ReqBody '[JSON] CreateDomainDiscountConfigReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type GetDomainDiscountConfigList = "list" :> MandatoryQueryParam "billingCategory" BillingCategory :> Get '[JSON] [DomainDiscountConfigRes]
 
-type GetDomainDiscountConfigList = ("list" :> MandatoryQueryParam "billingCategory" BillingCategory :> Get '[JSON] [DomainDiscountConfigRes])
-
-type DeleteDomainDiscountConfigDelete = ("delete" :> ReqBody '[JSON] DeleteDomainDiscountConfigReq :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-data DomainDiscountConfigAPIs = DomainDiscountConfigAPIs
-  { postDomainDiscountConfigCreate :: CreateDomainDiscountConfigReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getDomainDiscountConfigList :: BillingCategory -> EulerHS.Types.EulerClient [DomainDiscountConfigRes],
-    deleteDomainDiscountConfigDelete :: DeleteDomainDiscountConfigReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkDomainDiscountConfigAPIs :: (Client EulerHS.Types.EulerClient API -> DomainDiscountConfigAPIs)
-mkDomainDiscountConfigAPIs domainDiscountConfigClient = (DomainDiscountConfigAPIs {..})
-  where
-    postDomainDiscountConfigCreate :<|> getDomainDiscountConfigList :<|> deleteDomainDiscountConfigDelete = domainDiscountConfigClient
+type DeleteDomainDiscountConfigDelete = "delete" :> ReqBody '[JSON] DeleteDomainDiscountConfigReq :> Delete '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data DomainDiscountConfigUserActionType
   = POST_DOMAIN_DISCOUNT_CONFIG_CREATE

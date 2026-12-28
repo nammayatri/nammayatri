@@ -37,6 +37,9 @@ import qualified Data.Map as M
 import qualified Data.Map as Map
 import Domain.Action.UI.DriverAcceptOffer (AcceptDynamicOfferFlow, acceptDynamicOfferDriverRequest)
 import qualified Domain.Action.UI.DriverGoHomeRequest as Fields
+-- import Domain.Types.VehicleCategory as DTV
+
+import qualified Domain.Action.UI.NudgeRide as NudgeRide
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
@@ -63,7 +66,6 @@ import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.TransporterConfig as DTR
 import qualified Domain.Types.VehicleServiceTier as VST
--- import Domain.Types.VehicleCategory as DTV
 import qualified Environment
 import Kernel.Beam.Functions
 import qualified Kernel.External.GoogleTranslate.Types as Fields
@@ -85,8 +87,10 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.DriverCoins.Types as DCT
 import qualified Lib.DriverScore as LDS
 import qualified Lib.DriverScore.Types as LDST
+import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
+import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import Lib.Scheduler.Environment
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
@@ -99,6 +103,7 @@ import qualified SharedLogic.DriverIdleTime as DriverIdleTime
 import qualified SharedLogic.DriverPool as SDP
 import qualified SharedLogic.DriverPool.AvailableForRides as AvailableForRides
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
+import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FareCalculator as Fare
 import SharedLogic.FarePolicy
@@ -175,6 +180,8 @@ sendSearchRequestToDrivers ::
     Redis.HedisLTSFlowEnv r,
     BeamFlow m r,
     IJBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r,
+    PaymentBeamFlow.BeamFlow m r,
     CoreMetrics m,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     EventStreamFlow m r,
@@ -192,11 +199,12 @@ sendSearchRequestToDrivers ::
   DST.SearchTry ->
   DriverPoolConfig ->
   Maybe RiderDetails ->
+  Maybe DRB.Booking ->
   [SDP.DriverPoolWithActualDistResult] ->
   [Id Driver] ->
   GoHomeConfig ->
   m ()
-sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuoteDetails oldSearchReq searchTry driverPoolConfig mbRiderDetails driverPool prevBatchDrivers goHomeConfig = do
+sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuoteDetails oldSearchReq searchTry driverPoolConfig mbRiderDetails mbBooking driverPool prevBatchDrivers goHomeConfig = do
   logInfo $ "Send search requests to driver pool batch-" <> show driverPool
 
   -- We update few things during 1st batch in searchReq table which is not being passed in above Search request, hence fetch search request again if it is first batch
@@ -331,6 +339,9 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
   farePolicyByTier <- liftIO $ newIORef M.empty
   walletFloorByTier <- liftIO $ newIORef M.empty
   pushTemplateByLanguage <- liftIO $ newIORef M.empty
+  tierNameByLanguageAndTier <- liftIO $ newIORef M.empty
+  -- A shared run's seat count, from the booking the caller already loaded: the same for every driver of the batch.
+  let mbRunPassengers = USRD.runPassengerCount searchTry mbBooking
   forM_ driverPoolZipSearchRequests $ \(dPoolRes, sReqFD) -> do
     let language = fromMaybe Maps.ENGLISH dPoolRes.driverPoolResult.language
     let needTranslation = language `elem` transporterConfig.languagesToBeTranslated
@@ -352,21 +363,29 @@ sendSearchRequestToDrivers dispatchMode isAllocatorBatch isTopUpDispatch tripQuo
           lookupOncePerKey walletFloorByTier tripQuoteDetail.vehicleServiceTier $
             getScheduledRideMinWalletFloorFromSnapshot tripQuoteDetail.estimateOrQuoteId
     mbScheduledRideMinWalletBalance <- getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime flagNow getWalletFloor dPoolRes.driverPoolResult.driverId.getId
-    mbTierName <- USRD.translatedTierName language searchReq sReqFD
-    let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
+    mbTierName <-
+      lookupOncePerKey tierNameByLanguageAndTier (language, sReqFD.vehicleServiceTier, sReqFD.vehicleServiceTierName) $
+        USRD.translatedTierName language searchReq sReqFD
+    let entityData = (USRD.makeSearchRequestForDriverAPIEntity sReqFD translatedSearchReq searchTry bapMetadata dPoolRes.intelligentScores.rideRequestPopupDelayDuration dPoolRes.specialZoneExtraTip dPoolRes.keepHiddenForSeconds tripQuoteDetail.vehicleServiceTier needTranslation isValueAddNP useSilentFCMForForwardBatch tripQuoteDetail.driverPickUpCharge tripQuoteDetail.driverParkingCharge safetyCharges tripQuoteDetail.congestionCharges tripQuoteDetail.petCharges tripQuoteDetail.priorityCharges tripQuoteDetail.tollCharges tripQuoteDetail.govtCharges (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest tripQuoteDetail.luggageCharges) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName, USRD.numberOfPassengers = mbRunPassengers}
     Notify.cachePayloadForIOS sReqFD.clientDevice (USRD.mkSentEntityKey sReqFD.id) entityData entityData.searchRequestValidTill
     -- Notify.notifyOnNewSearchRequestAvailable searchReq.merchantOperatingCityId sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData
-    pushTemplate <-
-      lookupOncePerKey pushTemplateByLanguage dPoolRes.driverPoolResult.language $
-        Notify.findSearchRequestPushTemplate searchTry.merchantOperatingCityId (Just searchTry.tripCategory) dPoolRes.driverPoolResult.language
-    let notificationData = Notify.buildSendSearchRequestNotificationData pushTemplate transporterConfig.timeDiffFromUtc sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData EmptyDynamicParam
-    let otherMerchantIds = [Just (Id "840327a8-f17c-4d7c-8199-a583cfaadc5f"), Just (Id "7e6a2982-f8b5-4c67-b8af-bf41f1b4a2c9"), Just (Id "8c91f173-a0e3-4c5b-b3a1-2a58d00f29b2")] :: [Maybe (Id DM.Merchant)] -- Array Contents are : [Dev/Master , UAT , Prod]
-    let fallBackCity =
-          bool
-            (Notify.getNewMerchantOpCityId sReqFD.clientSdkVersion sReqFD.merchantOperatingCityId)
-            (Notify.cityFallback sReqFD.clientSdkVersion sReqFD.merchantOperatingCityId)
-            (searchTry.merchantId `elem` otherMerchantIds) -- TODO: Remove this fallback once YATRI_PARTNER_APP is updated To Newer Version
-    Notify.sendSearchRequestToDriverNotificationWithPerson searchReq.providerId fallBackCity sReqFD.driverId (M.lookup sReqFD.driverId.getId driverPersons) notificationData
+    -- A failure for one driver (e.g. no push template for his language) must not stop the push
+    -- for the drivers after him in this batch: their request rows already exist.
+    pushResult <- withTryCatch "sendSearchRequestPush" $ do
+      pushTemplate <-
+        lookupOncePerKey pushTemplateByLanguage dPoolRes.driverPoolResult.language $
+          Notify.findSearchRequestPushTemplate searchTry.merchantOperatingCityId (Just searchTry.tripCategory) dPoolRes.driverPoolResult.language
+      let notificationData = Notify.buildSendSearchRequestNotificationData pushTemplate transporterConfig.timeDiffFromUtc sReqFD.driverId dPoolRes.driverPoolResult.driverDeviceToken entityData EmptyDynamicParam
+      let otherMerchantIds = [Just (Id "840327a8-f17c-4d7c-8199-a583cfaadc5f"), Just (Id "7e6a2982-f8b5-4c67-b8af-bf41f1b4a2c9"), Just (Id "8c91f173-a0e3-4c5b-b3a1-2a58d00f29b2")] :: [Maybe (Id DM.Merchant)] -- Array Contents are : [Dev/Master , UAT , Prod]
+      let fallBackCity =
+            bool
+              (Notify.getNewMerchantOpCityId sReqFD.clientSdkVersion sReqFD.merchantOperatingCityId)
+              (Notify.cityFallback sReqFD.clientSdkVersion sReqFD.merchantOperatingCityId)
+              (searchTry.merchantId `elem` otherMerchantIds) -- TODO: Remove this fallback once YATRI_PARTNER_APP is updated To Newer Version
+      Notify.sendSearchRequestToDriverNotificationWithPerson searchReq.providerId fallBackCity sReqFD.driverId (M.lookup sReqFD.driverId.getId driverPersons) notificationData
+    case pushResult of
+      Right () -> pure ()
+      Left err -> logError $ "Search request push failed for driver " <> sReqFD.driverId.getId <> ", searchTry " <> searchTry.id.getId <> ": " <> show err
 
   -- Update operator/fleet analytics: batch increment total request count for all drivers at once
   Analytics.recordFleetOperatorAnalytics
@@ -429,6 +448,8 @@ fetchDynamicPickupMetrics driverPoolConfig searchReq pool =
           logWarning $ "Display pickup distance/duration fetch failed for searchReq " <> searchReq.id.getId <> ", falling back to the pooling provider's values: " <> show err
           pure M.empty
 
+-- The fare a driver is offered. A shared-route run is offered at its floor (sharing = Nothing: no seats counted, so
+-- minSeats are charged); its fare is settled on the seats that rode at ride end (Domain.Action.UI.Ride.EndRide).
 getBaseFare ::
   ( MonadFlow m,
     Redis.HedisFlow m r,
@@ -458,6 +479,7 @@ getBaseFare searchTry searchReq farePolicy vehicleAge tripQuoteDetail transporte
     Fare.calculateFareParameters
       Fare.CalculateFareParametersParams
         { farePolicy = farePolicy',
+          sharing = Nothing,
           computationPhase = Fare.FCEstimate,
           mbCapConfig = Nothing,
           mbEstimateFareParams = Nothing,
@@ -528,16 +550,27 @@ fetchBatchDriverReads ::
 fetchBatchDriverReads merchantId riderId dispatchPool = do
   let driverIds = map (\dp -> dp.driverPoolResult.driverId) dispatchPool
   now <- getCurrentTime
+  -- Each read is optional context for the request row: if one fails the batch still goes out.
+  -- A missing parallel count falls back to a single ZCOUNT per driver in the builder; missing
+  -- stats and favourites take the same defaults as a driver with no row.
   -- One Redis pipeline for every driver, instead of one ZCOUNT per driver.
-  parallelCounts <- SDP.getValidSearchRequestCounts merchantId driverIds now
-  stats <- runInReplica $ QDriverStatsExtra.findAllByDriverIdListInBatch driverIds
-  correlations <- maybe (pure []) (\rid -> QRDCExtra.findAllByRiderIdAndDriverIds rid (cast <$> driverIds)) riderId
+  parallelCounts <- orEmptyOnFailure "parallelCounts" $ SDP.getValidSearchRequestCounts merchantId driverIds now
+  stats <- orEmptyOnFailure "driverStats" $ runInReplica $ QDriverStatsExtra.findAllByDriverIdListInBatch driverIds
+  correlations <- orEmptyOnFailure "riderDriverCorrelations" $ maybe (pure []) (\rid -> QRDCExtra.findAllByRiderIdAndDriverIds rid (cast <$> driverIds)) riderId
   pure
     BatchDriverReads
       { driverStatsById = M.fromList $ map (\st -> (st.driverId.getId, st)) stats,
         favouriteById = M.fromList $ map (\c -> (c.driverId.getId, c.favourite)) correlations,
         parallelCountById = M.fromList [(dId.getId, c) | (dId, Just c) <- parallelCounts]
       }
+
+orEmptyOnFailure :: MonadFlow m => Text -> m [a] -> m [a]
+orEmptyOnFailure name action =
+  withTryCatch ("batchDriverRead:" <> name) action >>= \case
+    Right rows -> pure rows
+    Left err -> do
+      logWarning $ "Batch driver read '" <> name <> "' failed, dispatching without it: " <> show err
+      pure []
 
 fetchDriverPersons ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
@@ -546,8 +579,26 @@ fetchDriverPersons ::
 fetchDriverPersons dispatchPool
   | null dispatchPool = pure M.empty
   | otherwise = do
-    persons <- QPersonExtra.getDriversByIdInBatch (map (\dp -> dp.driverPoolResult.driverId) dispatchPool)
-    pure $ M.fromList $ map (\p -> (p.id.getId, p)) persons
+    let driverIds = map (\dp -> dp.driverPoolResult.driverId) dispatchPool
+    persons <- QPersonExtra.getDriversByIdInBatch driverIds
+    let found = M.fromList $ map (\p -> (p.id.getId, p)) persons
+        missing = filter ((`M.notMember` found) . (.getId)) driverIds
+    -- A person missing here would be pushed with the default service config (no clientId/clientDevice),
+    -- so load him the way the single-driver path does instead of dropping him silently.
+    if null missing
+      then pure found
+      else do
+        logWarning $ "Batch person read missed " <> show (length missing) <> " of " <> show (length driverIds) <> " drivers, reading them one by one: " <> show (map (.getId) missing)
+        -- One failing read must not drop the others: that driver stays out of the map (and gets the
+        -- default service config), the rest of the batch and its rows carry on.
+        extra <-
+          fmap catMaybes . forM missing $ \driverId ->
+            withTryCatch "fetchDriverPersons:findById" (QPerson.findById (cast driverId)) >>= \case
+              Right mbPerson -> pure mbPerson
+              Left err -> do
+                logError $ "Could not read person of driver " <> driverId.getId <> ", dispatching without it: " <> show err
+                pure Nothing
+        pure $ found <> M.fromList (map (\p -> (p.id.getId, p)) extra)
 
 -- | Extracted from sendSearchRequestToDrivers' where-clause so DriverPoolUnified's priority-assign path can reuse it too.
 -- Single-driver form: fetches its own reads.
@@ -620,8 +671,16 @@ buildSearchRequestForDriverWith driverReads searchTry searchReq tripQuoteDetails
   let dpRes = dpwRes.driverPoolResult
   let driverStats = M.lookup dpRes.driverId.getId driverReads.driverStatsById
   tripQuoteDetail <- HashMap.lookup dpRes.serviceTier tripQuoteDetailsHashMap & fromMaybeM (VehicleServiceTierNotFound $ show dpRes.serviceTier)
-  -- A driver missing from the pipeline result (failed reply) falls back to a single ZCOUNT.
-  parallelSearchRequestCount <- Just <$> maybe (SDP.getValidSearchRequestCount searchReq.providerId dpRes.driverId now) pure (M.lookup dpRes.driverId.getId driverReads.parallelCountById)
+  -- A driver missing from the pipeline result (failed reply) falls back to a single ZCOUNT. If that
+  -- fails too the count stays unknown (Nothing) and the row is still built: it must not abort the batch.
+  parallelSearchRequestCount <- case M.lookup dpRes.driverId.getId driverReads.parallelCountById of
+    Just count -> pure (Just count)
+    Nothing ->
+      withTryCatch "parallelSearchRequestCount" (SDP.getValidSearchRequestCount searchReq.providerId dpRes.driverId now) >>= \case
+        Right count -> pure (Just count)
+        Left err -> do
+          logWarning $ "Could not read parallel request count of driver " <> dpRes.driverId.getId <> ", leaving it unknown: " <> show err
+          pure Nothing
 
   let driverCoinsRewardedOnGoldTierRideRequest = join $ M.lookup dpRes.serviceTier coinConfigCache
 
@@ -744,7 +803,6 @@ buildSearchRequestForDriverWith driverReads searchTry searchReq tripQuoteDetails
                 Object keymap -> Object $ AKM.insert tagKey tagValue keymap
                 _ -> Object $ AKM.singleton tagKey tagValue
 
-
 buildTranslatedSearchReqLocation :: (TranslateFlow m r, EsqDBFlow m r, CacheFlow m r) => DLoc.Location -> Maybe Maps.Language -> m DLoc.Location
 buildTranslatedSearchReqLocation DLoc.Location {..} mbLanguage = do
   areaRegional <- case mbLanguage of
@@ -829,7 +887,9 @@ attemptPriorityDirectAssign ::
     Analytics.PublishesFleetAnalytics m,
     JobCreator r m,
     LT.HasLocationService m r,
-    C.MonadCatch m
+    C.MonadCatch m,
+    Finance.HasActorInfo m r,
+    PaymentBeamFlow.BeamFlow m r
   ) =>
   DM.Merchant ->
   DSR.SearchRequest ->
@@ -862,7 +922,13 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
       pure $
         case mgSource of
           MgCampaign.UseNoCampaign -> True
-          MgCampaign.CampaignMember {} -> isJust (MgCampaign.mgAutoAssignConfig mgSource)
+          MgCampaign.CampaignMember {} ->
+            isJust (MgCampaign.mgAutoAssignConfig mgSource)
+              && meetsMinFare dp (MgCampaign.mgAutoAssignMinFare mgSource dp.driverPoolResult.serviceTier)
+    -- Below the campaign's minimum fare the driver still gets the normal broadcast, just no silent assign.
+    meetsMinFare _ Nothing = True
+    meetsMinFare dp (Just minFare) =
+      maybe False ((>= minFare) . (.baseFare)) (HashMap.lookup dp.driverPoolResult.serviceTier tripQuoteDetailsHashMap)
     -- Closes over the outer args; only validTill, the cooldown, and the candidate list vary per call.
     tryAssign :: UTCTime -> Int -> [SDP.DriverPoolWithActualDistResult] -> m Bool
     tryAssign _ _ [] = pure False
@@ -875,7 +941,11 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
         else do
           result :: Either SomeException Bool <- C.try $ do
             now <- getCurrentTime
-            mbFreshPoolData <- listToMaybe <$> DPD.getDriverPoolDataBatch [driverId]
+            mbFreshPoolData <-
+              listToMaybe
+                <$> ( DPD.getDriverPoolDataBatch [driverId]
+                        >>= DPDBuilder.refreshPreferenceLocks merchant.onlinePayment (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled)
+                    )
             walletMinBalanceEnforced <- isMinBalanceEnforced counterpartyDriver transporterConfig
             fleetPaysSubscription <- isFleetWalletSubscriptionCity transporterConfig
             let stillHasTierSelected = maybe False ((dp.driverPoolResult.serviceTier `elem`) . (.selectedServiceTiers)) mbFreshPoolData
@@ -917,6 +987,8 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
               then pure False
               else do
+                when (fromMaybe False ((.onNudgeRide) =<< mbFreshPoolData)) $
+                  NudgeRide.endNudgeRideForAutoAssign (cast driverId)
                 sReqFD <- buildSearchRequestForDriver searchTry searchReq tripQuoteDetailsHashMap batchNum validTill transporterConfig searchReq.riderId coinConfigCache fleetConfigs localTime True driverPoolCfg.autoAssignMaxPickupDistance Nothing dp
                 -- Nested try: a failure after the SRFD row exists must retract it, otherwise the
                 -- driver can still poll and manually accept an offer this loop already abandoned.

@@ -118,6 +118,7 @@ import Domain.Types.SearchRequest
 import qualified Domain.Types.SearchTry as DSTry
 import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.VehicleServiceTier as DVST
+import Domain.Utils (mapConcurrentlyInChunks)
 import EulerHS.Prelude hiding (find, id, length)
 import Kernel.Beam.Lib.Utils (pushToKafka)
 import Kernel.External.Types
@@ -287,7 +288,7 @@ searchTryDispatchCounterTtl = 600
 incrementSearchTryRejectCount :: (Redis.HedisFlow m r) => Id DSTry.SearchTry -> m Int
 incrementSearchTryRejectCount searchTryId = Redis.withCrossAppRedis $ do
   let key = mkSearchTryRejectCountKey searchTryId.getId
-  rejectCount <- Redis.incr key
+  rejectCount <- Redis.incr Redis.ApproxCounter key
   Redis.expire key searchTryDispatchCounterTtl
   pure $ fromIntegral rejectCount
 
@@ -309,7 +310,7 @@ incrementBatchSentCount :: (Redis.HedisFlow m r) => Id DSTry.SearchTry -> Int ->
 incrementBatchSentCount searchTryId batchNum sentCount =
   Redis.withCrossAppRedis $ do
     let key = mkBatchSentCountKey searchTryId.getId batchNum
-    void $ Redis.incrby key (fromIntegral sentCount)
+    void $ Redis.incrby Redis.ApproxCounter key (fromIntegral sentCount)
     Redis.expire key searchTryDispatchCounterTtl
 
 -- | Returns the post-increment count. The INCR is atomic, so of several drivers rejecting at
@@ -317,7 +318,7 @@ incrementBatchSentCount searchTryId batchNum sentCount =
 incrementBatchRejectCount :: (Redis.HedisFlow m r) => Id DSTry.SearchTry -> Int -> m Int
 incrementBatchRejectCount searchTryId batchNum = Redis.withCrossAppRedis $ do
   let key = mkBatchRejectCountKey searchTryId.getId batchNum
-  rejectCount <- Redis.incr key
+  rejectCount <- Redis.incr Redis.ApproxCounter key
   Redis.expire key searchTryDispatchCounterTtl
   pure $ fromIntegral rejectCount
 
@@ -335,7 +336,7 @@ getBatchEpoch searchTryId =
 bumpBatchEpoch :: (Redis.HedisFlow m r) => Id DSTry.SearchTry -> m Int
 bumpBatchEpoch searchTryId = Redis.withCrossAppRedis $ do
   let key = mkBatchEpochKey searchTryId.getId
-  epoch <- Redis.incr key
+  epoch <- Redis.incr Redis.ApproxCounter key
   Redis.expire key searchTryDispatchCounterTtl
   pure $ fromIntegral epoch
 
@@ -452,7 +453,11 @@ removeExpiredSearchRequestInfoFromCache ::
 removeExpiredSearchRequestInfoFromCache merchantId driverIds = do
   now <- getCurrentTime
   let expiredBefore = (realToFrac . utcTimeToPOSIXSeconds) $ addUTCTime (-2) now
-  void $ Redis.withMasterRedis $ Redis.withCrossAppRedis $ Redis.runPipelinedByKey "zRemRangeByScore" (\key -> Hedis.zremrangebyscore key 0 expiredBefore) (mkParallelSearchRequestKey merchantId <$> driverIds)
+  Redis.withMasterRedis $
+    Redis.withCrossAppRedis $
+      Redis.dualWrite "removeExpiredSearchRequestInfoFromCache" (mkParallelSearchRequestKey merchantId <$> driverIds) $ do
+        replies <- Redis.runPipelinedByKey "zRemRangeByScore" (\key -> Hedis.zremrangebyscore key 0 expiredBefore) (mkParallelSearchRequestKey merchantId <$> driverIds)
+        unless (all isJust replies) $ Redis.logRedisWriteFailure "FAILED_TO_ZREMRANGEBYSCORE" "removeExpiredSearchRequestInfoFromCache pipeline failed"
 
 getValidSearchRequestCount ::
   Redis.HedisFlow m r =>
@@ -633,6 +638,9 @@ decrementSrdSentCount sentAt driverId = BTRecorder.decrementCounterOnly quoteRes
 -- DriverPoolConfig.srdCountersBulkChunkSize.
 defaultBulkDriverChunkSize :: Int
 defaultBulkDriverChunkSize = 50
+
+goHomeRouteCallConcurrency :: Int
+goHomeRouteCallConcurrency = 5
 
 chunksOfList :: Int -> [a] -> [[a]]
 chunksOfList _ [] = []
@@ -897,13 +905,15 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
             return (goHomeReq, driver, Nothing)
         )
         randomDriverPool
-  let specialLocWarriorDrivers = filter (\driver -> driver.isSpecialLocWarrior) randomDriverPool -- specialLocWarriorDriversInfo <- Int.getSpecialLocWarriorDriverInfo specialLocWarriorDrivers
+  let specialLocWarriorDrivers = filter (\driver -> driver.isSpecialLocWarrior) randomDriverPool
   logDebug $ "MetroWarriorDebugging specialLocWarriorDrivers -----" <> show specialLocWarriorDrivers
   specialLocgoHomeRequests <-
-    withTimeAPI "driverPooling" "specialLocWarriorLookup" $
+    withTimeAPI "driverPooling" "specialLocWarriorLookup" $ do
+      warriorInfos <- Int.getSpecialLocWarriorDriverInfos (map (\driver -> driver.driverId.getId) specialLocWarriorDrivers)
+      let warriorInfoMap = Map.fromList $ map (\warrior -> (warrior.driverId.getId, warrior)) warriorInfos
       mapMaybeM
         ( \specialLocWarriorDriver -> runMaybeT $ do
-            driverInfo <- MaybeT $ Int.getSpecialLocWarriorDriverInfo specialLocWarriorDriver.driverId.getId
+            driverInfo <- MaybeT $ pure $ Map.lookup specialLocWarriorDriver.driverId.getId warriorInfoMap
             specialLocWarriorDriverInfo <- MaybeT $ return $ if driverInfo.isSpecialLocWarrior then Just driverInfo else Nothing
             preferredLocId <- MaybeT $ return specialLocWarriorDriverInfo.preferredPrimarySpecialLocId
             preferredLoc <- MaybeT $ TDI.getPreferredPrimarySpecialLoc (Just preferredLocId.getId)
@@ -989,7 +999,9 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
         }
 
     getRoutesForAllDrivers =
-      mapM
+      mapConcurrentlyInChunks
+        goHomeRouteCallConcurrency
+        "goHomeGetRoutes"
         ( \(ghReq, driver, mbPreferredSpecialLocId, driverGoHomePoolWithActualDistance) -> do
             routes <-
               Maps.getTripRoutes merchantId merchantOpCityId Nothing $
@@ -1012,7 +1024,9 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
           snappedWaypoints = [],
           points = [],
           routeToken = Nothing,
-          trafficSegments = Nothing
+          trafficSegments = Nothing,
+          legDurations = Nothing,
+          legDistances = Nothing
         }
 
     makeDriverPoolWithActualDistResult (driverPoolRes, _, ghrId, mbPreferredSpecialLocId, driverGoHomePoolWithActualDistance) = do
@@ -1375,7 +1389,7 @@ calculateDriverPoolWithActualDist CalculateDriverPoolReq {..} poolType currentSe
             Left err -> do
               logError $ "Queue dispatch: queue fetch failed for variant " <> show variant <> ", skipping it: " <> show err
               pure []
-      let queueDriverIds = nub $ (.driverId) <$> sortOn (.queuePosition) queueEntries
+      let queueDriverIds = nub $ (.driverId) <$> sortOn (\d -> (maybe True (const False) d.queueEntryTime, d.queueEntryTime, d.queuePosition, d.driverId.getId)) queueEntries
           queueRank = Map.fromList (zip queueDriverIds [0 :: Int ..])
           maxLocationAge = maybe dedicatedDriverMaxLocationAge (fromIntegral . getSeconds) driverPoolCfg.driverPositionInfoExpiry
       queueCandidates <-
@@ -1887,7 +1901,9 @@ refactorRoutesResp goHomeCfg (nearestDriverRes, route, ghrId, mbPreferredSpecial
           snappedWaypoints = route'.snappedWaypoints,
           boundingBox = route'.boundingBox,
           routeToken = route'.routeToken,
-          trafficSegments = route'.trafficSegments
+          trafficSegments = route'.trafficSegments,
+          legDurations = route'.legDurations,
+          legDistances = route'.legDistances
         }
 
     filterInitPoints (x1 : x2 : xs) = if highPrecMetersToMeters (distanceBetweenInMeters x1 x2) <= goHomeCfg.ignoreWaypointsTill then filterInitPoints (x1 : xs) else x1 : x2 : xs

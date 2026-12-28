@@ -21,6 +21,18 @@ module Domain.Action.Dashboard.Management.ScheduledBooking
     postScheduledBookingAssign,
     postScheduledBookingUnassign,
     postScheduledBookingOpsNote,
+    -- Shared with Zone Live Bookings, which lists and opens the same booking rows by pickup zone.
+    ListPageContext (..),
+    ListRide (..),
+    ListCancellation (..),
+    buildListPageContext,
+    buildListItem,
+    buildBookingInfo,
+    nearbyDriversForBooking,
+    latestBookingPerTransaction,
+    pickupAreaOf,
+    cancellationReasonCodeText,
+    personName,
   )
 where
 
@@ -38,6 +50,7 @@ import Domain.Action.UI.Ride.CancelRide.Internal (cancelRideImpl)
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.BookingCancellationReason as DBCReason
 import qualified Domain.Types.CancellationReason as DCR
+import qualified Domain.Types.Common as DTC
 import qualified Domain.Types.DriverLocation as DDL
 import qualified Domain.Types.DriverStats as DDS
 import qualified Domain.Types.Location as DLoc
@@ -49,7 +62,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRideStatus
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.RiderDriverCorrelation as Fields
-import qualified Domain.Types.Vehicle as Fields
+import Domain.Types.TranslationKey (textAsReceived)
 import qualified Domain.Types.VehicleServiceTier as Fields
 import Environment
 import qualified IssueManagement.Common as Issue
@@ -79,12 +92,15 @@ import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.Booking as SLB
 import qualified SharedLogic.DriverPool as DP
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
+import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import SharedLogic.FarePolicy (getScheduledRideMinWalletBalance)
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.PassengerLuggage as SPL
 import Storage.Beam.IssueManagement ()
 import "lib-dashboard" Storage.Beam.SchemaInstances ()
+import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -360,14 +376,28 @@ latestBookingPerTransaction txnBookings = mapMaybe (`HashMap.lookup` latestByTxn
         [(b.transactionId, b) | b <- txnBookings]
 
 -- | Per-page lookups for the list, batched into one read per entity type instead of one per row,
--- so the response cost is a fixed number of round trips regardless of page size.
+-- so the response cost is a fixed number of round trips regardless of page size. It holds only what a
+-- list row shows, so another source (Zone Live Bookings reads ClickHouse) can fill it too.
 data ListPageContext = ListPageContext
-  { ridesByBookingId :: HashMap.HashMap Text QRideLite.RideLite,
-    pickupByBookingId :: HashMap.HashMap Text DLoc.Location,
+  { ridesByBookingId :: HashMap.HashMap Text ListRide,
+    pickupByBookingId :: HashMap.HashMap Text Common.LocationAPIEntity,
     phoneByRiderId :: HashMap.HashMap Text Text,
     driverByDriverId :: HashMap.HashMap Text (Text, Maybe Text),
     bookingCountByTxnId :: HashMap.HashMap Text Int,
-    cancellationByBookingId :: HashMap.HashMap Text DBCReason.BookingCancellationReason
+    cancellationByBookingId :: HashMap.HashMap Text ListCancellation
+  }
+
+-- | What a list row shows of a booking's ride.
+data ListRide = ListRide
+  { driverId :: Id DP.Person,
+    status :: DRide.RideStatus
+  }
+
+-- | What a list row shows of a booking's cancellation.
+data ListCancellation = ListCancellation
+  { source :: DBCReason.CancellationSource,
+    reasonCode :: Maybe Text,
+    additionalInfo :: Maybe Text
   }
 
 buildListPageContext :: Bool -> [QBookingLite.BookingLite] -> [QBookingLite.BookingLite] -> Flow ListPageContext
@@ -383,18 +413,22 @@ buildListPageContext includeCancelledRides txnBookings pageRows = do
   let ridesByBookingId =
         HashMap.fromListWith
           (\new old -> if old.status == DRide.CANCELLED then new else old)
-          [(ride.bookingId.getId, ride) | ride <- rides]
+          [(ride.bookingId.getId, ListRide {driverId = ride.driverId, status = ride.status}) | ride <- rides]
 
   -- Only history rows can be cancelled; the live view's statuses exclude them.
   cancellationReasons <- if includeCancelledRides then QBCReason.findAllByBookingIds bookingIds else pure []
-  let cancellationByBookingId = HashMap.fromList [(bcr.bookingId.getId, bcr) | bcr <- cancellationReasons]
+  let cancellationByBookingId =
+        HashMap.fromList
+          [ (bcr.bookingId.getId, ListCancellation {source = bcr.source, reasonCode = cancellationReasonCodeText bcr, additionalInfo = bcr.additionalInfo})
+            | bcr <- cancellationReasons
+          ]
 
   mappings <- QLM.getLatestStartByEntityIds (map (.getId) bookingIds)
   locations <- QL.getBookingLocs (map (.locationId) mappings)
   let locationById = HashMap.fromList [(loc.id.getId, loc) | loc <- locations]
       pickupByBookingId =
         HashMap.fromList
-          [ (mapping.entityId, loc)
+          [ (mapping.entityId, mkLocationAPIEntity loc)
             | mapping <- mappings,
               Just loc <- [HashMap.lookup mapping.locationId.getId locationById]
           ]
@@ -426,7 +460,7 @@ buildListItem ctx booking =
           bookingId = booking.id.getId,
           tripCategory = booking.tripCategory,
           scheduledAt = booking.startTime,
-          fromLocation = maybe emptyLocationAPIEntity mkLocationAPIEntity mbPickup,
+          fromLocation = fromMaybe emptyLocationAPIEntity mbPickup,
           toLocation = Nothing, -- list shows pickup only; the detail endpoint resolves the drop
           riderName = booking.riderName,
           riderPhoneNo = mbRiderPhoneNo,
@@ -441,8 +475,8 @@ buildListItem ctx booking =
           vehicleServiceTier = booking.vehicleServiceTier,
           vehicleServiceTierName = booking.vehicleServiceTierName,
           cancellationSource = castCancellationSource . (.source) <$> mbCancellation,
-          cancellationReasonCode = cancellationReasonCodeText =<< mbCancellation,
-          cancellationAdditionalInfo = (.additionalInfo) =<< mbCancellation,
+          cancellationReasonCode = (.reasonCode) =<< mbCancellation,
+          cancellationAdditionalInfo = textAsReceived <$> ((.additionalInfo) =<< mbCancellation),
           pickupArea = SL.areaToText <$> pickupAreaOf booking,
           dropArea = SL.areaToText <$> dropAreaOf booking,
           numberOfPassengers = booking.numberOfPassengers,
@@ -472,6 +506,11 @@ getScheduledBookingInfo merchantShortId opCity transactionId = do
     CQMOC.findByMerchantIdAndCity merchant.id opCity
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   booking <- findScheduledTransactionBooking merchant merchantOpCity transactionId
+  buildBookingInfo booking
+
+-- | The detail view of a booking, whatever its type: the scheduled check is the caller's.
+buildBookingInfo :: SRB.Booking -> Flow Common.ScheduledBookingInfoRes
+buildBookingInfo booking = do
   mbRide <- QRide.findActiveByRBId booking.id
   mbRiderPhoneNo <- fetchRiderPhone booking.riderId
   (mbDriverName, mbDriverPhoneNo) <- fetchDriverNameAndPhone (mbRide <&> (.driverId))
@@ -492,6 +531,8 @@ getScheduledBookingInfo merchantShortId opCity transactionId = do
         roundTrip = booking.roundTrip,
         returnTime = booking.returnTime,
         fromLocation = mkLocationAPIEntity booking.fromLocation,
+        -- the stops between pickup and drop, in order (a shared-route run has one per rider stop)
+        stops = map mkLocationAPIEntity booking.stops,
         toLocation = mkLocationAPIEntity <$> booking.toLocation,
         riderName = booking.riderName,
         riderPhoneNo = mbRiderPhoneNo,
@@ -541,7 +582,7 @@ buildReallocationHistory transactionId = do
           cancelledAt = if b.status == SRB.CANCELLED then Just b.updatedAt else Nothing,
           cancellationSource = castCancellationSource <$> maybe (mbBCReason <&> (.source)) Just (mbRide >>= (.cancelledBy) >>= (readMaybe . T.unpack)),
           cancellationReasonCode = cancellationReasonCodeText =<< mbBCReason,
-          cancellationAdditionalInfo = (.additionalInfo) =<< mbBCReason,
+          cancellationAdditionalInfo = textAsReceived <$> ((.additionalInfo) =<< mbBCReason),
           driverDistToPickupAtCancel = mbBCReason >>= (.driverDistToPickup)
         }
 
@@ -601,6 +642,25 @@ getScheduledBookingNearbyDrivers merchantShortId opCity transactionId mbLimit mb
     CQMOC.findByMerchantIdAndCity merchant.id opCity
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   booking <- findScheduledTransactionBooking merchant merchantOpCity transactionId
+  nearbyDriversForBooking True booking mbLimit mbMaxCancellationRatePercent mbMinCompletedRides mbMinRating mbOffset mbOnlyFavourites mbRadiusKm mbSortBy mbTags
+
+-- | Free drivers around a booking's pickup, whatever finds the booking (Zone Live Bookings also calls
+-- it, for scheduled and OTP bookings). A scheduled booking applies the scheduled tier rule (only some
+-- drivers until it opens to all near pickup); any other booking only needs a driver who selected its tier.
+nearbyDriversForBooking ::
+  Bool ->
+  SRB.Booking ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Int ->
+  Maybe Double ->
+  Maybe Int ->
+  Maybe Bool ->
+  Maybe Double ->
+  Maybe Common.NearbyDriverSortBy ->
+  Maybe Text ->
+  Flow Common.NearbyDriversRes
+nearbyDriversForBooking isScheduledBooking booking mbLimit mbMaxCancellationRatePercent mbMinCompletedRides mbMinRating mbOffset mbOnlyFavourites mbRadiusKm mbSortBy mbTags = do
   now <- getCurrentTime
   transporterConfig <-
     getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
@@ -615,19 +675,23 @@ getScheduledBookingNearbyDrivers merchantShortId opCity transactionId mbLimit mb
       offset = max 0 $ fromMaybe 0 mbOffset
       requiredTags = filter (not . T.null) . map T.strip $ maybe [] (T.splitOn ",") mbTags
       emptyRes = Common.NearbyDriversRes {radiusKm, searchedAt = now, totalCount = 0, drivers = []}
-  driverLocations <- nubBy (\x y -> x.driverId == y.driverId) <$> LF.nearBy booking.fromLocation.lat booking.fromLocation.lon (Just False) Nothing radiusMeters merchant.id Nothing Nothing Nothing
+  driverLocations <- nubBy (\x y -> x.driverId == y.driverId) <$> LF.nearBy booking.fromLocation.lat booking.fromLocation.lon (Just False) Nothing radiusMeters booking.providerId Nothing Nothing Nothing
   let driverIds = (.driverId) <$> driverLocations
   if null driverIds
     then pure emptyRes
     else do
       -- One batched mGet over LTS redis (primary + secondary) for the whole pool.
-      driverPool <- DPD.getDriverPoolDataBatch (cast <$> driverIds)
+      provider <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+      driverPool <-
+        DPD.getDriverPoolDataBatch (cast <$> driverIds)
+          >>= DPDBuilder.refreshPreferenceLocks provider.onlinePayment (fromMaybe False provider.prepaidSubscriptionAndWalletEnabled)
       let poolByDriver = Map.fromList [(pd.driverId, pd) | pd <- driverPool]
 
           driverTagTexts pd =
             LYT.getTagNameValue . LYTU.removeTagExpiry <$> LYTU.filterExpiredTags' now (fromMaybe [] pd.driverTag)
           tierEligible tags =
-            GND.scheduledTierEligibleForDriver True scheduledOpenToAll tags cityServiceTiersHashMap booking.vehicleServiceTier
+            not isScheduledBooking
+              || GND.scheduledTierEligibleForDriver True scheduledOpenToAll tags cityServiceTiersHashMap booking.vehicleServiceTier
           isEligible pd tags =
             pd.enabled
               && not pd.blocked
@@ -726,10 +790,17 @@ postScheduledBookingAssign merchantShortId opCity transactionId _mbRequestorId r
     CQMOC.findByMerchantIdAndCity merchant.id opCity
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
   booking <- findScheduledTransactionBooking merchant merchantOpCity transactionId
+  -- a cancelled run (an earlier assignment's failure undid it, ops dropped it) says so, before anything else
+  when (booking.status == SRB.CANCELLED) $ throwError (BookingInvalidStatus ("Booking " <> booking.id.getId <> " is cancelled"))
+  -- a shared-route run is assigned once the rider platform has confirmed a seat on it: the assignment is told to the
+  -- seats, and a run no seat knows cannot be (the rider platform sends the seats when it finalises the session)
+  when (DTC.isSharedRouteTrip booking.tripCategory && fromMaybe 0 booking.numberOfPassengers == 0) $
+    throwError (InvalidRequest "No rider has a confirmed seat on this run yet: assign a driver once the rider platform has sent its seats")
   let driverPersonId = cast req.driverId :: Id DP.Person
   -- driver's vehicle must be able to serve the booking's service tier (same check the fleet-assign uses)
   vehicle <- QVehicle.findById driverPersonId >>= fromMaybeM (VehicleNotFound driverPersonId.getId)
-  unless (booking.vehicleServiceTier `elem` vehicle.selectedServiceTiers) $
+  servesTier <- DPLocks.hasTierSelected Nothing Nothing vehicle booking.vehicleServiceTier
+  unless servesTier $
     throwError (InvalidRequest "Booking's service tier is not in driver's selected service tiers")
   void $ UIDriver.acceptScheduledBooking (driverPersonId, merchant.id, merchantOpCity.id) req.clientId booking.id (Just DRide.AssignedByOps)
   pure APISuccess.Success
@@ -808,7 +879,7 @@ getScheduledBookingOpsNotes merchantOperatingCityId transactionId = do
         { id = comment.id.getId,
           authorId = comment.authorId.getId,
           authorName = Nothing,
-          content = comment.comment,
+          content = textAsReceived comment.comment,
           createdAt = comment.createdAt
         }
 
@@ -842,7 +913,8 @@ getOrCreateScheduledBookingIssueReport booking =
               categoryName = Nothing,
               subCategoryName = Nothing,
               botLabel = Nothing,
-              triggerNotification = Nothing
+              triggerNotification = Nothing,
+              bookingId = Nothing
             }
           AUI.driverIssueHandle
           Issue.DRIVER

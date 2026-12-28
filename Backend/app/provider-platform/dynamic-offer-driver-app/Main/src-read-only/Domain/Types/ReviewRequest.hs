@@ -41,11 +41,25 @@ data DocumentDetail = DocumentDetail
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data EntityType = DRIVER | VEHICLE | FLEET_OWNER deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data EntityType
+  = DRIVER
+  | VEHICLE
+  | FLEET_OWNER
+  | PERMIT_APPLICATION
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data RequestStatus = IN_PROGRESS | COMPLETED | REJECTED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data RequestStatus
+  = IN_PROGRESS
+  | COMPLETED
+  | REJECTED
+  | CANCELLED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-data RequestType = BOT_REVIEW deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data RequestType
+  = BOT_REVIEW
+  | PERMIT_DTO_REVIEW
+  | PERMIT_DC_REVIEW
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''EntityType)
 

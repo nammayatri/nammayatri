@@ -25,6 +25,8 @@ module Domain.Action.Dashboard.Ride
     getRideKaptureList,
     getRideTripRoute,
     getRidePickupRoute,
+    getRideTripRouteForMerchant,
+    getRidePickupRouteForMerchant,
     postRideSyncMultiple,
     postRidePayoutOfferSync,
     validateMultipleRideSyncReq,
@@ -42,6 +44,7 @@ import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified Dashboard.Common
 import qualified "lib-dashboard" Dashboard.Common.RideDebug as ProviderCommon
 import Data.Coerce (coerce)
+import qualified Data.HashMap.Strict as HM
 import qualified Data.List as DL
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.RideFlowDebug as RideFlowDebug
@@ -60,12 +63,13 @@ import Domain.Types.LocationAddress
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.OfferEntity as DOfferEntity
 import qualified Domain.Types.Person as DP
+import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified Domain.Types.PersonFlowStatus as DPFS
 import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.SearchRequest as Fields
-import Domain.Types.TranslationKey (textAsReceived)
+import Domain.Types.TranslationKey (optionalTranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Environment
 import Kernel.Beam.Functions as B
@@ -79,6 +83,7 @@ import Kernel.Storage.Esqueleto hiding (count, isNothing, on)
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import Kernel.Tools.Logging
+import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Error
@@ -97,7 +102,6 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrderOffer as QPaymentOrderO
 import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
-import qualified SharedLogic.BookingDeposit as BookingDeposit
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import SharedLogic.DriverNumber (getDriverMobileNumber)
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
@@ -105,7 +109,10 @@ import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Payment as SPayment
+import SharedLogic.Quote (findServiceTierText)
 import qualified SharedLogic.Ride
+import "lib-dashboard" Storage.Beam.SchemaInstances ()
+import qualified SharedLogic.RiderPayment.Charge as Charge
 import Storage.CachedQueries.Merchant (findByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
@@ -116,6 +123,7 @@ import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.FareBreakup as QFareBreakup
 import qualified Storage.Queries.OfferEntity as QOfferEntity
 import qualified Storage.Queries.Person as QP
+import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSearchRequest
@@ -286,7 +294,19 @@ getRideList merchantShortId _ mbLimit mbOffset mbBookingStatus mbReqShortRideId 
     _ -> pure ()
   rideItems <- B.runInReplica $ QRide.findAllRideItems merchant.id limit_ offset_ mbBookingStatus mbShortRideId mbCustomerPhoneDBHash mbDriverPhoneHash mbFrom mbTo now
   logDebug (T.pack "rideItems: " <> T.pack (show $ length rideItems))
-  rideListItems <- traverse buildRideListItem rideItems
+  let allAgentIds = mapMaybe (.dashboardAgentId) rideItems
+  dashboardPersons <-
+    if null allAgentIds
+      then pure []
+      else do
+        result <- try $ runInDashboardDb $ QDashboardPerson.findAllByIds (map Id allAgentIds)
+        case result of
+          Right persons -> pure persons
+          Left (_ :: SomeException) -> do
+            logError "Dashboard DB lookup failed, proceeding without agent names"
+            pure []
+  let agentNameMap = HM.fromList [(getId p.id, p.firstName <> " " <> p.lastName) | p <- dashboardPersons]
+  rideListItems <- traverse (buildRideListItem agentNameMap) rideItems
   let count = length rideListItems
   let summary = Common.Summary {totalCount = 10000, count}
   pure Common.RideListRes {totalItems = count, summary, rides = rideListItems}
@@ -294,11 +314,12 @@ getRideList merchantShortId _ mbLimit mbOffset mbBookingStatus mbReqShortRideId 
     maxLimit = 20
     defaultLimit = 10
 
-buildRideListItem :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => QRide.RideItem -> m Common.RideListItem
-buildRideListItem QRide.RideItem {..} = do
+buildRideListItem :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => HM.HashMap Text Text -> QRide.RideItem -> m Common.RideListItem
+buildRideListItem agentNameMap QRide.RideItem {..} = do
   customerPhoneNo <- mapM decrypt person.mobileNumber
   driverPhoneNo <- fromMaybe "" <$> getDriverMobileNumber ride
   let fareProductType = mkFareProductType bookingDetails
+  let dashboardAgentName = dashboardAgentId >>= (`HM.lookup` agentNameMap)
   pure
     Common.RideListItem
       { rideShortId = coerce @(ShortId DRide.Ride) @(ShortId Common.Ride) ride.shortId,
@@ -314,6 +335,9 @@ buildRideListItem QRide.RideItem {..} = do
         fareProductType = fareProductType,
         tripCategory = getTripCategory tripCategory fareProductType,
         isSafetyPlus = ride.isSafetyPlus,
+        isDashboardRequest = isDashboardRequest,
+        dashboardAgentId = dashboardAgentId,
+        dashboardAgentName = dashboardAgentName,
         ..
       }
 
@@ -423,7 +447,7 @@ rideInfo merchantId mbLanguage reqRideId = do
   person <- B.runInReplica $ QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
   mbOfferInfo <- getRideOfferInfo mbLanguage booking ride person
   translatedTierName <- forM booking.serviceTierName $ \tierName -> case mbLanguage of
-    Just language -> CQTranslations.findTranslatedTextOrOpsText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
+    Just language -> translatedTextWithFallback tierName <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) tierName
     Nothing -> pure (textAsReceived tierName)
   mbBCReason <-
     if ride.status == DRide.CANCELLED
@@ -450,6 +474,15 @@ rideInfo merchantId mbLanguage reqRideId = do
   let fareProductType = mkFareProductType booking.bookingDetails
   mbSos <- SafetyCQSos.findByRideId (cast ride.id)
   let mbSosId = (cast @SafetyDSos.Sos @Dashboard.Common.Sos . (.id)) <$> mbSos
+  dashboardAgentName <- case booking.dashboardAgentId of
+    Just agentId -> do
+      result <- try $ runInDashboardDb $ QDashboardPerson.findById (Id agentId)
+      case result of
+        Right mbPerson -> pure $ fmap (\(p :: DDashboardPerson.Person) -> p.firstName <> " " <> p.lastName) mbPerson
+        Left (_ :: SomeException) -> do
+          logError "Dashboard DB lookup failed in rideInfo, proceeding without agent name"
+          pure Nothing
+    Nothing -> pure Nothing
   -- The card the ride was charged to, found the same way as for the rider's own booking screen. A cash ride has
   -- no payment order, so no card.
   mbPaymentOrder <- B.runInReplica $ QPaymentOrder.findByDomainEntityId ride.id.getId
@@ -516,7 +549,10 @@ rideInfo merchantId mbLanguage reqRideId = do
         isScheduled = booking.isScheduled,
         customerId = Just (cast booking.riderId),
         paymentStatus = Just ride.paymentStatus,
-        cardInfo = (\card -> Common.RideCardDetails {cardBrand = card.cardBrand, cardType = card.cardType, cardLastFourDigits = card.cardLastFourDigits}) <$> mbCardInfo
+        cardInfo = (\card -> Common.RideCardDetails {cardBrand = card.cardBrand, cardType = card.cardType, cardLastFourDigits = card.cardLastFourDigits}) <$> mbCardInfo,
+        isDashboardRequest = booking.isDashboardRequest,
+        dashboardAgentId = booking.dashboardAgentId,
+        dashboardAgentName = dashboardAgentName
       }
 
 getRideOfferInfo :: Maybe Language -> DB.Booking -> DRide.Ride -> DP.Person -> Flow (Maybe Common.RideOfferInfo)
@@ -535,7 +571,7 @@ getRideOfferInfo mbLanguage booking ride person =
         | otherwise -> (,Nothing) <$> getDiscountOfferStatus ride.id rideOffer.offerId
     let mbOffer = listToMaybe $ catMaybes [mbRideOffer, mbBookingOffer]
     translatedOfferTitle <- fmap join . forM mbOffer $ \offer -> case mbLanguage of
-      Just _ -> CQTranslations.findOptionalTranslatedText booking.merchantOperatingCityId mbLanguage (Offer_Title offer.offerId) offer.offerTitle
+      Just _ -> optionalTranslatedText offer.offerTitle <$> CQTranslations.findTextByKey booking.merchantOperatingCityId mbLanguage (Offer_Title offer.offerId)
       Nothing -> pure (textAsReceived <$> offer.offerTitle)
     pure
       Common.RideOfferInfo
@@ -637,10 +673,14 @@ bookingCancel ::
     EsqDBReplicaFlow m r,
     ServiceFlow m r,
     EncFlow m r,
+    MonadMask m,
     SchedulerFlow r,
     Finance.HasActorInfo m r,
     HasShortDurationRetryCfg r c,
     HasKafkaProducer r,
+    CoreMetrics m,
+    HasRequestId r,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
     HasField "blackListedJobs" r [Text],
     HasFlowEnv m r '["maxNotificationShards" ::: Int]
   ) =>
@@ -659,7 +699,7 @@ bookingCancel Common.BookingCancelledReq {bookingId = reqBookingId} = do
   _ <- QBPL.makeAllInactiveByBookingId booking.id
   _ <- whenJust mbRide $ \ride -> void $ QRide.updateStatus ride.id DRide.CANCELLED
   void $ QBCReason.upsert bookingCancellationReason
-  void $ withTryCatch "dashboardCancelRide:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
+  void $ withTryCatch "dashboardCancelRide:unwindCharges" $ Charge.unwind booking
   where
     isBookingCancellable booking =
       booking.status `elem` [DTB.NEW, DTB.CONFIRMED, DTB.AWAITING_REASSIGNMENT, DTB.TRIP_ASSIGNED]
@@ -735,7 +775,15 @@ getRideTripRoute ::
   Double ->
   Double ->
   Flow Maps.GetRoutesResp
-getRideTripRoute merchantShortId _ rideId pickupLocationLat pickupLocationLon =
+getRideTripRoute merchantShortId _ = getRideTripRouteForMerchant merchantShortId
+
+getRideTripRouteForMerchant ::
+  ShortId DM.Merchant ->
+  Id Common.Ride ->
+  Double ->
+  Double ->
+  Flow Maps.GetRoutesResp
+getRideTripRouteForMerchant merchantShortId rideId pickupLocationLat pickupLocationLon =
   mkGetLocation merchantShortId rideId pickupLocationLat pickupLocationLon False
 
 getRidePickupRoute ::
@@ -745,7 +793,15 @@ getRidePickupRoute ::
   Double ->
   Double ->
   Flow Maps.GetRoutesResp
-getRidePickupRoute merchantShortId _ rideId currLocationLat currLocationLon =
+getRidePickupRoute merchantShortId _ = getRidePickupRouteForMerchant merchantShortId
+
+getRidePickupRouteForMerchant ::
+  ShortId DM.Merchant ->
+  Id Common.Ride ->
+  Double ->
+  Double ->
+  Flow Maps.GetRoutesResp
+getRidePickupRouteForMerchant merchantShortId rideId currLocationLat currLocationLon =
   mkGetLocation merchantShortId rideId currLocationLat currLocationLon True
 
 postRideSyncMultiple ::

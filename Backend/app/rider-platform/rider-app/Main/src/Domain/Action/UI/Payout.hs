@@ -281,7 +281,7 @@ callPayoutService payoutOrder payoutConfig person = do
 notifyPersonOnAmountCredit :: (PayoutSettlementFlow m r) => DP.Person -> m ()
 notifyPersonOnAmountCredit person = do
   let pnKey = RiderPush_Referral_BonusEarned
-  mbMerchantPN <- CPN.findMatchingMerchantPNInRideFlowByKey person.merchantOperatingCityId pnKey Nothing Nothing person.language []
+  mbMerchantPN <- CPN.findMatchingMerchantPNByKey person.merchantOperatingCityId pnKey Nothing Nothing person.language Nothing
   whenJust mbMerchantPN $ \merchantPN -> do
     let entityData = Notify.NotifReq {title = merchantPN.title, message = merchantPN.body}
     Notify.notifyPersonOnEvents person entityData merchantPN.fcmNotificationType (Just merchantPN.notificationCategory)

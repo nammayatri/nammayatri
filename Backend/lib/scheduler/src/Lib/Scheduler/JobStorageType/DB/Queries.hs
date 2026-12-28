@@ -52,6 +52,7 @@ instance (JobProcessor t) => FromTType'' BeamST.SchedulerJob (AnyJob t) where
             status = status,
             jobInfo = anyJobInfo,
             parentJobId = Id parentJobId,
+            revivalCount = fromMaybe 0 revivalCount,
             merchantId = Id <$> merchantId,
             merchantOperatingCityId = Id <$> merchantOperatingCityId
           }
@@ -71,6 +72,7 @@ instance (JobProcessor t) => ToTType'' BeamST.SchedulerJob (AnyJob t) where
         BeamST.currErrors = currErrors,
         BeamST.status = status,
         BeamST.parentJobId = getId parentJobId,
+        BeamST.revivalCount = Just revivalCount,
         BeamST.merchantId = getId <$> merchantId,
         BeamST.merchantOperatingCityId = getId <$> merchantOperatingCityId
       }
@@ -194,7 +196,7 @@ getReadyTasks mbMaxShards = do
   now <- getCurrentTime
   shardId <-
     case mbMaxShards of
-      Just maxShards -> (`mod` maxShards) . fromIntegral <$> Hedis.incr getShardIdKey
+      Just maxShards -> (`mod` maxShards) . fromIntegral <$> Hedis.incr Hedis.ApproxCounter getShardIdKey
       Nothing -> pure 0 -- wouldn't be used to fetch jobs in case of nothing
   res <- findAllWithOptionsKVScheduler [Se.And ([Se.Is BeamST.status $ Se.Eq Pending, Se.Is BeamST.scheduledAt $ Se.LessThanOrEq (T.utcToLocalTime T.utc now)] <> [Se.Is BeamST.shardId $ Se.Eq shardId | isJust mbMaxShards])] (Se.Asc BeamST.scheduledAt) Nothing Nothing
   return $ zip res (map (const "rndm") [1 .. length res])
@@ -261,7 +263,8 @@ reSchedule (Id jobId) newScheduleTime = do
   now <- getCurrentTime
   updateWithKVScheduler
     [ Se.Set BeamST.updatedAt (T.utcToLocalTime T.utc now),
-      Se.Set BeamST.scheduledAt (T.utcToLocalTime T.utc newScheduleTime)
+      Se.Set BeamST.scheduledAt (T.utcToLocalTime T.utc newScheduleTime),
+      Se.Set BeamST.revivalCount (Just 0)
     ]
     [Se.Is BeamST.id (Se.Eq jobId)]
 
@@ -270,6 +273,7 @@ reviveJobs jobIds = do
   now <- getCurrentTime
   updateWithKVScheduler
     [ Se.Set BeamST.status Pending,
+      Se.Set BeamST.revivalCount (Just 0),
       Se.Set BeamST.scheduledAt (T.utcToLocalTime T.utc now),
       Se.Set BeamST.updatedAt (T.utcToLocalTime T.utc now)
     ]

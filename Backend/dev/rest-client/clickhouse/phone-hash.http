@@ -1,0 +1,370 @@
+# Ride-list phone filter against bpp_transaction_join.
+# Run top to bottom: drop, create, insert, check, ride list, drop.
+# Needs ENABLE_CLICKHOUSE=True. `to` is more than 6 hours ago, so the list reads ClickHouse.
+# URL city is Chennai: that is booking_merchant_operating_city_id f8e9db0a-96c8-49e4-942a-3e3f7265d2da.
+#
+# customerPhoneNo 9999900001 and driverPhoneNo 9999900002 are the local-testing-data seed phones.
+# hashshown1 is the Haskell `show` of the hash, with backslashes kept as characters.
+# hashshown0 is what ClickHouse reads when that show text is an unescaped literal.
+# hashshown2 is the raw 32 hash bytes, the same as Postgres. The phone filter does not match it.
+# To keep the old match on hashshown0, DbHash unescapes `show` the way ClickHouse reads a string, then addQuotes escapes the result.
+# The short-id calls do not use the hash and return their row on both builds.
+
+@driver-offer-bpp-host = http://localhost:8016
+@directDashboardToken = local-admin-token-bangalore-namma-yatri
+
+@empty =
+@clickhouse-driver-offer-bpp = http://localhost:8123
+@clickhouse-password = {{empty}}
+@dbName = atlas_driver_offer_bpp
+
+###
+
+# @name dropPhoneHashTable
+
+POST {{clickhouse-driver-offer-bpp}}
+Authorization: Basic default:{{clickhouse-password}}
+content-type: text/html
+
+DROP TABLE IF EXISTS {{dbName}}.bpp_transaction_join
+
+###
+
+# @name createPhoneHashTable
+
+POST {{clickhouse-driver-offer-bpp}}
+Authorization: Basic default:{{clickhouse-password}}
+content-type: text/html
+
+CREATE TABLE IF NOT EXISTS {{dbName}}.bpp_transaction_join (
+    `booking_customer_name` Nullable(String),
+    `booking_trip_category` String,
+    `booking_display_booking_id` Nullable(String),
+    `ride_short_id` String,
+    `ride_currency` Nullable(String),
+    `ride_created_at` DateTime,
+    `rider_details_cancellation_dues` String,
+    `rider_details_created_at` DateTime,
+    `rider_details_currency` String,
+    `rider_details_dispute_chances_used` String,
+    `rider_details_first_ride_id` Nullable(String),
+    `rider_details_has_taken_valid_ride` String,
+    `rider_details_has_taken_valid_ride_at` Nullable(DateTime),
+    `rider_details_id` String,
+    `rider_details_bap_id` Nullable(String),
+    `rider_details_is_device_id_exists` Nullable(String),
+    `rider_details_is_flag_confirmed` Nullable(String),
+    `rider_details_merchant_id` String,
+    `rider_details_mobile_country_code` String,
+    `rider_details_cancellation_dues_paid` String,
+    `rider_details_no_of_times_canellation_dues_paid` String,
+    `rider_details_no_of_times_waive_off_used` String,
+    `rider_details_waived_off_amount` String,
+    `rider_details_cancelled_rides` String,
+    `rider_details_total_bookings` String,
+    `rider_details_completed_rides` String,
+    `rider_details_valid_cancellations` String,
+    `rider_details_cancellation_due_rides` String,
+    `rider_details_mobile_number_encrypted` String,
+    `rider_details_mobile_number_hash` String,
+    `rider_details_night_safety_checks` String,
+    `rider_details_otp_code` Nullable(String),
+    `rider_details_payout_flag_reason` Nullable(String),
+    `rider_details_referral_code` Nullable(String),
+    `rider_details_referred_at` Nullable(DateTime),
+    `rider_details_referred_by_driver` Nullable(String),
+    `rider_details_updated_at` DateTime,
+    `ride_details_created_at` Nullable(DateTime),
+    `ride_details_default_service_tier_name` Nullable(String),
+    `ride_details_driver_country_code` Nullable(String),
+    `ride_details_driver_name` String,
+    `ride_details_driver_number_hash` Nullable(String),
+    `ride_details_driver_number_encrypted` Nullable(String),
+    `ride_details_fleet_owner_id` Nullable(String),
+    `ride_details_rc_id` Nullable(String),
+    `ride_details_id` String,
+    `ride_details_vehicle_age` Nullable(String),
+    `ride_details_vehicle_class` Nullable(String),
+    `ride_details_vehicle_color` Nullable(String),
+    `ride_details_vehicle_model` Nullable(String),
+    `ride_details_vehicle_number` String,
+    `ride_details_vehicle_variant` Nullable(String),
+    `booking_provider_id` String,
+    `booking_merchant_operating_city_id` String,
+    `booking_estimated_fare` Nullable(String),
+    `booking_estimated_distance` Nullable(String),
+    `ride_travelled_distance` Nullable(String),
+    `ride_fare` Nullable(String),
+    `ride_fare_amount` String,
+    `ride_fleet_owner_id` Nullable(String),
+    `ride_driver_id` String,
+    `ride_booking_id` Nullable(String),
+    `ride_sos_id` Nullable(String),
+    `ride_driver_deviated_from_route` Nullable(String),
+    `ride_safety_alert_triggered` Nullable(String),
+    `ride_status` String,
+    `ride_trip_start_time` Nullable(DateTime),
+    `ride_trip_end_time` Nullable(DateTime),
+    `ride_driver_arrival_time` Nullable(DateTime),
+    `ride_payout_request_id` Nullable(String),
+    `booking_payment_instrument` Nullable(String),
+    `booking_payment_method_id` Nullable(String),
+    `fleet_name` Nullable(String),
+    `fleet_owner_name` Nullable(String),
+    `fleet_mobile_number` Nullable(String),
+    `fleet_mobile_number_hash` Nullable(String),
+    `vehicle_manufacturer` Nullable(String),
+    `vehicle_model` Nullable(String),
+    `ride_tags` Nullable(String),
+    `version` DateTime
+) ENGINE = ReplacingMergeTree(version)
+ORDER BY (ride_details_id)
+
+###
+
+# @name insertPhoneHashShown
+
+# hashshown1. Backslashes are doubled so ClickHouse keeps the show text. The phone filter does not match this row.
+
+POST {{clickhouse-driver-offer-bpp}}
+Authorization: Basic default:{{clickhouse-password}}
+content-type: text/html
+
+INSERT INTO {{dbName}}.bpp_transaction_join (
+        ride_short_id, ride_created_at, ride_status, ride_driver_id, ride_details_id,
+        ride_details_driver_name, ride_details_vehicle_number, ride_details_driver_number_hash,
+        ride_fare_amount, booking_provider_id, booking_merchant_operating_city_id, booking_trip_category,
+        rider_details_id, rider_details_merchant_id, rider_details_created_at, rider_details_updated_at,
+        rider_details_currency, rider_details_mobile_country_code, rider_details_mobile_number_encrypted,
+        rider_details_mobile_number_hash, rider_details_cancellation_dues, rider_details_cancellation_dues_paid,
+        rider_details_waived_off_amount, rider_details_dispute_chances_used,
+        rider_details_no_of_times_canellation_dues_paid, rider_details_no_of_times_waive_off_used,
+        rider_details_cancelled_rides, rider_details_total_bookings, rider_details_completed_rides,
+        rider_details_valid_cancellations, rider_details_cancellation_due_rides,
+        rider_details_has_taken_valid_ride, rider_details_night_safety_checks, version
+) VALUES (
+        'hashshown1', '2024-01-15 10:00:00', 'COMPLETED', 'favorit-auto1-0000000000000000000000',
+        'aaaa0001-0000-4000-8000-000000000001', 'seed_driver', 'KA01HA0001',
+        '"I\\r\\139\\SOVD\\214\\142\\219^Xk\\152\\169tD\\227\\229O\\207w\\138-b~$Q\\227\\134\\213bi"',
+        '100.0', '7f7896dd-787e-4a0b-8675-e9e6fe93bb8f', 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da',
+        'OneWay_OneWayOnDemandDynamicOffer', 'bbbb0001-0000-4000-8000-000000000001',
+        '7f7896dd-787e-4a0b-8675-e9e6fe93bb8f', '2024-01-15 10:00:00', '2024-01-15 10:00:00',
+        'INR', '+91', '0.1.0|1|pw8GaBhQDD7vibd+HR13eV1JNYGZ8WBb0w2b6yUC+FJVf3jkvDw+whhLUn78e37JcRT7NaXwQhJBVjRKQQ==',
+        '"c\\FS\\DEL\\194\\NULv\\131W\\150\\134o\\n1\\158m~/\\251\\b\\td\\149\\204\\228\\193\\147\\169\\219\\232\\210\\SOH\\153"',
+        '0.0', '0.0', '0.0', '0', '0', '0', '0', '1', '1', '0', '0', 'false', 'false', '2024-01-15 10:00:00'
+)
+
+###
+
+# @name insertPhoneHashRaw
+
+# hashshown2. Rider hash is the same 32 bytes as atlas_app.person.mobile_number_hash. unhex is ClickHouse decode(hex). The phone filter does not match this row.
+
+POST {{clickhouse-driver-offer-bpp}}
+Authorization: Basic default:{{clickhouse-password}}
+content-type: text/html
+
+INSERT INTO {{dbName}}.bpp_transaction_join (
+        ride_short_id, ride_created_at, ride_status, ride_driver_id, ride_details_id,
+        ride_details_driver_name, ride_details_vehicle_number, ride_details_driver_number_hash,
+        ride_fare_amount, booking_provider_id, booking_merchant_operating_city_id, booking_trip_category,
+        rider_details_id, rider_details_merchant_id, rider_details_created_at, rider_details_updated_at,
+        rider_details_currency, rider_details_mobile_country_code, rider_details_mobile_number_encrypted,
+        rider_details_mobile_number_hash, rider_details_cancellation_dues, rider_details_cancellation_dues_paid,
+        rider_details_waived_off_amount, rider_details_dispute_chances_used,
+        rider_details_no_of_times_canellation_dues_paid, rider_details_no_of_times_waive_off_used,
+        rider_details_cancelled_rides, rider_details_total_bookings, rider_details_completed_rides,
+        rider_details_valid_cancellations, rider_details_cancellation_due_rides,
+        rider_details_has_taken_valid_ride, rider_details_night_safety_checks, version
+) VALUES (
+        'hashshown2', '2024-01-15 10:00:00', 'COMPLETED', 'favorit-auto1-0000000000000000000000',
+        'aaaa0003-0000-4000-8000-000000000003', 'seed_driver', 'KA01HA0001',
+        '"I\r\139\SOVD\214\142\219^Xk\152\169tD\227\229O\207w\138-b~$Q\227\134\213bi"',
+        '100.0', '7f7896dd-787e-4a0b-8675-e9e6fe93bb8f', 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da',
+        'OneWay_OneWayOnDemandDynamicOffer', 'bbbb0001-0000-4000-8000-000000000001',
+        '7f7896dd-787e-4a0b-8675-e9e6fe93bb8f', '2024-01-15 10:00:00', '2024-01-15 10:00:00',
+        'INR', '+91', '0.1.0|1|pw8GaBhQDD7vibd+HR13eV1JNYGZ8WBb0w2b6yUC+FJVf3jkvDw+whhLUn78e37JcRT7NaXwQhJBVjRKQQ==',
+        unhex('631c7fc20076835796866f0a319e6d7e2ffb08096495cce4c193a9dbe8d20199'),
+        '0.0', '0.0', '0.0', '0', '0', '0', '0', '1', '1', '0', '0', 'false', 'false', '2024-01-15 10:00:00'
+)
+
+###
+
+# @name insertPhoneHashOld
+
+# hashshown0. Backslashes are left for ClickHouse to read. This is the row the phone filter returns.
+
+POST {{clickhouse-driver-offer-bpp}}
+Authorization: Basic default:{{clickhouse-password}}
+content-type: text/html
+
+INSERT INTO {{dbName}}.bpp_transaction_join (
+        ride_short_id, ride_created_at, ride_status, ride_driver_id, ride_details_id,
+        ride_details_driver_name, ride_details_vehicle_number, ride_details_driver_number_hash,
+        ride_fare_amount, booking_provider_id, booking_merchant_operating_city_id, booking_trip_category,
+        rider_details_id, rider_details_merchant_id, rider_details_created_at, rider_details_updated_at,
+        rider_details_currency, rider_details_mobile_country_code, rider_details_mobile_number_encrypted,
+        rider_details_mobile_number_hash, rider_details_cancellation_dues, rider_details_cancellation_dues_paid,
+        rider_details_waived_off_amount, rider_details_dispute_chances_used,
+        rider_details_no_of_times_canellation_dues_paid, rider_details_no_of_times_waive_off_used,
+        rider_details_cancelled_rides, rider_details_total_bookings, rider_details_completed_rides,
+        rider_details_valid_cancellations, rider_details_cancellation_due_rides,
+        rider_details_has_taken_valid_ride, rider_details_night_safety_checks, version
+) VALUES (
+        'hashshown0', '2024-01-15 10:00:00', 'COMPLETED', 'favorit-auto1-0000000000000000000000',
+        'aaaa0002-0000-4000-8000-000000000002', 'seed_driver', 'KA01HA0001',
+        '"I\r\139\SOVD\214\142\219^Xk\152\169tD\227\229O\207w\138-b~$Q\227\134\213bi"',
+        '100.0', '7f7896dd-787e-4a0b-8675-e9e6fe93bb8f', 'f8e9db0a-96c8-49e4-942a-3e3f7265d2da',
+        'OneWay_OneWayOnDemandDynamicOffer', 'bbbb0001-0000-4000-8000-000000000001',
+        '7f7896dd-787e-4a0b-8675-e9e6fe93bb8f', '2024-01-15 10:00:00', '2024-01-15 10:00:00',
+        'INR', '+91', '0.1.0|1|pw8GaBhQDD7vibd+HR13eV1JNYGZ8WBb0w2b6yUC+FJVf3jkvDw+whhLUn78e37JcRT7NaXwQhJBVjRKQQ==',
+        '"c\FS\DEL\194\NULv\131W\150\134o\n1\158m~/\251\b\td\149\204\228\193\147\169\219\232\210\SOH\153"',
+        '0.0', '0.0', '0.0', '0', '0', '0', '0', '1', '1', '0', '0', 'false', 'false', '2024-01-15 10:00:00'
+)
+
+###
+
+# @name selectPhoneHashRows
+
+POST {{clickhouse-driver-offer-bpp}}
+Authorization: Basic default:{{clickhouse-password}}
+content-type: text/html
+
+SELECT
+    ride_short_id,
+    ride_details_id,
+    booking_provider_id,
+    booking_merchant_operating_city_id,
+    ride_created_at,
+    rider_details_mobile_number_hash,
+    ride_details_driver_number_hash
+FROM {{dbName}}.bpp_transaction_join FINAL
+WHERE ride_short_id IN ('hashshown1', 'hashshown0', 'hashshown2')
+ORDER BY ride_short_id
+FORMAT JSON
+
+###
+
+# @name selectPhoneHashHex
+
+# hashshown1 keeps backslash bytes (5C). hashshown0 is that text after ClickHouse reads the escapes. hashshown2 is 32 bytes and starts with 63.
+
+POST {{clickhouse-driver-offer-bpp}}
+Authorization: Basic default:{{clickhouse-password}}
+content-type: text/html
+
+SELECT
+    ride_short_id,
+    length(rider_details_mobile_number_hash) AS rider_len,
+    hex(rider_details_mobile_number_hash) AS rider_hex,
+    length(ride_details_driver_number_hash) AS driver_len,
+    hex(ride_details_driver_number_hash) AS driver_hex
+FROM {{dbName}}.bpp_transaction_join FINAL
+WHERE ride_short_id IN ('hashshown1', 'hashshown0', 'hashshown2')
+ORDER BY ride_short_id
+FORMAT JSON
+
+###
+
+# atlas_dev / atlas_dashboard. Ride list is PROVIDER_MANAGEMENT/RIDE/GET_RIDE_LIST
+# and needs city-operations.ride.read. Chennai must be on the merchant and on
+# this token's merchant_access. Capability and merchant_access are cached for
+# 10 minutes (dsh:caps:*, dsh:macc:*).
+
+# export ENABLE_CLICKHOUSE=True
+
+# UPDATE atlas_dashboard.merchant
+# SET supported_operating_cities = supported_operating_cities || ARRAY['Chennai']
+# WHERE short_id = 'NAMMA_YATRI_PARTNER'
+#   AND NOT ('Chennai' = ANY (supported_operating_cities));
+
+# UPDATE atlas_dashboard.merchant
+# SET server_names = server_names || ARRAY['DRIVER_OFFER_BPP_MANAGEMENT']
+# WHERE short_id = 'NAMMA_YATRI_PARTNER'
+#   AND NOT ('DRIVER_OFFER_BPP_MANAGEMENT' = ANY (server_names));
+
+# INSERT INTO atlas_dashboard.merchant_access
+#     (id, person_id, merchant_id, merchant_short_id, operating_city, created_at)
+# SELECT gen_random_uuid()::text, rt.person_id, m.id, m.short_id, 'Chennai', now()
+# FROM atlas_dashboard.registration_token rt
+# JOIN atlas_dashboard.merchant m ON m.short_id = 'NAMMA_YATRI_PARTNER'
+# WHERE rt.token = 'local-admin-token-bangalore-namma-yatri'
+#   AND NOT EXISTS (
+#     SELECT 1 FROM atlas_dashboard.merchant_access ma
+#     WHERE ma.person_id = rt.person_id
+#       AND ma.merchant_id = m.id
+#       AND ma.operating_city::text = 'Chennai'
+#   );
+
+# INSERT INTO atlas_dashboard.capability (id, domain, description, is_system)
+# VALUES ('city-operations.ride.read', 'city-operations', '', false)
+# ON CONFLICT DO NOTHING;
+
+# INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id)
+# VALUES
+#     ('city-operations.ride.read', 'DASHBOARD', 'PROVIDER_MANAGEMENT/RIDE/GET_RIDE_LIST'),
+#     ('city-operations.ride.read', 'DASHBOARD', 'PROVIDER_MANAGEMENT/RIDE/GET_RIDE_LIST_V2')
+# ON CONFLICT DO NOTHING;
+
+# INSERT INTO atlas_dashboard.role_capability (role_id, capability_id)
+# SELECT p.role_id, 'city-operations.ride.read'
+# FROM atlas_dashboard.registration_token rt
+# JOIN atlas_dashboard.person p ON p.id = rt.person_id
+# WHERE rt.token = 'local-admin-token-bangalore-namma-yatri'
+# ON CONFLICT DO NOTHING;
+
+# @name rideList_customerPhone
+
+GET {{driver-offer-bpp-host}}/direct-dashboard/NAMMA_YATRI_PARTNER/Chennai/ride/list
+  ?customerPhoneNo=9999900001
+  &from=2024-01-01T00:00:00Z
+  &to=2024-02-01T00:00:00Z
+  &limit=10
+  &offset=0
+token: {{directDashboardToken}}
+
+###
+
+# @name rideList_driverPhone
+
+GET {{driver-offer-bpp-host}}/direct-dashboard/NAMMA_YATRI_PARTNER/Chennai/ride/list
+  ?driverPhoneNo=9999900002
+  &from=2024-01-01T00:00:00Z
+  &to=2024-02-01T00:00:00Z
+  &limit=10
+  &offset=0
+token: {{directDashboardToken}}
+
+###
+
+# @name rideList_shortIdShown
+
+GET {{driver-offer-bpp-host}}/direct-dashboard/NAMMA_YATRI_PARTNER/Chennai/ride/list
+  ?rideShortId=hashshown1
+  &from=2024-01-01T00:00:00Z
+  &to=2024-02-01T00:00:00Z
+  &limit=10
+  &offset=0
+token: {{directDashboardToken}}
+
+###
+
+# @name rideList_shortIdOld
+
+GET {{driver-offer-bpp-host}}/direct-dashboard/NAMMA_YATRI_PARTNER/Chennai/ride/list
+  ?rideShortId=hashshown0
+  &from=2024-01-01T00:00:00Z
+  &to=2024-02-01T00:00:00Z
+  &limit=10
+  &offset=0
+token: {{directDashboardToken}}
+
+###
+
+# @name dropPhoneHashTableAfter
+
+POST {{clickhouse-driver-offer-bpp}}
+Authorization: Basic default:{{clickhouse-password}}
+content-type: text/html
+
+DROP TABLE IF EXISTS {{dbName}}.bpp_transaction_join

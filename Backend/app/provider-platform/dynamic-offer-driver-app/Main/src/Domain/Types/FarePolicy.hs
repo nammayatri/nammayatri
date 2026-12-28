@@ -39,6 +39,7 @@ import Domain.Types.FarePolicy.FarePolicyAmbulanceDetails as Reexport
 import Domain.Types.FarePolicy.FarePolicyInterCityDetails as Reexport
 import Domain.Types.FarePolicy.FarePolicyProgressiveDetails as Reexport
 import Domain.Types.FarePolicy.FarePolicyRentalDetails as Reexport
+import Domain.Types.FarePolicy.FarePolicySharedRouteDetails as Reexport
 import Domain.Types.FarePolicy.FarePolicySlabsDetails as Reexport
 import Domain.Types.FarePolicy.PlatformFeeMethods as Reexport
 import Domain.Types.Merchant
@@ -121,7 +122,8 @@ data FarePolicyD (s :: DTC.UsageSafety) = FarePolicy
     driverCancellationNotAllowed :: Maybe Bool,
     negotiationFareMinTolerancePct :: Maybe Double,
     negotiationFareMaxTolerancePct :: Maybe Double,
-    luggageFitEnabled :: Maybe Bool
+    luggageFitEnabled :: Maybe Bool,
+    minimumFare :: Maybe HighPrecMoney
   }
   deriving (Generic, Show, ToSchema)
 
@@ -152,7 +154,7 @@ instance FromJSON (FarePolicyD 'DTC.Safe)
 -- FIXME remove
 instance ToJSON (FarePolicyD 'DTC.Safe)
 
-data FarePolicyDetailsD (s :: DTC.UsageSafety) = ProgressiveDetails (FPProgressiveDetailsD s) | SlabsDetails (FPSlabsDetailsD s) | RentalDetails (FPRentalDetailsD s) | InterCityDetails (FPInterCityDetailsD s) | AmbulanceDetails (FPAmbulanceDetailsD s)
+data FarePolicyDetailsD (s :: DTC.UsageSafety) = ProgressiveDetails (FPProgressiveDetailsD s) | SlabsDetails (FPSlabsDetailsD s) | RentalDetails (FPRentalDetailsD s) | InterCityDetails (FPInterCityDetailsD s) | AmbulanceDetails (FPAmbulanceDetailsD s) | SharedRouteDetails (FPSharedRouteDetailsD s)
   deriving (Generic, Show, ToSchema)
 
 type FarePolicyDetails = FarePolicyDetailsD 'DTC.Safe
@@ -192,9 +194,12 @@ data FareChargeComponent
     DeadKmFareComponent
   | ExtraKmFareComponent
   | RideDurationFareComponent
-  | -- Rental details
+  | -- Rental details (a shared-route run's distance and time fares reuse them)
     TimeBasedFareComponent
   | DistBasedFareComponent
+  | -- Shared route details
+    SeatChargeComponent
+  | OccupancyDiscountComponent
   | -- InterCity details
     TimeFareComponent
   | DistanceFareComponent
@@ -230,6 +235,8 @@ data FareChargeComponent
   | BusinessDiscountComponent
   | AirportEntryFeeComponent
   | AirportEntryFeeTaxComponent
+  | FareRoundOffComponent
+  | MinimumFareAdditionComponent
   deriving stock (Show, Read, Eq, Ord, Enum, Bounded, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
@@ -348,7 +355,7 @@ data CongestionChargeMultiplier
   deriving stock (Show, Eq, Read, Ord, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
-data FarePolicyType = Progressive | Slabs | Rental | InterCity | Ambulance
+data FarePolicyType = Progressive | Slabs | Rental | InterCity | Ambulance | SharedRoute
   deriving stock (Show, Eq, Read, Ord, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -435,7 +442,8 @@ data FullFarePolicyD (s :: DTC.UsageSafety) = FullFarePolicy
     negotiationFareMaxTolerancePct :: Maybe Double,
     -- Not stored: Just True only on the spot-ride copies made by addSpotRidePolicies.
     isDerived :: Maybe Bool,
-    luggageFitEnabled :: Maybe Bool
+    luggageFitEnabled :: Maybe Bool,
+    minimumFare :: Maybe HighPrecMoney
   }
   deriving (Generic, Show)
 
@@ -487,6 +495,8 @@ type FullFarePolicyProgressiveDetails = (Id FarePolicy, FPProgressiveDetails)
 
 type FullFarePolicyRentalDetails = (Id FarePolicy, FPRentalDetails)
 
+type FullFarePolicySharedRouteDetails = (Id FarePolicy, FPSharedRouteDetails)
+
 type FullFarePolicyInterCityDetails = (Id FarePolicy, FPInterCityDetails)
 
 -- | Negotiation tolerance (percent of the originally quoted fare) used by the
@@ -535,6 +545,7 @@ getFarePolicyType farePolicy = case farePolicy.farePolicyDetails of
   RentalDetails _ -> Rental
   InterCityDetails _ -> InterCity
   AmbulanceDetails _ -> Ambulance
+  SharedRouteDetails _ -> SharedRoute
 
 congestionChargeMultiplierToCentesimal :: CongestionChargeMultiplier -> Centesimal
 congestionChargeMultiplierToCentesimal (BaseFareAndExtraDistanceFare charge) = charge

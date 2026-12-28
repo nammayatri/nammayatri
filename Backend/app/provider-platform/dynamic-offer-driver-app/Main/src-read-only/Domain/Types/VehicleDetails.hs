@@ -5,6 +5,7 @@ module Domain.Types.VehicleDetails where
 
 import Data.Aeson
 import qualified Data.Text
+import qualified Domain.Types.FleetOwnership
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.VehicleVariant
 import Kernel.Prelude
@@ -20,6 +21,7 @@ data VehicleDetails = VehicleDetails
     model :: Data.Text.Text,
     specificCountry :: Kernel.Prelude.Maybe Kernel.Types.Beckn.Context.Country,
     specificMerchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
+    vehicleType :: Kernel.Prelude.Maybe Domain.Types.FleetOwnership.VehicleType,
     vehicleVariant :: Domain.Types.VehicleVariant.VehicleVariant,
     year :: Kernel.Prelude.Maybe Kernel.Prelude.Int
   }

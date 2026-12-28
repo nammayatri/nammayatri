@@ -9,14 +9,12 @@ import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data AvailableCitiesForMerchant = AvailableCitiesForMerchant {merchantShortId :: Kernel.Types.Id.ShortId Dashboard.Common.Merchant, operatingCity :: [Kernel.Types.Beckn.Context.City]}
   deriving stock (Generic)
@@ -44,16 +42,7 @@ data PersonAPIEntity = PersonAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("person" :> GetPersonList)
-
-type GetPersonList = ("list" :> QueryParam "searchString" Kernel.Prelude.Text :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] ListPersonRes)
-
-newtype PersonAPIs = PersonAPIs {getPersonList :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient ListPersonRes}
-
-mkPersonAPIs :: (Client EulerHS.Types.EulerClient API -> PersonAPIs)
-mkPersonAPIs personClient = (PersonAPIs {..})
-  where
-    getPersonList = personClient
+type GetPersonList = "list" :> QueryParam "searchString" Kernel.Prelude.Text :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] ListPersonRes
 
 data PersonUserActionType
   = GET_PERSON_LIST

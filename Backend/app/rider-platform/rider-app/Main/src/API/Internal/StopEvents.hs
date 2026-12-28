@@ -17,7 +17,6 @@ module API.Internal.StopEvents where
 import qualified Domain.Action.Internal.StopEvents as Domain
 import Environment
 import EulerHS.Prelude hiding (id)
-import Kernel.Types.APISuccess
 import Kernel.Utils.Common
 import Servant
 import Storage.Beam.SystemConfigs ()
@@ -27,11 +26,11 @@ type API =
     :> "stop"
     :> Header "token" Text
     :> ReqBody '[JSON] Domain.StopEventsReq
-    :> Post '[JSON] APISuccess
+    :> Post '[JSON] Domain.StopEventsResp
 
 handler :: FlowServer API
 handler =
   stopEvents
 
-stopEvents :: Maybe Text -> Domain.StopEventsReq -> FlowHandler APISuccess
+stopEvents :: Maybe Text -> Domain.StopEventsReq -> FlowHandler Domain.StopEventsResp
 stopEvents token req = withFlowHandlerAPI $ Domain.stopEvents token req

@@ -234,13 +234,17 @@ class MockHandler(BaseHTTPRequestHandler):
                 subprocess.run(["redis-cli", "-p", str(p), "-c", "FLUSHALL"], capture_output=True)
             return self._json({"flushed": True})
 
-        # ── Generic Redis SET / DEL (for tests that need to seed or invalidate Redis cache state) ──
+        # ── Generic Redis SET / DEL / HASH (for tests that need to seed or invalidate Redis cache state) ──
         if path == "/mock/redis/set" and self.command == "POST":
             return self._mock_redis_set(body)
         if path == "/mock/redis/del" and self.command == "POST":
             return self._mock_redis_del(body)
         if path == "/mock/redis/get" and self.command == "POST":
             return self._mock_redis_get(body)
+        if path == "/mock/redis/hset" and self.command == "POST":
+            return self._mock_redis_hset(body)
+        if path == "/mock/redis/hgetall" and self.command == "POST":
+            return self._mock_redis_hgetall(body)
 
         # ── Generic scheduler-job trigger (for scheduler tests) ──
         if path == "/mock/scheduler/trigger" and self.command == "POST":
@@ -858,6 +862,132 @@ class MockHandler(BaseHTTPRequestHandler):
             except subprocess.TimeoutExpired:
                 continue
         return self._json({"keys": found, "ttls": ttls, "count": len(found)})
+
+    def _redis_cli_cmd(self, target, port):
+        cmd = ["redis-cli"]
+        if target == "cluster":
+            cmd += ["-c"]
+        cmd += ["-p", str(port)]
+        return cmd
+
+    def _encode_redis_hash_field(self, value):
+        # LTS / Hedis hGetAll JSON-decodes each hash field. Numbers and arrays must be stored as JSON text.
+        if isinstance(value, str):
+            return value
+        return json.dumps(value, separators=(",", ":"))
+
+    def _mock_redis_hset(self, body):
+        """POST /mock/redis/hset — write hash fields (LTS day hashes, etc.).
+
+        Body:
+          {"key": "lts:driver_online_time:<merchant>:<driver>:<YYYY-MM-DD>",
+           "fields": {"online_secs": 10800, "hours": [0,0,...], "last_updated_at": 1797522840},
+           "target": "standalone",  # LTS hashes live on standalone Redis 6379
+           "port": 6379,
+           "ttl": 604800}
+
+        Field values that are not strings are JSON-encoded, matching Hedis hGetAll.
+        Replaces the key so a rerun cannot leave stale hour buckets.
+
+        Returns: {"ok": true, "key": "...", "fields": N, "ttl": <seconds|null>}
+        """
+        import subprocess
+
+        try:
+            data = json.loads(body) if body else {}
+        except json.JSONDecodeError:
+            return self._json({"error": "invalid JSON"}, status=400)
+
+        key = data.get("key")
+        fields = data.get("fields")
+        if not key or not isinstance(fields, dict) or not fields:
+            return self._json({"error": "key and non-empty fields object are required"}, status=400)
+
+        target = data.get("target", "standalone")
+        port_default = 30001 if target == "cluster" else 6379
+        try:
+            port = int(data.get("port", port_default))
+        except (TypeError, ValueError):
+            return self._json({"error": "port must be numeric"}, status=400)
+
+        ttl = data.get("ttl")
+        if ttl is not None:
+            try:
+                ttl = int(ttl)
+            except (TypeError, ValueError):
+                return self._json({"error": "ttl must be numeric seconds"}, status=400)
+            if ttl <= 0:
+                return self._json({"error": "ttl must be > 0"}, status=400)
+
+        encoded = []
+        for field, value in fields.items():
+            if value is None:
+                return self._json({"error": "hash field values cannot be null"}, status=400)
+            encoded.extend([str(field), self._encode_redis_hash_field(value)])
+
+        cmd = self._redis_cli_cmd(target, port)
+        try:
+            deleted = subprocess.run(cmd + ["DEL", key], capture_output=True, text=True, timeout=5)
+            if deleted.returncode != 0:
+                return self._json({"error": "redis DEL failed", "stderr": (deleted.stderr or "").strip()}, status=500)
+            stored = subprocess.run(cmd + ["HSET", key] + encoded, capture_output=True, text=True, timeout=5)
+            if stored.returncode != 0:
+                return self._json({"error": "redis HSET failed", "stdout": (stored.stdout or "").strip(), "stderr": (stored.stderr or "").strip()}, status=500)
+            if ttl is not None:
+                expired = subprocess.run(cmd + ["EXPIRE", key, str(ttl)], capture_output=True, text=True, timeout=5)
+                if expired.returncode != 0 or (expired.stdout or "").strip() != "1":
+                    return self._json({"error": "redis EXPIRE failed", "stdout": (expired.stdout or "").strip(), "stderr": (expired.stderr or "").strip()}, status=500)
+        except subprocess.TimeoutExpired:
+            return self._json({"error": "redis-cli timed out"}, status=500)
+
+        return self._json({"ok": True, "key": key, "fields": len(fields), "ttl": ttl})
+
+    def _mock_redis_hgetall(self, body):
+        """POST /mock/redis/hgetall — read a Redis hash.
+
+        Body:
+          {"key": "lts:driver_online_time:<merchant>:<driver>:<YYYY-MM-DD>",
+           "target": "standalone"}
+
+        Returns: {"key": "...", "fields": {"<field>": "<raw value>"}, "ttl": <seconds|-1|-2>}
+        """
+        import subprocess
+
+        try:
+            data = json.loads(body) if body else {}
+        except json.JSONDecodeError:
+            return self._json({"error": "invalid JSON"}, status=400)
+
+        key = data.get("key")
+        if not key:
+            return self._json({"error": "key is required"}, status=400)
+
+        target = data.get("target", "standalone")
+        port_default = 30001 if target == "cluster" else 6379
+        try:
+            port = int(data.get("port", port_default))
+        except (TypeError, ValueError):
+            return self._json({"error": "port must be numeric"}, status=400)
+
+        cmd = self._redis_cli_cmd(target, port)
+        try:
+            result = subprocess.run(cmd + ["HGETALL", key], capture_output=True, text=True, timeout=5)
+            ttl_res = subprocess.run(cmd + ["TTL", key], capture_output=True, text=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            return self._json({"error": "redis-cli timed out"}, status=500)
+
+        if result.returncode != 0:
+            return self._json({"error": "redis HGETALL failed", "stderr": (result.stderr or "").strip()}, status=500)
+
+        lines = [line for line in (result.stdout or "").splitlines()]
+        fields = {}
+        for i in range(0, len(lines) - 1, 2):
+            fields[lines[i]] = lines[i + 1]
+        try:
+            ttl = int((ttl_res.stdout or "-2").strip() or -2) if ttl_res.returncode == 0 else -2
+        except ValueError:
+            ttl = -2
+        return self._json({"key": key, "fields": fields, "ttl": ttl})
 
     def _mock_scheduler_clear(self, body):
         """POST /mock/scheduler/clear — purge all scheduler state for one jobType so a test starts clean.

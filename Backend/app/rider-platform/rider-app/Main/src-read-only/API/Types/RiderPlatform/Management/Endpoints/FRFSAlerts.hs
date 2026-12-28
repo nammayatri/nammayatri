@@ -8,11 +8,9 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Text
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import Servant
-import Servant.Client
 
 data HourlyBooking = HourlyBooking {count :: Kernel.Prelude.Int, mode :: Data.Text.Text, time :: Kernel.Prelude.UTCTime}
   deriving stock (Generic)
@@ -35,21 +33,12 @@ data VehicleDowntimeInfo = VehicleDowntimeInfo
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("fRFSAlerts" :> GetFRFSAlertsFrfsLiveMetrics)
-
 type GetFRFSAlertsFrfsLiveMetrics =
-  ( "frfs" :> "liveMetrics" :> QueryParam "from" Kernel.Prelude.UTCTime :> QueryParam "to" Kernel.Prelude.UTCTime :> QueryParam "modes" Data.Text.Text
-      :> Get
-           '[JSON]
-           LiveMetricsResponse
-  )
-
-newtype FRFSAlertsAPIs = FRFSAlertsAPIs {getFRFSAlertsFrfsLiveMetrics :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Data.Text.Text -> EulerHS.Types.EulerClient LiveMetricsResponse}
-
-mkFRFSAlertsAPIs :: (Client EulerHS.Types.EulerClient API -> FRFSAlertsAPIs)
-mkFRFSAlertsAPIs fRFSAlertsClient = (FRFSAlertsAPIs {..})
-  where
-    getFRFSAlertsFrfsLiveMetrics = fRFSAlertsClient
+  "frfs" :> "liveMetrics" :> QueryParam "from" Kernel.Prelude.UTCTime :> QueryParam "to" Kernel.Prelude.UTCTime
+    :> QueryParam
+         "modes"
+         Data.Text.Text
+    :> Get '[JSON] LiveMetricsResponse
 
 data FRFSAlertsUserActionType
   = GET_FRFS_ALERTS_FRFS_LIVE_METRICS

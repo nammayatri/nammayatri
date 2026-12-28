@@ -7,7 +7,6 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Maps.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
@@ -16,7 +15,6 @@ import qualified Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data AssignCreateAndStartOtpRideAPIReq = AssignCreateAndStartOtpRideAPIReq {bookingId :: Kernel.Types.Id.Id Dashboard.Common.Booking, driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver, point :: Kernel.External.Maps.Types.LatLong}
   deriving stock (Generic)
@@ -68,28 +66,9 @@ data LocationAddress = LocationAddress
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("volunteer" :> (GetVolunteerBooking :<|> PostVolunteerAssignStartOtpRideHelper))
+type GetVolunteerBooking = Capture "bookingOtp" Kernel.Prelude.Text :> "booking" :> Get '[JSON] BookingInfoResponse
 
-type GetVolunteerBooking = (Capture "bookingOtp" Kernel.Prelude.Text :> "booking" :> Get '[JSON] BookingInfoResponse)
-
-type PostVolunteerAssignStartOtpRide = ("assign" :> "start" :> ReqBody '[JSON] AssignCreateAndStartOtpRideAPIReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type PostVolunteerAssignStartOtpRideHelper =
-  ( "assign" :> "start" :> QueryParam "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] AssignCreateAndStartOtpRideAPIReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-data VolunteerAPIs = VolunteerAPIs
-  { getVolunteerBooking :: Kernel.Prelude.Text -> EulerHS.Types.EulerClient BookingInfoResponse,
-    postVolunteerAssignStartOtpRide :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> AssignCreateAndStartOtpRideAPIReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess
-  }
-
-mkVolunteerAPIs :: (Client EulerHS.Types.EulerClient API -> VolunteerAPIs)
-mkVolunteerAPIs volunteerClient = (VolunteerAPIs {..})
-  where
-    getVolunteerBooking :<|> postVolunteerAssignStartOtpRide = volunteerClient
+type PostVolunteerAssignStartOtpRide = "assign" :> "start" :> ReqBody '[JSON] AssignCreateAndStartOtpRideAPIReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data VolunteerUserActionType
   = GET_VOLUNTEER_BOOKING

@@ -10,29 +10,17 @@ import qualified "this" Domain.Action.UI.Quote
 import qualified "this" Domain.Types.Person
 import qualified "this" Domain.Types.SearchRequest
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
-
-type API = ("quote" :> GetQuoteResult)
 
 type GetQuoteResult =
-  ( Capture "searchId" (Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest)
-      :> Capture
-           "customerId"
-           (Kernel.Types.Id.Id Domain.Types.Person.Person)
-      :> "result"
-      :> Get '[JSON] Domain.Action.UI.Quote.GetQuotesRes
-  )
-
-newtype QuoteAPIs = QuoteAPIs {getQuoteResult :: Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest -> Kernel.Types.Id.Id Domain.Types.Person.Person -> EulerHS.Types.EulerClient Domain.Action.UI.Quote.GetQuotesRes}
-
-mkQuoteAPIs :: (Client EulerHS.Types.EulerClient API -> QuoteAPIs)
-mkQuoteAPIs quoteClient = (QuoteAPIs {..})
-  where
-    getQuoteResult = quoteClient
+  Capture "searchId" (Kernel.Types.Id.Id Domain.Types.SearchRequest.SearchRequest)
+    :> Capture
+         "customerId"
+         (Kernel.Types.Id.Id Domain.Types.Person.Person)
+    :> "result"
+    :> Get '[JSON] Domain.Action.UI.Quote.GetQuotesRes
 
 data QuoteUserActionType
   = GET_QUOTE_RESULT

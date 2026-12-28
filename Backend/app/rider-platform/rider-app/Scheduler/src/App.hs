@@ -22,7 +22,7 @@ import qualified "rider-app" Domain.Types.BecknConfig as Fields
 import qualified "rider-app" Domain.Types.Merchant as Fields
 import Environment (Flow, HandlerCfg, HandlerEnv, buildHandlerEnv, withRiderAppRedisKeys)
 import qualified Environment as Fields
-import "rider-app" Environment (AppCfg (..), buildAppEnv)
+import "rider-app" Environment (AppCfg (..), AppEnv, buildAppEnv)
 import qualified "rider-app" Environment as Fields
 import EulerHS.Interpreters (runFlow)
 import qualified EulerHS.Language as L
@@ -40,7 +40,7 @@ import Kernel.Storage.Esqueleto.Migration
 import Kernel.Storage.Queries.SystemConfigs as QSC
 import Kernel.Types.Beckn.City (initCityMaps)
 import Kernel.Types.Error
-import Kernel.Types.Flow (runFlowR)
+import Kernel.Types.Flow (FlowR, runFlowR)
 import Kernel.Utils.App (getPodName, handleLeft, handleLeftIO)
 import Kernel.Utils.Common
 import Kernel.Utils.Dhall
@@ -51,7 +51,6 @@ import Lib.Scheduler.InMemManagement (withInMemManagement)
 import qualified Lib.Scheduler.JobStorageType.SchedulerType as QAllJ
 import "rider-app" SharedLogic.FRFSSeller.Common (sellerAuthManagers)
 import SharedLogic.JobScheduler
-import "rider-app" SharedLogic.Scheduler.Jobs.BookingDepositExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.CallPoliceApi
 import SharedLogic.Scheduler.Jobs.Chakras
 import "rider-app" SharedLogic.Scheduler.Jobs.CheckExotelCallStatusAndNotifyBPP
@@ -61,10 +60,10 @@ import "rider-app" SharedLogic.Scheduler.Jobs.CheckRefundStatus
 import "rider-app" SharedLogic.Scheduler.Jobs.CrisRecon
 import "rider-app" SharedLogic.Scheduler.Jobs.DailyPassStatusUpdate
 import "rider-app" SharedLogic.Scheduler.Jobs.ExecuteCashRideCashbackPayout
-import "rider-app" SharedLogic.Scheduler.Jobs.ExecutePaymentIntent
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSSeatHoldReaper
 import "rider-app" SharedLogic.Scheduler.Jobs.FRFSTripCancel
 import "rider-app" SharedLogic.Scheduler.Jobs.FavouriteBusCard
+import "rider-app" SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
 import "rider-app" SharedLogic.Scheduler.Jobs.MetroBusinessHour
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularInstance
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularMaster
@@ -75,6 +74,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.Payout.MetroIncentivePayout
 import "rider-app" SharedLogic.Scheduler.Jobs.PayoutStatusCheck
 import "rider-app" SharedLogic.Scheduler.Jobs.PostRideSafetyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.ReconcileRewardInflight
+import "rider-app" SharedLogic.Scheduler.Jobs.RiderChargeDeadline
 import "rider-app" SharedLogic.Scheduler.Jobs.SafetyCSAlert
 import "rider-app" SharedLogic.Scheduler.Jobs.SafetyIVR
 import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
@@ -82,7 +82,6 @@ import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
 import "rider-app" SharedLogic.Scheduler.Jobs.SettlementReportIngestion
-import "rider-app" SharedLogic.Scheduler.Jobs.SharedCabDemandNudge
 import "rider-app" SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
 import "rider-app" SharedLogic.Scheduler.Jobs.UnblockCustomer
 import "rider-app" SharedLogic.Scheduler.Jobs.UpdateCRISRDSBalance
@@ -111,8 +110,24 @@ putJobHandlerInListWrapper flowRt env jobHandler =
     runFlowR flowRt {R._optionsLocal = optionsLocal} env $
       ActorInfo.withJobIdActorInfoWrapper jobHandler job
 
-schedulerHandle :: R.FlowRuntime -> HandlerEnv -> SchedulerHandle RiderJobType
-schedulerHandle flowRt env =
+-- | For a job that runs app-level flows (Environment.Flow of rider-app), on the AppEnv the scheduler builds
+-- at startup instead of the scheduler's own HandlerEnv.
+putAppJobHandlerInListWrapper ::
+  forall t (e :: t).
+  (JobProcessor t, JobInfoProcessor e, SingI e) =>
+  R.FlowRuntime ->
+  AppEnv ->
+  (Job e -> FlowR AppEnv ExecutionResult) ->
+  JobHandlersList t ->
+  JobHandlersList t
+putAppJobHandlerInListWrapper flowRt appEnv jobHandler =
+  putJobHandlerInList $ \job -> liftIO $ do
+    optionsLocal <- MVar.newMVar mempty
+    runFlowR flowRt {R._optionsLocal = optionsLocal} appEnv $
+      ActorInfo.withJobIdActorInfoWrapper jobHandler job
+
+schedulerHandle :: R.FlowRuntime -> HandlerEnv -> AppEnv -> SchedulerHandle RiderJobType
+schedulerHandle flowRt env appEnv =
   SchedulerHandle
     { getTasksById = QAllJ.getTasksById,
       getReadyTasks = QAllJ.getReadyTasks $ Just env.maxShards,
@@ -136,7 +151,6 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env sendSafetyCSAlert
           & putJobHandlerInListWrapper flowRt env sendCustomerRefund
           & putJobHandlerInListWrapper flowRt env sendScheduledRidePopupToRider
-          & putJobHandlerInListWrapper flowRt env executePaymentIntentJob
           & putJobHandlerInListWrapper flowRt env executeCashRideCashbackPayoutJob
           & putJobHandlerInListWrapper flowRt env postRideSafetyNotification
           & putJobHandlerInListWrapper flowRt env runDailyJob
@@ -158,8 +172,8 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env runNyRegularMasterJob
           & putJobHandlerInListWrapper flowRt env runPassExpiryReminderMaster
           & putJobHandlerInListWrapper flowRt env runNyRegularInstanceJob
-          & putJobHandlerInListWrapper flowRt env favouriteBusCardStartJob
-          & putJobHandlerInListWrapper flowRt env favouriteBusCardTickJob
+          & putJobHandlerInListWrapper flowRt (withRiderAppRedisKeys env) favouriteBusCardStartJob
+          & putJobHandlerInListWrapper flowRt (withRiderAppRedisKeys env) favouriteBusRouteTickJob
           & putJobHandlerInListWrapper flowRt env unblockCustomer
           & putJobHandlerInListWrapper flowRt env updateCRISRDSBalanceJob
           & putJobHandlerInListWrapper flowRt env frfsSeatHoldReaper
@@ -167,9 +181,9 @@ schedulerHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env dailyPassStatusUpdate
           & putJobHandlerInListWrapper flowRt env runSettlementReportIngestionJob
           & putJobHandlerInListWrapper flowRt env reconcileRewardInflight
-          & putJobHandlerInListWrapper flowRt env bookingDepositExpiryJob
+          & putJobHandlerInListWrapper flowRt env riderChargeDeadlineJob
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
-          & putJobHandlerInListWrapper flowRt env sharedCabDemandNudge
+          & putAppJobHandlerInListWrapper flowRt appEnv finaliseShuttleSessions
     }
 
 runRiderAppScheduler ::
@@ -231,4 +245,4 @@ runRiderAppScheduler configModifier = do
               ]
         logInfo ("Runtime created. Starting server at port " <> show (handlerCfg.schedulerConfig.port))
         pure flowRt'
-    runSchedulerServiceWith (withInMemManagement flowRt' handlerEnv) handlerCfg.schedulerConfig handlerEnv.jobInfoMap handlerEnv.jobRetryOnExceptionMap handlerEnv.kvConfigUpdateFrequency handlerEnv.maxShards $ schedulerHandle flowRt' handlerEnv
+    runSchedulerServiceWith (withInMemManagement flowRt' handlerEnv) handlerCfg.schedulerConfig handlerEnv.jobInfoMap handlerEnv.jobRetryOnExceptionMap handlerEnv.kvConfigUpdateFrequency handlerEnv.maxShards $ schedulerHandle flowRt' handlerEnv appEnv

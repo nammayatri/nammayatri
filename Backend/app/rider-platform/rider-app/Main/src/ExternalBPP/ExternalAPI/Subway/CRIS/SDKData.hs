@@ -37,13 +37,14 @@ type SDKDataAPI =
     :> ReqBody '[JSON] EncryptedRequest
     :> Post '[JSON] CRIS.GetSDKDataResponse
 
-mkGetSDKDataReq :: (CoreMetrics m, MonadFlow m, EsqDBFlow m r, EncFlow m r, CacheFlow m r) => Id Person -> m (Maybe CRIS.GetSDKDataRequest)
+-- | Returns (mobileNo, deviceID) for the person, both from the DB. Returns Nothing if either is missing.
+mkGetSDKDataReq :: (CoreMetrics m, MonadFlow m, EsqDBFlow m r, EncFlow m r, CacheFlow m r) => Id Person -> m (Maybe (Text, Text))
 mkGetSDKDataReq personId = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   mbMobileNumber <- mapM decrypt person.mobileNumber
   mbImeiNumber <- mapM decrypt person.imeiNumber
   case (mbMobileNumber, mbImeiNumber) of
-    (Just mobile, Just imei) -> return $ Just $ CRIS.GetSDKDataRequest {mobileNo = mobile, deviceID = imei}
+    (Just mobile, Just imei) -> return $ Just (mobile, imei)
     _ -> return Nothing
 
 getSDKData ::
@@ -55,11 +56,10 @@ getSDKData ::
     EncFlow m r
   ) =>
   CRISConfig ->
-  CRIS.GetSDKDataRequest ->
+  Text ->
+  Text ->
   m CRIS.GetSDKDataResponse
-getSDKData config request = do
-  let mobileNo = request.mobileNo
-  let deviceID = request.deviceID
+getSDKData config mobileNo deviceID = do
   let sdkDataRequest =
         object
           [ "mobileNo" .= mobileNo,

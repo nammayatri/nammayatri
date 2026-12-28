@@ -33,6 +33,7 @@ data LinkedSocialAccountsRes = LinkedSocialAccountsRes {accounts :: [LinkedSocia
 data OAuthProvider
   = Google
   | IOS
+  | Truecaller
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -66,6 +67,7 @@ data SocialLoginStatus
 
 data SocialLoginV2Req = SocialLoginV2Req
   { authorizationCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    deviceToken :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     merchantShortId :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant,
     nonce :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     oauthProvider :: OAuthProvider,

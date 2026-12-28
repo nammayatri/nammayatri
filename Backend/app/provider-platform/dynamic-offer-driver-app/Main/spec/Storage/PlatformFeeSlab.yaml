@@ -1,10 +1,11 @@
 imports:
-  Text: Data.Text
   HighPrecMoney: Kernel.Types.Common
+  Text: Kernel.Prelude
 
 PlatformFeeSlab:
   tableName: platform_fee_slab
   derives: "Generic,Show,Eq,ToJSON,FromJSON"
+  excludedFields: [merchantId]
   fields:
     slabSetId: Text
     merchantOperatingCityId: Text

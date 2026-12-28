@@ -124,6 +124,8 @@ riderPreferredOptionToCategory rpo = do
         DRPO.FixedRoute -> "ON_DEMAND_TRIP"
         -- New Beckn category code for the destination-less EasyBooking search.
         DRPO.EasyBooking -> "ON_DEMAND_EASY_BOOKING"
+        -- a seat on a shared-route run is booked by init, never searched over Beckn
+        DRPO.SharedRoute -> "SHARED_ROUTE_TRIP"
   Just $
     BecknV2.OnDemand.Types.Category
       { categoryDescriptor =

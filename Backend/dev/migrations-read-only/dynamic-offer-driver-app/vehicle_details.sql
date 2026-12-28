@@ -23,3 +23,8 @@ ALTER TABLE atlas_driver_offer_bpp.vehicle_details ADD COLUMN year integer ;
 
 ALTER TABLE atlas_driver_offer_bpp.vehicle_details ADD COLUMN specific_merchant_operating_city_id character varying(36) ;
 ALTER TABLE atlas_driver_offer_bpp.vehicle_details ADD COLUMN specific_country text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.vehicle_details ADD COLUMN vehicle_type text ;

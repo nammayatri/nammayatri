@@ -10,7 +10,7 @@ module Lib.IncentiveJourney.Domain.Action.Dashboard.ServiceHandle where
 import qualified Domain.Types.VehicleCategory as DTV
 import Kernel.Prelude
 import Kernel.Types.Beckn.Context as Context
-import Kernel.Types.Common (Seconds)
+import Kernel.Types.Common (HighPrecMoney, Seconds)
 import Kernel.Types.Id
 import qualified Lib.IncentiveJourney as IJ
 import qualified Lib.IncentiveJourney.CampaignSync as CampaignSync
@@ -118,7 +118,8 @@ data ServiceHandle m = ServiceHandle
     -- Nothing payload clears all IJCampaign tags.
     syncCampaignMembership :: Maybe (Id Common.Person -> Maybe CampaignSync.CampaignHotPathSync -> m ()),
     -- | Driver-app: remove one CJM from IJCampaign tag (+ AA reconcile). Rider leaves Nothing.
-    clearCampaignMembership :: Maybe (Id Common.Person -> Id DCJM.CohortJourneyMapping -> m ())
+    clearCampaignMembership :: Maybe (Id Common.Person -> Id DCJM.CohortJourneyMapping -> m ()),
+    findCampaignCancellationAmounts :: Maybe (Id Common.MerchantOperatingCity -> m [(Id DCJM.CohortJourneyMapping, HighPrecMoney)])
   }
 
 defaultBatchSize :: Int

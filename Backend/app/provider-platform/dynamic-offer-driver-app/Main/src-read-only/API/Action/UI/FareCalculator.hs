@@ -25,25 +25,23 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  ( TokenAuth :> "calculateFare" :> MandatoryQueryParam "distanceWeightage" Kernel.Prelude.Int
-      :> MandatoryQueryParam
-           "dropLatLon"
-           Kernel.External.Maps.Types.LatLong
-      :> MandatoryQueryParam "pickupLatLon" Kernel.External.Maps.Types.LatLong
-      :> Get '[JSON] API.Types.UI.FareCalculator.FareResponse
-  )
+  TokenAuth :> "calculateFare" :> MandatoryQueryParam "distanceWeightage" Kernel.Prelude.Int
+    :> MandatoryQueryParam
+         "dropLatLon"
+         Kernel.External.Maps.Types.LatLong
+    :> MandatoryQueryParam "pickupLatLon" Kernel.External.Maps.Types.LatLong
+    :> Get '[JSON] API.Types.UI.FareCalculator.FareResponse
 
 handler :: Environment.FlowServer API
 handler = getCalculateFare
 
 getCalculateFare ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Prelude.Int ->
-    Kernel.External.Maps.Types.LatLong ->
-    Kernel.External.Maps.Types.LatLong ->
-    Environment.FlowHandler API.Types.UI.FareCalculator.FareResponse
-  )
-getCalculateFare a4 a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a4) $ Domain.Action.UI.FareCalculator.getCalculateFare (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a4) a3 a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Prelude.Int ->
+  Kernel.External.Maps.Types.LatLong ->
+  Kernel.External.Maps.Types.LatLong ->
+  Environment.FlowHandler API.Types.UI.FareCalculator.FareResponse
+getCalculateFare auth distanceWeightage dropLatLon pickupLatLon = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.FareCalculator.getCalculateFare (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) distanceWeightage dropLatLon pickupLatLon

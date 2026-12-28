@@ -95,7 +95,7 @@ wrapTests func = do
 ------------------- utility functions ---------------------
 
 incrDistance :: Id Person -> Double -> TestM Double
-incrDistance driverId = Hedis.incrByFloat driverId.getId
+incrDistance driverId = Hedis.incrByFloat Hedis.ApproxCounter driverId.getId
 
 updateDistanceTest :: Id Person -> HighPrecMeters -> Int -> Int -> Int -> TestM ()
 updateDistanceTest driverId dist _ _ _ = void $ incrDistance driverId (realToFrac dist)
@@ -116,6 +116,7 @@ osrmConfig =
   OSRMConfig
     OSRMCfg
       { osrmUrl = fromJust $ parseBaseUrl "localhost:5001",
+        osrmPermissiveUrl = Nothing,
         radiusDeviation = Just 20,
         trafficConfig = Nothing
       }

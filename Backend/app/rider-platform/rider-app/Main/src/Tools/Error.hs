@@ -369,8 +369,10 @@ data PassError
   | PassRequestedVehicleOnOppositeRoute Text
   | PassInvalidVehicleNumber Text
   | PassUnserviceableBetweenRequestedStops Text Text
+  | PassRoundTripUnserviceable Text Text -- outbound sourceStopName, destinationStopName
   | PassUnserviceableOnServiceTier Text
   | PassRecentTicketExists Int
+  | CompanyNotOnboarded Text -- work-email domain with no corporate pass organisation
   deriving (Eq, Show, IsBecknAPIError)
 
 instanceExceptionWithParent 'HTTPException ''PassError
@@ -395,8 +397,10 @@ instance IsBaseError PassError where
   toMessage (PassRequestedVehicleOnOppositeRoute vehicleNumber) = Just $ "Bus " <> vehicleNumber <> " is running in the opposite direction of your trip."
   toMessage (PassInvalidVehicleNumber vehicleNumber) = Just $ "Bus number " <> vehicleNumber <> " is invalid. Please check again."
   toMessage (PassUnserviceableBetweenRequestedStops sourceStopCode destinationStopCode) = Just $ "This pass cannot be used between " <> sourceStopCode <> " and " <> destinationStopCode
+  toMessage (PassRoundTripUnserviceable sourceStopCode destinationStopCode) = Just $ "This pass works from " <> sourceStopCode <> " to " <> destinationStopCode <> ", but not the return leg (" <> destinationStopCode <> " to " <> sourceStopCode <> ")"
   toMessage (PassUnserviceableOnServiceTier serviceTier) = Just $ "This pass cannot be used on " <> serviceTier <> " buses"
   toMessage (PassRecentTicketExists windowSeconds) = Just $ "You already booked a ticket with this pass in the last " <> show (max 1 (windowSeconds `div` 60)) <> " minute(s)."
+  toMessage (CompanyNotOnboarded domain) = Just $ "Your company (" <> domain <> ") is not onboarded for the corporate shuttle yet"
 
 instance IsHTTPError PassError where
   toErrorCode = \case
@@ -419,8 +423,10 @@ instance IsHTTPError PassError where
     PassRequestedVehicleOnOppositeRoute _ -> "REQUESTED_VEHICLE_ON_OPPOSITE_ROUTE"
     PassInvalidVehicleNumber _ -> "INVALID_VEHICLE_NUMBER"
     PassUnserviceableBetweenRequestedStops _ _ -> "PASS_UNSERVICEABLE_BETWEEN_REQUESTED_STOPS"
+    PassRoundTripUnserviceable _ _ -> "PASS_ROUND_TRIP_UNSERVICEABLE"
     PassUnserviceableOnServiceTier _ -> "PASS_UNSERVICEABLE_ON_SERVICE_TIER"
     PassRecentTicketExists _ -> "PASS_RECENT_TICKET_EXISTS"
+    CompanyNotOnboarded _ -> "COMPANY_NOT_ONBOARDED"
   toHttpCode = \case
     PassNotFound _ -> E500
     PassCategoryNotFound _ -> E500
@@ -441,8 +447,10 @@ instance IsHTTPError PassError where
     PassRequestedVehicleOnOppositeRoute _ -> E400
     PassInvalidVehicleNumber _ -> E400
     PassUnserviceableBetweenRequestedStops _ _ -> E400
+    PassRoundTripUnserviceable _ _ -> E400
     PassUnserviceableOnServiceTier _ -> E400
     PassRecentTicketExists _ -> E400
+    CompanyNotOnboarded _ -> E400
 
 instance IsAPIError PassError
 
@@ -551,6 +559,51 @@ instance IsHTTPError PartnerOrgConfigError where
     PartnerOrgConfigNotFound _ _ -> E500
 
 instance IsAPIError PartnerOrgConfigError
+
+-- | Request errors of the partner offer enrollment API. Errors of a single rider are
+-- reported inside the 200 response instead.
+data PartnerEnrollmentError
+  = PartnerEnrollmentDisabled
+  | PartnerCityNotAllowed Text
+  | PartnerOfferNotAllowed Text
+  | PartnerAutoApplyNotAllowed
+  | PartnerCityNotServed Text
+  | PartnerOfferNotFound Text
+  | PartnerOfferNotActive Text
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''PartnerEnrollmentError
+
+instance IsBaseError PartnerEnrollmentError where
+  toMessage = \case
+    PartnerEnrollmentDisabled -> Just "Offer enrollment is not enabled for this partner."
+    PartnerCityNotAllowed city -> Just $ "City " <> city <> " is not enabled for this partner."
+    PartnerOfferNotAllowed offerCode -> Just $ "Offer code " <> offerCode <> " is not enabled for this partner."
+    PartnerAutoApplyNotAllowed -> Just "Auto apply is not enabled for this partner."
+    PartnerCityNotServed city -> Just $ "City " <> city <> " is not served."
+    PartnerOfferNotFound offerCode -> Just $ "No offer with code " <> offerCode <> " in this city."
+    PartnerOfferNotActive offerCode -> Just $ "Offer " <> offerCode <> " is not active."
+
+instance IsHTTPError PartnerEnrollmentError where
+  toErrorCode = \case
+    PartnerEnrollmentDisabled -> "PARTNER_ENROLLMENT_DISABLED"
+    PartnerCityNotAllowed _ -> "PARTNER_CITY_NOT_ALLOWED"
+    PartnerOfferNotAllowed _ -> "PARTNER_OFFER_NOT_ALLOWED"
+    PartnerAutoApplyNotAllowed -> "PARTNER_AUTO_APPLY_NOT_ALLOWED"
+    PartnerCityNotServed _ -> "PARTNER_CITY_NOT_SERVED"
+    PartnerOfferNotFound _ -> "PARTNER_OFFER_NOT_FOUND"
+    PartnerOfferNotActive _ -> "PARTNER_OFFER_NOT_ACTIVE"
+
+  toHttpCode = \case
+    PartnerEnrollmentDisabled -> E403
+    PartnerCityNotAllowed _ -> E403
+    PartnerOfferNotAllowed _ -> E403
+    PartnerAutoApplyNotAllowed -> E403
+    PartnerCityNotServed _ -> E404
+    PartnerOfferNotFound _ -> E404
+    PartnerOfferNotActive _ -> E422
+
+instance IsAPIError PartnerEnrollmentError
 
 data RouteError
   = RouteNotFound Text
@@ -1534,24 +1587,6 @@ instance IsHTTPError WhatsappBotTranslationError where
 
 instance IsAPIError WhatsappBotTranslationError
 
-data SharedCabSessionError
-  = SessionNotFound
-  deriving (Eq, Show, IsBecknAPIError)
-
-instance IsAPIError SharedCabSessionError
-
-instanceExceptionWithParent 'HTTPException ''SharedCabSessionError
-
-instance IsBaseError SharedCabSessionError where
-  toMessage = \case
-    SessionNotFound -> Just "No live shared-cab session for this vehicle."
-
-instance IsHTTPError SharedCabSessionError where
-  toErrorCode = \case
-    SessionNotFound -> "SHARED_CAB_SESSION_NOT_FOUND"
-  toHttpCode = \case
-    SessionNotFound -> E404
-
 -- | Thrown by Domain.Action.UI.OpenMeter and returned by the pure transitions in
 -- SharedLogic.OpenMeter. Another rider's ride is reported as not found.
 data OpenMeterError
@@ -1650,3 +1685,85 @@ instance IsHTTPError RescheduleError where
     RescheduleInProgress -> E409
 
 instance IsAPIError RescheduleError
+
+data CRISError
+  = CRISMobileNumberRequired
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''CRISError
+
+instance IsBaseError CRISError where
+  toMessage = \case
+    CRISMobileNumberRequired -> Just "Mobile number is required to use metro tickets. Please add your mobile number."
+
+instance IsHTTPError CRISError where
+  toErrorCode = \case
+    CRISMobileNumberRequired -> "MOBILE_NUMBER_REQUIRED"
+
+  toHttpCode = \case
+    CRISMobileNumberRequired -> E400
+
+instance IsAPIError CRISError
+
+data BBPSError
+  = BBPSMobileNumberRequired
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''BBPSError
+
+instance IsBaseError BBPSError where
+  toMessage = \case
+    BBPSMobileNumberRequired -> Just "Mobile number is required to use BBPS. Please add your mobile number."
+
+instance IsHTTPError BBPSError where
+  toErrorCode = \case
+    BBPSMobileNumberRequired -> "MOBILE_NUMBER_REQUIRED"
+  toHttpCode = \case
+    BBPSMobileNumberRequired -> E400
+
+instance IsAPIError BBPSError
+
+data SupportRefundError
+  = SupportRefundNotFound Text
+  | SupportRefundSubjectNotFound Text
+  | SupportRefundSubjectNotPaid Text
+  | SupportRefundFormInvalid Text
+  | SupportRefundNotAllowed Text
+  | SupportRefundWrongStatus Text
+  | SupportRefundInProgress
+  | SupportRefundNotEnabled
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''SupportRefundError
+
+instance IsBaseError SupportRefundError where
+  toMessage (SupportRefundNotFound requestId) = Just $ "Support refund request not found: " <> requestId
+  toMessage (SupportRefundSubjectNotFound subjectId) = Just $ "No ride or ticket booking in this city with id " <> subjectId
+  toMessage (SupportRefundSubjectNotPaid subjectId) = Just $ "The ticket booking " <> subjectId <> " was never paid for, so there is nothing to refund"
+  toMessage (SupportRefundFormInvalid checks) = Just $ "The refund can't be submitted as it is: " <> checks
+  toMessage (SupportRefundNotAllowed what) = Just $ "Not allowed: " <> what
+  toMessage (SupportRefundWrongStatus status) = Just $ "Not possible while the refund is " <> status
+  toMessage SupportRefundInProgress = Just "This refund request is being changed by someone else, try again."
+  toMessage SupportRefundNotEnabled = Just "Support refunds are not switched on in this city."
+
+instance IsHTTPError SupportRefundError where
+  toErrorCode = \case
+    SupportRefundNotFound _ -> "SUPPORT_REFUND_NOT_FOUND"
+    SupportRefundSubjectNotFound _ -> "SUPPORT_REFUND_SUBJECT_NOT_FOUND"
+    SupportRefundSubjectNotPaid _ -> "SUPPORT_REFUND_SUBJECT_NOT_PAID"
+    SupportRefundFormInvalid _ -> "SUPPORT_REFUND_FORM_INVALID"
+    SupportRefundNotAllowed _ -> "SUPPORT_REFUND_NOT_ALLOWED"
+    SupportRefundWrongStatus _ -> "SUPPORT_REFUND_WRONG_STATUS"
+    SupportRefundInProgress -> "SUPPORT_REFUND_IN_PROGRESS"
+    SupportRefundNotEnabled -> "SUPPORT_REFUND_NOT_ENABLED"
+  toHttpCode = \case
+    SupportRefundNotFound _ -> E400
+    SupportRefundSubjectNotFound _ -> E400
+    SupportRefundSubjectNotPaid _ -> E400
+    SupportRefundFormInvalid _ -> E400
+    SupportRefundNotAllowed _ -> E403
+    SupportRefundWrongStatus _ -> E400
+    SupportRefundInProgress -> E409
+    SupportRefundNotEnabled -> E400
+
+instance IsAPIError SupportRefundError

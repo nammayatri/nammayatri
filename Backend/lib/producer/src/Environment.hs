@@ -14,6 +14,7 @@
 
 module Environment where
 
+import qualified Data.Map as M
 import qualified Data.Text as T
 import EulerHS.Prelude hiding (maybe)
 import Kernel.Storage.Esqueleto.Config
@@ -64,7 +65,9 @@ data AppCfg = AppCfg
     kafkaProducerCfg :: KafkaProducerCfg,
     secondaryKafkaProducerCfg :: Maybe KafkaProducerCfg,
     inMemConfig :: CF.InMemConfig,
-    blackListedJobs :: [Text]
+    blackListedJobs :: [Text],
+    defaultMaxRevivals :: Int,
+    maxRevivalsByJobType :: M.Map Text Int
   }
   deriving (Generic, FromDhall)
 
@@ -105,20 +108,22 @@ data AppEnv = AppEnv
     kafkaProducerForART :: Maybe KafkaProducerTools,
     inMemEnv :: CF.InMemEnv,
     url :: Maybe Text,
-    blackListedJobs :: [Text]
+    blackListedJobs :: [Text],
+    defaultMaxRevivals :: Int,
+    maxRevivalsByJobType :: M.Map Text Int
   }
   deriving (Generic)
 
 buildAppEnv :: AppCfg -> ProducerType -> IO AppEnv
 buildAppEnv AppCfg {..} producerType = do
   let modifierFunc = (show producerType <>)
-  hedisEnv <- connectHedis hedisCfg modifierFunc
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg modifierFunc
   version <- lookupDeploymentVersion
   hostname <- map T.pack <$> lookupEnv "POD_NAME"
   coreMetrics <- registerCoreMetricsContainer
   loggerEnv <- prepareLoggerEnv loggerConfig hostname
   kafkaProducerTools <- buildKafkaProducerTools kafkaProducerCfg secondaryKafkaProducerCfg
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg modifierFunc
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg modifierFunc
   let requestId = Nothing
   shouldLogRequestId <- fromMaybe False . (>>= readMaybe) <$> lookupEnv "SHOULD_LOG_REQUEST_ID"
   let sessionId = Nothing

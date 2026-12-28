@@ -45,8 +45,8 @@ discoverySearch merchant bapConfig integratedBPPConfig storeGtfs req = do
     _ -> do
       void $ CallFRFSBPP.search bapConfig.gatewayUrl bknSearchReq merchant.id
 
-search :: (FRFSSearchFlow m r, HasShortDurationRetryCfg r c, HasMasterCloudForwarder r) => Merchant -> MerchantOperatingCity -> BecknConfig -> DSearch.FRFSSearch -> Maybe HighPrecMoney -> [[FRFSRouteDetails]] -> IntegratedBPPConfig -> [Spec.ServiceTierType] -> [DFRFSQuote.FRFSQuoteType] -> Bool -> Maybe Text -> m ()
-search merchant merchantOperatingCity bapConfig searchReq mbFare routeDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId = do
+search :: (FRFSSearchFlow m r, HasShortDurationRetryCfg r c, HasMasterCloudForwarder r) => Merchant -> MerchantOperatingCity -> BecknConfig -> DSearch.FRFSSearch -> Maybe HighPrecMoney -> [[FRFSRouteDetails]] -> IntegratedBPPConfig -> [Spec.ServiceTierType] -> [DFRFSQuote.FRFSQuoteType] -> Bool -> Maybe Text -> Bool -> m ()
+search merchant merchantOperatingCity bapConfig searchReq mbFare routeDetails integratedBPPConfig blacklistedServiceTiers blacklistedFareQuoteTypes isSingleMode mbProviderRouteId fromFrfsSearch = do
   Metrics.startMetrics Metrics.SEARCH_FRFS merchant.name searchReq.id.getId merchantOperatingCity.id.getId
   case integratedBPPConfig.providerConfig of
     ONDC ONDCBecknConfig {networkHostUrl, networkId, fareCachingAllowed} -> do
@@ -69,7 +69,7 @@ search merchant merchantOperatingCity bapConfig searchReq mbFare routeDetails in
           _ -> callOndcSearch networkHostUrl
     _ -> do
       let countSearch = Metrics.incrementFRFSExternalBppCount merchant.id.getId merchantOperatingCity.id.getId (show searchReq.vehicleType) (getProviderTag integratedBPPConfig) Metrics.FRFSBppSearch
-      isCrisViaRoutesEnabled <- checkCrisViaRoutesEnabled integratedBPPConfig searchReq mbProviderRouteId
+      isCrisViaRoutesEnabled <- checkCrisViaRoutesEnabled fromFrfsSearch integratedBPPConfig searchReq mbProviderRouteId
       if isCrisViaRoutesEnabled
         then do
           -- CRIS returns every route alternative in one response, so no discovery fallback here:
@@ -125,10 +125,12 @@ search merchant merchantOperatingCity bapConfig searchReq mbFare routeDetails in
 -- | Scopes the CRIS via routes search to searches that name no route at all, since it answers with
 -- every route alternative. A subway leg inside a multimodal journey refreshes the fare of a route it
 -- has already chosen, and passes that route down, so it keeps the single route behaviour.
-checkCrisViaRoutesEnabled :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => IntegratedBPPConfig -> DSearch.FRFSSearch -> Maybe Text -> m Bool
-checkCrisViaRoutesEnabled integratedBPPConfig searchReq mbProviderRouteId =
+-- Via-routes search is only for the standalone /frfs/search API; multimodal legs, partner org and
+-- reschedule searches always take the direct search path.
+checkCrisViaRoutesEnabled :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Bool -> IntegratedBPPConfig -> DSearch.FRFSSearch -> Maybe Text -> m Bool
+checkCrisViaRoutesEnabled fromFrfsSearch integratedBPPConfig searchReq mbProviderRouteId =
   case (integratedBPPConfig.providerConfig, searchReq.vehicleType) of
-    (CRIS _, Spec.SUBWAY) | isNothing mbProviderRouteId && isNothing searchReq.routeCode -> do
+    (CRIS _, Spec.SUBWAY) | fromFrfsSearch && isNothing mbProviderRouteId && isNothing searchReq.routeCode -> do
       mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchReq.merchantOperatingCityId.getId}) Nothing
       return $ fromMaybe False (mbRiderConfig >>= (.enableSubwayFrfsSearch))
     _ -> return False

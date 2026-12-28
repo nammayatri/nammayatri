@@ -29,6 +29,7 @@ module SharedLogic.MerchantConfig
     updateCustomerAuthCountersByIP,
     decrementCustomerAuthCountersByIP,
     isIPBlocked,
+    isIPWhitelisted,
     updateCustomerAuthCountersByPhone,
     checkAuthLimitExceededByPhone,
   )
@@ -244,15 +245,18 @@ blockCustomerByIP clientIP _mcId blockDurationMinutes = Redis.withNonCriticalCro
   logInfo $ "IP " <> clientIP <> " has been blocked for " <> show blockDurationMinutes <> " minutes"
 
 isIPBlocked :: (CacheFlow m r, MonadFlow m) => Text -> m Bool
-isIPBlocked clientIP = Redis.withNonCriticalCrossAppRedis $ do
-  let whitelistKey = "whitelisted_ip:" <> clientIP
-  whitelistResult <- Redis.get whitelistKey
-  case whitelistResult of
-    Just (_ :: Text) -> return False
-    Nothing -> do
+isIPBlocked clientIP =
+  isIPWhitelisted clientIP >>= \case
+    True -> return False
+    False -> Redis.withNonCriticalCrossAppRedis $ do
       let blockKey = "Customer:IPBlocked:" <> clientIP
       blockResult <- Redis.get blockKey
       return $ isJust (blockResult :: Maybe Text)
+
+isIPWhitelisted :: (CacheFlow m r, MonadFlow m) => Text -> m Bool
+isIPWhitelisted clientIP = Redis.withNonCriticalCrossAppRedis $ do
+  whitelistResult <- Redis.get ("whitelisted_ip:" <> clientIP)
+  return $ isJust (whitelistResult :: Maybe Text)
 
 -- | Redis key for the phone-number-hashed auth sliding-window counter.
 -- The phone number is passed as a hash (never the raw number) so no PII is stored in Redis.

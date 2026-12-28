@@ -24,25 +24,25 @@ types:
   PassDetailsInfoResp:
     passDetailsId: Id PassDetails
     personId: Id Person
-    name: Text
+    name: "!Text"
     idCardPicture: "Maybe (Id MediaFile)"
     verificationStatus: VerificationStatus
     validTill: UTCTime
     address: "Maybe PassDetailAddress"
     gender: Gender
-    pincode: Maybe Text
+    pincode: "Maybe !Text"
     selfImage: Id MediaFile
     routePairs: "[RoutePair]"
     age: Maybe Int
-    guardianName: Maybe Text
-    guardianMobileNumber: Maybe Text
-    department: Maybe Text
-    year: Maybe Text
+    guardianName: "Maybe !Text"
+    guardianMobileNumber: "Maybe !Text"
+    department: "Maybe !Text"
+    year: "Maybe !Text"
     academicYearStart: Maybe Day
     academicYearEnd: Maybe Day
     numberOfStages: Maybe Int
-    remark: Maybe Text
-    organizationName: Text
+    remark: Maybe TranslatedText # the verifier's note, as ops typed it
+    organizationName: "!Text"
     createdAt: UTCTime
     updatedAt: UTCTime
 
@@ -67,13 +67,21 @@ types:
     name: Text
     address: Maybe Text
     passEnum: PassEnum
+    # Corporate shuttle: the company's work-email domains (e.g. acme.example). Left out = keep the current ones; [] clears them.
+    emailDomains: "Maybe [Text]"
+    # Corporate shuttle: the office's location (both or neither). Left out = keep the current one.
+    officeLat: Maybe Double
+    officeLon: Maybe Double
     derive: "'HideSecrets"
 
   GetOrganizationResp:
     id: Id PassOrganization
-    name: Text
-    address: Maybe Text
-    depotId: Maybe Text
+    name: "!Text"
+    address: "Maybe !Text"
+    depotId: "Maybe !Text"
+    emailDomains: "[!Text]"
+    officeLat: Maybe Double
+    officeLon: Maybe Double
 
   DepotAssign:
     id: Id PassOrganization

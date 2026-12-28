@@ -49,6 +49,7 @@ let schedulerConfig =
       , secondaryKafkaProducerCfg = appCfg.secondaryKafkaProducerCfg
       , inMemConfig
       , blackListedJobs = [] : List Text
+      , maxErrorsByJobType = [] : List { mapKey : Text, mapValue : Integer }
       , reclaimIntervalSec = +30
       , reclaimMinIdleMs = +600000
       , reclaimBatch = +200

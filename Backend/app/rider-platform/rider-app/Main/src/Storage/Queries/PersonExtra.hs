@@ -309,6 +309,16 @@ updateAndroidIdAndDeviceId (Id personId) mbAndroidId mbDeviceId =
         )
         [Se.Is BeamP.id (Se.Eq personId)]
 
+updateFirstAndLastName :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Maybe Text -> Maybe Text -> Id Person -> m ()
+updateFirstAndLastName firstName lastName (Id personId) = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamP.firstName firstName,
+      Se.Set BeamP.lastName lastName,
+      Se.Set BeamP.updatedAt now
+    ]
+    [Se.Is BeamP.id (Se.Eq personId)]
+
 findBlockedByDeviceToken :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r) => Maybe Text -> m [Person]
 findBlockedByDeviceToken Nothing = return [] -- return empty array in case device token is Nothing (WARNING: DON'T REMOVE IT)
 findBlockedByDeviceToken deviceToken = findAllWithKV [Se.And [Se.Is BeamP.deviceToken (Se.Eq deviceToken), Se.Is BeamP.blocked (Se.Eq True)]]

@@ -370,7 +370,8 @@ releaseDriverFromRide booking ride merchant rideEndedBy transporterConfig = do
   -- releaseLien gates itself on prepaid-or-wallet being enabled.
   releaseLien booking ride
   void $ CQDGR.setDriverGoHomeIsOnRideStatus ride.driverId booking.merchantOperatingCityId False
-  updateOnRideStatusWithAdvancedRideCheck driverId (Just ride)
+  -- An UPCOMING scheduled ride never set on_ride; the flag belongs to whatever ride the driver is on now.
+  unless (ride.status == DRide.UPCOMING) $ updateOnRideStatusWithAdvancedRideCheck driverId (Just ride)
   when booking.isScheduled $
     -- recompute the gate under the per-driver hold lock to avoid racing an accept/release
     CS.withDriverScheduledHoldLock driverId $ do
@@ -543,6 +544,14 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
                   if customerBearsPayment then mkPair "Payment Charge" PaymentCharge Fare paymentChargeAmt else Nothing,
                   if customerBearsPayment then mkPair "Payment Charge VAT" PaymentChargeTax Tax paymentChargeVatAmt else Nothing
                 ]
+            cancelTaxRegime = if cancelIsVat then Tax.VAT else Tax.GST
+            -- Per-tax-entry taxable base: each GovtIndirect transfer on the cancellation
+            -- invoice maps to the fare component it taxes. Zero-amount keys are harmless.
+            cancellationTaxableBaseByEntryRef =
+              M.fromList
+                [ (walletReferenceCustomerCancellationTax cancelTaxRegime, baseCancellation),
+                  (walletReferencePaymentChargeTaxPaidByCustomer cancelTaxRegime, paymentChargeAmt)
+                ]
             cancellationInvoiceConfig =
               InvoiceConfig
                 { invoiceType = RideCancellation,
@@ -552,6 +561,7 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
                   issuedToAddress = booking.fromLocation.address.fullAddress,
                   issuedById = ctx.supplierId,
                   gstBreakdown = rideGstBreakdown,
+                  taxableBaseByEntryRef = cancellationTaxableBaseByEntryRef,
                   lineItems = cancellationLines,
                   referenceId = Just booking.id.getId,
                   isVat = cancelIsVat,
@@ -734,6 +744,7 @@ settleCancellationLedger booking ride transporterConfig = do
                         else Nothing
                     ],
                 gstBreakdown = Nothing,
+                taxableBaseByEntryRef = mempty, -- cancellation commission entries target SellerRevenue → no ITT writes
                 isVat = fromMaybe False booking.fareParams.isVatTaxType,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,

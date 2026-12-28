@@ -58,7 +58,7 @@ transferInternal runFinance spec
               AllAvailable -> Right breakdown.available
               Exact amt
                 | amt <= 0 -> Left $ TransferError INVALID_TRANSFER_AMOUNT (show amt)
-                | amt > breakdown.available -> Left $ AccountError InsufficientBalance ("requested " <> show amt <> ", available " <> show breakdown.available)
+                | amt `exceedsAvailable` breakdown.available -> Left $ AccountError InsufficientBalance ("requested " <> show amt <> ", available " <> show breakdown.available)
                 | otherwise -> Right amt
         case resolvedE of
           Left err -> pure (Left err)

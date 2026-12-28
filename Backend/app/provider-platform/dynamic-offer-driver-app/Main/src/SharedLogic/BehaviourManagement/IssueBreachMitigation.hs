@@ -100,52 +100,63 @@ updateIssueBreachCooldownTimes driverInfo cooldownTime = do
       updateCooldownTimes = (fromMaybe [] driverInfo.issueBreachCooldownTimes) & filter (\issueBreachCooldownTime -> ibType issueBreachCooldownTime /= cooldownTimeType) & (cooldownTime :)
   QDriverInformation.updateIssueBreachCooldownTimes (pure updateCooldownTimes) driverInfo.driverId
 
+-- The old extra-fare system is off for good: extra fare is judged by the judge now. With this False the
+-- block below never runs, whatever transporter_config.issue_breach_config holds (it soft-blocked a driver in
+-- a city that still had it set). The counters it reads are still written. Delete this module's blocking
+-- code, and the two callers in Lib/DriverScore.hs, in the clean-up PR.
+issueBreachMitigationEnabled :: Bool
+issueBreachMitigationEnabled = False
+
 issueBreachMitigation ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r, CoreMetrics m, HasLocationService m r, JobCreator r m, HasShortDurationRetryCfg r c, Redis.HedisLTSFlowEnv r) =>
   IssueBreachType ->
   TransporterConfig ->
   DI.DriverInformation ->
   m ()
-issueBreachMitigation issueType transporterConfig driverInfo = when (isJust transporterConfig.issueBreachConfig && not driverInfo.blocked) $ do
-  let issueBreachConfigOfIssueType = getIssueBreachConfig issueType transporterConfig
-  whenJust issueBreachConfigOfIssueType $ \config -> do
-    -- checking if notification not send and sending if ride finished --
-    when (config.ibBlockType == IBSoft && (isJust driverInfo.softBlockStiers) && not driverInfo.onRide) $ do
-      let isNotificationPendingKey = mkNotificationSendKey issueType driverInfo.driverId.getId
-      mbPendingIssueBreachNotificationEntity <- Redis.get isNotificationPendingKey
-      whenJust mbPendingIssueBreachNotificationEntity $ \entity -> do
-        let notifyDriverJobTs = secondsToNominalDiffTime (fromIntegral config.ibNotifyInMins) * 60
-        JC.createJobIn @_ @'SoftBlockNotifyDriver (Just transporterConfig.merchantId) (Just transporterConfig.merchantOperatingCityId) notifyDriverJobTs $
-          SoftBlockNotifyDriverRequestJobData
-            { driverId = driverInfo.driverId,
-              pendingNotificationRedisKey = isNotificationPendingKey,
-              entityData = entity
-            }
-        Redis.del isNotificationPendingKey
-    when ((config.ibBlockType == IBHard && not driverInfo.onRide) || (config.ibBlockType == IBSoft && (isNothing driverInfo.softBlockStiers))) $ do
-      now <- getCurrentTime
-      let (blockReasonDaily, blockReasonWeekly) = getBlockReasonFlag issueType
-      let windowSize = toInteger config.ibCountWindowSizeInDays
-      (issueBreachRateDaily, completedBookingCountDaily) <- getIssueBreachCountOfDays 1 windowSize
-      (issueBreachRateWeekly, completedBookingCountWeekly) <- getIssueBreachCountOfDays 7 windowSize
-      let issueBreachCooldownTime = getIssueBreachCooldownTime issueType driverInfo
-          mbCooldDownWeekly = issueBreachCooldownTime >>= (.ibWeeklyCooldownTimeInHours)
-          mbCooldDownDaily = issueBreachCooldownTime >>= (.ibDailyCooldownTimeInHours)
-      blockedOnWeekly <- tryBlockDriver (config.ibNotifyInMins) (config.ibAllowedServiceTiers) (config.ibBlockType) (config.ibRateThresholdWeekly) (config.ibWeeklyMinRidesforBlocking) issueBreachRateWeekly completedBookingCountWeekly (config.ibWeeklyOffenceSuspensionTimeInHours) mbCooldDownWeekly now blockReasonWeekly
-      if blockedOnWeekly
-        then do
-          let calculatedCooldownTime = addUTCTime (fromIntegral config.ibWeeklyCooldownTimeInHours * 60 * 60) now
-              finalWeeklyCooldownTime = calculateFinalCoolDownTime mbCooldDownWeekly calculatedCooldownTime
-              finalCooldownTime = IssueBreachCooldownTime {ibWeeklyCooldownTimeInHours = Just finalWeeklyCooldownTime, ibDailyCooldownTimeInHours = mbCooldDownDaily, ibType = issueType}
-          updateIssueBreachCooldownTimes driverInfo finalCooldownTime
-        else do
-          blockedOnDaily <- tryBlockDriver (config.ibNotifyInMins) (config.ibAllowedServiceTiers) (config.ibBlockType) (config.ibRateThresholdDaily) (config.ibDailyMinRidesforBlocking) issueBreachRateDaily completedBookingCountDaily (config.ibDailyOffenceSuspensionTimeInHours) mbCooldDownDaily now blockReasonDaily
-          when blockedOnDaily $ do
-            let calculatedCooldownTime = addUTCTime (fromIntegral config.ibDailyCooldownTimeInHours * 60 * 60) now
-                dailyFinalCooldownTime = calculateFinalCoolDownTime mbCooldDownDaily calculatedCooldownTime
-                weeklyFinalCooldownTime = calculateFinalCoolDownTime mbCooldDownWeekly calculatedCooldownTime
-                finalCooldownTime = IssueBreachCooldownTime {ibDailyCooldownTimeInHours = Just dailyFinalCooldownTime, ibWeeklyCooldownTimeInHours = Just weeklyFinalCooldownTime, ibType = issueType}
+issueBreachMitigation issueType transporterConfig driverInfo
+  | not issueBreachMitigationEnabled =
+    when (isJust transporterConfig.issueBreachConfig) $
+      logWarning $ "Issue breach " <> show issueType <> " not applied for driver " <> driverInfo.driverId.getId <> ": the old extra-fare system is switched off, but transporter_config.issue_breach_config is set for city " <> transporterConfig.merchantOperatingCityId.getId <> ". Unset it."
+  | otherwise = when (isJust transporterConfig.issueBreachConfig && not driverInfo.blocked) $ do
+    let issueBreachConfigOfIssueType = getIssueBreachConfig issueType transporterConfig
+    whenJust issueBreachConfigOfIssueType $ \config -> do
+      -- checking if notification not send and sending if ride finished --
+      when (config.ibBlockType == IBSoft && (isJust driverInfo.softBlockStiers) && not driverInfo.onRide) $ do
+        let isNotificationPendingKey = mkNotificationSendKey issueType driverInfo.driverId.getId
+        mbPendingIssueBreachNotificationEntity <- Redis.get isNotificationPendingKey
+        whenJust mbPendingIssueBreachNotificationEntity $ \entity -> do
+          let notifyDriverJobTs = secondsToNominalDiffTime (fromIntegral config.ibNotifyInMins) * 60
+          JC.createJobIn @_ @'SoftBlockNotifyDriver (Just transporterConfig.merchantId) (Just transporterConfig.merchantOperatingCityId) notifyDriverJobTs $
+            SoftBlockNotifyDriverRequestJobData
+              { driverId = driverInfo.driverId,
+                pendingNotificationRedisKey = isNotificationPendingKey,
+                entityData = entity
+              }
+          Redis.del isNotificationPendingKey
+      when ((config.ibBlockType == IBHard && not driverInfo.onRide) || (config.ibBlockType == IBSoft && (isNothing driverInfo.softBlockStiers))) $ do
+        now <- getCurrentTime
+        let (blockReasonDaily, blockReasonWeekly) = getBlockReasonFlag issueType
+        let windowSize = toInteger config.ibCountWindowSizeInDays
+        (issueBreachRateDaily, completedBookingCountDaily) <- getIssueBreachCountOfDays 1 windowSize
+        (issueBreachRateWeekly, completedBookingCountWeekly) <- getIssueBreachCountOfDays 7 windowSize
+        let issueBreachCooldownTime = getIssueBreachCooldownTime issueType driverInfo
+            mbCooldDownWeekly = issueBreachCooldownTime >>= (.ibWeeklyCooldownTimeInHours)
+            mbCooldDownDaily = issueBreachCooldownTime >>= (.ibDailyCooldownTimeInHours)
+        blockedOnWeekly <- tryBlockDriver (config.ibNotifyInMins) (config.ibAllowedServiceTiers) (config.ibBlockType) (config.ibRateThresholdWeekly) (config.ibWeeklyMinRidesforBlocking) issueBreachRateWeekly completedBookingCountWeekly (config.ibWeeklyOffenceSuspensionTimeInHours) mbCooldDownWeekly now blockReasonWeekly
+        if blockedOnWeekly
+          then do
+            let calculatedCooldownTime = addUTCTime (fromIntegral config.ibWeeklyCooldownTimeInHours * 60 * 60) now
+                finalWeeklyCooldownTime = calculateFinalCoolDownTime mbCooldDownWeekly calculatedCooldownTime
+                finalCooldownTime = IssueBreachCooldownTime {ibWeeklyCooldownTimeInHours = Just finalWeeklyCooldownTime, ibDailyCooldownTimeInHours = mbCooldDownDaily, ibType = issueType}
             updateIssueBreachCooldownTimes driverInfo finalCooldownTime
+          else do
+            blockedOnDaily <- tryBlockDriver (config.ibNotifyInMins) (config.ibAllowedServiceTiers) (config.ibBlockType) (config.ibRateThresholdDaily) (config.ibDailyMinRidesforBlocking) issueBreachRateDaily completedBookingCountDaily (config.ibDailyOffenceSuspensionTimeInHours) mbCooldDownDaily now blockReasonDaily
+            when blockedOnDaily $ do
+              let calculatedCooldownTime = addUTCTime (fromIntegral config.ibDailyCooldownTimeInHours * 60 * 60) now
+                  dailyFinalCooldownTime = calculateFinalCoolDownTime mbCooldDownDaily calculatedCooldownTime
+                  weeklyFinalCooldownTime = calculateFinalCoolDownTime mbCooldDownWeekly calculatedCooldownTime
+                  finalCooldownTime = IssueBreachCooldownTime {ibDailyCooldownTimeInHours = Just dailyFinalCooldownTime, ibWeeklyCooldownTimeInHours = Just weeklyFinalCooldownTime, ibType = issueType}
+              updateIssueBreachCooldownTimes driverInfo finalCooldownTime
   where
     calculateFinalCoolDownTime :: Maybe UTCTime -> UTCTime -> UTCTime
     calculateFinalCoolDownTime prevCooldownTime calculatedCooldownTime =

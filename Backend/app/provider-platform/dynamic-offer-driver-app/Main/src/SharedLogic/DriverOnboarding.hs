@@ -54,12 +54,14 @@ import qualified Domain.Types.HyperVergeVerification as DHV
 import qualified Domain.Types.IdfyVerification as DIdfy
 import qualified Domain.Types.Image as Domain
 import qualified Domain.Types.Image as Image
+import Domain.Types.Lockable (lockable)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Merchant as DTM
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person
 import qualified Domain.Types.Person as Person
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (DocumentRejectReason (..), TranslationKey (..), documentRejectReasonText)
 import qualified Domain.Types.TransporterConfig as DTC
 import Domain.Types.Vehicle as DV
@@ -192,7 +194,9 @@ notifyErrorToSupport person merchantId merchantOpCityId driverPhone _ errs = do
           xyneExternalId = Nothing,
           xyneBotLabel = Nothing,
           xyneCustomerRating = Nothing,
-          xyneAirportType = Nothing
+          xyneAirportType = Nothing,
+          xyneFormFields = Nothing,
+          xyneAssignedToEmail = Nothing
         }
 
 throwImageError :: OnboardingFlow m r => Id Domain.Image -> DriverOnboardingError -> m b
@@ -263,12 +267,12 @@ checkAndUpdateAirConditioned isDashboard isAirConditioned personId merchantOpCit
     when (driverInfo.acUsageRestrictionType `elem` [DI.ToggleAllowed, DI.NoRestriction]) $
       DIQuery.updateAcUsageRestrictionAndScore DI.ToggleNotAllowed (Just 0.0) personId
   mbRc <- runInReplica $ QRC.findLastVehicleRCWrapper vehicle.registrationNo
-  QVehicle.updateAirConditioned (Just isAirConditioned) downgradeReason personId
+  QVehicle.updateAirConditioned (lockable (Just isAirConditioned)) downgradeReason personId
   whenJust mbRc $ \rc -> QRC.updateAirConditioned (Just isAirConditioned) rc.id
   when shouldUpdateServiceTiers $ do
     let acRestricted = isAirConditioned && not (checkIfACAllowedForDriver driverInfo (catMaybes serviceTierACThresholds))
         driverInfo' = if acRestricted then driverInfo {DI.airConditionScore = Just 0.0} else driverInfo
-        vehicle' = vehicle {DV.airConditioned = Just isAirConditioned}
+        vehicle' = vehicle {DV.airConditioned = lockable (Just isAirConditioned)}
     recomputeSelectedServiceTiers (Just driverInfo') (Just vehicle') Nothing (Just cityVehicleServiceTiers) personId merchantOpCityId
 
 checkIfACAllowedForDriver :: DI.DriverInformation -> [Double] -> Bool
@@ -426,7 +430,7 @@ makeFullVehicleFromRC vehicleServiceTiers driverInfo driver merchantId_ certific
   addSelectedServiceTiers (DL.nub (availableServiceTiersForDriver <> ratingGatedTiers)) vehicle
   where
     addSelectedServiceTiers :: [DVST.ServiceTierType] -> Vehicle -> Vehicle
-    addSelectedServiceTiers serviceTiers Vehicle {..} = Vehicle {selectedServiceTiers = serviceTiers, ..}
+    addSelectedServiceTiers serviceTiers Vehicle {..} = Vehicle {selectedServiceTiers = lockable serviceTiers, ..}
 
 makeVehicleFromRC :: Id Person -> Id DTM.Merchant -> Text -> VehicleRegistrationCertificate -> Id DMOC.MerchantOperatingCity -> UTCTime -> Maybe [Text] -> Vehicle
 makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now vehicleTag = do
@@ -447,15 +451,15 @@ makeVehicleFromRC driverId merchantId certificateNumber rc merchantOpCityId now 
       vehicleClass = fromMaybe "Unknown" rc.vehicleClass,
       merchantOperatingCityId = Just merchantOpCityId,
       vehicleName = Nothing,
-      airConditioned = rc.airConditioned,
+      airConditioned = lockable rc.airConditioned,
       oxygen = rc.oxygen,
       ventilator = rc.ventilator,
       luggageCapacity = rc.luggageCapacity,
       vehicleRating = rc.vehicleRating,
       vehicleRatingRemark = rc.vehicleRatingRemark,
       mYManufacturing = rc.mYManufacturing,
-      selectedServiceTiers = [],
-      selectedAutoAcceptTiers = Nothing,
+      selectedServiceTiers = lockable [],
+      selectedAutoAcceptTiers = lockable Nothing,
       downgradeReason = Nothing,
       createdAt = now,
       updatedAt = now,
@@ -807,7 +811,7 @@ allowGetTaskAttempt requestId = do
   -- SET NX EX before INCR: the TTL is established atomically with key creation, so a crash between
   -- the two calls can never leave a counter without expiry (= this requestId blocked forever).
   void $ Redis.setNxExpire key getTaskAttemptWindow (0 :: Int)
-  attempts <- Redis.incr key
+  attempts <- Redis.incr Redis.ApproxCounter key
   pure (attempts <= getTaskAttemptLimit)
 
 getTaskAttemptLimit :: Integer
@@ -864,7 +868,7 @@ textKeyName = T.concat . map capitalise . T.words . T.map (\c -> if Char.isAlpha
 -- | The document's display name in the reader's language, else English, else the raw type.
 translateDocumentType :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> DVC.DocumentType -> m Text
 translateDocumentType merchantOpCityId language documentType =
-  fromMaybe (show documentType) <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (Document_Name documentType)
+  fromMaybe (show documentType) . storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (Document_Name documentType)
 
 -- | The keys of a stage's text read off its config: its hint, and each Do's/Don'ts and media
 -- item's title and text, named by its English title like a field's sample images.
@@ -1021,6 +1025,11 @@ castDocumentType = \case
   Domain.Types.DocumentVerificationConfig.TermsAndConditions -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.TermsAndConditions
   Domain.Types.DocumentVerificationConfig.LedgerAdjustmentProof -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.LedgerAdjustmentProof
   Domain.Types.DocumentVerificationConfig.BusinessAgreement -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.BusinessAgreement
+  Domain.Types.DocumentVerificationConfig.RoadTax -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.RoadTax
+  Domain.Types.DocumentVerificationConfig.SpeedLimiter -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.SpeedLimiter
+  Domain.Types.DocumentVerificationConfig.ChallanStatus -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ChallanStatus
+  Domain.Types.DocumentVerificationConfig.ApplicantAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.ApplicantAadhaar
+  Domain.Types.DocumentVerificationConfig.DriverAadhaar -> API.Types.ProviderPlatform.Management.Endpoints.DriverRegistration.DriverAadhaar
 
 -- Shared document-onboarding helpers (moved from Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate):
 -- these are used across RC, PAN, Aadhaar, DL, GST and Idfy webhook flows.
@@ -1119,47 +1128,9 @@ recordedFaceCompare person docType docImageId selfieImageId documentImage1 docum
     Just matched -> do
       logInfo $ "Reusing recorded face compare result for image " <> docImageId.getId <> " (" <> docTag <> "): matched=" <> show matched
       pure matched
-    Nothing -> do
-      eresp <-
-        try @_ @SomeException $
-          Verification.faceCompare person.merchantId person.merchantOperatingCityId $
-            VI.FaceCompareReq {documentImage1, documentImage2, driverId = person.id.getId}
-      encDocNumber <- resolveDocNumberEnc
-      now <- getCurrentTime
-      rowId <- generateGUID
-      requestId <- generateGUID
-      let mkAuditRow status mbResp =
-            DIdfy.IdfyVerification
-              { id = rowId,
-                driverId = person.id,
-                documentImageId1 = docImageId,
-                documentImageId2 = Just selfieImageId,
-                requestId,
-                docType = docTag,
-                documentNumber = encDocNumber,
-                driverDateOfBirth = Nothing,
-                imageExtractionValidation = DIdfy.Skipped,
-                issueDateOnDoc = Nothing,
-                status,
-                idfyResponse = mbResp,
-                vehicleCategory = Nothing,
-                airConditioned = Nothing,
-                oxygen = Nothing,
-                ventilator = Nothing,
-                retryCount = Just 0,
-                nameOnCard = Nothing,
-                merchantId = Just person.merchantId,
-                merchantOperatingCityId = Just person.merchantOperatingCityId,
-                createdAt = now,
-                updatedAt = now
-              }
-      case eresp of
-        Left err -> do
-          IVQuery.create $ mkAuditRow "failed" (Just $ show err)
-          throwError $ InternalError $ "Face compare API call failed for driver " <> person.id.getId <> ": " <> show err
-        Right resp -> do
-          IVQuery.create $ mkAuditRow "completed" (Just $ encodeToText resp)
-          pure $ (resp.faceComparedData >>= (.is_a_match)) == Just True
+    Nothing ->
+      callFaceCompare person documentImage1 documentImage2
+        >>= recordFaceCompareResult person docType docImageId selfieImageId mbPlainDocNumber
   where
     reusableResult :: DIdfy.IdfyVerification -> Maybe Bool
     reusableResult row
@@ -1168,6 +1139,67 @@ recordedFaceCompare person docType docImageId selfieImageId documentImage1 docum
         respTxt <- row.idfyResponse
         (resp :: VI.FaceCompareResp) <- decodeFromText respTxt
         Just $ (resp.faceComparedData >>= (.is_a_match)) == Just True
+
+-- | The Idfy face compare call alone, recording nothing.
+callFaceCompare :: OnboardingFlow m r => Person.Person -> Text -> Text -> m (Either SomeException VI.FaceCompareResp)
+callFaceCompare person documentImage1 documentImage2 =
+  try @_ @SomeException $
+    Verification.faceCompare person.merchantId person.merchantOperatingCityId $
+      VI.FaceCompareReq {documentImage1, documentImage2, driverId = person.id.getId}
+
+faceCompareMatched :: VI.FaceCompareResp -> Bool
+faceCompareMatched resp = (resp.faceComparedData >>= (.is_a_match)) == Just True
+
+-- | Record a face compare outcome as the latest faceCompare* row for the document image, so a later
+--   recordedFaceCompare of the image reuses it: whether it matched, or an error when the call failed.
+recordFaceCompareResult ::
+  OnboardingFlow m r =>
+  Person.Person ->
+  ODC.DocumentType ->
+  Id Image.Image ->
+  Id Image.Image ->
+  Maybe Text ->
+  Either SomeException VI.FaceCompareResp ->
+  m Bool
+recordFaceCompareResult person docType docImageId selfieImageId mbPlainDocNumber eresp = do
+  docTag <- faceCompareDocTag docType & fromMaybeM (InternalError $ "Face compare not supported for docType: " <> show docType)
+  encDocNumber <- resolveDocNumberEnc
+  now <- getCurrentTime
+  rowId <- generateGUID
+  requestId <- generateGUID
+  let mkAuditRow status mbResp =
+        DIdfy.IdfyVerification
+          { id = rowId,
+            driverId = person.id,
+            documentImageId1 = docImageId,
+            documentImageId2 = Just selfieImageId,
+            requestId,
+            docType = docTag,
+            documentNumber = encDocNumber,
+            driverDateOfBirth = Nothing,
+            imageExtractionValidation = DIdfy.Skipped,
+            issueDateOnDoc = Nothing,
+            status,
+            idfyResponse = mbResp,
+            vehicleCategory = Nothing,
+            airConditioned = Nothing,
+            oxygen = Nothing,
+            ventilator = Nothing,
+            retryCount = Just 0,
+            nameOnCard = Nothing,
+            merchantId = Just person.merchantId,
+            merchantOperatingCityId = Just person.merchantOperatingCityId,
+            createdAt = now,
+            updatedAt = now
+          }
+  case eresp of
+    Left err -> do
+      IVQuery.create $ mkAuditRow "failed" (Just $ show err)
+      throwError $ InternalError $ "Face compare API call failed for driver " <> person.id.getId <> ": " <> show err
+    Right resp -> do
+      IVQuery.create $ mkAuditRow "completed" (Just $ encodeToText resp)
+      pure $ faceCompareMatched resp
+  where
     resolveDocNumberEnc = case mbPlainDocNumber of
       Just plain -> encrypt plain
       Nothing -> do
@@ -1541,8 +1573,12 @@ makeDocumentOperationLockKey :: Text -> Text -> Text
 makeDocumentOperationLockKey docType personId = "DocumentVerificationLock:" <> docType <> ":" <> personId
 
 withDocumentOperationLock :: OnboardingFlow m r => Text -> Text -> m a -> m a
-withDocumentOperationLock docType personId action =
-  Redis.whenWithLockRedisAndReturnValue (makeDocumentOperationLockKey docType personId) documentOperationLockTTLSeconds action
+withDocumentOperationLock = withDocumentOperationLockFor documentOperationLockTTLSeconds
+
+-- | The same lock, held for the given seconds at most: for a flow that makes more provider calls under it.
+withDocumentOperationLockFor :: OnboardingFlow m r => Int -> Text -> Text -> m a -> m a
+withDocumentOperationLockFor ttlSeconds docType personId action =
+  Redis.whenWithLockRedisAndReturnValue (makeDocumentOperationLockKey docType personId) ttlSeconds action
     >>= either (\() -> throwError $ DocumentVerificationInProgress docType) pure
 
 documentOperationLockTTLSeconds :: Int

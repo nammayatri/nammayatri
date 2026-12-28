@@ -70,6 +70,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.PartnerOrgConfig as DPOC
 import qualified Domain.Types.PartnerOrganization as DPO
 import qualified Domain.Types.RiderConfig as Fields
+import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Kernel.External.Types as Lang
 import Kernel.Prelude
@@ -123,7 +124,7 @@ buildMessageWithKey ::
   [(Text, Text)] ->
   m (Maybe Text)
 buildMessageWithKey merchantOpCityId messageKey vars = do
-  mbMerchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKey merchantOpCityId messageKey Nothing
+  mbMerchantMessage <- QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOpCityId messageKey Nothing Nothing
   pure $ (\merchantMessage -> substituteVariables merchantMessage.message vars) <$> mbMerchantMessage
 
 type BuildMessageFlow m r =
@@ -164,7 +165,7 @@ newtype BuildFRFSTicketCancelOTPMessageReq = BuildFRFSTicketCancelOTPMessageReq
 buildFRFSTicketCancelOTPMessage :: BuildMessageFlow m r => Id DMOC.MerchantOperatingCity -> BuildFRFSTicketCancelOTPMessageReq -> m SmsReqBuilder
 buildFRFSTicketCancelOTPMessage merchantOperatingCityId req = do
   merchantMessage <-
-    QMM.findByMerchantOperatingCityIdAndMessageKey merchantOperatingCityId DMM.PARTNER_ORG_FRFS_TICKET_CANCEL_OTP Nothing
+    QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOperatingCityId DMM.PARTNER_ORG_FRFS_TICKET_CANCEL_OTP Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show DMM.PARTNER_ORG_FRFS_TICKET_CANCEL_OTP))
   buildSendSmsReq merchantMessage [("otp", req.otp)]
 
@@ -246,7 +247,7 @@ buildBookingOtpSmsForCategory ::
 buildBookingOtpSmsForCategory merchantOperatingCityId mbLanguage booking otp = do
   let otpTxt = otp
       amountTxt = show booking.estimatedTotalFare.amountInt
-  serviceTier <- CQTranslations.findTextByKeyWithFallback merchantOperatingCityId mbLanguage (ServiceTier_Name booking.vehicleServiceTierType) (fromMaybe (show booking.vehicleServiceTierType) booking.serviceTierName)
+  serviceTier <- fromMaybe (fromMaybe (show booking.vehicleServiceTierType) booking.serviceTierName) . storedText <$> CQTranslations.findTextByKey merchantOperatingCityId mbLanguage (ServiceTier_Name booking.vehicleServiceTierType)
   case booking.tripCategory of
     Just (DTC.Rental _) -> rentalOtpSms serviceTier
     Just (DTC.IntercityRental _ _) -> rentalOtpSms serviceTier
@@ -319,7 +320,7 @@ data BuildGenericMessageReq = BuildGenericMessageReq {}
 buildGenericMessage :: BuildMessageFlow m r => Id DMOC.MerchantOperatingCity -> DMM.MessageKey -> BuildGenericMessageReq -> m SmsReqBuilder
 buildGenericMessage merchantOpCityId messageKey _ = do
   merchantMessage <-
-    QMM.findByMerchantOperatingCityIdAndMessageKey merchantOpCityId messageKey Nothing
+    QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOpCityId messageKey Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId (show messageKey))
   let jsonData = merchantMessage.jsonData
   buildSendSmsReq merchantMessage [("var1", fromMaybe "" jsonData.var1), ("var2", fromMaybe "" jsonData.var2), ("var3", fromMaybe "" jsonData.var3)]
@@ -343,7 +344,7 @@ buildSOSAlertMessage merchantOperatingCityId req = do
   let messageKey = if req.isRideEnded then DMM.POST_RIDE_SOS else DMM.SEND_SOS_ALERT
       smsParams = if req.isRideEnded then [("userName", req.userName), ("rideEndTime", fromMaybe "" req.rideEndTime)] else [("userName", req.userName), ("rideLink", shortenedTrackingUrl)]
   merchantMessage <-
-    QMM.findByMerchantOperatingCityIdAndMessageKey merchantOperatingCityId messageKey Nothing
+    QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOperatingCityId messageKey Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId $ show messageKey)
   buildSendSmsReq merchantMessage smsParams
 
@@ -355,7 +356,7 @@ newtype BuildMarkRideAsSafeMessageReq = BuildMarkRideAsSafeMessageReq
 buildMarkRideAsSafeMessage :: BuildMessageFlow m r => Id DMOC.MerchantOperatingCity -> BuildMarkRideAsSafeMessageReq -> m SmsReqBuilder
 buildMarkRideAsSafeMessage merchantOperatingCityId req = do
   merchantMessage <-
-    QMM.findByMerchantOperatingCityIdAndMessageKey merchantOperatingCityId DMM.MARK_RIDE_AS_SAFE Nothing
+    QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOperatingCityId DMM.MARK_RIDE_AS_SAFE Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show DMM.MARK_RIDE_AS_SAFE))
   buildSendSmsReq merchantMessage [("userName", req.userName)]
 
@@ -368,7 +369,7 @@ data BuildFollowRideMessageReq = BuildFollowRideMessageReq
 buildFollowRideStartedMessage :: BuildMessageFlow m r => Id DMOC.MerchantOperatingCity -> BuildFollowRideMessageReq -> m SmsReqBuilder
 buildFollowRideStartedMessage merchantOperatingCityId req = do
   merchantMessage <-
-    QMM.findByMerchantOperatingCityIdAndMessageKey merchantOperatingCityId DMM.FOLLOW_RIDE Nothing
+    QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOperatingCityId DMM.FOLLOW_RIDE Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show DMM.FOLLOW_RIDE))
   buildSendSmsReq merchantMessage [("userName", req.userName), ("rideLink", req.rideLink)]
 
@@ -381,7 +382,7 @@ data BuildAddedAsEmergencyContactMessageReq = BuildAddedAsEmergencyContactMessag
 buildAddedAsEmergencyContactMessage :: BuildMessageFlow m r => Id DMOC.MerchantOperatingCity -> BuildAddedAsEmergencyContactMessageReq -> m SmsReqBuilder
 buildAddedAsEmergencyContactMessage merchantOperatingCityId req = do
   merchantMessage <-
-    QMM.findByMerchantOperatingCityIdAndMessageKey merchantOperatingCityId DMM.ADDED_AS_EMERGENCY_CONTACT Nothing
+    QMM.findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOperatingCityId DMM.ADDED_AS_EMERGENCY_CONTACT Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show DMM.ADDED_AS_EMERGENCY_CONTACT))
   buildSendSmsReq merchantMessage [("userName", req.userName), ("appUrl", req.appUrl)]
 

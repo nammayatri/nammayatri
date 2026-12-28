@@ -22,11 +22,13 @@ import Domain.Types.Merchant as Merchant
 import Environment
 import Kernel.Beam.Functions
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.FRFSCancel as FRFSCancel
 import qualified SharedLogic.FRFSCancelJourney as FRFSCancelJourney
+import qualified SharedLogic.FRFSUtils as FRFSUtils
 import qualified Storage.CachedQueries.Merchant as QMerch
 import qualified Storage.Queries.FRFSTicketBooking as QTBooking
 
@@ -61,6 +63,7 @@ onUpdate merchant booking' dOnUpdate = do
     _ | dOnUpdate.isRefundAck -> logInfo $ "FRFS on_update refund acknowledgement received for booking " <> booking.id.getId
     Spec.CANCELLED -> do
       (mRiderNumber, mRiderMobileCountryCode, mRiderLanguage, fareParameters) <- FRFSCancel.handleCancelledStatus merchant booking refundAmount cancellationCharges dOnUpdate.messageId DOnCancel.RiderOrSystemCancel
-      FRFSCancel.handleCancelledSideEffects booking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters
+      isDashboard <- fromMaybe False <$> Redis.get (FRFSUtils.makeDashboardOriginTtlKey booking.id)
+      FRFSCancel.handleCancelledSideEffects booking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters isDashboard
       FRFSCancelJourney.cancelJourney booking
     _ -> throwError $ InvalidRequest "Unexpected orderStatus received"

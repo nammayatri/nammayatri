@@ -1,19 +1,20 @@
 imports:
   Text: Data.Text
   VehicleDetails: Domain.Types.VehicleDetails
+  VehicleType: Domain.Types.FleetOwnership
 
 module: VehicleDetails
 
 types:
   VehicleMakesResp:
-    makes: "[Text]"
+    makes: "[!Text]"
   VehicleModelsReq:
     make: Text
   VehicleModelsResp:
-    models: "[Text]"
+    models: "[!Text]"
   VehicleMakeModelsItem:
-    make: Text
-    models: "[Text]"
+    make: "!Text"
+    models: "[!Text]"
   VehicleDetailsReq:
     make: Text
     model: Text
@@ -21,11 +22,15 @@ types:
 apis:
   - GET:
       endpoint: /vehicleMakes
+      query:
+        vehicleType: VehicleType
       auth: TokenAuth PROVIDER_TYPE
       response:
         type: VehicleMakesResp
   - POST:
       endpoint: /vehicleModels
+      query:
+        vehicleType: VehicleType
       auth: TokenAuth PROVIDER_TYPE
       request:
         type: VehicleModelsReq
@@ -33,11 +38,15 @@ apis:
         type: VehicleModelsResp
   - GET:
       endpoint: /vehicleModelsV2
+      query:
+        vehicleType: VehicleType
       auth: TokenAuth PROVIDER_TYPE
       response:
         type: "[VehicleMakeModelsItem]"
   - POST:
       endpoint: /vehicleDetails
+      query:
+        vehicleType: VehicleType
       auth: TokenAuth PROVIDER_TYPE
       request:
         type: VehicleDetailsReq

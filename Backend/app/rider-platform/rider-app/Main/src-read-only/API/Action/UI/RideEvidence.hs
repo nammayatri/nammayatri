@@ -28,37 +28,35 @@ type API =
       :> Get
            '[JSON]
            [API.Types.UI.RideEvidence.RideEvidenceItem]
-      :<|> TokenAuth
-      :> "ride"
-      :> Capture "rideId" (Kernel.Types.Id.Id Domain.Types.Ride.Ride)
-      :> "evidence"
-      :> Capture
-           "evidenceId"
-           Kernel.Prelude.Text
-      :> "file"
-      :> Get
-           '[JSON]
-           Kernel.Prelude.Text
   )
+    :<|> TokenAuth
+    :> "ride"
+    :> Capture "rideId" (Kernel.Types.Id.Id Domain.Types.Ride.Ride)
+    :> "evidence"
+    :> Capture
+         "evidenceId"
+         Kernel.Prelude.Text
+    :> "file"
+    :> Get
+         '[JSON]
+         Kernel.Prelude.Text
 
 handler :: Environment.FlowServer API
 handler = getRideEvidence :<|> getRideEvidenceFile
 
 getRideEvidence ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
-    Environment.FlowHandler [API.Types.UI.RideEvidence.RideEvidenceItem]
-  )
-getRideEvidence a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.RideEvidence.getRideEvidence (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
+  Environment.FlowHandler [API.Types.UI.RideEvidence.RideEvidenceItem]
+getRideEvidence auth rideId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RideEvidence.getRideEvidence (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId
 
 getRideEvidenceFile ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
-    Kernel.Prelude.Text ->
-    Environment.FlowHandler Kernel.Prelude.Text
-  )
-getRideEvidenceFile a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.RideEvidence.getRideEvidenceFile (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
+  Kernel.Prelude.Text ->
+  Environment.FlowHandler Kernel.Prelude.Text
+getRideEvidenceFile auth rideId evidenceId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.RideEvidence.getRideEvidenceFile (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rideId evidenceId

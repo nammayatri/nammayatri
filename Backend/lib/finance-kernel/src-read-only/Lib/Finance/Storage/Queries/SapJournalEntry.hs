@@ -17,33 +17,37 @@ import qualified Lib.Finance.Storage.Beam.SapJournalEntry as Beam
 import Lib.Finance.Storage.Queries.SapJournalEntryExtra as ReExport
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry] -> m ()
 createMany = traverse_ create
 
-findByBatchId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry])
+findByBatchId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry]
 findByBatchId batchId = do findAllWithKV [Se.Is Beam.batchId $ Se.Eq batchId]
 
-findByBelnr :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry])
+findByBelnr :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry]
 findByBelnr belnr = do findAllWithKV [Se.Is Beam.belnr $ Se.Eq belnr]
 
 findById ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry -> m (Maybe Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry ->
+  m (Maybe Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry -> m (Maybe Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry ->
+  m (Maybe Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.SapJournalEntry.SapJournalEntry {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.batchId batchId,
+    [ Se.Set Beam.bapId bapId,
+      Se.Set Beam.bapName bapName,
+      Se.Set Beam.batchId batchId,
       Se.Set Beam.belnr belnr,
       Se.Set Beam.blart blart,
       Se.Set Beam.bldat bldat,

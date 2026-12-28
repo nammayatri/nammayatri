@@ -25,7 +25,7 @@ import Kernel.Prelude hiding (mask, throwIO)
 import Kernel.Randomizer
 import Kernel.Storage.Beam.SystemConfigs
 import Kernel.Storage.Esqueleto.Config (prepareEsqDBEnv)
-import Kernel.Storage.Hedis (connectHedis, connectHedisCluster, connectHedisClusterClouds, disconnectHedis)
+import Kernel.Storage.Hedis (connectHedisCluster, connectHedisClusterClouds, connectHedisMigrationSecondary, disconnectHedis)
 import qualified Kernel.Storage.Hedis as Hedis
 import qualified Kernel.Storage.InMem as IM
 import Kernel.Streaming.Kafka.Producer.Types
@@ -33,6 +33,7 @@ import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import qualified Kernel.Tools.Metrics.Init as Metrics
 import Kernel.Types.CacheFlow
 import Kernel.Types.Common (Seconds (..))
+import Kernel.Types.Flow (runFlowR)
 import qualified Kernel.Types.MonadGuid as G
 import Kernel.Utils.App
 import Kernel.Utils.Common (logError, threadDelaySec)
@@ -80,8 +81,8 @@ runSchedulerServiceWith waiMiddleware s@SchedulerConfig {..} jobInfoMap jobRetry
   coreMetrics <- Metrics.registerCoreMetricsContainer
   kafkaProducerTools <- buildKafkaProducerTools kafkaProducerCfg secondaryKafkaProducerCfg
   let kafkaProducerForART = Just kafkaProducerTools
-  hedisEnv <- connectHedis hedisCfg (\k -> hedisPrefix <> ":" <> k)
-  hedisNonCriticalEnv <- connectHedis hedisNonCriticalCfg (\k -> hedisPrefix <> ":" <> k)
+  hedisEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisCfg (\k -> hedisPrefix <> ":" <> k)
+  hedisNonCriticalEnv <- connectHedisMigrationSecondary hedisMigrationStage hedisNonCriticalCfg (\k -> hedisPrefix <> ":" <> k)
   hedisNonCriticalClusterEnv <-
     if cutOffHedisCluster
       then pure hedisNonCriticalEnv
@@ -117,28 +118,34 @@ runSchedulerServiceWith waiMiddleware s@SchedulerConfig {..} jobInfoMap jobRetry
   -- euler options and closes the DB/Redis pools under the still-running job threads:
   -- they all die with "ReplicaDb Config not found" and the pod stays up running nothing.
   -- 'C.try' (unlike UnliftIO's) also catches asynchronous exceptions, which is the point.
+  -- One runtime for the whole process: the job loop, every health-check request and the
+  -- shutdown cleanup all run on it. Passing 'runSchedulerM' as the per-request runner built
+  -- a fresh runtime and a never-ending kv_configs thread on every probe, which leaked them.
   serverResult <-
     C.try
-      ( withAsync (runSchedulerM s schedulerEnv serverStartAction) $ \schedulerAction ->
-          runServerGeneric
-            schedulerEnv
-            (Proxy @HealthCheckAPI)
-            (schedulerHealthCheck schedulerAction)
-            waiMiddleware
-            identity
-            EmptyContext
-            (const identity)
-            ( \_ -> do
-                cancel schedulerAction
-                -- Best-effort: drain this pod's pending entries back onto the stream and remove its
-                -- consumer before exiting (bounded so it never blocks past the grace period). Ungraceful
-                -- crashes are covered by the surviving pods' reclaimer + sweeper.
-                eCleanup <- timeout (5 * 1000000) (C.try (runSchedulerM s schedulerEnv (gracefulConsumerCleanup handle_)) :: IO (Either Kernel.Prelude.SomeException ()))
-                case eCleanup of
-                  Just (Left e) -> hPutStrLn stderr ("GRACEFUL_CONSUMER_CLEANUP_FAILED: " <> show e :: Text)
-                  _ -> pure ()
-            )
-            (runSchedulerM s)
+      ( withSchedulerRuntime s schedulerEnv $ \flowRt -> do
+          let runOnRuntime :: forall q. SchedulerEnv -> SchedulerM q -> IO q
+              runOnRuntime env' = runFlowR flowRt env'
+          withAsync (runOnRuntime schedulerEnv serverStartAction) $ \schedulerAction ->
+            runServerGeneric
+              schedulerEnv
+              (Proxy @HealthCheckAPI)
+              (schedulerHealthCheck schedulerAction)
+              waiMiddleware
+              identity
+              EmptyContext
+              (const identity)
+              ( \_ -> do
+                  cancel schedulerAction
+                  -- Best-effort: drain this pod's pending entries back onto the stream and remove its
+                  -- consumer before exiting (bounded so it never blocks past the grace period). Ungraceful
+                  -- crashes are covered by the surviving pods' reclaimer + sweeper.
+                  eCleanup <- timeout (5 * 1000000) (C.try (runOnRuntime schedulerEnv (gracefulConsumerCleanup handle_)) :: IO (Either Kernel.Prelude.SomeException ()))
+                  case eCleanup of
+                    Just (Left e) -> hPutStrLn stderr ("GRACEFUL_CONSUMER_CLEANUP_FAILED: " <> show e :: Text)
+                    _ -> pure ()
+              )
+              runOnRuntime
       ) ::
       IO (Either Kernel.Prelude.SomeException ())
   case serverResult of

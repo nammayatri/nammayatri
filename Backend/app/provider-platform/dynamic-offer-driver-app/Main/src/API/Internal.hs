@@ -4,7 +4,6 @@ module API.Internal
   )
 where
 
-import qualified API.Action.UI.SharedCabInternal as SharedCabInternal
 import qualified API.Internal.Auth as Auth
 import qualified API.Internal.BetterDriverSearch as BetterDriverSearch
 import qualified API.Internal.BlackListedDrivers as BlackListedDrivers
@@ -24,6 +23,7 @@ import qualified API.Internal.Estimate as Estimate
 import qualified API.Internal.FavouriteDrivers as FavouriteDrivers
 import qualified API.Internal.FeedbackForm as FeedbackForm
 import qualified API.Internal.FleetBookingInformation as FleetBookingInformation
+import qualified API.Internal.FleetScopeBackfill as FleetScopeBackfill
 import qualified API.Internal.FleetVehiclesAssociation as FleetVehiclesAssociation
 import qualified API.Internal.GeometryList as GeometryList
 import qualified API.Internal.GeometryUpdate as GeometryUpdate
@@ -93,6 +93,7 @@ type API =
            :<|> RideFeedback.API
            :<|> Estimate.API
            :<|> FleetBookingInformation.API
+           :<|> FleetScopeBackfill.API
            :<|> FleetVehiclesAssociation.API
            :<|> CancellationDues.CustomerCancellationDuesWaiveOffAPI
            :<|> SpecialLocationList.API
@@ -118,7 +119,6 @@ type API =
            :<|> SearchTryPoolStats.API
            :<|> VehicleServiceTierList.API
            :<|> BetterDriverSearch.API
-           :<|> SharedCabInternal.API
            :<|> VehicleTripOwner.API
        )
 
@@ -153,6 +153,7 @@ handler =
     :<|> RideFeedback.handler
     :<|> Estimate.handler
     :<|> FleetBookingInformation.handler
+    :<|> FleetScopeBackfill.handler
     :<|> FleetVehiclesAssociation.handler
     :<|> CancellationDues.handler
     :<|> SpecialLocationList.handler
@@ -178,5 +179,4 @@ handler =
     :<|> SearchTryPoolStats.handler
     :<|> VehicleServiceTierList.handler
     :<|> BetterDriverSearch.handler
-    :<|> SharedCabInternal.handler
     :<|> VehicleTripOwner.handler

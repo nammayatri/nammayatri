@@ -353,6 +353,7 @@ postRadarTicketsTicketReply merchantShortId opCity scope ticketId req = do
             externalId = Nothing,
             senderName = Just req.senderName,
             senderEmail = Just senderEmail,
+            assignedToEmail = Nothing,
             additionalFormFields = Nothing
           }
   resp <- XF.appDeskInboundAPI cfg.url token inboundReq
@@ -422,6 +423,7 @@ postRadarTicketsCreate merchantShortId opCity req = do
             externalId = Nothing,
             senderName = Just senderName,
             senderEmail = Just senderEmail,
+            assignedToEmail = Nothing,
             additionalFormFields = Nothing
           }
   resp <-

@@ -206,10 +206,6 @@ getServiceNameConfigJSON = \case
     MultiModal.OTPTransitConfig cfg -> (Domain.MultiModalService MultiModal.OTPTransit, toJSON cfg)
   Domain.WalletServiceConfig walletCfg -> case walletCfg of
     GW.GoogleWalletConfig cfg -> (Domain.WalletService GW.GoogleWallet, toJSON cfg)
-  Domain.JuspayWalletServiceConfig paymentCfg -> case paymentCfg of
-    Payment.JuspayConfig cfg -> (Domain.JuspayWalletService Payment.Juspay, toJSON cfg)
-    Payment.StripeConfig cfg -> (Domain.JuspayWalletService Payment.Stripe, toJSON cfg)
-    Payment.PaytmEDCConfig cfg -> (Domain.JuspayWalletService Payment.PaytmEDC, toJSON cfg)
   Domain.MultiModalStaticDataServiceConfig multiModalStaticDataCfg -> case multiModalStaticDataCfg of
     MultiModal.GoogleTransitConfig cfg -> (Domain.MultiModalStaticDataService MultiModal.GoogleTransit, toJSON cfg)
     MultiModal.OTPTransitConfig cfg -> (Domain.MultiModalStaticDataService MultiModal.OTPTransit, toJSON cfg)
@@ -226,6 +222,7 @@ getServiceNameConfigJSON = \case
     EventTrackingInterface.ClevertapConfig cfg -> (Domain.EventTrackingService EventTracking.Clevertap, toJSON cfg)
     EventTrackingInterface.FirebaseAnalyticsConfig cfg -> (Domain.EventTrackingService EventTracking.FirebaseAnalytics, toJSON cfg)
     EventTrackingInterface.BreezeConfig cfg -> (Domain.EventTrackingService EventTracking.Breeze, toJSON cfg)
+    EventTrackingInterface.AppMonitorConfig cfg -> (Domain.EventTrackingService EventTracking.AppMonitor, toJSON cfg)
   Domain.FleetEngineServiceConfig cfg -> (Domain.FleetEngineService Domain.GoogleFleetEngine, toJSON cfg)
   Domain.PartnerSdkServiceConfig partnerSdkCfg -> case partnerSdkCfg of
     PartnerSdk.AarokyaPartnerSdkConfig cfg -> (Domain.PartnerSdkService Domain.Aarokya, toJSON cfg)

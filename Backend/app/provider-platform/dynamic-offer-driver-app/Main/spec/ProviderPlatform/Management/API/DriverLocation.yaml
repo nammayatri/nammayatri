@@ -1,0 +1,23 @@
+imports:
+  DriverIds: Dashboard.Common.Driver
+  DriverLocationRes: API.Types.ProviderPlatform.Management.Endpoints.Driver
+
+module: DriverLocation
+
+# Same as driver/location (DriverLocationAPI), as a POST: driver/location is a GET with a request body,
+# which the GCP load balancer rejects before it reaches the app.
+apis:
+  - POST: # DriverLocationListAPI
+      endpoint: /list
+      auth: ApiAuthV2
+      query:
+        - limit: Int
+        - offset: Int
+      request:
+        type: DriverIds
+      response:
+        type: DriverLocationRes
+      migrate:
+        capability: city-operations.driver.read
+
+types: {}

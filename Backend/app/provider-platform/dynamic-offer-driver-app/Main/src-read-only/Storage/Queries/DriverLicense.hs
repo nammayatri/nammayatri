@@ -35,7 +35,8 @@ findByDriverId driverId = do findOneWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.
 findByDriverIdAndVerificationStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
-  (Kernel.Types.Documents.VerificationStatus -> m (Maybe Domain.Types.DriverLicense.DriverLicense))
+  Kernel.Types.Documents.VerificationStatus ->
+  m (Maybe Domain.Types.DriverLicense.DriverLicense)
 findByDriverIdAndVerificationStatus driverId verificationStatus = do
   findOneWithKV
     [ Se.And
@@ -50,12 +51,13 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 updateMerchantIdByDriverId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) ->
-  (Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  m ()
 updateMerchantIdByDriverId merchantId driverId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.merchantId (Kernel.Types.Id.getId <$> merchantId), Se.Set Beam.updatedAt _now] [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
-updateVerificationStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Documents.VerificationStatus -> (Kernel.Types.Id.Id Domain.Types.Image.Image -> m ())
+updateVerificationStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Documents.VerificationStatus -> Kernel.Types.Id.Id Domain.Types.Image.Image -> m ()
 updateVerificationStatus verificationStatus documentImageId1 = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.verificationStatus verificationStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.documentImageId1 $ Se.Eq (Kernel.Types.Id.getId documentImageId1)]

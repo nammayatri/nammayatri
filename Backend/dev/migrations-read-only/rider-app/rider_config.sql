@@ -1035,6 +1035,9 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN max_stops_on_one_way_ride integer 
 ALTER TABLE atlas_app.rider_config ADD COLUMN enable_one_way_stop_edits boolean ;
 
 
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN corporate_shuttle_config json ;
 
 ------- SQL updates -------
 
@@ -1076,3 +1079,31 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN min_distance_between_stops integer
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN route_serviceability_max_public_transport_legs integer ;
 ALTER TABLE atlas_app.rider_config ADD COLUMN drop_schedules_past_source_stop boolean ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN default_otp_less_ride boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_max_window_mins integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_arrival_alert_secs integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_arrival_alert_min_secs integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN nearest_waypoints_wait_ms integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_max_arrival_alerts integer ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_config json ;

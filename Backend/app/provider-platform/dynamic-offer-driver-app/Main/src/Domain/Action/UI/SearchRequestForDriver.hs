@@ -19,9 +19,11 @@ import BecknV2.OnDemand.Settlement (chargeOn, offerDiscountForEstimate)
 import qualified BecknV2.OnDemand.Settlement as Fields
 import Control.Applicative ((<|>))
 import Data.Aeson.TH
+import qualified Data.Text as T
 import Domain.Types as DTC
 import qualified Domain.Types as DVST
 import qualified Domain.Types.BapMetadata as DSM
+import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.ConditionalCharges as DAC
 import Domain.Types.DriverGoHomeRequest (DriverGoHomeRequest)
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
@@ -33,7 +35,7 @@ import qualified Domain.Types.SearchReqLocation as DSSL
 import qualified Domain.Types.SearchRequest as DSR
 import Domain.Types.SearchRequestForDriver
 import qualified Domain.Types.SearchTry as DST
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived)
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..))
 import qualified Domain.Types.VehicleVariant as DV
 import Kernel.External.Maps.Google.PolyLinePoints
@@ -45,6 +47,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Types.Price ()
 import qualified Lib.Types.SpecialLocation as SL
+import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.Settlement as Settlement
 import SharedLogic.Type
 import qualified Storage.CachedQueries.Translations as CQTranslations
@@ -142,22 +145,27 @@ data SearchRequestForDriverAPIEntity = SearchRequestForDriverAPIEntity
     luggageCharges :: Maybe HighPrecMoney,
     numberOfCheckInBags :: Maybe Int,
     numberOfCabinBags :: Maybe Int,
+    -- Only a shared run's request carries it: the seats sold on the run so far.
+    numberOfPassengers :: Maybe Int,
     -- Only present when at least one of the driver's own preferences applied to this request.
-    preferenceMatchScore :: Maybe Double
+    preferenceMatchScore :: Maybe Double,
+    -- On a cash request whose fixed-price offer discount is paid by hand: what the driver collects from the customer, and the discount.
+    offerCustomerAmount :: Maybe HighPrecMoney,
+    offerDiscountAmount :: Maybe HighPrecMoney
   }
   deriving (Generic, ToSchema, Show)
 
 $(deriveJSON defaultOptions {omitNothingFields = True} ''SearchRequestForDriverAPIEntity)
 
-makeSearchRequestForDriverAPIEntity :: SearchRequestForDriver -> DSR.SearchRequest -> DST.SearchTry -> Maybe DSM.BapMetadata -> Seconds -> Maybe HighPrecMoney -> Seconds -> DVST.ServiceTierType -> Bool -> Bool -> Bool -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DFP.FullFarePolicy -> Maybe Tax.Regime -> Maybe DRD.RiderDetails -> Maybe Bool -> Maybe HighPrecMoney -> SearchRequestForDriverAPIEntity
-makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata delayDuration mbDriverDefaultExtraForSpecialLocation keepHiddenForSeconds requestedVehicleServiceTier isTranslated isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharge safetyCharges congestionCharges petCharges priorityCharges tollCharges govtCharges mbFarePolicy mbTaxRegime mbRiderDetails showRoutePerRequest luggageCharges = do
+makeSearchRequestForDriverAPIEntity :: SearchRequestForDriver -> DSR.SearchRequest -> DST.SearchTry -> Maybe DSM.BapMetadata -> Seconds -> Maybe HighPrecMoney -> Seconds -> DVST.ServiceTierType -> Bool -> Bool -> Bool -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DFP.FullFarePolicy -> Maybe Tax.Regime -> Bool -> Maybe DRD.RiderDetails -> Maybe Bool -> Maybe HighPrecMoney -> SearchRequestForDriverAPIEntity
+makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata delayDuration mbDriverDefaultExtraForSpecialLocation keepHiddenForSeconds requestedVehicleServiceTier isTranslated isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharge safetyCharges congestionCharges petCharges priorityCharges tollCharges govtCharges mbFarePolicy mbTaxRegime showGrossFares mbRiderDetails showRoutePerRequest luggageCharges = do
   let isTollApplicable = DTC.isTollApplicableForTrip requestedVehicleServiceTier searchTry.tripCategory
       specialZoneExtraTip = (\a -> if a == 0 then Nothing else Just a) =<< min nearbyReq.driverMaxExtraFee mbDriverDefaultExtraForSpecialLocation
       driverDefaultStepFee = specialZoneExtraTip <|> nearbyReq.driverDefaultStepFee
       driverStepFee = minNonZero specialZoneExtraTip nearbyReq.driverStepFee
       isAutoPlus = requestedVehicleServiceTier == DVST.AUTO_PLUS
       taxRegime = fromMaybe Tax.GST mbTaxRegime
-      netFare mbTaxConfig mbComponent = Settlement.netTaxExclusive (mbFarePolicy >>= (.commissionChargeConfig)) searchTry.paymentChargeDetails taxRegime mbComponent mbTaxConfig
+      netFare mbTaxConfig mbComponent amount = if showGrossFares then amount else Settlement.netTaxExclusive (mbFarePolicy >>= (.commissionChargeConfig)) searchTry.paymentChargeDetails taxRegime mbComponent mbTaxConfig amount
       rideNet component = netFare (mbFarePolicy >>= (.rideTaxConfig)) (Just component)
       tollTaxConfig = mbFarePolicy >>= (.tollTaxConfig)
       parkingTaxConfig = mbFarePolicy >>= (.parkingTaxConfig)
@@ -167,11 +175,18 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
       duesTax = (.total) <$> searchRequest.customerCancellationDuesTaxBreakup
       componentTax = fromMaybe 0 govtCharges + maybe 0 (* Tax.taxRateOf tollTaxConfig) tollCharges + maybe 0 (* Tax.taxRateOf parkingTaxConfig) parkingCharge + fromMaybe 0 duesTax
       driverPaymentCharge = searchTry.paymentChargeDetails <&> \details -> Tax.taxedTotal (chargeOn details (rawBaseFare - fromMaybe 0 (offerDiscountForEstimate (fromMaybe searchTry.estimateId nearbyReq.estimateId) searchTry.estimateOfferDiscounts)))
-      netBaseFare = Settlement.netTotalTaxInclusive taxRegime nearbyReq.commissionCharges driverPaymentCharge ((.bearer) <$> searchTry.paymentChargeDetails) componentTax rawBaseFare
+      netBaseFare = if showGrossFares then rawBaseFare else Settlement.netTotalTaxInclusive taxRegime nearbyReq.commissionCharges driverPaymentCharge ((.bearer) <$> searchTry.paymentChargeDetails) componentTax rawBaseFare
       customerExtraFee = rideNet DFP.CustomerExtraFeeComponent <$> searchTry.customerExtraFee
       driverPickUpCharges' = rideNet DFP.DeadKmFareComponent <$> driverPickUpCharges
       tollCharges' = netFare tollTaxConfig (Just DFP.TollChargesComponent) <$> tollCharges
       shownDistanceToPickup = fromMaybe nearbyReq.actualDistanceToPickup nearbyReq.displayDistanceToPickup
+      estimateOffer = find ((== fromMaybe searchTry.estimateId nearbyReq.estimateId) . (.estimateId)) searchTry.estimateOfferDiscounts
+      handPaidOfferDiscount = do
+        offer <- estimateOffer
+        guard $ FC.isManualOfferRedemption offer.fixedPriceIncludedCharges (readMaybe . T.unpack =<< offer.fixedPriceRedemptionMethod) offer.discountAmount
+        guard $ isNothing (mbFarePolicy >>= (.fareSettlementType))
+        DMPM.Cash <- Just (fromMaybe DMPM.Cash searchTry.paymentInstrument)
+        pure offer.discountAmount
       shownDurationToPickup = fromMaybe nearbyReq.durationToPickup nearbyReq.displayDurationToPickup
    in SearchRequestForDriverAPIEntity
         { searchRequestId = nearbyReq.searchTryId,
@@ -187,7 +202,7 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           distanceToPickupWithUnit = convertMetersToDistance nearbyReq.distanceUnit shownDistanceToPickup,
           durationToPickup = shownDurationToPickup,
           baseFare = roundToIntegral netBaseFare, -- net fare = gross fare - commission
-          baseFareWithCurrency = PriceAPIEntity (roundAmountByCurrency' nearbyReq.currency netBaseFare) nearbyReq.currency,
+          baseFareWithCurrency = PriceAPIEntity (roundAmountByCurrency nearbyReq.currency netBaseFare) nearbyReq.currency,
           customerExtraFee = roundToIntegral <$> customerExtraFee,
           customerExtraFeeWithCurrency = flip PriceAPIEntity searchTry.currency <$> customerExtraFee,
           fromLocation = convertDomainType searchRequest.fromLocation,
@@ -222,6 +237,8 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
             if fromMaybe False nearbyReq.hasApplicablePreferences
               then nearbyReq.preferenceMatchScore
               else Nothing,
+          offerCustomerAmount = handPaidOfferDiscount <&> \discount -> roundAmountByCurrency nearbyReq.currency (max 0 (rawBaseFare - discount)),
+          offerDiscountAmount = roundAmountByCurrency nearbyReq.currency <$> handPaidOfferDiscount,
           duration = searchRequest.estimatedDuration,
           pickupZone = nearbyReq.pickupZone,
           driverPickUpCharges = roundToIntegral <$> driverPickUpCharges',
@@ -242,7 +259,7 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           isFavourite = nearbyReq.isFavourite,
           roundTrip = searchRequest.roundTrip,
           returnTime = searchRequest.returnTime,
-          cancellationCharges = roundToIntegral . Settlement.netTaxInclusive searchTry.paymentChargeDetails taxRegime duesTax searchRequest.customerCancellationDuesCommission <$> searchRequest.customerCancellationDues,
+          cancellationCharges = (\dues -> roundToIntegral (if showGrossFares then dues else Settlement.netTaxInclusive searchTry.paymentChargeDetails taxRegime duesTax searchRequest.customerCancellationDuesCommission dues)) <$> searchRequest.customerCancellationDues,
           middleStopCount = fromMaybe 0 nearbyReq.middleStopCount,
           parcelType = nearbyReq.parcelType,
           parcelQuantity = nearbyReq.parcelQuantity,
@@ -256,6 +273,7 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
           customerRating = mbRiderDetails >>= (.customerRating),
           numberOfCheckInBags = searchRequest.numberOfCheckInBags,
           numberOfCabinBags = searchRequest.numberOfCabinBags,
+          numberOfPassengers = Nothing,
           ..
         }
   where
@@ -265,6 +283,13 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
     deriveIsPaymentOnline :: Maybe DMPM.PaymentInstrument -> Maybe Bool
     deriveIsPaymentOnline = fmap (\case DMPM.Cash -> False; _ -> True)
 
+-- | The seats sold on a shared run, for its request (the run's booking holds the count); Nothing for any other trip.
+-- The caller passes the booking it already has, so nothing is read here.
+runPassengerCount :: DST.SearchTry -> Maybe DBooking.Booking -> Maybe Int
+runPassengerCount searchTry mbBooking
+  | DTC.isSharedRouteTrip searchTry.tripCategory = mbBooking >>= (.numberOfPassengers)
+  | otherwise = Nothing
+
 mkSentEntityKey :: Id SearchRequestForDriver -> Text
 mkSentEntityKey sReqFDId = "SRFD:SentEntity:" <> sReqFDId.getId
 
@@ -272,7 +297,7 @@ mkSentEntityKey sReqFDId = "SRFD:SentEntity:" <> sReqFDId.getId
 translatedTierName :: (CacheFlow m r, EsqDBFlow m r) => Language -> DSR.SearchRequest -> SearchRequestForDriver -> m (Maybe TranslatedText)
 translatedTierName language searchRequest sReqFD =
   if fromMaybe SL.Default searchRequest.area == SL.Default
-    then forM sReqFD.vehicleServiceTierName (CQTranslations.findTranslatedText (Just sReqFD.merchantOperatingCityId) language (ServiceTier_Name sReqFD.vehicleServiceTier))
+    then forM sReqFD.vehicleServiceTierName (\fallback -> translatedTextWithFallback fallback <$> CQTranslations.findTextByKey (Just sReqFD.merchantOperatingCityId) language (ServiceTier_Name sReqFD.vehicleServiceTier))
     else pure (textAsReceived <$> sReqFD.vehicleServiceTierName)
 
 getSentEntity :: Redis.HedisFlow m r => SearchRequestForDriver -> m (Maybe SearchRequestForDriverAPIEntity)

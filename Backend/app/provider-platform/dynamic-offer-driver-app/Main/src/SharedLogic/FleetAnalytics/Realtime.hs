@@ -168,7 +168,7 @@ incrOperatorCounter ::
 incrOperatorCounter transporterConfig operatorId metric amount =
   unless (amount == 0) $ do
     let key = makeOperatorAnalyticsKey operatorId metric
-    ensureRedisKeysExistForAllTimeCommon True transporterConfig DP.OPERATOR operatorId key Redis.incrby amount
+    ensureRedisKeysExistForAllTimeCommon True transporterConfig DP.OPERATOR operatorId key (Redis.incrby Redis.ApproxCounter) amount
 
 -- Association counters stay on the request path. This SET repairs the six
 -- operator counters to the KV row in either direction. A null row leaves Redis.

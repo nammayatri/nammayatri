@@ -21,6 +21,7 @@ module Lib.BehaviorTracker.CampaignCounters
     mkCampaignBehaviorKey,
     campaignBehaviorTtlSeconds,
     incrCampaignBehaviorCounter,
+    setCampaignBehaviorCounter,
     getCampaignBehaviorCounter,
     getCampaignBehaviorCounterSum,
   )
@@ -87,9 +88,27 @@ incrCampaignBehaviorCounter metric driverId cjmId periodKey timeBoundKey delta s
             Hedis.withCrossAppRedis $
               Hedis.setExp key (fromIntegral seed :: Integer) campaignBehaviorTtlSeconds
     Just (_ :: Integer) -> pure ()
-  newVal <- Hedis.withCrossAppRedis $ Hedis.incrby key (fromIntegral d)
+  newVal <- Hedis.withCrossAppRedis $ Hedis.incrby Hedis.ApproxCounter key (fromIntegral d)
   void $ Hedis.withCrossAppRedis $ Hedis.expire key campaignBehaviorTtlSeconds
   pure $ fromIntegral newVal
+
+-- | Absolute SET (refresh / settle sync). Dual-cloud write — same safety as seed restore.
+setCampaignBehaviorCounter ::
+  (Hedis.HedisFlow m r, CacheFlow m r) =>
+  Text ->
+  Text ->
+  Text ->
+  Text ->
+  Text ->
+  Int ->
+  m ()
+setCampaignBehaviorCounter metric driverId cjmId periodKey timeBoundKey absoluteValue = do
+  let key = mkCampaignBehaviorKey metric driverId cjmId periodKey timeBoundKey
+      n = max 0 absoluteValue
+  void $
+    Hedis.runInMultiCloudRedisWrite $
+      Hedis.withCrossAppRedis $
+        Hedis.setExp key (fromIntegral n :: Integer) campaignBehaviorTtlSeconds
 
 getCampaignBehaviorCounter ::
   (Hedis.HedisFlow m r, CacheFlow m r) =>

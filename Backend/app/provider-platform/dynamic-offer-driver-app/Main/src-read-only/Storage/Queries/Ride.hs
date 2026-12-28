@@ -5,6 +5,7 @@
 module Storage.Queries.Ride (module Storage.Queries.Ride, module ReExport) where
 
 import qualified BecknV2.OnDemand.FareBreakup.Tax
+import qualified Data.Aeson
 import qualified Domain.Types.CancellationReason
 import qualified Domain.Types.FarePolicy
 import qualified Domain.Types.Ride
@@ -229,6 +230,9 @@ updateRideTags :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.
 updateRideTags rideTags id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.rideTags (Lib.Yudhishthira.Tools.Utils.tagsNameValueToTType rideTags), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
+updateNudgeRideMetadata :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Data.Aeson.Value -> (Kernel.Types.Id.Id Domain.Types.Ride.Ride -> m ())
+updateNudgeRideMetadata nudgeRideMetadata id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.nudgeRideMetadata nudgeRideMetadata, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateSosId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe (Kernel.Types.Id.Id Safety.Domain.Types.Sos.Sos) -> (Kernel.Types.Id.Id Domain.Types.Ride.Ride -> m ())
 updateSosId sosId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.sosId (Kernel.Types.Id.getId <$> sosId), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]

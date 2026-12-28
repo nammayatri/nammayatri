@@ -14,21 +14,19 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurr
 import qualified Sequelize as Se
 import qualified Storage.Beam.PlatformFeeSlab as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.PlatformFeeSlab.PlatformFeeSlab -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.PlatformFeeSlab.PlatformFeeSlab -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.PlatformFeeSlab.PlatformFeeSlab] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.PlatformFeeSlab.PlatformFeeSlab] -> m ()
 createMany = traverse_ create
 
-findAllBySlabSetId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m [Domain.Types.PlatformFeeSlab.PlatformFeeSlab])
+findAllBySlabSetId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m [Domain.Types.PlatformFeeSlab.PlatformFeeSlab]
 findAllBySlabSetId slabSetId = do findAllWithKV [Se.Is Beam.slabSetId $ Se.Eq slabSetId]
 
-findByPrimaryKey ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Int -> Kernel.Prelude.Text -> m (Maybe Domain.Types.PlatformFeeSlab.PlatformFeeSlab))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Prelude.Text -> m (Maybe Domain.Types.PlatformFeeSlab.PlatformFeeSlab)
 findByPrimaryKey minDistanceMeters slabSetId = do findOneWithKV [Se.And [Se.Is Beam.minDistanceMeters $ Se.Eq minDistanceMeters, Se.Is Beam.slabSetId $ Se.Eq slabSetId]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.PlatformFeeSlab.PlatformFeeSlab -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.PlatformFeeSlab.PlatformFeeSlab -> m ()
 updateByPrimaryKey (Domain.Types.PlatformFeeSlab.PlatformFeeSlab {..}) = do
   _now <- getCurrentTime
   updateWithKV

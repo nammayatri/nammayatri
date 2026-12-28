@@ -7,7 +7,6 @@ imports:
 RewardCouponUploadBatch:
   tableName: reward_coupon_upload_batch
   derives: "Generic, Show, Eq"
-  excludedFields: [merchantId, merchantOperatingCityId]
   fields:
     id: Id RewardCouponUploadBatch
     campaignId: Id RewardCampaign

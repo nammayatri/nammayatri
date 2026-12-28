@@ -3,6 +3,7 @@
 
 module API.Types.Dashboard.AppManagement where
 
+import qualified API.Types.Dashboard.AppManagement.CorporateShuttle
 import qualified API.Types.Dashboard.AppManagement.Customer
 import qualified API.Types.Dashboard.AppManagement.EDCMachine
 import qualified API.Types.Dashboard.AppManagement.EventManagement
@@ -12,6 +13,7 @@ import qualified API.Types.Dashboard.AppManagement.MerchantOnboarding
 import qualified API.Types.Dashboard.AppManagement.Pass
 import qualified API.Types.Dashboard.AppManagement.PassOrganization
 import qualified API.Types.Dashboard.AppManagement.Payment
+import qualified API.Types.Dashboard.AppManagement.RecurringTrip
 import qualified API.Types.Dashboard.AppManagement.SeatLayout
 import qualified API.Types.Dashboard.AppManagement.StopRouteDetails
 import qualified API.Types.Dashboard.AppManagement.TicketDashboard
@@ -26,7 +28,8 @@ import qualified Text.Read
 import qualified Text.Show
 
 data AppManagementUserActionType
-  = CUSTOMER API.Types.Dashboard.AppManagement.Customer.CustomerUserActionType
+  = CORPORATE_SHUTTLE API.Types.Dashboard.AppManagement.CorporateShuttle.CorporateShuttleUserActionType
+  | CUSTOMER API.Types.Dashboard.AppManagement.Customer.CustomerUserActionType
   | EDC_MACHINE API.Types.Dashboard.AppManagement.EDCMachine.EDCMachineUserActionType
   | EVENT_MANAGEMENT API.Types.Dashboard.AppManagement.EventManagement.EventManagementUserActionType
   | FRFS_TICKET_SERVICE API.Types.Dashboard.AppManagement.FRFSTicketService.FRFSTicketServiceUserActionType
@@ -35,6 +38,7 @@ data AppManagementUserActionType
   | PASS API.Types.Dashboard.AppManagement.Pass.PassUserActionType
   | PASS_ORGANIZATION API.Types.Dashboard.AppManagement.PassOrganization.PassOrganizationUserActionType
   | PAYMENT API.Types.Dashboard.AppManagement.Payment.PaymentUserActionType
+  | RECURRING_TRIP API.Types.Dashboard.AppManagement.RecurringTrip.RecurringTripUserActionType
   | SEAT_LAYOUT API.Types.Dashboard.AppManagement.SeatLayout.SeatLayoutUserActionType
   | STOP_ROUTE_DETAILS API.Types.Dashboard.AppManagement.StopRouteDetails.StopRouteDetailsUserActionType
   | TICKET_DASHBOARD API.Types.Dashboard.AppManagement.TicketDashboard.TicketDashboardUserActionType
@@ -46,6 +50,7 @@ data AppManagementUserActionType
 
 instance Text.Show.Show AppManagementUserActionType where
   show = \case
+    CORPORATE_SHUTTLE e -> "CORPORATE_SHUTTLE/" <> show e
     CUSTOMER e -> "CUSTOMER/" <> show e
     EDC_MACHINE e -> "EDC_MACHINE/" <> show e
     EVENT_MANAGEMENT e -> "EVENT_MANAGEMENT/" <> show e
@@ -55,6 +60,7 @@ instance Text.Show.Show AppManagementUserActionType where
     PASS e -> "PASS/" <> show e
     PASS_ORGANIZATION e -> "PASS_ORGANIZATION/" <> show e
     PAYMENT e -> "PAYMENT/" <> show e
+    RECURRING_TRIP e -> "RECURRING_TRIP/" <> show e
     SEAT_LAYOUT e -> "SEAT_LAYOUT/" <> show e
     STOP_ROUTE_DETAILS e -> "STOP_ROUTE_DETAILS/" <> show e
     TICKET_DASHBOARD e -> "TICKET_DASHBOARD/" <> show e
@@ -67,12 +73,17 @@ instance Text.Read.Read AppManagementUserActionType where
     Text.Read.readParen
       (d' > app_prec)
       ( \r ->
-          [(CUSTOMER v1, r2) | r1 <- stripPrefix "CUSTOMER/" r, (v1, r2) <- Text.Read.readsPrec (app_prec + 1) r1]
+          [ (CORPORATE_SHUTTLE v1, r2) | r1 <- stripPrefix "CORPORATE_SHUTTLE/" r, (v1, r2) <- Text.Read.readsPrec (app_prec + 1) r1
+          ]
+            ++ [(CUSTOMER v1, r2) | r1 <- stripPrefix "CUSTOMER/" r, (v1, r2) <- Text.Read.readsPrec (app_prec + 1) r1]
             ++ [ ( EDC_MACHINE v1,
                    r2
                  )
                  | r1 <- stripPrefix "EDC_MACHINE/" r,
-                   (v1, r2) <- Text.Read.readsPrec (app_prec + 1) r1
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
                ]
             ++ [ ( EVENT_MANAGEMENT v1,
                    r2
@@ -137,6 +148,15 @@ instance Text.Read.Read AppManagementUserActionType where
                      ) <-
                      Text.Read.readsPrec (app_prec + 1) r1
                ]
+            ++ [ ( RECURRING_TRIP v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "RECURRING_TRIP/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
             ++ [ ( SEAT_LAYOUT v1,
                    r2
                  )
@@ -195,4 +215,4 @@ instance Text.Read.Read AppManagementUserActionType where
     where
       app_prec = 10; stripPrefix pref r = bool [] [Data.List.drop (length pref) r] $ Data.List.isPrefixOf pref r
 
-$(Data.Singletons.TH.genSingletons [(''AppManagementUserActionType)])
+$(Data.Singletons.TH.genSingletons [''AppManagementUserActionType])

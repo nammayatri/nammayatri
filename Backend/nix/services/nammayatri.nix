@@ -198,6 +198,13 @@ in
           DASHBOARD_DB_PORT = toString ports.db-primary;
           CLICKHOUSE_PORT = toString ports.clickhouse;
           KAFKA_PORT = toString ports.kafka;
+          # KV drainers (rider-app-drainer-exe, dynamic-offer-driver-drainer-exe; the other services
+          # ignore these): one thread walks the 128 db-sync shards round-robin and blocks 100 ms on
+          # every empty shard, so a KV write took 10-25 s (tail: over a minute) to reach Postgres and
+          # every test step that reads a DB-only path (dashboard lists, invoice lists) polled for it.
+          # Eight threads with a 20 ms block bring a full pass under a second.
+          THREAD_PER_POD_COUNT = "8";
+          STREAM_BLOCK_TIME = "20";
           KAFKA_BROKER_PORT = toString ports.kafka;
           PASSETTO_SERVICE_PORT = toString ports.passetto-service;
           MOCK_SERVER_PORT = toString ports.mock-server;
@@ -222,6 +229,16 @@ in
           #   hGetContents: invalid argument (invalid byte sequence)
           # Redis processes override this back to LC_ALL=C via localeEnv.
           LC_ALL = "C.UTF-8";
+        } // lib.optionalAttrs pkgs.stdenv.isDarwin {
+          # The services run POSIX regexes on String values (shared-kernel's log redaction, Text.Regex
+          # in a few call sites). regex-posix marshals a String byte-per-char, so any non-ASCII text
+          # (a city name, "€", "×") is an invalid sequence to macOS libc in a UTF-8 locale and regexec
+          # fails with REG_ILLSEQ. That exception is raised inside every log line that carries a
+          # marker word, which turned each Config Pilot fetch that logs its payload into a fallback
+          # to the stored rows (test rollouts were silently ignored). macOS Terminal exports
+          # LC_CTYPE=UTF-8 to every child; the C locale accepts the bytes as-is. Logs are written as
+          # UTF-8 bytes by fast-logger, so this does not change what ends up in the log files.
+          LC_ALL = "C";
         };
       };
 
@@ -1222,10 +1239,13 @@ in
                   # origin — point the API at that same origin + /db-manager-backend
                   # (same-origin ⇒ no CORS, session cookies work; host/port agnostic
                   # so it works identically for localhost and a dev-box).
+                  # Keep whatever prefix the page was opened under, so the API is
+                  # found at /, at the front desk's /<workspace>/ and at hopper's
+                  # gateway /api/<devbox>/8888/<workspace>/ alike.
                   DIR="$(mkdir -p ../data/db-manager-frontend && cd ../data/db-manager-frontend && pwd)"
                   cp -rf ${self'.packages.db-manager-frontend}/* "$DIR"/
                   chmod -R u+w "$DIR"
-                  printf '%s\n' "window.__APP_CONFIG__ = { BACKEND_URL: window.location.origin + '/db-manager-backend' };" > "$DIR/config.js"
+                  printf '%s\n' "window.__APP_CONFIG__ = { BACKEND_URL: window.location.origin + window.location.pathname.replace(/\/db-manager-frontend(\/.*)?$/, ''') + '/db-manager-backend' };" > "$DIR/config.js"
                   cd "$DIR"
                   exec python3 -m http.server ${toString ports.db-manager-frontend} --bind 0.0.0.0
                 '';

@@ -64,6 +64,7 @@ parseScheduledRideConfig merchantOperatingCityId mbVal = do
             avgSpeedKmph = Nothing,
             maxHoldsPerDriver = 1,
             enableScheduledRideActivationChecks = Just True,
+            activationCheckTripCategories = Nothing,
             driverActivationWindow = Nothing,
             scheduledRideVisibilityStages = Nothing,
             enableScheduledRidePenaltyOrReward = Nothing,
@@ -101,7 +102,8 @@ parseDriverWalletConfig merchantOperatingCityId mbVal = do
             connectAccountChargeDayOfWeek = Nothing,
             connectAccountChargeDayOfMonth = Nothing,
             instantPayoutExcludedRoles = Nothing,
-            requireBapSettlementConfirmation = Nothing
+            requireBapSettlementConfirmation = Nothing,
+            showWithdrawOption = Nothing
           }
   parseFieldWithDefaultM "transporterConfig" "driverWalletConfig" merchantOperatingCityId def parseDriverWalletConfigWithDefault mbVal
 

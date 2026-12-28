@@ -43,6 +43,7 @@ import qualified Storage.Queries.Person as QPerson
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
+import qualified Tools.Notifications as Notify
 import qualified Tools.SMS as Sms
 import qualified UrlShortner.Common as UrlShortner
 import qualified Utils.Common.JWT.Config as GW
@@ -159,10 +160,17 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
   return (mRiderNumber, person.mobileCountryCode, person.language, fareParameters)
 
 -- | Side effects (SMS + Google Wallet) that require concrete Flow due to generic-lens constraints.
--- Call this after handleCancelledStatus from a Flow context.
-handleCancelledSideEffects :: DFRFSTicketBooking.FRFSTicketBooking -> Maybe Text -> Maybe Text -> Maybe Language -> FRFSUtils.FRFSFareParameters -> Flow ()
-handleCancelledSideEffects booking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters = do
+-- Call this after handleCancelledStatus from a Flow context. `isDashboard` is the same explicit
+-- flag the caller already threaded into the cancel call itself -- not re-derived from actorInfo.
+-- The async ONDC on_cancel/on_update callback path runs in a fresh Flow with no trace of the
+-- original caller, so there the caller recovers it from 'FRFSUtils.makeDashboardOriginTtlKey'.
+handleCancelledSideEffects :: DFRFSTicketBooking.FRFSTicketBooking -> Maybe Text -> Maybe Text -> Maybe Language -> FRFSUtils.FRFSFareParameters -> Bool -> Flow ()
+handleCancelledSideEffects booking mRiderNumber mRiderMobileCountryCode mRiderLanguage fareParameters isDashboard = do
   sendTicketCancelSMS mRiderNumber mRiderMobileCountryCode mRiderLanguage booking fareParameters
+  -- Runs before the wallet update so a wallet-config lookup failure (e.g. PartnerOrgConfigNotFound,
+  -- uncaught, thrown before handleGoogleWalletStatusUpdate's fork) can't skip the ops notification.
+  when isDashboard $
+    void . withTryCatch "handleCancelledSideEffects:notifyOps" $ Notify.notifyFrfsCancelledByOps booking
   handleGoogleWalletStatusUpdate booking
 
 isOperatorCancel :: CancelMode -> Bool

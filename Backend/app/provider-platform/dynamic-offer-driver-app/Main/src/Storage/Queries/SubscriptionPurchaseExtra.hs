@@ -14,6 +14,7 @@ import Kernel.Prelude
 import Kernel.Types.CacheFlow
 import Kernel.Types.Common
 import Kernel.Types.Id
+import Kernel.Utils.Common (throwError)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.IndirectTaxTransaction as ITTDomain
 import qualified Lib.Finance.Domain.Types.Invoice
@@ -22,6 +23,7 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.SubscriptionPurchase as Beam
 import Storage.Queries.OrphanInstances.SubscriptionPurchase ()
+import Tools.Error (SAPSettlementFetchError (..))
 
 countActiveSubscriptionsForOwner ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
@@ -449,7 +451,7 @@ findSubscriptionTotalsByDateRange merchantOpCityId startTime endTime = do
     Right rows -> pure rows
     Left err -> do
       L.logError ("findSubscriptionTotalsByDateRange" :: Text) $ "failed for mocId=" <> merchantOpCityId.getId <> " error=" <> show err
-      pure []
+      throwError $ SubscriptionTotalsFetchFailed (show err)
 
 -- | Bulk shape used by the reconciliation framework: fetch every
 --   subscription_purchase whose id is in the given set. Replaces per-id

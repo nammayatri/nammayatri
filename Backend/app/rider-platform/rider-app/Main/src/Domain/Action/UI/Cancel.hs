@@ -378,14 +378,15 @@ getCancellationDuesDetails (personId, merchantId) includeBreakup = do
       includeBreakup
   translatedBreakup <- traverse (fmap catMaybes . traverse translateBreakup) res.duesBreakup
   return $
-    CancellationDuesDetailsRes
-      { cancellationDues = res.cancellationDues,
-        cancellationDuesPaid = res.cancellationDuesPaid,
-        noOfTimesCancellationDuesPaid = res.noOfTimesCancellationDuesPaid,
-        waivedOffAmount = res.waivedOffAmount,
-        noOfTimesWaiveOffUsed = res.noOfTimesWaiveOffUsed,
-        duesBreakup = translatedBreakup
-      }
+    roundPriceByCurrency res.cancellationDues.currency $
+      CancellationDuesDetailsRes
+        { cancellationDues = res.cancellationDues,
+          cancellationDuesPaid = res.cancellationDuesPaid,
+          noOfTimesCancellationDuesPaid = res.noOfTimesCancellationDuesPaid,
+          waivedOffAmount = res.waivedOffAmount,
+          noOfTimesWaiveOffUsed = res.noOfTimesWaiveOffUsed,
+          duesBreakup = translatedBreakup
+        }
   where
     -- Maps a BPP-side breakup row to a BAP-side one by looking up the BAP
     -- ride keyed by bppRideId. Rows with no BAP match are dropped (the

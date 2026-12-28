@@ -7,6 +7,10 @@ imports:
   ActorType: Lib.Finance.Core.Types
 
 DirectTaxTransaction:
+  sqlType:
+    grossAmount: double precision # numeric
+    netAmountPaid: double precision # numeric
+    tdsAmount: double precision # numeric
   tableName: direct_tax_transaction
   derives: "Generic"
 

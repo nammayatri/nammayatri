@@ -45,7 +45,6 @@ import qualified Storage.Queries.BBPSConfig as QBBPSC
 import qualified Storage.Queries.Person as QP
 import Tools.Error
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as TWallet
 
 postBbpsSession ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -54,9 +53,13 @@ postBbpsSession ::
     API.Types.UI.BBPS.BBPSSessionReq ->
     Environment.Flow Domain.Types.BBPS.BBPSSessionPayload
   )
-postBbpsSession (_, merchantId) req = do
+postBbpsSession (mbPersonId, merchantId) req = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  person <- QP.findById personId >>= fromMaybeM (InvalidRequest "Person not found")
+  mobileNumber <- person.mobileNumber & fromMaybeM BBPSMobileNumberRequired
+  decryptedMobileNumber <- decrypt mobileNumber
   bbpsConfig <- QBBPSC.findByMerchantId merchantId >>= fromMaybeM (InvalidRequest "BBPS config not found")
-  sessionToken <- createBBPSJWT bbpsConfig req.mobileNumber req.deviceId
+  sessionToken <- createBBPSJWT bbpsConfig decryptedMobileNumber req.deviceId
   case sessionToken of
     Left err -> throwError $ InternalError err
     Right tk -> pure $ BBPSSessionPayload tk
@@ -78,7 +81,9 @@ postBbpsCreateOrder (mbPersonId, merchantId) req = do
   now <- getCurrentTime
   isSplitEnabled <- Payment.getIsSplitEnabled merchantId person.merchantOperatingCityId Nothing Payment.BBPS
   splitSettlementDetails <- Payment.mkSplitSettlementDetails isSplitEnabled bbpsAmount [] False False
-  staticCustomerId <- SLUtils.getStaticCustomerId person req.mobileNumber
+  personMobileNumber <- person.mobileNumber & fromMaybeM BBPSMobileNumberRequired
+  decryptedPersonMobileNumber <- decrypt personMobileNumber
+  staticCustomerId <- SLUtils.getStaticCustomerId person decryptedPersonMobileNumber
   udf1 <- SLUtils.getPersonUdf1 person
   nwAddress <- asks (.nwAddress)
   offerBasket <- Payment.mkOfferBasket merchantId person.merchantOperatingCityId Nothing Payment.BBPS bbpsAmount 1
@@ -89,7 +94,7 @@ postBbpsCreateOrder (mbPersonId, merchantId) req = do
             amount = bbpsAmount,
             customerId = staticCustomerId,
             customerEmail = fromMaybe "growth@nammayatri.in" personEmail,
-            customerPhone = req.mobileNumber,
+            customerPhone = decryptedPersonMobileNumber,
             customerFirstName = person.firstName,
             customerLastName = person.lastName,
             createMandate = Nothing,
@@ -114,9 +119,8 @@ postBbpsCreateOrder (mbPersonId, merchantId) req = do
       commonMerchantOperatingCityId = Kernel.Types.Id.cast @MerchantOperatingCity.MerchantOperatingCity @DPayment.MerchantOperatingCity person.merchantOperatingCityId
       commonPersonId = Kernel.Types.Id.cast @DP.Person @DPayment.Person personId
       createOrderCall = Payment.createOrder person.merchantId person.merchantOperatingCityId Nothing Payment.BBPS (Just person.id.getId) person.clientSdkVersion Nothing
-      createWalletCall = TWallet.createWallet person.merchantId person.merchantOperatingCityId
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  mCreateOrderRes <- DPayment.createOrderService commonMerchantId (Just $ Kernel.Types.Id.cast person.merchantOperatingCityId) commonPersonId Nothing Nothing Payment.BBPS isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False
+  mCreateOrderRes <- DPayment.createOrderService commonMerchantId (Just $ Kernel.Types.Id.cast person.merchantOperatingCityId) commonPersonId Nothing Nothing Payment.BBPS isMetroTestTransaction createOrderReq createOrderCall False Nothing False
   case mCreateOrderRes of
     Just createOrderRes -> do
       let bbpsInfo =
@@ -125,7 +129,7 @@ postBbpsCreateOrder (mbPersonId, merchantId) req = do
                 DBBPS.amount = bbpsAmount,
                 DBBPS.billerId = req.billDetails.billerId,
                 DBBPS.customerParams = req.billDetails.customerParams,
-                DBBPS.customerMobileNumber = req.mobileNumber,
+                DBBPS.customerMobileNumber = decryptedPersonMobileNumber,
                 DBBPS.customerId = personId,
                 DBBPS.merchantId = person.merchantId,
                 DBBPS.merchantOperatingCityId = person.merchantOperatingCityId,

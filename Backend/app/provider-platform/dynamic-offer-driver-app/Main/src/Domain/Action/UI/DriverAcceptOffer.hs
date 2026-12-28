@@ -207,6 +207,7 @@ acceptDynamicOfferDriverRequest mbReusedAssign clientId merchantId merchantOpCit
     FC.calculateFareParameters
       CalculateFareParametersParams
         { farePolicy = farePolicy',
+          sharing = Nothing,
           computationPhase = FCEstimate,
           mbCapConfig = Nothing,
           mbEstimateFareParams = Nothing,

@@ -64,7 +64,7 @@ renderHtml mocId mbInvoiceType language tz ctx = do
   jlResp <- LYDL.runLogicsWithDebugLog LYDL.Rider (cast mocId) (LYT.INVOICE_TEMPLATE scope) Nothing allLogics ctx
   unless (null jlResp.errors) $
     logWarning $ "INVOICE_TEMPLATE JL non-fatal errors: " <> show jlResp.errors
-  let cleaned = RT.cleanJson tz jlResp.result
+  let cleaned = RT.cleanJson ctx.currency tz jlResp.result
 
   let mainItemsHtml = RT.renderLineItemsHtml tmpl.lineItemRowTemplate (extractArray "mainTableItems" cleaned)
       externalsHtml = RT.renderLineItemsHtml tmpl.totalsLineRowTemplate (extractArray "externalItems" cleaned)

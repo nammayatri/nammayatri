@@ -84,6 +84,7 @@ data AllocatorJobType
   | ScheduledRideNotificationsToDriver
   | ScheduleTagActionNotification
   | DriverReferralPayout
+  | CoinAutoWithdraw
   | ScheduledRideAssignedOnUpdate
   | CheckDriverPickupProgress
   | CheckBetterDriverSearchProximity
@@ -111,6 +112,7 @@ data AllocatorJobType
   | ScheduledBatchPayout
   | PayoutStatusCheck
   | BulkPayoutStatusCheck
+  | WalletPayoutRetry
   | SettlementReportIngestion
   | PgSettlementIngestion
   | CheckPickupZoneArrival
@@ -118,9 +120,7 @@ data AllocatorJobType
   | ScheduledTDSDistribution
   | IffcoTokioInsurance
   | AggregatedCommissionInvoiceCreation
-  | SAPSubscriptionPurchaseDispatch
-  | SAPPGSettlementDispatch
-  | SAPRideRevenueDispatch
+  | SAPJournalDispatch
   | ConnectAccountChargeDeduction
   | BulkUserCohortMappingUpload
   | FleetAnalyticsRedisRecon
@@ -132,9 +132,9 @@ data AllocatorJobType
   | ProcessEndRideFinance
   | WalletIntegrityCheck
   | ChargeWalletPenalty
-  | MaterialiseSharedRuns
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
+  | CompleteStaleNudgeRide
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -177,6 +177,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SScheduledRideNotificationsToDriver jobData = AnyJobInfo <$> restoreJobInfo SScheduledRideNotificationsToDriver jobData
   restoreAnyJobInfo SScheduleTagActionNotification jobData = AnyJobInfo <$> restoreJobInfo SScheduleTagActionNotification jobData
   restoreAnyJobInfo SDriverReferralPayout jobData = AnyJobInfo <$> restoreJobInfo SDriverReferralPayout jobData
+  restoreAnyJobInfo SCoinAutoWithdraw jobData = AnyJobInfo <$> restoreJobInfo SCoinAutoWithdraw jobData
   restoreAnyJobInfo SScheduledRideAssignedOnUpdate jobData = AnyJobInfo <$> restoreJobInfo SScheduledRideAssignedOnUpdate jobData
   restoreAnyJobInfo SCheckDriverPickupProgress jobData = AnyJobInfo <$> restoreJobInfo SCheckDriverPickupProgress jobData
   restoreAnyJobInfo SCheckBetterDriverSearchProximity jobData = AnyJobInfo <$> restoreJobInfo SCheckBetterDriverSearchProximity jobData
@@ -204,6 +205,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SScheduledBatchPayout jobData = AnyJobInfo <$> restoreJobInfo SScheduledBatchPayout jobData
   restoreAnyJobInfo SPayoutStatusCheck jobData = AnyJobInfo <$> restoreJobInfo SPayoutStatusCheck jobData
   restoreAnyJobInfo SBulkPayoutStatusCheck jobData = AnyJobInfo <$> restoreJobInfo SBulkPayoutStatusCheck jobData
+  restoreAnyJobInfo SWalletPayoutRetry jobData = AnyJobInfo <$> restoreJobInfo SWalletPayoutRetry jobData
   restoreAnyJobInfo SSettlementReportIngestion jobData = AnyJobInfo <$> restoreJobInfo SSettlementReportIngestion jobData
   restoreAnyJobInfo SPgSettlementIngestion jobData = AnyJobInfo <$> restoreJobInfo SPgSettlementIngestion jobData
   restoreAnyJobInfo SCheckPickupZoneArrival jobData = AnyJobInfo <$> restoreJobInfo SCheckPickupZoneArrival jobData
@@ -211,9 +213,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SScheduledTDSDistribution jobData = AnyJobInfo <$> restoreJobInfo SScheduledTDSDistribution jobData
   restoreAnyJobInfo SIffcoTokioInsurance jobData = AnyJobInfo <$> restoreJobInfo SIffcoTokioInsurance jobData
   restoreAnyJobInfo SAggregatedCommissionInvoiceCreation jobData = AnyJobInfo <$> restoreJobInfo SAggregatedCommissionInvoiceCreation jobData
-  restoreAnyJobInfo SSAPSubscriptionPurchaseDispatch jobData = AnyJobInfo <$> restoreJobInfo SSAPSubscriptionPurchaseDispatch jobData
-  restoreAnyJobInfo SSAPPGSettlementDispatch jobData = AnyJobInfo <$> restoreJobInfo SSAPPGSettlementDispatch jobData
-  restoreAnyJobInfo SSAPRideRevenueDispatch jobData = AnyJobInfo <$> restoreJobInfo SSAPRideRevenueDispatch jobData
+  restoreAnyJobInfo SSAPJournalDispatch jobData = AnyJobInfo <$> restoreJobInfo SSAPJournalDispatch jobData
   restoreAnyJobInfo SConnectAccountChargeDeduction jobData = AnyJobInfo <$> restoreJobInfo SConnectAccountChargeDeduction jobData
   restoreAnyJobInfo SBulkUserCohortMappingUpload jobData = AnyJobInfo <$> restoreJobInfo SBulkUserCohortMappingUpload jobData
   restoreAnyJobInfo SFleetAnalyticsRedisRecon jobData = AnyJobInfo <$> restoreJobInfo SFleetAnalyticsRedisRecon jobData
@@ -225,9 +225,9 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SProcessEndRideFinance jobData = AnyJobInfo <$> restoreJobInfo SProcessEndRideFinance jobData
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
-  restoreAnyJobInfo SMaterialiseSharedRuns jobData = AnyJobInfo <$> restoreJobInfo SMaterialiseSharedRuns jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
+  restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -540,6 +540,18 @@ instance JobInfoProcessor 'ScheduleTagActionNotification
 
 type instance JobContent 'ScheduleTagActionNotification = ScheduleTagActionNotificationJobData
 
+data CoinAutoWithdrawJobData = CoinAutoWithdrawJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    toScheduleNext :: Bool,
+    lastDriverId :: Maybe Text
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CoinAutoWithdraw
+
+type instance JobContent 'CoinAutoWithdraw = CoinAutoWithdrawJobData
+
 data DriverReferralPayoutJobData = DriverReferralPayoutJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
@@ -770,6 +782,16 @@ instance JobInfoProcessor 'BulkPayoutStatusCheck
 
 type instance JobContent 'BulkPayoutStatusCheck = BulkPayoutStatusCheckJobData
 
+data WalletPayoutRetryJobData = WalletPayoutRetryJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'WalletPayoutRetry
+
+type instance JobContent 'WalletPayoutRetry = WalletPayoutRetryJobData
+
 data ConnectAccountChargeDeductionJobData = ConnectAccountChargeDeductionJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity
@@ -884,7 +906,26 @@ instance JobInfoProcessor 'AggregatedCommissionInvoiceCreation
 
 type instance JobContent 'AggregatedCommissionInvoiceCreation = AggregatedCommissionInvoiceCreationJobData
 
-data SAPSubscriptionPurchaseDispatchJobData = SAPSubscriptionPurchaseDispatchJobData
+data DispatchCategory
+  = SubscriptionPurchaseDispatch
+  | PGOrderDispatch
+  | PGRefundDispatch
+  | PGChargebackDispatch
+  | OnlineRideRevRecDispatch
+  | OfflineCashRideDispatch
+  | BuyerAppSettlementDispatch
+  | DriverEarningAccrualDispatch
+  | PayoutInitiatedDispatch
+  | PayoutSettledDispatch
+  | PayoutFailedDispatch
+  | PayoutReversedDispatch
+  | TdsReimbursementDispatch
+  | LedgerAdjustmentDispatch
+  | SubscriptionRideRevenueDispatch
+  | SubscriptionExpiryRevenueDispatch
+  deriving (Show, Read, Eq, Ord, Generic, FromJSON, ToJSON)
+
+data SAPJournalDispatchJobData = SAPJournalDispatchJobData
   { merchantId :: Id DM.Merchant,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
     scheduledTime :: TimeOfDay,
@@ -892,45 +933,14 @@ data SAPSubscriptionPurchaseDispatchJobData = SAPSubscriptionPurchaseDispatchJob
     maxApiRetries :: Int,
     startTime :: UTCTime,
     endTime :: UTCTime,
-    scheduleNextJob :: Maybe Bool
+    scheduleNextJob :: Maybe Bool,
+    dispatchCategories :: [DispatchCategory]
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 
-instance JobInfoProcessor 'SAPSubscriptionPurchaseDispatch
+instance JobInfoProcessor 'SAPJournalDispatch
 
-type instance JobContent 'SAPSubscriptionPurchaseDispatch = SAPSubscriptionPurchaseDispatchJobData
-
-data SAPPGSettlementDispatchJobData = SAPPGSettlementDispatchJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    scheduledTime :: TimeOfDay,
-    timeDiffFromUtc :: Seconds,
-    maxApiRetries :: Int,
-    startTime :: UTCTime,
-    endTime :: UTCTime,
-    scheduleNextJob :: Maybe Bool
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'SAPPGSettlementDispatch
-
-type instance JobContent 'SAPPGSettlementDispatch = SAPPGSettlementDispatchJobData
-
-data SAPRideRevenueDispatchJobData = SAPRideRevenueDispatchJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    scheduledTime :: TimeOfDay,
-    timeDiffFromUtc :: Seconds,
-    maxApiRetries :: Int,
-    startTime :: UTCTime,
-    endTime :: UTCTime,
-    scheduleNextJob :: Maybe Bool
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'SAPRideRevenueDispatch
-
-type instance JobContent 'SAPRideRevenueDispatch = SAPRideRevenueDispatchJobData
+type instance JobContent 'SAPJournalDispatch = SAPJournalDispatchJobData
 
 data BulkUserCohortMappingUploadJobData = BulkUserCohortMappingUploadJobData
   { merchantId :: Id DM.Merchant,
@@ -1074,21 +1084,6 @@ instance JobInfoProcessor 'ChargeWalletPenalty
 
 type instance JobContent 'ChargeWalletPenalty = ChargeWalletPenaltyJobData
 
--- | The daily clock of the shared-run engine for one city: turns the city's GTFS timetables into scheduled runs for the
--- next 'lookaheadDays' days (default 1, tomorrow), hands each to the vehicle bound to its route
--- (SharedLogic.SharedRun.Materialise, run in the job itself) and re-arms itself 'intervalSeconds' later (default a day).
-data MaterialiseSharedRunsJobData = MaterialiseSharedRunsJobData
-  { merchantId :: Id DM.Merchant,
-    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
-    lookaheadDays :: Maybe Int,
-    intervalSeconds :: Maybe Int
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'MaterialiseSharedRuns
-
-type instance JobContent 'MaterialiseSharedRuns = MaterialiseSharedRunsJobData
-
 -- | One judge run for a driver (SharedLogic.BehaviourManagement.Judge): runs the rulebook of every
 -- behaviour with an offence pending, never while the driver is on a ride.
 data JudgeBehaviourJobData = JudgeBehaviourJobData
@@ -1109,3 +1104,13 @@ newtype CancelUnassignedScheduledBookingJobData = CancelUnassignedScheduledBooki
 instance JobInfoProcessor 'CancelUnassignedScheduledBooking
 
 type instance JobContent 'CancelUnassignedScheduledBooking = CancelUnassignedScheduledBookingJobData
+
+data CompleteStaleNudgeRideJobData = CompleteStaleNudgeRideJobData
+  { rideId :: Id DRide.Ride,
+    driverId :: Id DP.Person
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'CompleteStaleNudgeRide
+
+type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData

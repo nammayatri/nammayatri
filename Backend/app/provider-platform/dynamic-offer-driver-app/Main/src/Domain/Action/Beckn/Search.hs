@@ -24,6 +24,9 @@ module Domain.Action.Beckn.Search
     validateRequest,
     validateScheduledBookingWindowForSearch,
     buildEstimate,
+    buildSearchRequest,
+    buildQuote,
+    checkForIntercityOrCrossCity,
     getIsInterCity,
     getInterStateDestination,
     searchTxnDedupKey,
@@ -80,7 +83,7 @@ import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleServiceTier as DVST
 import qualified Domain.Types.VehicleVariant as DVST
 import qualified Domain.Types.Yudhishthira as Y
-import Domain.Utils (mapConcurrently)
+import Domain.Utils (mapConcurrently, mapConcurrentlyInChunks)
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude ((+||), (||+))
@@ -105,11 +108,14 @@ import Lib.Queries.GateInfo (findGateInfoByLatLongWithinRadius, getGatesBySpecia
 import qualified Lib.Types.GateInfoExtra as GExtra
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Tools.DebugLog as LYDL
+import qualified Lib.Yudhishthira.Tools.Utils as YTools
 import Lib.Yudhishthira.Types
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified Lib.Yudhishthira.Types as Yudhishthira
 import SharedLogic.BlockedRouteDetector
 import SharedLogic.DriverPool
+import qualified SharedLogic.DriverPool.DriverPoolData as DPD
+import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import qualified SharedLogic.FareAdjustment as SFA
 import SharedLogic.FareCalculator
@@ -262,9 +268,9 @@ data DSearchRes = DSearchRes
     searchMetricsMVar :: Metrics.SearchMetricsMVar,
     paymentMethodsInfo :: [DMPM.PaymentMethodInfo],
     provider :: DM.Merchant,
-    fromLocation :: LatLong,
-    toLocation :: Maybe LatLong,
-    stops :: [LatLong],
+    fromLocation :: DLoc.Location,
+    toLocation :: Maybe DLoc.Location,
+    stops :: [DLoc.Location],
     now :: UTCTime,
     startTime :: UTCTime, -- scheduled pickup time (= now for immediate rides)
     reservedTime :: Maybe Seconds, -- trip time the fare covers, see 'interCityReservedTime'
@@ -359,7 +365,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
             join ((.isTwoWheelerAllowed) <$> mbTollChargesAndNames),
             mbTollChargesAndNames
           )
-      (Just dropLoc, Just _, Just _) -> do
+      -- A special location on one side or both: no route lookup, but the drop point still gets its location.
+      (Just dropLoc, _, _) -> do
         toLocation <- withTimeAPI "search" "buildToLocation" $ buildSearchReqLocation merchant.id merchantOpCityId sessiontoken sReq.dropAddrress sReq.customerLanguage dropLoc
         return (Nothing, Just toLocation, sReq.routeDistance, sReq.routeDuration, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
       _ -> return (Nothing, Nothing, sReq.routeDistance, sReq.routeDuration, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -- estimate distance and durations by user
@@ -434,7 +441,7 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
   -- considerDriversForSearch is permanently off platform-wide (confirmed, not just today's
   -- default) -- see selectDriversAndMatchFarePolicies for what that means for driver pool
   -- computation at this stage.
-  (pool, selectedFarePolicies) <- withTimeAPI "search" "selectDriversAndMatchFarePolicies" $ selectDriversAndMatchFarePolicies merchant merchantOpCityId fromLocation possibleTripOption.isScheduled allFarePoliciesProduct.area farePoliciesWithSpotRide
+  (pool, selectedFarePolicies) <- withTimeAPI "search" "selectDriversAndMatchFarePolicies" $ selectDriversAndMatchFarePolicies merchant merchantOpCityId fromLocation searchReq possibleTripOption.isScheduled allFarePoliciesProduct.area farePoliciesWithSpotRide
   let driverPool = nonEmpty pool
   navGateMap <- withTimeAPI "search" "buildNavGateMap" $ buildNavGateMap (SL.pickupSpecialZoneIdFromArea allFarePoliciesProduct.area)
   let buildEstimateHelper = buildEstimate merchantId' merchantOpCityId cityCurrency cityDistanceUnit (Just searchReq) possibleTripOption.schedule possibleTripOption.isScheduled sReq.returnTime sReq.roundTrip mbDistance spcllocationTag specialLocName mbTollInfo mbIsCustomerPrefferedSearchRoute mbIsBlockedRoute (length stops) searchReq.estimatedDuration transporterConfig navGateMap
@@ -454,8 +461,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
         est <- transformReserveRideEsttoEst (fromJust reserveRideEstimate)
         return [est]
 
-  withTimeAPI "search" "createEstimates" $ QEst.createMany estimates
-  withTimeAPI "search" "createQuotes" $ for_ quotes QQuote.create
+  withTimeAPI "search" "createEstimates" . void $ mapConcurrentlyInChunks 5 "createEstimate" QEst.create estimates
+  withTimeAPI "search" "createQuotes" . void $ mapConcurrentlyInChunks 5 "createQuote" QQuote.create quotes
 
   unless sReq.isShadowSearch $ do
     forM_ estimates $ \est -> triggerEstimateEvent EstimateEventData {estimate = est, merchantId = merchantId'}
@@ -480,9 +487,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
 
   driverInfoQuotes <- withTimeAPI "search" "addNearestDriverInfoQuotes" $ addNearestDriverInfo merchantOpCityId driverPool quotes configVersionMap (mbAreaForVST >>= SL.pickupSpecialZoneIdFromArea)
   driverInfoEstimates <- withTimeAPI "search" "addNearestDriverInfoEstimates" $ addNearestDriverInfo merchantOpCityId driverPool estimates configVersionMap (mbAreaForVST >>= SL.pickupSpecialZoneIdFromArea)
-  buildDSearchResp sReq.pickupLocation sReq.dropLocation (stopsLatLong sReq.stops) spcllocationTag searchMetricsMVar driverInfoQuotes driverInfoEstimates specialLocName specialLocationSupportNumber allFarePoliciesProduct.fareSettlementType now possibleTripOption.schedule sReq.isMultimodalSearch mbDuration
+  buildDSearchResp fromLocation toLocation stops spcllocationTag searchMetricsMVar driverInfoQuotes driverInfoEstimates specialLocName specialLocationSupportNumber allFarePoliciesProduct.fareSettlementType now possibleTripOption.schedule sReq.isMultimodalSearch mbDuration
   where
-    stopsLatLong = map (.gps)
     --   Check if the pickup gate supports queueing and get default driver extra.
     -- The pickupGateId is now extracted directly from the Area tag.
     getSpecialZoneQueueInfo :: SL.Area -> DLoc.Location -> Flow (Bool, Maybe HighPrecMoney, Maybe Text)
@@ -665,14 +671,14 @@ addNearestDriverInfo merchantOpCityId (Just driverPool) estdOrQuotes _configInEx
 -- this flag and must keep doing so, since "always show regardless of any real driver nearby"
 -- is exactly the bad UX it exists to prevent for a small, tag-gated cohort. Tiers without a
 -- dedicated availabilityCheckConfig keep the platform's existing "always show" behaviour.
-selectDriversAndMatchFarePolicies :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> DLoc.Location -> Bool -> SL.Area -> [DFP.FullFarePolicy] -> Flow ([DriverPoolResult], [DFP.FullFarePolicy])
-selectDriversAndMatchFarePolicies merchant merchantOpCityId fromLocation isScheduled area farePolicies = do
+selectDriversAndMatchFarePolicies :: DM.Merchant -> Id DMOC.MerchantOperatingCity -> DLoc.Location -> DSR.SearchRequest -> Bool -> SL.Area -> [DFP.FullFarePolicy] -> Flow ([DriverPoolResult], [DFP.FullFarePolicy])
+selectDriversAndMatchFarePolicies merchant merchantOpCityId fromLocation searchReq isScheduled area farePolicies = do
   cityServiceTiers <- CQVST.findAllByMerchantOpCityIdInRideFlow merchantOpCityId (SL.pickupSpecialZoneIdFromArea area)
   let vstByType = M.fromList $ map (\vst -> (vst.serviceTierType, vst)) cityServiceTiers
       needsLiveCheck fp =
         not (isScheduled || skipDriverPoolCheck fp.tripCategory)
           && isJust (M.lookup fp.vehicleServiceTier vstByType >>= (.availabilityCheckConfig))
-      -- One nearByTagCount call per distinct vehicleServiceTier, not per fare policy --
+      -- One nearByTagDriverIds call per distinct vehicleServiceTier, not per fare policy --
       -- farePolicies is built by concatenating results across possibleTripOption.tripCategories,
       -- so the same tier commonly appears more than once here; querying LTS once per duplicate
       -- would be redundant, sequential, avoidable latency on every search with a configured tier.
@@ -683,11 +689,13 @@ selectDriversAndMatchFarePolicies merchant merchantOpCityId fromLocation isSched
               needsLiveCheck fp,
               Just cfg <- [M.lookup fp.vehicleServiceTier vstByType >>= (.availabilityCheckConfig)]
           ]
+  nearbyByTier <-
+    forM (M.toList tiersNeedingLiveCheck) $ \(tier, cfg) ->
+      (tier,cfg,) <$> LTSFlow.nearByTagDriverIds fromLocation.lat fromLocation.lon (show tier) cfg.radiusMeters.getMeters merchant.id
   availabilityByTier <-
     fmap M.fromList $
-      forM (M.toList tiersNeedingLiveCheck) $ \(tier, cfg) -> do
-        mbCount <- LTSFlow.nearByTagCount fromLocation.lat fromLocation.lon (show tier) cfg.radiusMeters.getMeters merchant.id
-        pure (tier, maybe True (>= cfg.minDriverCount) mbCount)
+      forM nearbyByTier $ \(tier, cfg, mbDriverIds) ->
+        (tier,) <$> maybe (pure True) (hasMinDriversWithMetPreferences merchant searchReq cfg.minDriverCount) mbDriverIds
   let checkAvailabilityConfigOnly fp =
         if isScheduled || skipDriverPoolCheck fp.tripCategory
           then True
@@ -695,6 +703,42 @@ selectDriversAndMatchFarePolicies merchant merchantOpCityId fromLocation isSched
             Nothing -> True
             Just _ -> fromMaybe True (M.lookup fp.vehicleServiceTier availabilityByTier)
   pure ([], filter checkAvailabilityConfigOnly farePolicies)
+
+-- | Whether at least minDriverCount nearby drivers have their own preferences fully met by this ride, read and
+-- scored the way auto-assign does; a driver with no pool data doesn't count. The pool data is read in one batch,
+-- then lock-refreshed and scored 5 * minDriverCount drivers at a time, stopping once enough match or after 10 rounds.
+-- If the read fails the tier is hidden.
+hasMinDriversWithMetPreferences :: DM.Merchant -> DSR.SearchRequest -> Int -> [Id DP.Person] -> Flow Bool
+hasMinDriversWithMetPreferences merchant searchReq requiredDrivers driverIds
+  | requiredDrivers <= 0 = pure True
+  | length (take requiredDrivers driverIds) < requiredDrivers = pure False
+  | otherwise = do
+    now <- getCurrentTime
+    result <-
+      withTryCatch "getDriverPoolDataBatch:estimatePreferenceCheck" $
+        DPD.getDriverPoolDataBatch (map cast (take (maxProcessingChunks * processingChunkSize) driverIds)) >>= countMatches now 0
+    case result of
+      Left err -> do
+        logError $ "Estimate preference check failed, hiding the tier: " <> show err
+        pure False
+      Right hasEnough -> pure hasEnough
+  where
+    maxProcessingChunks = 10
+    processingChunkSize = 5 * requiredDrivers
+    countMatches _ _ [] = pure False
+    countMatches now matchedCount remainingDrivers = do
+      let (currentChunk, nextDrivers) = splitAt processingChunkSize remainingDrivers
+      refreshedChunk <- DPDBuilder.refreshPreferenceLocks merchant.onlinePayment (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled) currentChunk
+      let newMatchedCount = matchedCount + length (take (requiredDrivers - matchedCount) (filter (meetsPreferences now) refreshedChunk))
+      if newMatchedCount >= requiredDrivers then pure True else countMatches now newMatchedCount nextDrivers
+    meetsPreferences now dpd = computePreferenceMatchScore (driverPreferenceChecks searchReq searchReq.estimatedDistance (preferencesOf now dpd)) == 1.0
+    preferencesOf now dpd =
+      DriverPreferences
+        { driverTags = YTools.convertTags (YTools.filterExpiredTags' now (fromMaybe [] dpd.driverTag)),
+          minRideDistance = dpd.tripDistanceMinThreshold,
+          maxRideDistance = dpd.tripDistanceMaxThreshold,
+          isPetModeEnabled = dpd.isPetModeEnabled
+        }
 
 buildSearchRequest ::
   ( CacheFlow m r,
@@ -863,6 +907,7 @@ buildQuote merchantOpCityId searchRequest transporterId pickupTime isScheduled r
     FC.calculateFareParameters
       CalculateFareParametersParams
         { farePolicy = fullFarePolicy,
+          sharing = Nothing,
           computationPhase = FCEstimate,
           mbCapConfig = Nothing,
           mbEstimateFareParams = Nothing,
@@ -984,6 +1029,7 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
     let params =
           CalculateFareParametersParams
             { farePolicy = fullFarePolicy,
+              sharing = Nothing,
               computationPhase = FCEstimate,
               mbCapConfig = Nothing,
               mbEstimateFareParams = Nothing,
@@ -1035,8 +1081,8 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
         then FC.calculateFareParameters params {SharedLogic.FareCalculator.vehicleAge = Just 100000} -- high value
         else return fareParamsMax
     return (fareParamsMin, fareParamsMax)
-  let businessDiscount = if isJust fullFarePolicy.businessDiscountPercentage then fullFarePolicy.businessDiscountPercentage >>= computeRideDiscount maxFareParams.fareParametersDetails maxFareParams.baseFare maxFareParams.congestionCharge maxFareParams.nightShiftCharge maxFareParams.stopCharges else Nothing
-  let personalDiscount = if isJust fullFarePolicy.personalDiscountPercentage then fullFarePolicy.personalDiscountPercentage >>= computeRideDiscount maxFareParams.fareParametersDetails maxFareParams.baseFare maxFareParams.congestionCharge maxFareParams.nightShiftCharge maxFareParams.stopCharges else Nothing
+  let businessDiscount = if isJust fullFarePolicy.businessDiscountPercentage then fullFarePolicy.businessDiscountPercentage >>= computeRideDiscount maxFareParams.fareParametersDetails maxFareParams.baseFare maxFareParams.congestionCharge maxFareParams.nightShiftCharge maxFareParams.stopCharges maxFareParams.minimumFareAddition else Nothing
+  let personalDiscount = if isJust fullFarePolicy.personalDiscountPercentage then fullFarePolicy.personalDiscountPercentage >>= computeRideDiscount maxFareParams.fareParametersDetails maxFareParams.baseFare maxFareParams.congestionCharge maxFareParams.nightShiftCharge maxFareParams.stopCharges maxFareParams.minimumFareAddition else Nothing
   estimateId <- Id <$> generateGUID
   now <- getCurrentTime
   void $
@@ -1508,10 +1554,10 @@ transformReserveRideEsttoEst DBppEstimate.BppEstimate {..} = do
   farePolicy <- QFPolicy.findFarePolicyFromDB (fromMaybe "" farePolicyId)
   fareParams <- QFP.findById (fromMaybe "" fareParamsId)
   let businessDiscount = case (farePolicy, fareParams) of
-        (Just farePolicy', Just params) -> if isJust farePolicy'.businessDiscountPercentage then farePolicy'.businessDiscountPercentage >>= computeRideDiscount params.fareParametersDetails params.baseFare params.congestionCharge params.nightShiftCharge params.stopCharges else Nothing
+        (Just farePolicy', Just params) -> if isJust farePolicy'.businessDiscountPercentage then farePolicy'.businessDiscountPercentage >>= computeRideDiscount params.fareParametersDetails params.baseFare params.congestionCharge params.nightShiftCharge params.stopCharges params.minimumFareAddition else Nothing
         _ -> Nothing
   let personalDiscount = case (farePolicy, fareParams) of
-        (Just farePolicy', Just params) -> if isJust farePolicy'.personalDiscountPercentage then farePolicy'.personalDiscountPercentage >>= computeRideDiscount params.fareParametersDetails params.baseFare params.congestionCharge params.nightShiftCharge params.stopCharges else Nothing
+        (Just farePolicy', Just params) -> if isJust farePolicy'.personalDiscountPercentage then farePolicy'.personalDiscountPercentage >>= computeRideDiscount params.fareParametersDetails params.baseFare params.congestionCharge params.nightShiftCharge params.stopCharges params.minimumFareAddition else Nothing
         _ -> Nothing
   return
     DEst.Estimate

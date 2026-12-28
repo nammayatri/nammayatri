@@ -11,6 +11,7 @@
 
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
+{-# OPTIONS_GHC -freduction-depth=0 #-}
 
 module Domain.Action.UI.Driver
   ( DriverInformationRes (..),
@@ -142,7 +143,6 @@ import qualified Domain.Action.UI.Plan as DAPlan
 import qualified Domain.Action.UI.PolicyDocument as PolicyDoc
 import qualified Domain.Action.UI.Ride.Common as RideCommon
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
-import qualified Domain.Action.UI.SharedCab as SharedCab
 import qualified Domain.Action.UI.StclMembership as DStclMembershipAction
 import qualified Domain.Types as DTC
 import qualified Domain.Types as DVST
@@ -164,6 +164,7 @@ import qualified Domain.Types.DriverOperatorAssociation as Fields
 import qualified Domain.Types.DriverPanCard as DPanCard
 import qualified Domain.Types.DriverPlan as DPlan
 import qualified Domain.Types.DriverPoolConfig as Fields
+import qualified Domain.Types.DriverPreferencePolicy as DDPP
 import qualified Domain.Types.DriverQuote as DDrQuote
 import qualified Domain.Types.DriverReferral as DR
 import Domain.Types.DriverStats
@@ -171,6 +172,7 @@ import qualified Domain.Types.DriverStats as DStats
 import Domain.Types.Estimate
 import qualified Domain.Types.Extra.MerchantServiceConfig as DEMSC
 import Domain.Types.FareParameters
+import Domain.Types.FareParametersAPIEntity (FareParametersAPIEntity, mkFareParametersAPIEntity)
 import qualified Domain.Types.FarePolicy as Fields
 import qualified Domain.Types.FleetConfig as Fields
 import qualified Domain.Types.FleetDriverAssociation as FDA
@@ -181,6 +183,7 @@ import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Invoice as Domain
 import qualified Domain.Types.Invoice as INV
 import qualified Domain.Types.Location as DLoc
+import Domain.Types.Lockable (ownValue)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantMessage as DTM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -302,6 +305,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Types as SOnboardingFlags
+import SharedLogic.DriverOnboarding.ProfilePhoto (storeDriverProfilePhoto)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnlineHoursCache as DriverOnlineHoursCache
 import SharedLogic.DriverPool as DP
@@ -309,6 +313,7 @@ import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
 import qualified SharedLogic.DriverPool.AvailableForRides as AvailableForRides
 import qualified SharedLogic.DriverPool.Config as SCDPC
 import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
+import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.EventTracking as ET
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
@@ -430,12 +435,6 @@ instance ToJSON ActiveRideType where
 instance FromJSON ActiveRideType where
   parseJSON = DA.genericParseJSON DA.defaultOptions {DA.tagSingleConstructors = True}
 
-data SharedCabPreference = SharedCabPreference
-  { routeCodes :: [Text],
-    standCodes :: [Text]
-  }
-  deriving (Generic, ToJSON, FromJSON, ToSchema)
-
 data DriverInformationRes = DriverInformationRes
   { id :: Id Person,
     firstName :: Text,
@@ -532,9 +531,9 @@ data DriverInformationRes = DriverInformationRes
     behaviourWarnings :: Maybe [BTT.ProfileWarningInfo],
     -- | Set while the driver runs a session with no driver-side Ride row, so the app can reopen it on launch.
     activeRideType :: Maybe ActiveRideType,
-    -- | The feed version the app checks its cached shared-cab routes against.
+    -- | The feed version the app checks its cached public-transport routes against (Domain.Action.UI.PublicTransport).
     publicTransportVersion :: Maybe Text,
-    sharedCabPreference :: Maybe SharedCabPreference,
+    -- | The feed version the app checks its cached shared-cab routes against.
     onboardingVehicleCategory :: Maybe VehicleCategory,
     subscriptionDown :: Maybe Bool,
     qrUrl :: Maybe Text,
@@ -589,7 +588,8 @@ data DriverInformationRes = DriverInformationRes
     nomineeDob :: Maybe Day,
     approved :: Maybe Bool,
     preferredMapProvider :: Maybe DriverInfo.MapProvider,
-    mobileNumberRequired :: Bool
+    mobileNumberRequired :: Bool,
+    onNudgeRide :: Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -760,7 +760,7 @@ data BookingAPIEntity = BookingAPIEntity
     taxRates :: Maybe Tax.DriverTaxRates,
     currency :: Currency,
     estimatedDuration :: Maybe Seconds,
-    fareParams :: FareParameters,
+    fareParams :: FareParametersAPIEntity,
     tollNames :: Maybe [Text],
     billingCategory :: SLT.BillingCategory,
     createdAt :: UTCTime,
@@ -1058,7 +1058,7 @@ getInformation (personId, merchantId, merchantOpCityId) mbClientId mbServiceName
     CQM.findById merchantId
       >>= fromMaybeM (MerchantNotFound merchantId.getId)
   mbIdentity <- QDII.findByDriverId person.id
-  driverEntity <- buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, DIInfo.getIdentityInfo mbIdentity driverInfo) merchant serviceName
+  (driverEntity, lockView) <- buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, DIInfo.getIdentityInfo mbIdentity driverInfo) merchant serviceName
   dues <- QDF.findAllFeeByTypeServiceStatusAndDriver serviceName driverId [DDF.RECURRING_INVOICE, DDF.RECURRING_EXECUTION_INVOICE] [DDF.PAYMENT_PENDING, DDF.PAYMENT_OVERDUE]
   let currentDues = sum $ map (\dueInvoice -> SLDriverFee.roundToHalf dueInvoice.currency (dueInvoice.govtCharges + dueInvoice.platformFee.fee + dueInvoice.platformFee.cgst + dueInvoice.platformFee.sgst)) dues
   let manualDues = sum $ map (\dueInvoice -> SLDriverFee.roundToHalf dueInvoice.currency (dueInvoice.govtCharges + dueInvoice.platformFee.fee + dueInvoice.platformFee.cgst + dueInvoice.platformFee.sgst)) $ filter (\due -> due.status == DDF.PAYMENT_OVERDUE) dues
@@ -1068,7 +1068,7 @@ getInformation (personId, merchantId, merchantOpCityId) mbClientId mbServiceName
       inactiveFda = find (not . (.isActive)) allFdas
   doa <- QDOA.findByDriverId driverId True
   driverGoHomeInfo <- CQDGR.getDriverGoHomeRequestInfo driverId merchantOpCityId Nothing
-  makeDriverInformationRes merchantOpCityId driverEntity driverInfo merchant driverReferralCode driverStats driverGoHomeInfo person.driverTag (Just currentDues) (Just manualDues) operatorReferral ((.operatorId) <$> doa) inactiveFda activeFda mbFleetInfo
+  makeDriverInformationRes merchantOpCityId lockView driverEntity driverInfo merchant driverReferralCode driverStats driverGoHomeInfo person.driverTag (Just currentDues) (Just manualDues) operatorReferral ((.operatorId) <$> doa) inactiveFda activeFda mbFleetInfo
 
 checkPrepaidGoOnlineEligibility ::
   (MonadFlow m, BeamFlow m r, CacheFlow m r, EsqDBFlow m r) =>
@@ -1464,6 +1464,12 @@ deleteHomeLocation (driverId, _, merchantOpCityId) driverHomeLocationId = do
   QDHL.deleteById driverHomeLocationId
   return APISuccess.Success
 
+-- | The driver's vehicle and their locks, worked out once while building the driver entity and reused after.
+data DriverLocksView = DriverLocksView
+  { vehicle :: Maybe Vehicle,
+    withLocks :: Maybe (DPP.DriverPreferenceLocks, DPP.LockedDriver)
+  }
+
 buildDriverEntityRes ::
   ( BeamFlow m r,
     EsqDBReplicaFlow m r,
@@ -1479,12 +1485,18 @@ buildDriverEntityRes ::
   (SP.Person, DriverInformation, DStats.DriverStats, Id DMOC.MerchantOperatingCity, DIInfo.IdentityInfo) ->
   DM.Merchant ->
   Plan.ServiceNames ->
-  m DriverEntityRes
+  m (DriverEntityRes, DriverLocksView)
 buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identityInfo) merchant serviceName = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
   vehicleMB <- QVehicle.findById person.id
   mbVehicleDims <- mapM vehicleDims vehicleMB
+  -- What the driver sees: their rows with the fleet's and campaigns' locks applied.
+  mbWithLocks <- forM vehicleMB $ \vehicle -> DPP.withPreferenceLocks merchantOpCityId (DPP.DriverRecords person driverInfo vehicle)
+  let mbLocked = snd <$> mbWithLocks
+      lockView = DriverLocksView {vehicle = vehicleMB, withLocks = mbWithLocks}
+      shownTags = maybe person.driverTag (.driverTag) mbLocked
   DriverSpecificSubscriptionData {mbDriverPlan = driverPlan, ..} <- getDriverSpecificSubscriptionDataWithSubsConfig (person.id, transporterConfig.merchantId, merchantOpCityId) transporterConfig driverInfo vehicleMB serviceName
+  fleetPaysSubscription <- if serviceName == Plan.YATRI_SUBSCRIPTION then DAPlan.isFleetPayingSubscription person.id transporterConfig else pure False
   now <- getCurrentTime
   decMobNum <- mapM decrypt person.mobileNumber
   decaltMobNum <- mapM decrypt person.alternateMobileNumber
@@ -1518,7 +1530,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         cityServiceTiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing
         let (ac, mbTier, supported) = getDriverDefaultSupportedServiceTier vehicle driverInfo transporterConfig supportedServiceTiers cityServiceTiers now
         fork "backfillSelectedServiceTiers" $
-          backfillSelectedServiceTiers vehicle.selectedServiceTiers vehicle driverInfo transporterConfig person.merchantOperatingCityId
+          backfillSelectedServiceTiers (ownValue vehicle.selectedServiceTiers) vehicle driverInfo transporterConfig person.merchantOperatingCityId
         return (ac, (.serviceTierType) <$> mbTier, supported)
   onRideFlag <-
     if driverInfo.onRide && driverInfo.onboardingVehicleCategory /= Just DVC.BUS
@@ -1530,7 +1542,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
               return False
             else return driverInfo.onRide
       else return driverInfo.onRide
-  let driverTags = Yudhishthira.convertTags $ fromMaybe [] person.driverTag
+  let driverTags = Yudhishthira.convertTags $ fromMaybe [] shownTags
   let mbDriverSafetyTag = Yudhishthira.accessTagKey (LYT.TagName "SafetyCohort") driverTags
       mbDriverSafetyScore = Yudhishthira.accessTagKey (LYT.TagName "SafetyScore") driverTags
       mbDriverOverchargingTag = Yudhishthira.accessTagKey (LYT.TagName "DriverChargingBehaviour") driverTags
@@ -1564,7 +1576,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         mbRideCreditAccount <- FAccount.findAccountByCounterpartyAndType (Just FAccountTypes.DRIVER) (Just person.id.getId) FAccountTypes.RideCredit mbSubLedger
         return $ (.balance) <$> mbRideCreditAccount
       else return Nothing
-  return $
+  return . (,lockView) $
     DriverEntityRes
       { id = person.id,
         mobileNumberRequired = isNothing person.mobileNumber && person.identifierType `elem` [SP.MOBILENUMBER, SP.EMAIL],
@@ -1592,9 +1604,9 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         canDowngradeToSedan = driverInfo.canDowngradeToSedan,
         canDowngradeToHatchback = driverInfo.canDowngradeToHatchback,
         canDowngradeToTaxi = driverInfo.canDowngradeToTaxi,
-        canSwitchToRental = driverInfo.canSwitchToRental,
-        canSwitchToInterCity = driverInfo.canSwitchToInterCity,
-        canSwitchToIntraCity = driverInfo.canSwitchToIntraCity,
+        canSwitchToRental = maybe (ownValue driverInfo.canSwitchToRental) (.canSwitchToRental) mbLocked,
+        canSwitchToInterCity = maybe (ownValue driverInfo.canSwitchToInterCity) (.canSwitchToInterCity) mbLocked,
+        canSwitchToIntraCity = maybe (ownValue driverInfo.canSwitchToIntraCity) (.canSwitchToIntraCity) mbLocked,
         mode = driverInfo.mode,
         payerVpa = driverPlan >>= (.payerVpa),
         blockStateModifier = driverInfo.blockStateModifier,
@@ -1606,7 +1618,7 @@ buildDriverEntityRes (person, driverInfo, driverStats, merchantOpCityId, identit
         payoutVpa = driverInfo.payoutVpa,
         payoutVpaStatus = driverInfo.payoutVpaStatus,
         payoutVpaBankAccount = driverInfo.payoutVpaBankAccount,
-        subscriptionEnabledForVehicleCategory = isEnabledForCategory,
+        subscriptionEnabledForVehicleCategory = isEnabledForCategory && not fleetPaysSubscription,
         isSpecialLocWarrior = driverInfo.isSpecialLocWarrior,
         safetyTag = mbDriverSafetyTag,
         safetyScore = mbDriverSafetyScore,
@@ -1733,11 +1745,28 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
   whenJust req.preferredMapProvider $ \mp ->
     whenJust transporterConfig'.supportedMapProviders $ \supported ->
       unless (mp `elem` supported) $ throwError $ InvalidRequest "Map provider not supported by merchant"
-  -- Cash ride preference of a fleet driver is controlled by the fleet (see postDriverFleetCashRideUpdate), so the driver cannot change it.
+  let downgrades = [req.canDowngradeToSedan, req.canDowngradeToHatchback, req.canDowngradeToTaxi]
+      rebuildsTiers = isJust mVehicle && any isJust (downgrades <> [req.canSwitchToRental, req.canSwitchToInterCity])
+      tripTypeToggles =
+        [ (DDPP.Rental, req.canSwitchToRental),
+          (DDPP.InterCity, req.canSwitchToInterCity),
+          (DDPP.IntraCity, req.canSwitchToIntraCity)
+        ]
   -- Checked before any write so a rejected request does not leave a partial update.
-  whenJust req.enableCashRide $ \_ -> do
-    mbActiveFda <- QFDA.findByDriverId personId True
-    when (isJust mbActiveFda) $ throwError $ InvalidRequest "Cash ride preference is managed by your fleet"
+  mbFleetPolicy <-
+    if rebuildsTiers || isJust req.enableCashRide
+      then
+        Just
+          <$> DPP.enforcePreferenceLocks
+            person
+            merchantOpCityId
+            DPP.noPreferenceUpdate
+              { DPP.toggles = (DDPP.CashRide, req.enableCashRide) : if rebuildsTiers then tripTypeToggles else [],
+                DPP.rebuildsTiers
+              }
+      else pure Nothing
+  -- A locked trip type sent back unchanged keeps the driver's own value.
+  let sentTripType preference sent = maybe sent (\locks -> DPP.valueToSave locks preference sent) mbFleetPolicy
   -- Compute vehicle-related fields (use existing values if no vehicle or no request)
   (canDowngradeToSedan, canDowngradeToHatchback, canDowngradeToTaxi, canSwitchToRental, canSwitchToInterCity, canSwitchToIntraCity, availableUpiApps) <-
     case mVehicle of
@@ -1748,12 +1777,12 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
           ( fromMaybe driverInfo.canDowngradeToSedan req.canDowngradeToSedan,
             fromMaybe driverInfo.canDowngradeToHatchback req.canDowngradeToHatchback,
             fromMaybe driverInfo.canDowngradeToTaxi req.canDowngradeToTaxi,
-            fromMaybe driverInfo.canSwitchToRental req.canSwitchToRental,
-            fromMaybe driverInfo.canSwitchToInterCity req.canSwitchToInterCity,
-            fromMaybe driverInfo.canSwitchToIntraCity req.canSwitchToIntraCity,
+            fromMaybe (ownValue driverInfo.canSwitchToRental) (sentTripType DDPP.Rental req.canSwitchToRental),
+            fromMaybe (ownValue driverInfo.canSwitchToInterCity) (sentTripType DDPP.InterCity req.canSwitchToInterCity),
+            fromMaybe (ownValue driverInfo.canSwitchToIntraCity) (sentTripType DDPP.IntraCity req.canSwitchToIntraCity),
             req.availableUpiApps <|> driverInfo.availableUpiApps
           )
-      _ -> pure (driverInfo.canDowngradeToSedan, driverInfo.canDowngradeToHatchback, driverInfo.canDowngradeToTaxi, driverInfo.canSwitchToRental, driverInfo.canSwitchToInterCity, driverInfo.canSwitchToIntraCity, driverInfo.availableUpiApps)
+      _ -> pure (driverInfo.canDowngradeToSedan, driverInfo.canDowngradeToHatchback, driverInfo.canDowngradeToTaxi, ownValue driverInfo.canSwitchToRental, ownValue driverInfo.canSwitchToInterCity, ownValue driverInfo.canSwitchToIntraCity, driverInfo.availableUpiApps)
   whenJust mVehicle $ \vehicle -> do
     when (isJust req.canDowngradeToSedan || isJust req.canDowngradeToHatchback || isJust req.canDowngradeToTaxi || isJust req.canSwitchToRental || isJust req.canSwitchToInterCity) $ do
       let selectedServiceTiers =
@@ -1799,7 +1828,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
               DV.EV_SUV -> [DVST.EV_SUV, DVST.SUV] <> [DVST.SEDAN | canDowngradeToSedan] <> [DVST.COMFY | canDowngradeToSedan] <> [DVST.HATCHBACK | canDowngradeToHatchback] <> [DVST.TAXI | canDowngradeToTaxi] <> [DVST.ECO | canDowngradeToHatchback]
               DV.SHARED_CAB -> [DVST.SHARED_CAB]
       -- a shared-cab tier switched on for another variant survives these toggles
-      QVehicle.updateSelectedServiceTiers (selectedServiceTiers <> [DVST.SHARED_CAB | vehicle.variant /= DV.SHARED_CAB, DVST.SHARED_CAB `elem` vehicle.selectedServiceTiers]) person.id
+      QVehicle.updateSelectedServiceTiers (selectedServiceTiers <> [DVST.SHARED_CAB | vehicle.variant /= DV.SHARED_CAB, DVST.SHARED_CAB `elem` ownValue vehicle.selectedServiceTiers]) person.id
   let nomineeOrAddressChanged = isJust req.nomineeName || isJust req.nomineeRelationship || isJust req.nomineeDob || isJust req.address || isJust req.addressDocumentType || isJust req.addressState
   mbIdentityInfo <-
     if nomineeOrAddressChanged
@@ -1816,8 +1845,11 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
     QDriverInformation.updateDriverInformation canDowngradeToSedan canDowngradeToHatchback canDowngradeToTaxi canSwitchToRental canSwitchToInterCity canSwitchToIntraCity availableUpiApps isPetModeEnabled tripDistanceMaxThreshold tripDistanceMinThreshold maxPickupRadius isSilentModeEnabled rideRequestVolume isTTSEnabled isHighAccuracyLocationEnabled rideRequestVolumeEnabled driverInfo.onboardingAs legacyAddress legacyAddressDocumentType legacyNomineeName legacyNomineeRelationship preferredMapProvider person.id
 
   -- driver_information.enableCashRide (unset means cash rides allowed); synced so the driver pool sees it immediately.
-  whenJust req.enableCashRide $ \enableCashRide -> do
-    QFDA.updateEnableCashRideForDriversWithSync (Just enableCashRide) 1 [personId]
+  whenJust req.enableCashRide $ \enableCashRide -> case mbFleetPolicy >>= (.fleetAssociation) of
+    Just association ->
+      unless (maybe False (DPP.isLockedOrHidden DDPP.CashRide) mbFleetPolicy) $
+        QFDA.updateEnableCashRideForAssociations (Just enableCashRide) 1 [association]
+    Nothing -> QFDA.updateEnableCashRideForDriversWithSync (Just enableCashRide) 1 [personId]
 
   whenJust req.onboardingAs $ \reqOnboardingAs ->
     SOnboardingComms.chooseOnboardingAs transporterConfig' SGuard.None person reqOnboardingAs
@@ -1858,7 +1890,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
   org <-
     CQM.findById merchantId
       >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  driverEntity <- buildDriverEntityRes driverEntityArg org Plan.YATRI_SUBSCRIPTION
+  (driverEntity, lockView) <- buildDriverEntityRes driverEntityArg org Plan.YATRI_SUBSCRIPTION
   driverReferralCode <- QDR.findById personId
   allFdas <- QFDA.findAllByDriverIdWithStatus personId
   let activeFda = find (.isActive) allFdas
@@ -1868,7 +1900,7 @@ updateDriver (personId, _, merchantOpCityId) mbBundleVersion mbClientVersion mbC
     Just opId -> QDR.findById (cast (Id opId))
     Nothing -> pure Nothing
   driverGoHomeInfo <- CQDGR.getDriverGoHomeRequestInfo personId merchantOpCityId Nothing
-  makeDriverInformationRes merchantOpCityId driverEntity updatedDriverInfo org driverReferralCode driverStats driverGoHomeInfo updPerson.driverTag Nothing Nothing operatorReferral ((.operatorId) <$> doa) inactiveFda activeFda Nothing
+  makeDriverInformationRes merchantOpCityId lockView driverEntity updatedDriverInfo org driverReferralCode driverStats driverGoHomeInfo updPerson.driverTag Nothing Nothing operatorReferral ((.operatorId) <$> doa) inactiveFda activeFda Nothing
   where
     -- logic is deprecated, should be handle from driver service tier options now, kept it for backward compatibility
     checkIfCanDowngrade vehicle = do
@@ -1939,8 +1971,10 @@ buildOperatorInfo person = do
         createdAt = person.createdAt
       }
 
-makeDriverInformationRes :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, BeamFlow m r, HasKafkaProducer r) => Id DMOC.MerchantOperatingCity -> DriverEntityRes -> DriverInformation -> DM.Merchant -> Maybe DR.DriverReferral -> DriverStats -> DDGR.CachedGoHomeRequest -> Maybe [LYT.TagNameValueExpiry] -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DR.DriverReferral -> Maybe Text -> Maybe FDA.FleetDriverAssociation -> Maybe FDA.FleetDriverAssociation -> Maybe Bool -> m DriverInformationRes
-makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo merchant referralCode driverStats dghInfo personTags currentDues manualDues operatorReferral operatorId mbInactiveFda mbActiveFda mbFleetInfo = do
+makeDriverInformationRes :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, BeamFlow m r, HasKafkaProducer r, Redis.HedisLTSFlowEnv r) => Id DMOC.MerchantOperatingCity -> DriverLocksView -> DriverEntityRes -> DriverInformation -> DM.Merchant -> Maybe DR.DriverReferral -> DriverStats -> DDGR.CachedGoHomeRequest -> Maybe [LYT.TagNameValueExpiry] -> Maybe HighPrecMoney -> Maybe HighPrecMoney -> Maybe DR.DriverReferral -> Maybe Text -> Maybe FDA.FleetDriverAssociation -> Maybe FDA.FleetDriverAssociation -> Maybe Bool -> m DriverInformationRes
+makeDriverInformationRes merchantOpCityId lockView DriverEntityRes {..} driverInfo merchant referralCode driverStats dghInfo personTags currentDues manualDues operatorReferral operatorId mbInactiveFda mbActiveFda mbFleetInfo = do
+  -- The locks were worked out with the driver entity: reuse them (no vehicle means none were, so read the lock).
+  mbLockedFda <- maybe (DPP.lockCashRide driverInfo mbActiveFda) (\(locks, _) -> pure (DPP.withLockedCashRide locks <$> mbActiveFda)) lockView.withLocks
   (activeFleet, fleetRequest, fleetOwnerName') <-
     if mbFleetInfo == Just True || driverInfo.onboardingAs == Just DriverInfo.FLEET_DRIVER
       then do
@@ -1983,7 +2017,8 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
         Nothing -> return Nothing
     Nothing -> return Nothing
   merchantOperatingCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist merchantOpCityId.getId)
-  mbVehicle <- QVehicle.findById id
+  let mbVehicle = lockView.vehicle
+      hasSharedCabTier = maybe False (\vehicle -> DPP.tierSelectedWith vehicle (snd <$> lockView.withLocks) DVST.SHARED_CAB) mbVehicle
   let vehicleCategory = fromMaybe DVC.AUTO_CATEGORY ((.category) =<< mbVehicle)
   mbPayoutConfig <- getOneConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Just vehicleCategory, isPayoutEnabled = Nothing}) Nothing
   cancellationRateData <- SCR.getCancellationRateData merchantOpCityId id
@@ -2057,6 +2092,16 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
   hasActiveRc <- isJust <$> QRCAssociation.findActiveAssociationByDriver id True
   availableForRidesInfo <- AvailableForRides.getAvailableForRidesInfo merchantConfig id personTags
   activeProfileWarnings <- BT.readProfileWarnings BTT.DRIVER id.getId
+  nudgeRideActive <-
+    if fromMaybe False driverInfo.onNudgeRide
+      then
+        Ride.notOnNudgeRide id >>= \veryMuchNotOnNudgeRide ->
+          if veryMuchNotOnNudgeRide
+            then do
+              fork "Update Wrongly Set OnNudgeRide" $ QDriverInformation.updateOnNudgeRide (Just False) id
+              return False
+            else return True
+      else return False
   getConfig (GoHomeConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (InvalidRequest $ "GoHome Config not found for MerchantOperatingCity: " <> merchantOpCityId.getId) >>= \cfg ->
     return $
       DriverInformationRes
@@ -2092,7 +2137,7 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           recentFleetInfo = activeFleet <|> fleetRequest <|> lastEndedFleet,
           fleetRequest = fleetRequest,
           fleetOwnerId = (.fleetOwnerId) <$> mbActiveFda,
-          enableCashRide = Just $ QFDA.effectiveEnableCashRide now driverInfo.enableCashRide mbActiveFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
+          enableCashRide = Just $ QFDA.effectiveEnableCashRide now (ownValue driverInfo.enableCashRide) mbLockedFda (mbActiveFleetOwnerInfo >>= (.enableCashRide)),
           onboardingAs = case activeFleet of
             Just _ -> Just DriverInfo.FLEET_DRIVER
             Nothing -> driverInfo.onboardingAs <|> merchantConfig.defaultOnboardingAs,
@@ -2118,19 +2163,11 @@ makeDriverInformationRes merchantOpCityId DriverEntityRes {..} driverInfo mercha
           preferredMapProvider = driverInfo.preferredMapProvider,
           behaviourWarnings = if null activeProfileWarnings then Nothing else Just activeProfileWarnings,
           -- module-qualified: VehicleVariant's SHARED_CAB is also in scope
-          activeRideType = if maybe False ((DVST.SHARED_CAB `elem`) . (.selectedServiceTiers)) mbVehicle then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
+          activeRideType = if hasSharedCabTier then Just Domain.Action.UI.Driver.SHARED_CAB else Nothing,
           publicTransportVersion = Nothing,
-          sharedCabPreference = mkSharedCabPreference personTags,
+          onNudgeRide = nudgeRideActive,
           ..
         }
-
-mkSharedCabPreference :: Maybe [LYT.TagNameValueExpiry] -> Maybe SharedCabPreference
-mkSharedCabPreference personTags
-  | null routeCodes && null standCodes = Nothing
-  | otherwise = Just SharedCabPreference {routeCodes, standCodes}
-  where
-    routeCodes = SharedCab.preferenceTagCodes SharedCab.sharedCabRoutePreferenceTag personTags
-    standCodes = SharedCab.preferenceTagCodes SharedCab.sharedCabStandPreferenceTag personTags
 
 getNearbySearchRequests ::
   ( EsqDBFlow m r,
@@ -2150,21 +2187,30 @@ getNearbySearchRequests (driverId, _, merchantOpCityId) searchTryIdReq = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let cancellationScoreRelatedConfig = mkCancellationScoreRelatedConfig transporterConfig
   cancellationRatio <- DP.getLatestCancellationRatio cancellationScoreRelatedConfig merchantOpCityId (cast driverId)
+  -- The language the tier names are shown in: read for the first card that is built, and kept for the rest.
+  driverLanguageRef <- newIORef Nothing
+  let getDriverLanguage =
+        readIORef driverLanguageRef >>= \case
+          Just language -> pure language
+          Nothing -> do
+            language <- fromMaybe Maps.ENGLISH . (.language) <$> (QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId))
+            writeIORef driverLanguageRef (Just language)
+            pure language
   -- Skip cards whose searchTry is no longer ACTIVE (e.g. the original round after a reallocation): accepting them only returns 409.
-  searchRequestForDriverAPIEntity <- catMaybes <$> mapM (buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig) nearbyReqs
+  searchRequestForDriverAPIEntity <- catMaybes <$> mapM (buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage) nearbyReqs
   case searchTryIdReq of
     Just stid -> do
       let filteredSearchRequestForDriverAPIEntity = filter (\srfd -> srfd.searchTryId == stid) searchRequestForDriverAPIEntity
       return $ GetNearbySearchRequestsRes filteredSearchRequestForDriverAPIEntity
     Nothing -> return $ GetNearbySearchRequestsRes searchRequestForDriverAPIEntity
   where
-    buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq = do
+    buildSearchRequestForDriverAPIEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq = do
       let searchTryId = nearbyReq.searchTryId
       searchTry <- QST.findById searchTryId >>= fromMaybeM (SearchTryNotFound searchTryId.getId)
       if searchTry.status /= DST.ACTIVE
         then pure Nothing
-        else Just <$> (USRD.getSentEntity nearbyReq >>= maybe (buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq searchTry) pure)
-    buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig nearbyReq searchTry = do
+        else Just <$> (USRD.getSentEntity nearbyReq >>= maybe (buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq searchTry) pure)
+    buildActiveEntity cancellationRatio cancellationScoreRelatedConfig transporterConfig getDriverLanguage nearbyReq searchTry = do
       searchRequest <- runInReplica $ QSR.findById searchTry.requestId >>= fromMaybeM (SearchRequestNotFound searchTry.requestId.getId)
       (estimate :: Maybe Estimate) <- runInReplica $ QEst.findById (Id searchTry.estimateId)
       bapMetadata <- CQSM.findBySubscriberIdAndDomain (Id searchRequest.bapId) Domain.MOBILITY
@@ -2179,10 +2225,15 @@ getNearbySearchRequests (driverId, _, merchantOpCityId) searchTryIdReq = do
       -- Scheduled rides: when this driver is short of the minimum balance, send that minimum so the app can guide them to recharge.
       nowForWalletFlag <- getCurrentTime
       mbScheduledRideMinWalletBalance <- FWallet.getScheduledRideMinBalanceIfShort transporterConfig searchTry.isScheduled searchTry.startTime nowForWalletFlag (pure $ scheduledRideMinWalletFloor farePolicy.conditionalCharges) driverId.getId
-      driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-      mbTierName <- USRD.translatedTierName (fromMaybe Maps.ENGLISH driver.language) searchRequest nearbyReq
+      driverLanguage <- getDriverLanguage
+      mbTierName <- USRD.translatedTierName driverLanguage searchRequest nearbyReq
+      -- No booking is at hand here, so a shared run's is read; any other trip reads nothing.
+      mbRunPassengers <-
+        if DTC.isSharedRouteTrip searchTry.tripCategory
+          then USRD.runPassengerCount searchTry <$> QBooking.findByQuoteId searchTry.estimateId
+          else pure Nothing
       -- Seconds 0 as we don't know where he/she lies within the driver pool, anyways this API is not used in prod now.
-      return $ (USRD.makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata popupDelaySeconds Nothing (Seconds 0) nearbyReq.vehicleServiceTier False isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharges safetyCharges (estimate >>= (.fareParams) >>= (.congestionCharge)) (estimate >>= (.fareParams) >>= (.petCharges)) (estimate >>= (.fareParams) >>= (.priorityCharges)) (estimate >>= (.fareParams) >>= (.tollCharges)) (estimate >>= (.fareParams) >>= (.govtCharges)) (Just farePolicy) transporterConfig.taxConfig.taxRegime mbRiderDetails transporterConfig.showRoutePerRequest Nothing) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName}
+      return $ (USRD.makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadata popupDelaySeconds Nothing (Seconds 0) nearbyReq.vehicleServiceTier False isValueAddNP useSilentFCMForForwardBatch driverPickUpCharges parkingCharges safetyCharges (estimate >>= (.fareParams) >>= (.congestionCharge)) (estimate >>= (.fareParams) >>= (.petCharges)) (estimate >>= (.fareParams) >>= (.priorityCharges)) (estimate >>= (.fareParams) >>= (.tollCharges)) (estimate >>= (.fareParams) >>= (.govtCharges)) (Just farePolicy) transporterConfig.taxConfig.taxRegime (fromMaybe False transporterConfig.showGrossFares) mbRiderDetails transporterConfig.showRoutePerRequest Nothing) {USRD.scheduledRideMinWalletBalance = mbScheduledRideMinWalletBalance, USRD.vehicleServiceTier = mbTierName, USRD.numberOfPassengers = mbRunPassengers}
     mkCancellationScoreRelatedConfig :: TransporterConfig -> CancellationScoreRelatedConfig
     mkCancellationScoreRelatedConfig tc = CancellationScoreRelatedConfig tc.popupDelayToAddAsPenalty tc.thresholdCancellationScore tc.minRidesForCancellationScore
 
@@ -2512,7 +2563,7 @@ assignReusedBookingForDynamicReallocation merchant searchTry sReqFD driver trans
   -- Past the assignment claim every failure must release the marker, else Booking:Assigned survives its
   -- full 120s TTL and whenBookingCancellable rejects the rider's cancel on a booking that has no ride.
   result <- withTryCatch "assignReusedBookingForDynamicReallocation" $ do
-    unless (reusedBooking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
+    ensureBookingUnassigned reusedBooking
     mbFarePolicyForCommission <- getFarePolicyByEstOrQuoteIdWithoutFallback driverQuote'.id.getId
     commission <- FC.calculateCommission driverQuote'.fareParams mbFarePolicyForCommission
     let cancellationDuesCommission = FC.calculateCancellationDuesCommission reusedBooking.cancellationDuesCommission driverQuote'.fareParams
@@ -2591,6 +2642,14 @@ ensurePassengerLuggageFits driver booking =
     unless (SPL.fitsStoredPassengerLuggage (mbVehicle >>= (.luggageCapacity)) mbServiceTier booking.numberOfPassengers booking.numberOfCheckInBags booking.numberOfCabinBags) $
       throwError (InvalidRequest "Your vehicle cannot take this booking's passengers and luggage.")
 
+-- | The booking is still to be assigned (NEW). A cancelled one says so, instead of "already accepted": an ops retry on a
+-- run whose first assignment failed and was undone reads the truth. Any other status is a booking taken already.
+ensureBookingUnassigned :: DRB.Booking -> Flow ()
+ensureBookingUnassigned booking = case booking.status of
+  DRB.NEW -> pure ()
+  DRB.CANCELLED -> throwError (BookingInvalidStatus ("Booking " <> booking.id.getId <> " is cancelled"))
+  _ -> throwError RideRequestAlreadyAccepted
+
 acceptStaticOfferDriverRequest :: Maybe DST.SearchTry -> Maybe SearchRequestForDriver -> SP.Person -> Text -> Maybe HighPrecMoney -> DM.Merchant -> Maybe Text -> TransporterConfig -> Maybe DRB.Booking -> Maybe DRide.ScheduledAcceptanceMode -> Flow ([SearchRequestForDriver], Maybe RideCommon.DriverRideRes)
 acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOfferedValue merchant clientId transporterConfig mbBooking mbForcedAcceptanceMode = do
   whenJust reqOfferedValue $ \_ -> throwError (InvalidRequest "Driver can't offer fare in static trips")
@@ -2603,36 +2662,54 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
     whenJust mbShortOf $ \minBalance ->
       throwError (InvalidRequest $ "Insufficient wallet balance to accept a scheduled ride. You need a minimum balance of " <> show minBalance <> ".")
   when booking.isScheduled $ SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
-  when booking.isScheduled $ removeBookingFromRedis booking
+  mFleetAssociation <- QFDA.findByDriverId driver.id True
+  let mFleetOwnerId = mFleetAssociation <&> (.fleetOwnerId) <&> Id
   isBookingCancelled' <- CS.isBookingCancelled booking.id
   when isBookingCancelled' $ throwError (InternalError "BOOKING_CANCELLED")
   assignmentClaimed <- CS.tryMarkBookingAssignmentInprogress booking.id
   unless assignmentClaimed $ throwError RideRequestAlreadyAccepted
-  unless (booking.status == DRB.NEW) $ throwError RideRequestAlreadyAccepted
-  mFleetAssociation <- QFDA.findByDriverId driver.id True
-  whenJust mbSearchTry $ \searchTry -> do
-    QST.updateStatus DST.COMPLETED searchTry.id
-    QST.markReallocationOutcome searchTry
-  whenJust mbDriverSReqFD $ \sReqFD -> QBooking.updateDqDurationToPickup booking.id sReqFD.durationToPickup
-  (ride, rideDetails, vehicle) <-
+  -- Past the claim the booking is this driver's to assign, so every failure undoes the accept: it releases
+  -- the claim (else retries read RideRequestAlreadyAccepted for its 120s TTL) and, when no ride was created,
+  -- voids the booking's holds and puts a scheduled booking back on the board.
+  assignResult <- withTryCatch "acceptStaticOfferDriverRequest:assign" $ do
+    -- the caller's booking may be older than the claim: a seat of a shared run that read the run before another seat's
+    -- accept finished would otherwise assign it again, to a second driver
+    currentBooking <- QBooking.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
+    ensureBookingUnassigned currentBooking
+    -- This accept's only cash-ride wallet check, before the booking leaves the board:
+    -- initializeRide finds the hold it places and does not check again.
+    reserveCashRideWalletForBooking transporterConfig driver booking mFleetOwnerId
+    -- Closed before initializeRide so the allocator stops dispatching it; a short wallet above leaves it open.
+    whenJust mbSearchTry $ \searchTry -> do
+      QST.updateStatus DST.COMPLETED searchTry.id
+      QST.markReallocationOutcome searchTry
+    when booking.isScheduled $ removeBookingFromRedis booking
+    whenJust mbDriverSReqFD $ \sReqFD -> QBooking.updateDqDurationToPickup booking.id sReqFD.durationToPickup
     if booking.isScheduled
       then -- per-driver lock: two overlapping scheduled accepts hold different per-booking locks, so serialize
       -- here; 60s TTL covers the worst-case critical section (feasibility legs + initializeRide)
       CS.withDriverScheduledHoldLock driver.id $ do
-        -- authoritative re-check; a conflict here means we lost a race after the pre-flight passed,
-        -- so restore the side effects the prefix above already performed before rejecting
-        recheck <- withTryCatch "acceptScheduledOverlapLocked" $ SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
-        case recheck of
-          Right _ -> pure ()
-          Left exc -> do
-            CS.markBookingAssignmentCompleted booking.id
-            void $ addScheduledBookingInRedis booking
-            throwM exc
-        res <- initializeRide merchant driver booking Nothing Nothing clientId Nothing (mFleetAssociation <&> (.fleetOwnerId) <&> Id) False False mbForcedAcceptanceMode
+        -- authoritative re-check; a conflict here means we lost a race after the pre-flight passed
+        SBOC.ensureNoScheduledOverlap merchant.id driver.id transporterConfig booking
+        res <- initializeRide merchant driver booking Nothing Nothing clientId Nothing mFleetOwnerId False False mbForcedAcceptanceMode
         -- gate write stays under the lock so concurrent accepts/releases cannot lose the min
         SBOC.updateLatestScheduledAsMin driver.id booking
         pure res
-      else initializeRide merchant driver booking Nothing Nothing clientId Nothing (mFleetAssociation <&> (.fleetOwnerId) <&> Id) False False mbForcedAcceptanceMode
+      else initializeRide merchant driver booking Nothing Nothing clientId Nothing mFleetOwnerId False False mbForcedAcceptanceMode
+  (ride, rideDetails, vehicle) <- case assignResult of
+    Right res -> pure res
+    Left exc -> do
+      let failureLogTag = "Failed to undo static-offer accept for booking " <> booking.id.getId
+      cleanup <- withTryCatch "acceptStaticOfferDriverRequest:undo" $ do
+        CS.markBookingAssignmentCompleted booking.id
+        mbRide <- Ride.findActiveByRBId booking.id
+        when (isNothing mbRide) $ do
+          releaseBookingHolds booking driver.id mFleetOwnerId "Static offer accept failed" failureLogTag
+          when (booking.isScheduled && booking.status == DRB.NEW) $ addScheduledBookingInRedis booking
+      case cleanup of
+        Left err -> logTagError failureLogTag (show err)
+        Right () -> pure ()
+      throwM exc
   driverFCMPulledList <-
     case mbSearchTry of
       Just searchTry -> deactivateExistingQuotes booking.merchantOperatingCityId merchant.id driver.id searchTry.id (mkPrice (Just quote.currency) quote.estimatedFare) (Just transporterConfig)
@@ -2686,10 +2763,11 @@ getStats (driverId, _, merchantOpCityId) date = do
       then secondsToMinutes <$> DriverOnlineHoursCache.getTodayOnlineDuration driverId transporterConfig.timeDiffFromUtc
       else pure (Minutes 0)
 
-  let totalEarningsOfDay = maybe 0.0 (.totalEarnings) driverDailyStats
+  let earningsOfDayExcludingTips = maybe 0.0 (\ds -> if fromMaybe False transporterConfig.showGrossFares then ds.totalGrossEarnings else ds.totalEarnings) driverDailyStats
       tipsEarningOfDay = maybe 0.0 (.tipAmount) driverDailyStats
+      totalEarningsOfDay = earningsOfDayExcludingTips + tipsEarningOfDay
       totalDistanceTravelledInKilometers = maybe 0 (.totalDistance) driverDailyStats `div` 1000
-      totalEarningOfDayExcludingTollCharges = totalEarningsOfDay - maybe 0.0 (.tollCharges) driverDailyStats
+      totalEarningOfDayExcludingTollCharges = earningsOfDayExcludingTips - maybe 0.0 (.tollCharges) driverDailyStats
       bonusEarning = maybe 0.0 (.bonusEarnings) driverDailyStats
       totalEarningsOfDayPerKm =
         if totalDistanceTravelledInKilometers.getMeters == 0
@@ -2701,7 +2779,7 @@ getStats (driverId, _, merchantOpCityId) date = do
         tipsEarning = PriceAPIEntity tipsEarningOfDay currency,
         totalRidesOfDay = maybe 0 (.numRides) driverDailyStats,
         totalEarningsOfDay = roundToIntegral totalEarningsOfDay,
-        totalEarningsOfDayWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsOfDay) currency,
+        totalEarningsOfDayWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsOfDay) currency,
         totalValidRidesOfDay = validRideCountOfDriver,
         totalEarningsOfDayPerKm = roundToIntegral totalEarningsOfDayPerKm,
         totalEarningsOfDayPerKmWithCurrency = PriceAPIEntity totalEarningsOfDayPerKm currency,
@@ -2721,24 +2799,24 @@ getEarnings (driverId, _, merchantOpCityId) from to earningType = do
       when (daysBetween > earningsWindowSize) $
         throwError $ InvalidRequest $ "For daily earnings, the date range must be less than or equal to " <> T.pack (show earningsWindowSize) <> " days (inclusive)."
       driverStats <- runInReplica $ SQDS.findAllInRangeByDriverId_ driverId from to
-      let dailyEarningData = CHDS.mkEarningsBar <$> map (\d -> (driverId, d.merchantLocalDate, d.totalEarnings, d.totalDistance, d.numRides, d.cancellationCharges, d.bonusEarnings)) driverStats
+      let dailyEarningData = CHDS.mkEarningsBar <$> map (\d -> (driverId, d.merchantLocalDate, (if fromMaybe False transporterConfig.showGrossFares then d.totalGrossEarnings else d.totalEarnings) + d.tipAmount, d.totalDistance, d.numRides, d.cancellationCharges, d.bonusEarnings)) driverStats
       pure $ mkEarningPeriodStatsRes transporterConfig.currency dailyEarningData
     DCommon.WEEKLY -> do
       when (weeksBetween > earningsWindowSize) $
         throwError $ InvalidRequest $ "For weekly earnings, the date range must be less than or equal to " <> T.pack (show earningsWindowSize) <> " weeks (inclusive)."
       let weekStartMode = transporterConfig.analyticsConfig.weekStartMode
-      weeklyEarningData <- runInReplica $ CHDS.aggregatePeriodStatsWithBoundaries driverId from to (CHDS.WeeklyStats weekStartMode)
+      weeklyEarningData <- runInReplica $ CHDS.aggregatePeriodStatsWithBoundaries driverId from to (CHDS.WeeklyStats weekStartMode) (fromMaybe False transporterConfig.showGrossFares)
       pure $ mkEarningPeriodStatsRes transporterConfig.currency weeklyEarningData
     DCommon.MONTHLY -> do
       when (monthsBetween > earningsWindowSize) $
         throwError $ InvalidRequest $ "For monthly earnings, the date range must be less than or equal to " <> T.pack (show earningsWindowSize) <> " months (inclusive)."
-      monthlyEarningData <- runInReplica $ CHDS.aggregatePeriodStatsWithBoundaries driverId from to CHDS.MonthlyStats
+      monthlyEarningData <- runInReplica $ CHDS.aggregatePeriodStatsWithBoundaries driverId from to CHDS.MonthlyStats (fromMaybe False transporterConfig.showGrossFares)
       pure $ mkEarningPeriodStatsRes transporterConfig.currency monthlyEarningData
   where
     mkEarningPeriodStatsRes :: Currency -> [CHDS.EarningsBar] -> DCommon.EarningPeriodStatsRes
     mkEarningPeriodStatsRes currency earningsBar =
       let earningData = map (\e -> DCommon.EarningPeriodStats {periodStart = e.periodStartDate, totalEarnings = roundToIntegral e.earnings, totalDistance = e.distance, totalRides = e.rides, cancellationCharges = roundToIntegral e.cancellationChargesReceived, tipAmount = roundToIntegral e.bonusEarningsReceived, totalEarningsWithCurrency = Just (roundedPrice e.earnings), cancellationChargesWithCurrency = Just (roundedPrice e.cancellationChargesReceived), tipAmountWithCurrency = Just (roundedPrice e.bonusEarningsReceived)}) earningsBar
-          roundedPrice amount = PriceAPIEntity (roundAmountByCurrency' currency amount) currency
+          roundedPrice amount = PriceAPIEntity (roundAmountByCurrency currency amount) currency
        in DCommon.EarningPeriodStatsRes {earnings = earningData}
 
     daysBetween :: Int
@@ -2800,30 +2878,32 @@ driverPhotoUpload (driverId, merchantId, merchantOpCityId) DriverPhotoUploadReq 
     let req = IF.FaceValidationReq {file = image, brisqueFeatures}
     void $ validateFaceImage merchantId merchantOpCityId req
 
-  filePath <- S3.createFilePath basePath ("driver-" <> getId driverId) fileType imageExtension
-  let fileUrl =
-        transporterConfig.mediaFileUrlPattern
-          & T.replace "<DOMAIN>" domain
-          & T.replace "<FILE_PATH>" filePath
+  case imageType_ of
+    ProfilePhoto -> do
+      storeDriverProfilePhoto transporterConfig person image imageExtension
+      pure Success
+    _ -> do
+      filePath <- S3.createFilePath basePath ("driver-" <> getId driverId) fileType imageExtension
+      let fileUrl =
+            transporterConfig.mediaFileUrlPattern
+              & T.replace "<DOMAIN>" domain
+              & T.replace "<FILE_PATH>" filePath
 
-  result <- withTryCatch "S3:put:driverPhotoUpload" $ S3.put (T.unpack filePath) image
-  case result of
-    Left err -> throwError $ InternalError ("S3 Upload Failed: " <> show err)
-    Right _ -> do
-      case imageType_ of
-        ProfilePhoto -> whenJust person.faceImageId $ \mediaFileId -> do
-          QPerson.updateMediaId driverId Nothing
-          MFQuery.deleteById mediaFileId
-        QrImage -> whenJust person.qrImageId $ \mediaFileId -> do
-          QPerson.updateQrMediaId driverId Nothing
-          MFQuery.deleteById mediaFileId
-        VehiclePhoto -> do
-          whenJust mbRc $ \rc -> do
-            whenJust rc.vehicleImageId $ \mediaFileId -> do
-              QRC.updateVehicleImageId Nothing rc.id
-              QVehicle.updateVehicleImageId Nothing driverId
+      result <- withTryCatch "S3:put:driverPhotoUpload" $ S3.put (T.unpack filePath) image
+      case result of
+        Left err -> throwError $ InternalError ("S3 Upload Failed: " <> show err)
+        Right _ -> do
+          case imageType_ of
+            QrImage -> whenJust person.qrImageId $ \mediaFileId -> do
+              QPerson.updateQrMediaId driverId Nothing
               MFQuery.deleteById mediaFileId
-  createMediaEntry driverId Common.AddLinkAsMedia {url = fileUrl, fileType} filePath imageType_ mbRc
+            VehiclePhoto -> do
+              whenJust mbRc $ \rc -> do
+                whenJust rc.vehicleImageId $ \mediaFileId -> do
+                  QRC.updateVehicleImageId Nothing rc.id
+                  QVehicle.updateVehicleImageId Nothing driverId
+                  MFQuery.deleteById mediaFileId
+      createMediaEntry driverId Common.AddLinkAsMedia {url = fileUrl, fileType} filePath imageType_ mbRc
   where
     validateContentType = do
       case fileType of
@@ -3047,7 +3127,7 @@ resendOtp (personId, merchantId, merchantOpCityId) req = do
     let sender = fromMaybe smsCfg.sender mbSender
     Sms.sendSMS merchantId merchantOpCityId (Sms.SendSMSReq message altphoneNumber sender templateId messageType)
       >>= Sms.checkSmsResult
-  updAttempts <- Redis.decrby (makeAlternateNumberAttemptsKey personId) 1
+  updAttempts <- Redis.decrby Redis.ApproxCounter (makeAlternateNumberAttemptsKey personId) 1
   let updAttempt = fromIntegral updAttempts
   return $ ResendAuth {auth = otpCode, attemptsLeft = updAttempt}
 
@@ -3112,7 +3192,7 @@ getDriverPayments (personId, _, merchantOpCityId) mbFrom mbTo mbStatus mbLimit m
       return
         DriverPaymentHistoryResp
           { totalEarnings = roundToIntegral totalEarnings,
-            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
             charges = roundToIntegral charges,
             chargesWithCurrency = PriceAPIEntity charges currency,
             ..
@@ -3632,9 +3712,13 @@ listScheduledBookings ::
   Maybe Day ->
   Maybe DTC.TripCategory ->
   Maybe LatLong ->
+  Maybe Text ->
   Flow ScheduledBookingRes
-listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc = do
+listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset mbFromDay mbToDay mbTripCategory mbDLoc mbClientFeatures = do
   driver <- QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  -- Saved here, on the request that needs it, so a shared run is listed only for an app that says it can show one.
+  SClientFeatures.saveClientFeatures driver mbClientFeatures
+  let showsSharedRuns = SClientFeatures.hasClientFeature SClientFeatures.SHARED_ROUTE_REQUESTS ((SClientFeatures.parseClientFeatures <$> mbClientFeatures) <|> driver.clientFeatures)
   driverInfo <- runInReplica $ QDriverInformation.findById personId >>= fromMaybeM DriverInfoNotFound
   let isDriverOnline = driverInfo.mode `elem` [Just DriverInfo.ONLINE, Just DriverInfo.SILENT]
   mbDLoc' <- case (mbDLoc, isDriverOnline) of
@@ -3667,7 +3751,7 @@ listScheduledBookings (personId, merchantId, registeredCityId) mbLimit mbOffset 
             let availableServiceTiers = (.serviceTierType) <$> availableServiceTierItems
             now <- getCurrentTime
             let driverActiveTags = LYT.getTagNameValue . Yudhishthira.removeTagExpiry <$> Yudhishthira.filterExpiredTags' now (fromMaybe [] driver.driverTag)
-                tripCategory = maybe possibleScheduledTripCategories (: []) mbTripCategory
+                tripCategory = maybe (possibleScheduledTripCategories <> [DTC.SharedRoute DTC.OnDemandStaticOffer | showsSharedRuns]) (: []) mbTripCategory
                 limit = fromMaybe 10 mbLimit
                 offset = fromMaybe 0 mbOffset
                 safelimit = toInteger transporterConfig.recentScheduledBookingsSafeLimit
@@ -3782,8 +3866,10 @@ buildBookingAPIEntityFromBooking mbLanguage mbDriverLocation booking@DRB.Booking
           -- The policy lists the price of one bag. The driver is shown what this booking is charged.
           luggageChargeItem = mfilter (> 0) fareParams.luggageCharge >>= \luggageCharge -> mkBreakupItem currency luggageChargeCaption (show luggageCharge)
           fareDetails = catMaybes (filter (\item -> fmap (.title) item /= Just luggageChargeCaption) farePolicyBreakups) <> maybeToList luggageChargeItem
+      let estimatedFareNet' = netTotalTaxInclusive (if fromMaybe False fareParams.isVatTaxType then Tax.VAT else Tax.GST) (Just (fromMaybe 0 commission + fromMaybe 0 cancellationDuesCommission)) paymentCharge mbBearer (sum (map (fromMaybe 0) ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))) (estimatedFare - (if mbBearer == Just DPCB.PAYMENT_CUSTOMER then fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax else 0))
+          shownEstimatedFare = if fromMaybe False (mbTransporterConfig >>= (.showGrossFares)) then estimatedFare else estimatedFareNet'
       tierName <- RideCommon.translatedTierName mbLanguage booking
-      return $ Just $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFareNet = Just (netTotalTaxInclusive (if fromMaybe False fareParams.isVatTaxType then Tax.VAT else Tax.GST) (Just (fromMaybe 0 commission + fromMaybe 0 cancellationDuesCommission)) paymentCharge mbBearer (sum (map (fromMaybe 0) ([fareParams.govtCharges, fareParams.tollFareTax, fareParams.cancellationDuesTax] <> if SL.edcCollectsParking fareParams.fareSettlementType then [] else [fareParams.parkingChargeTax, fareParams.airportEntryFeeTax]))) (estimatedFare - (if mbBearer == Just DPCB.PAYMENT_CUSTOMER then fromMaybe 0 fareParams.paymentProcessingFee + fromMaybe 0 fareParams.paymentProcessingFeeTax else 0))), ..} fareDetails
+      return $ Just $ roundPriceByCurrency currency $ ScheduleBooking BookingAPIEntity {distanceToPickup = distanceToPickup', vehicleServiceTierName = tierName, isInsured = Just isInsured, taxRates = (\tc -> driverTaxRates tc (quote.farePolicy >>= (.rideTaxConfig)) (quote.farePolicy >>= (.tollTaxConfig)) (quote.farePolicy >>= (.parkingTaxConfig)) (quote.farePolicy >>= (.commissionTaxConfig)) paymentChargeDetails) <$> mbTransporterConfig, estimatedFare = shownEstimatedFare, estimatedFareNet = Just shownEstimatedFare, fareParams = mkFareParametersAPIEntity fareParams, ..} fareDetails
 
 mkBreakupItem :: Currency -> Text -> Text -> Maybe DOVT.RateCardItem
 mkBreakupItem currency title valueInText = do
@@ -3792,7 +3878,7 @@ mkBreakupItem currency title valueInText = do
     DOVT.RateCardItem
       { title,
         price = priceObject.amountInt,
-        priceWithCurrency = mkPriceAPIEntity priceObject
+        priceWithCurrency = mkPriceItemAPIEntity priceObject
       }
 
 -- | Keeps the bookings whose group the driver's vehicle can take, given the vehicle's trunk.
@@ -4416,19 +4502,21 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
   case (maybeFrom, maybeTo) of
     (Nothing, Nothing) -> do
       stats <- runInReplica $ QDriverStats.findByPrimaryKey personId >>= fromMaybeM (InternalError $ "Driver Stats data not found for entity " <> show personId.getId)
-      let totalEarningsPerKm = calculateEarningsPerKm stats.totalDistance stats.totalEarnings
+      let earningsExcludingTips = if fromMaybe False transporterConfig.showGrossFares then stats.totalGrossEarnings else stats.totalEarnings
+          totalEarnings = earningsExcludingTips + stats.totalTipAmount
+          totalEarningsPerKm = calculateEarningsPerKm stats.totalDistance earningsExcludingTips
       return $
         DCommon.DriverStatsRes
           { numDriversOnboarded = stats.numDriversOnboarded,
             numFleetsOnboarded = stats.numFleetsOnboarded,
             totalRides = stats.totalRides,
-            totalEarnings = roundToIntegral stats.totalEarnings,
+            totalEarnings = roundToIntegral totalEarnings,
             totalDistance = stats.totalDistance,
             bonusEarnings = roundToIntegral stats.bonusEarned,
-            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency stats.totalEarnings) currency,
+            totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
             totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-            totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-            bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency stats.bonusEarned) currency,
+            totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+            bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency stats.bonusEarned) currency,
             onlineDuration = stats.onlineDuration
           }
     (Just fromDate, Just toDate) | fromDate == toDate -> do
@@ -4436,19 +4524,21 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
       case mbStats of
         Nothing -> return defaultStats
         Just stats -> do
-          let totalEarningsPerKm = calculateEarningsPerKm stats.totalDistance stats.totalEarnings
+          let earningsExcludingTips = if fromMaybe False transporterConfig.showGrossFares then stats.totalGrossEarnings else stats.totalEarnings
+              totalEarnings = earningsExcludingTips + stats.tipAmount
+              totalEarningsPerKm = calculateEarningsPerKm stats.totalDistance earningsExcludingTips
           return $
             DCommon.DriverStatsRes
               { numDriversOnboarded = stats.numDriversOnboarded,
                 numFleetsOnboarded = stats.numFleetsOnboarded,
                 totalRides = stats.numRides,
-                totalEarnings = roundToIntegral stats.totalEarnings,
+                totalEarnings = roundToIntegral totalEarnings,
                 totalDistance = stats.totalDistance,
                 bonusEarnings = roundToIntegral stats.bonusEarnings,
-                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency stats.totalEarnings) currency,
+                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
                 totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency stats.bonusEarnings) currency,
+                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency stats.bonusEarnings) currency,
                 onlineDuration = fromMaybe (Seconds 0) stats.onlineDuration
               }
     (Just fromDate, Just toDate) | fromIntegral (diffDays toDate fromDate) <= earningsWindowSize -> do
@@ -4460,10 +4550,11 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
               aggMoney f = HighPrecMoney $ sum (map (getHighPrecMoney . f) statsList)
               aggMeters f = Meters $ sum (map (getMeters . f) statsList)
               aggMbSeconds f = Seconds $ sum (map (getSeconds . fromMaybe (Seconds 0) . f) statsList)
-              totalEarnings = aggMoney (.totalEarnings)
+              earningsExcludingTips = aggMoney (\s -> if fromMaybe False transporterConfig.showGrossFares then s.totalGrossEarnings else s.totalEarnings)
+              totalEarnings = earningsExcludingTips + aggMoney (.tipAmount)
               totalDistance = aggMeters (.totalDistance)
               bonusEarnings = aggMoney (.bonusEarnings)
-              totalEarningsPerKm = calculateEarningsPerKm totalDistance totalEarnings
+              totalEarningsPerKm = calculateEarningsPerKm totalDistance earningsExcludingTips
           return $
             DCommon.DriverStatsRes
               { numDriversOnboarded = agg (.numDriversOnboarded),
@@ -4472,10 +4563,10 @@ findOnboardedDriversOrFleets personId merchantOpCityId maybeFrom maybeTo = do
                 totalEarnings = roundToIntegral totalEarnings,
                 totalDistance = totalDistance,
                 bonusEarnings = roundToIntegral bonusEarnings,
-                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarnings) currency,
+                totalEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarnings) currency,
                 totalEarningsPerKm = roundToIntegral totalEarningsPerKm,
-                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency totalEarningsPerKm) currency,
-                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency' currency bonusEarnings) currency,
+                totalEarningsPerKmWithCurrency = PriceAPIEntity (roundAmountByCurrency currency totalEarningsPerKm) currency,
+                bonusEarningsWithCurrency = PriceAPIEntity (roundAmountByCurrency currency bonusEarnings) currency,
                 onlineDuration = aggMbSeconds (.onlineDuration)
               }
     _ -> throwError (InvalidRequest "Invalid date range: Dates must be empty, same day, or max 7 days apart.")

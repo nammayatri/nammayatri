@@ -9,22 +9,11 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified "this" Domain.Types.Person
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
-type API = ("search" :> PostSearchRide)
-
-type PostSearchRide = (Capture "customerId" (Kernel.Types.Id.Id Domain.Types.Person.Person) :> "rideSearch" :> ReqBody '[JSON] API.UI.Search.SearchReq :> Post '[JSON] API.UI.Search.SearchResp)
-
-newtype SearchAPIs = SearchAPIs {postSearchRide :: Kernel.Types.Id.Id Domain.Types.Person.Person -> API.UI.Search.SearchReq -> EulerHS.Types.EulerClient API.UI.Search.SearchResp}
-
-mkSearchAPIs :: (Client EulerHS.Types.EulerClient API -> SearchAPIs)
-mkSearchAPIs searchClient = (SearchAPIs {..})
-  where
-    postSearchRide = searchClient
+type PostSearchRide = Capture "customerId" (Kernel.Types.Id.Id Domain.Types.Person.Person) :> "rideSearch" :> ReqBody '[JSON] API.UI.Search.SearchReq :> Post '[JSON] API.UI.Search.SearchResp
 
 data SearchUserActionType
   = POST_SEARCH_RIDE

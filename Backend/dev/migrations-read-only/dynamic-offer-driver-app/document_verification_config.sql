@@ -240,3 +240,19 @@ ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD PRIMARY KEY 
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD COLUMN permit_type text  default 'NONE';
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config DROP CONSTRAINT document_verification_config_pkey;
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD PRIMARY KEY ( document_type, merchant_operating_city_id, onboarding_type, permit_type, vehicle_category);
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ALTER COLUMN role SET DEFAULT 'DRIVER';
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ALTER COLUMN role SET NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config DROP CONSTRAINT document_verification_config_pkey;
+ALTER TABLE atlas_driver_offer_bpp.document_verification_config ADD PRIMARY KEY ( document_type, merchant_operating_city_id, onboarding_type, permit_type, role, vehicle_category);

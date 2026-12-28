@@ -42,6 +42,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Finance.Balance (ownerLockKey, withOwnerLockOrSkip)
 import qualified Lib.Finance.Core.Types as Finance
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PayoutBatch as DPayoutBatch
@@ -116,7 +117,7 @@ claimBeneficiary config payoutType transporterConfig payoutServiceName merchantI
             case (mbExclusionReason, standing.mbBankAccount) of
               (Just reason, _) -> do
                 reqId <- Bulk.recordExclusion ctx.merchantId.getId ctx.mocId.getId DPayment.DRIVER_WALLET_TRANSACTION ctx.driverId.getId batch standing.payoutableBalance payoutType reason
-                notifyExcludedBeneficiary candidate.beneficiary standing.payoutableBalance reason
+                notifyExcludedBeneficiary candidate.beneficiary transporterConfig.currency standing.payoutableBalance reason
                 decide (Bulk.Excluded reqId reason)
               (Nothing, Just bankAccount) ->
                 -- Built before anything is held, so details HDFC would reject drop the claim instead.
@@ -177,15 +178,16 @@ beneficiaryBankOf bankAccount = do
 notifyExcludedBeneficiary ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r, Redis.HedisLTSFlowEnv r) =>
   DP.Person ->
+  Currency ->
   HighPrecMoney ->
   Text -> -- why they were excluded
   m ()
-notifyExcludedBeneficiary person amount reason =
+notifyExcludedBeneficiary person currency amount reason =
   when (person.role `notElem` [DP.FLEET_OWNER, DP.FLEET_BUSINESS]) $ do
     firstToday <- Redis.setNxExpire ("BulkPayoutExclusionNotified:" <> person.id.getId <> ":" <> reason) (24 * 3600) True
     when firstToday $
       fork ("BulkPayoutExclusionNotify:" <> person.id.getId) $ do
-        content <- Notify.buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Payout_BankDetailsMissing [("amount", show amount), ("reason", reason)] ("Add your bank details to get paid", "Rs." <> show amount <> " is ready for payout but could not be sent: " <> reason <> ". Please add or update your bank details.")
+        content <- Notify.buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language DriverPush_Payout_BankDetailsMissing [("amount", show amount), ("reason", reason)] ("Add your bank details to get paid", currencySymbol currency <> show amount <> " is ready for payout but could not be sent: " <> reason <> ". Please add or update your bank details.")
         Notify.sendNotificationToDriver
           person.merchantOperatingCityId
           FCM.SHOW

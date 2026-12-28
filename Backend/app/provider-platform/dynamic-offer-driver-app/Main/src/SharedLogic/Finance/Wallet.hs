@@ -85,6 +85,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceTDSDeduction,
     walletReferenceTDSDeductionCancellation,
     cancellationDuesCarriedVoidReason,
+    walletReferenceTDSDeductionThreshold,
     walletReferenceTopup,
     walletReferencePayout,
     walletReferencePayoutSettlement,
@@ -107,6 +108,8 @@ module SharedLogic.Finance.Wallet
     walletReferenceWalletIncentive,
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
+    walletReferenceNudgePayout,
+    walletReferenceOfferAmount,
     walletCreditRefs,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
@@ -244,6 +247,7 @@ import qualified Storage.Queries.Person as QPerson
 import Tools.Encryption (decryptWithDefault)
 import Tools.Error (MerchantPaymentMethodError (..), TransporterError (TransporterConfigNotFound))
 import qualified Tools.Fields as Fields
+import Utils.Common.Text (nonBlank)
 
 -- Reference type constants (PascalCase, abbreviations in all caps)
 
@@ -310,7 +314,7 @@ walletReferencePaymentChargeTaxPaidByCustomer taxRegime = case taxRegime of
   Tax.GST -> "PaymentChargeGstPaidByCustomer"
 
 walletReferenceDriverCancellationCharges :: Text
-walletReferenceDriverCancellationCharges = "DriverCancellationCharges"
+walletReferenceDriverCancellationCharges = "CustomerCancellationBonus"
 
 walletReferenceCustomerCancellationCharges :: Text
 walletReferenceCustomerCancellationCharges = "CustomerCancellationCharges"
@@ -326,6 +330,9 @@ walletReferenceTDSDeductionCancellation = "TDSDeductionCancellation"
 -- | Void reason on a cancellation's ledger legs once its dues are posted again on the rider's next ride.
 cancellationDuesCarriedVoidReason :: Text
 cancellationDuesCarriedVoidReason = "CancellationDuesPostedAtRideEnd"
+
+walletReferenceTDSDeductionThreshold :: Text
+walletReferenceTDSDeductionThreshold = "TDSDeductionThreshold"
 
 walletReferenceCommission :: Text
 walletReferenceCommission = "Commission"
@@ -393,6 +400,13 @@ walletReferenceMinimumGuaranteeBonus = "MinimumGuaranteeBonus"
 -- | Incentive Journey Cash milestone / streak-end Cash wallet credit.
 walletReferenceIncentiveBonus :: Text
 walletReferenceIncentiveBonus = "IncentiveBonus"
+
+walletReferenceNudgePayout :: Text
+walletReferenceNudgePayout = "HotspotTravelBonus"
+
+-- | A cash ride's manual fixed-price offer amount: pending from ride end until ops approve its payout.
+walletReferenceOfferAmount :: Text
+walletReferenceOfferAmount = "OfferAmount"
 
 -- Per-component refund refTypes. Same string values as the BAP side
 -- (SharedLogic.Finance.RidePayment) so cap/settlement reconcile across BAP+BPP.
@@ -493,6 +507,8 @@ walletCreditRefs =
     walletReferenceWalletIncentive,
     walletReferenceMinimumGuaranteeBonus,
     walletReferenceIncentiveBonus,
+    walletReferenceNudgePayout,
+    walletReferenceOfferAmount,
     walletReferenceTips,
     walletReferenceDiscounts,
     walletReferenceDeductedAtPaymentByPlatform,
@@ -510,9 +526,9 @@ walletCreditRefs =
 --   instead of waiting for the payout cut-off. A TDS reimbursement refunds tax the owner
 --   already paid. Matched only among the owner's own wallet entries, so the platform-side
 --   entry that shares the "TDSReimbursement" reference type (Prepaid.creditPrepaidBalance) is
---   never picked up.
+--   never picked up. An offer amount settles only when ops approve its payout, which pays it at once.
 alwaysRedeemableWalletRefs :: [Text]
-alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType]
+alwaysRedeemableWalletRefs = [tdsReimbursementReferenceType, walletReferenceOfferAmount]
 
 -- | Reference types for entries that represent merchant-to-driver transfers
 --   (amounts funded by the merchant, not by the rider's payment).
@@ -664,12 +680,6 @@ normaliseBuyerCounterpartyId raw =
 formatStripeAddress :: Stripe.Address -> Text
 formatStripeAddress addr =
   T.intercalate ", " $ mapMaybe nonBlank [addr.line1, addr.line2, addr.city, addr.state, addr.postal_code, addr.country]
-
--- | Treat empty / whitespace-only text as missing so '<|>' falls through to the next source.
-nonBlank :: Maybe Text -> Maybe Text
-nonBlank mbText = do
-  stripped <- T.strip <$> mbText
-  if T.null stripped then Nothing else Just stripped
 
 -- | Resolve online-vs-cash for a booking from its attached payment method.
 --   Cash / BoothOnline → False; any other instrument (Card / Wallet / UPI /
@@ -986,9 +996,41 @@ removeOfferHolds ownerId searchTryId = do
   removeWalletOfferHold ownerId searchTryId
   removePrepaidOfferHold ownerId searchTryId
 
--- | For a cash ride at assignment time: re-check the wallet can cover the buffered
+-- | The wallet a cash ride's statutory deductions are checked against, and the amount to hold:
+--   Nothing when the check does not apply (online payment, or the city's cash wallet check is off).
+cashRideWalletRequirement ::
+  (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m) =>
+  DTC.TransporterConfig ->
+  Id DP.Person ->
+  SRB.Booking ->
+  Maybe Text -> -- fleet owner id, when the wallet is the fleet's
+  m (Maybe (CounterpartyType, Text, HighPrecMoney))
+cashRideWalletRequirement transporterConfig driverId booking mbFleetOwnerId = do
+  isOnline <- resolveIsOnlineFromBooking booking
+  pure $
+    if isOnline || not (cashWalletCheckEnabled transporterConfig.driverWalletConfig)
+      then Nothing
+      else
+        let (walletCounterpartyType, walletOwnerId) = case mbFleetOwnerId of
+              Just fleetOwnerId -> (FLEET_OWNER, fleetOwnerId)
+              Nothing -> (DRIVER, driverId.getId)
+            holdAmount =
+              estimateBufferedStatutoryDeductions
+                transporterConfig.taxConfig
+                (Just (Fare.fareSum booking.fareParams Nothing))
+                booking.fareParams.bufferedFare
+                booking.fareParams.govtCharges
+                booking.fareParams.tollCharges
+                (Just (fromMaybe 0 booking.fareParams.parkingCharge + fromMaybe 0 booking.fareParams.airportEntryFee + fromMaybe 0 booking.fareParams.airportEntryFeeTax))
+         in Just (walletCounterpartyType, walletOwnerId, holdAmount)
+
+-- | For a cash ride at assignment time: check the wallet can cover the buffered
 --   statutory deductions (net of other outstanding offer holds), create the
 --   authoritative PENDING ledger hold, and release this search try's offer hold.
+--
+--   The PENDING hold is the record that the check passed, so a booking that already
+--   holds one is not checked again: an accept path that reserves before claiming the
+--   booking, then calls initializeRide, checks the wallet once.
 reserveWalletForCashRide ::
   (BeamFlow m r, CacheFlow m r, EsqDBFlow m r, MonadFlow m, Lib.Finance.HasActorInfo m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r, PostActionsEnv r) =>
   DTC.TransporterConfig ->
@@ -998,44 +1040,31 @@ reserveWalletForCashRide ::
   Maybe Text -> -- searchTryId whose offer hold converts into this booking hold
   m ()
 reserveWalletForCashRide transporterConfig driver booking mbFleetOwnerId mbSearchTryId = do
-  isOnline <- resolveIsOnlineFromBooking booking
-  let dwc = transporterConfig.driverWalletConfig
-      cashRequirementCheckApplies = cashWalletCheckEnabled dwc
-  unless isOnline $
-    when cashRequirementCheckApplies $ do
-      let (walletCounterpartyType, walletOwnerId) = case mbFleetOwnerId of
-            Just fleetOwnerId -> (FLEET_OWNER, fleetOwnerId)
-            Nothing -> (DRIVER, driver.id.getId)
-          holdAmount =
-            estimateBufferedStatutoryDeductions
-              transporterConfig.taxConfig
-              (Just (Fare.fareSum booking.fareParams Nothing))
-              booking.fareParams.bufferedFare
-              booking.fareParams.govtCharges
-              booking.fareParams.tollCharges
-              (Just (fromMaybe 0 booking.fareParams.parkingCharge + fromMaybe 0 booking.fareParams.airportEntryFee + fromMaybe 0 booking.fareParams.airportEntryFeeTax))
-      -- The check must run before the booking is accepted, so a busy wallet lock fails the reservation
-      -- (and the caller's cleanup releases the holds) instead of letting the cash ride through unchecked.
-      checkRan <- liftIO (newIORef False)
-      withOwnerLockOrSkip walletOwnerId $ do
-        liftIO (writeIORef checkRan True)
+  mbRequirement <- cashRideWalletRequirement transporterConfig driver.id booking mbFleetOwnerId
+  whenJust mbRequirement $ \(walletCounterpartyType, walletOwnerId, holdAmount) -> do
+    let dwc = transporterConfig.driverWalletConfig
+    -- The check must run before the booking is accepted, so a busy wallet lock fails the reservation
+    -- (and the caller's cleanup releases the holds) instead of letting the cash ride through unchecked.
+    checkRan <- liftIO (newIORef False)
+    withOwnerLockOrSkip walletOwnerId $ do
+      liftIO (writeIORef checkRan True)
+      existingBookingHold <- getPendingWalletHoldAmountByReference walletCounterpartyType walletOwnerId booking.id.getId
+      when (existingBookingHold <= 0) $ do
         availableBalance <- fromMaybe 0 <$> getWalletAvailableBalanceByOwner walletCounterpartyType walletOwnerId
         otherOfferHolds <- getWalletOfferHoldTotalExcluding walletOwnerId mbSearchTryId
-        existingBookingHold <- getPendingWalletHoldAmountByReference walletCounterpartyType walletOwnerId booking.id.getId
-        let netBalance = availableBalance + existingBookingHold - otherOfferHolds
-            minBalance = case mbFleetOwnerId of
+        let minBalance = case mbFleetOwnerId of
               Just _ -> fromMaybe 0 dwc.fleetMinWalletAmountForCashRides
               Nothing -> fromMaybe 0 dwc.minWalletAmountForCashRides
-        when (netBalance - holdAmount < minBalance) $
+        when (availableBalance - otherOfferHolds - holdAmount < minBalance) $
           throwError (InvalidRequest "Insufficient earnings balance to cover cash ride deductions.")
         when (holdAmount > 0) $ do
           _ <-
             createWalletHold walletCounterpartyType walletOwnerId holdAmount booking.currency booking.providerId booking.merchantOperatingCityId booking.id.getId (Just driver.id) Nothing
               >>= fromEitherM (\err -> InternalError ("Failed to create wallet hold: " <> show err))
           whenJust mbSearchTryId $ removeWalletOfferHold walletOwnerId
-      didRun <- liftIO (readIORef checkRan)
-      unless didRun $
-        throwError (InvalidRequest "Wallet is busy; please try again.")
+    didRun <- liftIO (readIORef checkRan)
+    unless didRun $
+      throwError (InvalidRequest "Wallet is busy; please try again.")
 
 -- | Get all unsettled redeemable wallet entry IDs (credits + debits before cutoff).
 --   Uses DB-level filtering for efficiency.

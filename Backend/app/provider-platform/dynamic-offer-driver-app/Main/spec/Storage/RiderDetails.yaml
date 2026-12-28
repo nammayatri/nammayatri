@@ -154,6 +154,11 @@ RiderDetails:
       params: [consentToShareMobileNumber]
       where: id
 
+    updateMobileCountryCode:
+      kvFunction: updateOneWithKV
+      params: [mobileCountryCode]
+      where: id
+
     updateCancellationDues:
       kvFunction: updateOneWithKV
       params: [cancellationDues, cancellationDuesTaxBreakup, cancellationDuesCommission, cancellationDuesCommissionTaxBreakup]

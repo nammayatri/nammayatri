@@ -103,10 +103,10 @@ import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.Finance.Domain.Types.LedgerEntry (LedgerEntryMetadata (..))
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
+import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
-import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import Lib.Scheduler.Environment (JobCreatorEnv)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.Scheduler.Types (SchedulerType)
@@ -128,6 +128,7 @@ import qualified SharedLogic.FareCalculator as FC
 import SharedLogic.FarePolicy
 import qualified SharedLogic.Finance.B2CQRCode as B2CQRCode
 import SharedLogic.Finance.GstBreakdown
+import SharedLogic.Finance.OfferPayout (createOfferPayoutRequest, hasOfferPayoutRequest)
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Prepaid
 import SharedLogic.Finance.RideInvoice (markBookingInvoicesStatus)
@@ -135,6 +136,7 @@ import qualified SharedLogic.Finance.TdsRate as STds
 import SharedLogic.Finance.Wallet
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isFleetWalletSubscriptionCity)
 import qualified SharedLogic.MetricsLabels as SML
+import SharedLogic.Payment (roundToTwoDecimalPlaces)
 import SharedLogic.Ride (makeSubscriptionRunningBalanceLockKey, multipleRouteKey, searchRequestKey, updateOnRideStatusWithAdvancedRideCheck)
 import qualified SharedLogic.RideEvents.Publisher as RideEventsPublisher
 import Storage.Beam.IncentiveJourney ()
@@ -190,6 +192,8 @@ endRideTransaction ::
     ClickhouseFlow m r,
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    HasField "kafkaClickhouseCfg" r CH.ClickhouseCfg,
+    HasField "kafkaClickhouseEnv" r CH.ClickhouseEnv,
     HasField "blackListedJobs" r [Text],
     HasField "activeDriversListKeyShards" r Int,
     HasField "enableDriverFeeShardedFanOut" r Bool,
@@ -489,7 +493,7 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                 mbVC
                 >>= fromEitherM (\err -> InternalError ("Failed to debit prepaid balance: " <> show err))
             driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-            content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Prepaid_BalanceUpdated [("balance", show newBalance)] ("Subscription balance updated!", "Thank you for taking the ride. Your updated subscription balance is Rs." <> show newBalance)
+            content <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Prepaid_BalanceUpdated [("balance", show newBalance)] ("Subscription balance updated!", "Thank you for taking the ride. Your updated subscription balance is " <> currencySymbol ride.currency <> show newBalance)
             sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.PREPAID_BALANCE_UPDATE content driver driver.deviceToken
             (contributingPurchaseIds, anyExhausted) <- checkAndMarkExhaustedSubscriptions counterpartyDriver ride.driverId.getId DSP.DRIVER mbVC
             unless (null contributingPurchaseIds) $
@@ -587,7 +591,6 @@ createDriverWalletTransaction ::
   Maybe (Id DP.Person) ->
   m ()
 createDriverWalletTransaction ride booking fareParams driverInfo transporterConfig mbDriver mbFinanceFleetOwnerId = do
-  mbFarePolicy <- getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
   let isVat = fromMaybe False fareParams.isVatTaxType
       taxRegime = if isVat then Tax.VAT else Tax.GST
       totalFare = fromMaybe 0 ride.fare
@@ -601,7 +604,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       airportFeeTaxAmount = if edcParkingCollected then 0 else fromMaybe 0 fareParams.airportEntryFeeTax
       carriedDuesTaxAmount = fromMaybe 0 fareParams.cancellationDuesTax
       carriedDuesBaseAmount = max 0 (fromMaybe 0 fareParams.customerCancellationDues - carriedDuesTaxAmount)
-      commissionTaxPct = (.tax) <$> (mbFarePolicy >>= (.commissionTaxConfig))
+      commissionTaxPct = (.tax) <$> (booking.taxRates >>= (.driverDeductible.commission))
       commissionAmount = fromMaybe 0 ride.commission
       (commissionBaseAmount, commissionVatAmount) = splitGrossByTaxPct commissionTaxPct commissionAmount
       cancellationCommissionAmount = fromMaybe 0 ride.cancellationDuesCommission
@@ -620,11 +623,11 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       chargesDiscountAmount = FB.chargesDiscountTotal chargesDiscount
       rideDiscountAmount = customerDiscountAmount - chargesDiscountAmount
       rideFareDiscountAmount = min rideDiscountAmount (max 0 rawBaseFare)
-      rideTaxDiscountAmount = if isJust booking.fixedPriceIncludedCharges then min (rideDiscountAmount - rideFareDiscountAmount) taxAmount else 0
+      rideTaxDiscountAmount = min (rideDiscountAmount - rideFareDiscountAmount) taxAmount
       discountSubsidyAmount = rideFareDiscountAmount + rideTaxDiscountAmount + chargesDiscountAmount
       baseFare = rawBaseFare - rideFareDiscountAmount
       -- A fixed-price ride without a method is paid by hand.
-      isManualOfferRedemption = isJust booking.fixedPriceIncludedCharges && customerDiscountAmount > 0 && booking.fixedPriceRedemptionMethod /= Just DOffer.CREDIT_TO_WALLET
+      manualOfferRedemption = FC.isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod customerDiscountAmount
 
   let driverOrFleetPersonId = fromMaybe ride.driverId mbFinanceFleetOwnerId
       (holdCounterparty, holdOwnerId) = case mbFinanceFleetOwnerId of
@@ -780,6 +783,20 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
            in catMaybes (rideAndTollLines <> commonLines)
         -- GST place of supply = the pickup State.
         mbPlaceOfSupply = gstPlaceOfSupply booking.fromLocation
+        -- Per-tax-entry taxable base: each ledger entry hitting GovtIndirect carries
+        -- a referenceType matching one of these keys; this map tells Invoice/Service
+        -- which fare component's base amount to stamp on that ITT row's taxable_value
+        -- (so cgst/sgst/igst/tax_rate are self-consistent per row AND sum to the
+        -- invoice's actual breakdown across rows). Zero-amount keys are harmless —
+        -- the corresponding tax entry doesn't fire so the map entry is unused.
+        rideTaxableBaseByEntryRef =
+          M.fromList
+            [ (walletReferenceRideTax taxRegime, baseFare),
+              (walletReferenceTollChargesTax taxRegime, tollAmount),
+              (walletReferenceParkingChargesTax taxRegime, parkingAmount),
+              (walletReferenceAirportEntryFeeChargesTax taxRegime, airportFeeAmount),
+              (walletReferenceCustomerCancellationTax taxRegime, carriedDuesBaseAmount)
+            ]
         rideInvoiceConfig =
           InvoiceConfig
             { invoiceType = BeckInvoice.Ride,
@@ -790,6 +807,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
               issuedById = ctx.supplierId,
               lineItems = rideLineItems,
               gstBreakdown = rideGstBreakdown,
+              taxableBaseByEntryRef = rideTaxableBaseByEntryRef,
               referenceId = Just booking.id.getId,
               isVat = isVat,
               issuedToTaxNo = Nothing,
@@ -893,7 +911,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
       -- BAP subsidy — BAP remits to BPP in both modes (2-leg pass-through); credits driver wallet.
       -- A cash ride's fixed-price offer amount is paid to the driver by hand, so it stays out of the wallet.
       let discountsRef = walletReferenceDiscounts
-      when (discountSubsidyAmount > 0 && not (isManualOfferRedemption && not isOnline)) $ do
+      when (discountSubsidyAmount > 0 && not (manualOfferRedemption && not isOnline)) $ do
         if shouldSetBapPending
           then void $ transferPending BuyerAsset BuyerExternal discountSubsidyAmount discountsRef
           else transfer_ BuyerAsset BuyerExternal discountSubsidyAmount discountsRef
@@ -926,6 +944,17 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
     unless (maybe False (isOnlinePaymentInstrument . (.paymentInstrument)) mbPaymentMethod) $
       markBookingInvoicesStatus FInvoice.Paid BeckInvoice.Ride booking.id
 
+    -- A cash ride's fixed-price offer amount waits as a pending entry, off the wallet and the ride invoice, until ops approve its payout.
+    when (manualOfferRedemption && not isOnline && discountSubsidyAmount > 0) $ do
+      -- A re-run must not post a rejected offer amount again.
+      alreadyRequested <- hasOfferPayoutRequest ctx
+      unless alreadyRequested $ do
+        let offerAmount = roundToTwoDecimalPlaces discountSubsidyAmount
+        offerResult <- runFinance ctx $ transferPending PlatformAsset OwnerLiability offerAmount walletReferenceOfferAmount
+        (mbOfferEntryId, _) <- fromEitherM (\e -> InternalError ("Failed to record the offer amount: " <> show e)) offerResult
+        whenJust mbOfferEntryId $
+          createOfferPayoutRequest ctx offerAmount
+
     let commissionAlreadyCollectedAtBooth = SL.commissionCollectedAtBooth booking.fareSettlementType
         existingCommissionInvoice = find (\inv -> inv.invoiceType == BeckInvoice.Commission) existingRideInvoices
     when (commissionAmount + cancellationCommissionAmount > 0) $ do
@@ -957,6 +986,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
                         else Nothing
                     ],
                 gstBreakdown = Nothing,
+                taxableBaseByEntryRef = mempty, -- commission entries go to SellerRevenue, not GovtIndirect → no ITT writes
                 isVat = isVat,
                 issuedToTaxNo = Nothing,
                 issuedByTaxNo = Nothing,

@@ -25,11 +25,11 @@ Person:
       recordType: Type
       derive': ""
     Role:
-      enum: "DRIVER, ADMIN, FLEET_OWNER, FLEET_BUSINESS, OPERATOR, BUS_CONDUCTOR, BUS_DRIVER, PT_PROVIDER"
+      enum: "DRIVER, ADMIN, FLEET_OWNER, FLEET_BUSINESS, OPERATOR, BUS_CONDUCTOR, BUS_DRIVER, PT_PROVIDER, CITIZEN"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema,ToParamSchema"
 
     IdentifierType:
-      enum: "MOBILENUMBER, AADHAAR, EMAIL, GIMS_EMAIL_PASSWORD, GIMS_EMPLOYEE_ID_PASSWORD"
+      enum: "MOBILENUMBER, AADHAAR, EMAIL, GIMS_EMAIL_PASSWORD, GIMS_EMPLOYEE_ID_PASSWORD, NO_LOGIN"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema,ToParamSchema"
 
     Gender:

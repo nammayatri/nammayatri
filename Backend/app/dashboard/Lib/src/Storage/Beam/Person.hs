@@ -51,6 +51,7 @@ data PersonT f = PersonT
     language :: B.C f (Maybe KET.Language),
     secretKey :: B.C f (Maybe Text),
     twoFaMode :: B.C f (Maybe DRole.TwoFaMode),
+    allowMultiSession :: B.C f (Maybe Bool),
     tokenNoEncrypted :: B.C f (Maybe Text),
     tokenNoHash :: B.C f (Maybe DbHash),
     vpaEncrypted :: B.C f (Maybe Text),

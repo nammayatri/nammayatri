@@ -32,6 +32,7 @@ import Storage.Queries.FareParameters.FareParametersProgressiveDetails as QFPPD
 import qualified Storage.Queries.FareParameters.FareParametersProgressiveDetails as BeamFPPD
 import Storage.Queries.FareParameters.FareParametersRentalDetails as QFPRD
 import qualified Storage.Queries.FareParameters.FareParametersRentalDetails as BeamFPRD
+import qualified Storage.Queries.FareParameters.FareParametersSharedRouteDetails as QFPSRD
 import Storage.Queries.FareParameters.FareParametersSlabDetails as QFPSD
 import qualified Storage.Queries.FareParameters.FareParametersSlabDetails as BeamFPSD
 
@@ -44,6 +45,7 @@ create fareParameters = do
     RentalDetails fprdt -> QFPRD.create (fareParameters.id, fprdt)
     InterCityDetails fpicdt -> QFPICD.create (fareParameters.id, fpicdt)
     AmbulanceDetails fpadt -> BeamFPAD.create (fareParameters.id, fpadt)
+    SharedRouteDetails fpsrdt -> QFPSRD.create (fareParameters.id, fpsrdt)
 
 findById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id FareParameters -> m (Maybe FareParameters)
 findById (Id fareParametersId) = findOneWithKV [Se.Is BeamFP.id $ Se.Eq fareParametersId]
@@ -56,12 +58,18 @@ updatePaymentCharge oldFareParams fareParams =
         Se.Set BeamFP.paymentProcessingFeeVat fareParams.paymentProcessingFeeTax,
         Se.Set BeamFP.paymentChargeTaxCgst fareParams.paymentChargeTaxCgst,
         Se.Set BeamFP.paymentChargeTaxSgst fareParams.paymentChargeTaxSgst,
-        Se.Set BeamFP.paymentChargeTaxIgst fareParams.paymentChargeTaxIgst
+        Se.Set BeamFP.paymentChargeTaxIgst fareParams.paymentChargeTaxIgst,
+        Se.Set BeamFP.fareRoundOff fareParams.fareRoundOff,
+        Se.Set BeamFP.govtCharges $ roundToIntegral <$> fareParams.govtCharges,
+        Se.Set BeamFP.govtChargesAmount fareParams.govtCharges,
+        Se.Set BeamFP.rideTaxCgst fareParams.rideTaxCgst,
+        Se.Set BeamFP.rideTaxSgst fareParams.rideTaxSgst,
+        Se.Set BeamFP.rideTaxIgst fareParams.rideTaxIgst
       ]
       [Se.Is BeamFP.id $ Se.Eq fareParams.id.getId]
   where
     paymentChargeChanged = chargeFields oldFareParams /= chargeFields fareParams
-    chargeFields fp = (fp.paymentProcessingFee, fp.paymentProcessingFeeTax, fp.paymentChargeTaxCgst, fp.paymentChargeTaxSgst, fp.paymentChargeTaxIgst)
+    chargeFields fp = (fp.paymentProcessingFee, fp.paymentProcessingFeeTax, fp.paymentChargeTaxCgst, fp.paymentChargeTaxSgst, fp.paymentChargeTaxIgst, fp.fareRoundOff, fp.govtCharges)
 
 updateCancellationCharges :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe HighPrecMoney -> Maybe HighPrecMoney -> Id FareParameters -> m ()
 updateCancellationCharges cancellationFeeTaxExclusive cancellationTax (Id fareParametersId) =
@@ -125,6 +133,8 @@ updateFareParameters FareParameters {..} id_ = do
       Se.Set BeamFP.negotiatedFareDelta negotiatedFareDelta,
       Se.Set BeamFP.addOnCharges addOnCharges,
       Se.Set BeamFP.rideEditCharge rideEditCharge,
+      Se.Set BeamFP.fareRoundOff fareRoundOff,
+      Se.Set BeamFP.minimumFareAddition minimumFareAddition,
       Se.Set BeamFP.updatedAt (Just now)
     ]
     [Se.Is BeamFP.id (Se.Eq id_.getId)]
@@ -173,6 +183,11 @@ instance FromTType' BeamFP.FareParameters FareParameters where
           mFullFPAD <- BeamFPAD.findById' (Id id)
           case mFullFPAD of
             Just (_, fPAD) -> return (Just $ AmbulanceDetails fPAD)
+            Nothing -> return Nothing
+        SharedRoute -> do
+          mFullFPSRD <- QFPSRD.findById' (Id id)
+          case mFullFPSRD of
+            Just (_, fPSRD) -> return (Just $ SharedRouteDetails fPSRD)
             Nothing -> return Nothing
     now <- getCurrentTime
     let conditionalCharges' = fromMaybe [] $ (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< conditionalCharges
@@ -250,6 +265,8 @@ instance FromTType' BeamFP.FareParameters FareParameters where
                 negotiatedFareDelta = negotiatedFareDelta,
                 addOnCharges = addOnCharges,
                 rideEditCharge = rideEditCharge,
+                fareRoundOff = fareRoundOff,
+                minimumFareAddition = minimumFareAddition,
                 bufferedFare = bufferedFare,
                 rideTaxCgst = rideTaxCgst,
                 rideTaxSgst = rideTaxSgst,
@@ -353,6 +370,8 @@ instance ToTType' BeamFP.FareParameters FareParameters where
         BeamFP.negotiatedFareDelta = negotiatedFareDelta,
         BeamFP.addOnCharges = addOnCharges,
         BeamFP.rideEditCharge = rideEditCharge,
+        BeamFP.fareRoundOff = fareRoundOff,
+        BeamFP.minimumFareAddition = minimumFareAddition,
         BeamFP.bufferedFare = bufferedFare,
         BeamFP.rideTaxCgst = rideTaxCgst,
         BeamFP.rideTaxSgst = rideTaxSgst,

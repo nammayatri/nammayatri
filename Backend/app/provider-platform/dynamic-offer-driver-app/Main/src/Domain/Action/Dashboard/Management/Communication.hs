@@ -399,7 +399,7 @@ getCommunicationRecipients merchantShortId opCity mbRole mbFleetOwnerId mbOperat
               if null fleetOwnerIds
                 then pure []
                 else do
-                  pairs <- B.runInReplica $ QFDA.findAllActiveDriverByFleetOwnerIds fleetOwnerIds (Just limit) (Just offset) mbSearchDbHash mbSearch mbSearch (Just True) Nothing Nothing Nothing Nothing Nothing Nothing
+                  pairs <- B.runInReplica $ QFDA.findAllActiveDriverByFleetOwnerIds fleetOwnerIds Nothing (Just limit) (Just offset) mbSearchDbHash mbSearch mbSearch (Just True) Nothing Nothing Nothing Nothing Nothing Nothing
                   pure $ map (\(_, person) -> person) pairs
             _ -> do
               tuples <-
@@ -468,6 +468,7 @@ personRoleToCommRole DP.FLEET_BUSINESS = CommAPI.ROLE_FLEET_OWNER
 personRoleToCommRole DP.BUS_CONDUCTOR = CommAPI.ROLE_DRIVER
 personRoleToCommRole DP.BUS_DRIVER = CommAPI.ROLE_DRIVER
 personRoleToCommRole DP.PT_PROVIDER = CommAPI.ROLE_OPERATOR
+personRoleToCommRole DP.CITIZEN = CommAPI.ROLE_DRIVER
 
 buildRecipientItem ::
   (EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>

@@ -285,6 +285,7 @@ mapCategoryCodeToRiderPreferred = \case
   "SCHEDULED_RENTAL" -> DRPO.Rental
   -- New EasyBooking category code (destination-less search, Regular/Progressive fare).
   "ON_DEMAND_EASY_BOOKING" -> DRPO.EasyBooking
+  "SHARED_ROUTE_TRIP" -> DRPO.SharedRoute
   _ -> DRPO.OneWay
 
 firstStop :: [Spec.Stop] -> Maybe Spec.Stop

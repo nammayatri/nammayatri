@@ -55,6 +55,10 @@ postBusTripCancel :: (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurat
 postBusTripCancel baseUrl gtfsId waybillNo tripNumber = do
   withShortRetry $ callAPI baseUrl (NandiAPI.postNandiBusTripCancel gtfsId waybillNo tripNumber) "postBusTripCancel" NandiAPI.nandiBusTripCancelAPI >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_NANDI_POST_BUS_TRIP_CANCEL_API") baseUrl)
 
+getTripActuals :: (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurationRetryCfg r c, HasRequestId r, MonadReader r m) => BaseUrl -> Text -> Text -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Bool -> Maybe Text -> Maybe Text -> Maybe Int -> Maybe Int -> m TripActualsPage
+getTripActuals baseUrl gtfsId serviceDate depotId routeId status onTimeWithinMinutes lateOnly sortKey order page pageSize = do
+  withShortRetry $ callAPI baseUrl (NandiAPI.getNandiTripActuals gtfsId serviceDate depotId routeId status onTimeWithinMinutes lateOnly sortKey order page pageSize) "getTripActuals" NandiAPI.nandiTripActualsAPI >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_NANDI_GET_TRIP_ACTUALS_API") baseUrl)
+
 getRouteByFuzzySearch :: (CoreMetrics m, MonadFlow m, MonadReader r m, HasShortDurationRetryCfg r c, HasRequestId r, MonadReader r m) => BaseUrl -> Text -> Text -> m [RouteInfoNandi]
 getRouteByFuzzySearch baseUrl gtfsId query = do
   withShortRetry $ callAPI baseUrl (NandiAPI.getNandiRouteFuzzySearch gtfsId query) "getRouteByFuzzySearch" NandiAPI.nandiRouteFuzzySearchAPI >>= fromEitherM (ExternalAPICallError (Just "UNABLE_TO_CALL_NANDI_GET_ROUTE_FUZZY_SEARCH_API") baseUrl)

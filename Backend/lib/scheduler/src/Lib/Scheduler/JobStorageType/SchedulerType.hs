@@ -281,8 +281,9 @@ updateErrorCountAndFail jobType id errorCount = do
     DbBased -> DBQ.updateErrorCountAndFail id errorCount
 
 reSchedule :: forall m r t. (JobExecutor r m, HasField "jobInfoMap" r (M.Map Text Bool)) => Text -> AnyJob t -> UTCTime -> m ()
-reSchedule jobType job@(AnyJob x) time = do
+reSchedule jobType (AnyJob x) time = do
   let id = x.id
+      job = AnyJob x {revivalCount = 0}
   schedulerType <- asks (.schedulerType)
   case schedulerType of
     RedisBased -> do

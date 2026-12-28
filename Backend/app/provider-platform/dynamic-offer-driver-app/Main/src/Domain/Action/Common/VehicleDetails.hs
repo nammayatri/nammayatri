@@ -1,25 +1,19 @@
 module Domain.Action.Common.VehicleDetails
-  ( getFilteredVehicleDetails,
+  ( forVehicleType,
     toMakeModelTuples,
   )
 where
 
 import Data.List (nub)
-import qualified Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.FleetOwnership as DFO
 import qualified Domain.Types.VehicleDetails as DVehicleDetails
 import EulerHS.Prelude hiding (id)
-import qualified Kernel.Types.Beckn.Context
-import qualified Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
-import qualified Storage.Queries.VehicleDetails as QVehicleDetails
 
-getFilteredVehicleDetails ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
-  Kernel.Types.Beckn.Context.Country ->
-  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  m [DVehicleDetails.VehicleDetails]
-getFilteredVehicleDetails country merchantOperatingCityId =
-  QVehicleDetails.findAllByCountryAndMerchantOperatingCityIdWithFallback country merchantOperatingCityId
+forVehicleType :: Maybe DFO.VehicleType -> [DVehicleDetails.VehicleDetails] -> [DVehicleDetails.VehicleDetails]
+forVehicleType mbVehicleType vehicleDetails =
+  let rowsOfType = filter (\vehicleDetail -> isJust mbVehicleType && DVehicleDetails.vehicleType vehicleDetail == mbVehicleType) vehicleDetails
+      rowsWithNoType = filter (isNothing . DVehicleDetails.vehicleType) vehicleDetails
+   in if null rowsOfType then rowsWithNoType else rowsOfType
 
 toMakeModelTuples :: [DVehicleDetails.VehicleDetails] -> [(Text, [Text])]
 toMakeModelTuples vehicleDetails =

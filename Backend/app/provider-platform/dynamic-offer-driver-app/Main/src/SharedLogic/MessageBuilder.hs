@@ -61,6 +61,8 @@ module SharedLogic.MessageBuilder
     buildDocumentExpiryReminderMessage,
     BuildSOSAlertMessageReq (..),
     buildSOSAlertMessage,
+    BuildAddedAsEmergencyContactMessageReq (..),
+    buildAddedAsEmergencyContactMessage,
   )
 where
 
@@ -172,7 +174,7 @@ newtype WelcomeToPlatformMessageReq = WelcomeToPlatformMessageReq
 buildWelcomeToPlatformMessage :: (EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> WelcomeToPlatformMessageReq -> m (Maybe Text, SmsBody, Text, Maybe Text)
 buildWelcomeToPlatformMessage merchantOpCityId req = do
   merchantMessage <-
-    QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOpCityId DMM.WELCOME_TO_PLATFORM Nothing Nothing
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOpCityId DMM.WELCOME_TO_PLATFORM Nothing Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOpCityId.getId (show DMM.WELCOME_TO_PLATFORM))
   let msg =
         merchantMessage.message
@@ -297,9 +299,27 @@ buildSOSAlertMessage merchantOperatingCityId req = do
       rideEndTimeParam = fromMaybe "time unknown" req.rideEndTime
       smsParams = if req.isRideEnded then [("userName", req.userName), ("rideEndTime", rideEndTimeParam)] else [("userName", req.userName), ("rideLink", req.rideLink)]
   merchantMessage <-
-    QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOperatingCityId messageKey Nothing Nothing
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOperatingCityId messageKey Nothing Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show messageKey))
   buildSendSmsReq merchantMessage smsParams
+
+newtype BuildAddedAsEmergencyContactMessageReq = BuildAddedAsEmergencyContactMessageReq
+  { userName :: Text
+  }
+  deriving (Generic)
+
+-- | The SMS sent to a contact a driver adds as an emergency contact. Nothing when the city has no
+-- ADDED_AS_EMERGENCY_CONTACT row, so the row is the per-city switch. The row's json_data.var1 holds the app link.
+buildAddedAsEmergencyContactMessage ::
+  (BuildMessageFlow m r) =>
+  Id DMOC.MerchantOperatingCity ->
+  BuildAddedAsEmergencyContactMessageReq ->
+  m (Maybe SmsReqBuilder)
+buildAddedAsEmergencyContactMessage merchantOperatingCityId req = do
+  mbMerchantMessage <-
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOperatingCityId DMM.ADDED_AS_EMERGENCY_CONTACT Nothing Nothing Nothing
+  forM mbMerchantMessage $ \merchantMessage ->
+    buildSendSmsReq merchantMessage [("userName", req.userName), ("appUrl", fromMaybe "" merchantMessage.jsonData.var1)]
 
 data BuildGenericMessageReq = BuildGenericMessageReq {}
   deriving (Generic)
@@ -347,7 +367,7 @@ buildSendReceiptMessage merchantOperatingCityId req = do
   let referralLink = T.replace "{referralCode}" req.referralCode meterRideReferralLink
   shortReferralLink <- UrlShortner.generateShortUrl (UrlShortner.GenerateShortUrlReq referralLink Nothing Nothing Nothing (Just UrlShortner.METER_RIDE_REFERRAL_LINK) Nothing)
   merchantMessage <-
-    QMM.findByMerchantOpCityIdAndMessageKeyVehicleCategory merchantOperatingCityId DMM.SEND_FARE_RECEIPT_MESSAGE Nothing Nothing
+    QMM.findByMerchantOpCityIdAndMessageKeyLanguageVehicleCategory merchantOperatingCityId DMM.SEND_FARE_RECEIPT_MESSAGE Nothing Nothing Nothing
       >>= fromMaybeM (MerchantMessageNotFound merchantOperatingCityId.getId (show DMM.SEND_FARE_RECEIPT_MESSAGE))
   let msg =
         merchantMessage.message

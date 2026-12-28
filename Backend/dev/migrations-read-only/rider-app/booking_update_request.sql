@@ -44,3 +44,7 @@ ALTER TABLE atlas_app.booking_update_request ADD COLUMN bpp_status text ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.booking_update_request ADD COLUMN change_type text ;
+
+
+
+ALTER TABLE atlas_app.booking_update_request ADD COLUMN discount_amount double precision ;

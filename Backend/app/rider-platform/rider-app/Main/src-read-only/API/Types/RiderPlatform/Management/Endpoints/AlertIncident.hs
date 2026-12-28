@@ -8,11 +8,9 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Text
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import Servant
-import Servant.Client
 
 data AlertIncidentInfo = AlertIncidentInfo
   { alertGroup :: Kernel.Prelude.Maybe Data.Text.Text,
@@ -44,16 +42,11 @@ data IncidentStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("alertIncident" :> GetAlertIncidentAlertsIncidents)
-
-type GetAlertIncidentAlertsIncidents = ("alerts" :> "incidents" :> QueryParam "fromTime" Kernel.Prelude.UTCTime :> QueryParam "toTime" Kernel.Prelude.UTCTime :> Get '[JSON] AlertIncidentsResponse)
-
-newtype AlertIncidentAPIs = AlertIncidentAPIs {getAlertIncidentAlertsIncidents :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> EulerHS.Types.EulerClient AlertIncidentsResponse}
-
-mkAlertIncidentAPIs :: (Client EulerHS.Types.EulerClient API -> AlertIncidentAPIs)
-mkAlertIncidentAPIs alertIncidentClient = (AlertIncidentAPIs {..})
-  where
-    getAlertIncidentAlertsIncidents = alertIncidentClient
+type GetAlertIncidentAlertsIncidents =
+  "alerts" :> "incidents" :> QueryParam "fromTime" Kernel.Prelude.UTCTime :> QueryParam "toTime" Kernel.Prelude.UTCTime
+    :> Get
+         '[JSON]
+         AlertIncidentsResponse
 
 data AlertIncidentUserActionType
   = GET_ALERT_INCIDENT_ALERTS_INCIDENTS

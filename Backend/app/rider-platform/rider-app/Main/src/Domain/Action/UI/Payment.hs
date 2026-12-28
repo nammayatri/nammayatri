@@ -12,15 +12,13 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
+-- | Payment orders and gateway webhooks of the rider app. Ride-hailing money (fare, deposit, cancellation
+--   fee, tip, dues) is modelled in SharedLogic.RiderPayment; this module keeps the gateway plumbing
+--   (webhooks, status, orders) and the Paytm EDC booth flow, and hands every ride-hailing order to
+--   SharedLogic.RiderPayment.Webhook. FRFS, parking, pass, BBPS and ticket orders keep their handlers here.
 module Domain.Action.UI.Payment
   ( DPayment.PaymentStatusResp (..),
     createOrder,
-    createRideBookingPaymentOrder,
-    createBookingDepositPaymentOrder,
-    resumeBookingDepositConfirm,
-    syncBookingDepositOrderStatus,
-    BookingDepositOrderResult (..),
-    abortPaytmEdcIfActive,
     getRideBookingPaymentStatusByBookingId,
     getStatus,
     getStatusS2S,
@@ -28,51 +26,33 @@ module Domain.Action.UI.Payment
     juspayWebhookHandler,
     paytmEdcCallbackHandler,
     PaytmEdcCallbackReq (..),
-    rideBookingOrderStatusHandler,
-    bookingDepositOrderStatusHandler,
-    reconcileDepositPayment,
+    mkFulfillmentHandler,
     stripeWebhookHandler,
-    postWalletRecharge,
-    getWalletBalance,
     stripeTestWebhookHandler,
   )
 where
 
-import qualified API.Types.UI.Payment as PaymentAPI
-import qualified Beckn.ACL.Cancel as CancelACL
-import qualified Beckn.ACL.Confirm as ACL
-import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import Control.Applicative ((<|>))
 -- import Data.Aeson (defaultOptions, withObject, (.:?))
 import Data.Aeson.Types ()
-import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.OpenApi ()
 import qualified Data.Text
-import qualified Domain.Action.Beckn.OnInit as DOnInit
 import qualified Domain.Action.UI.BBPS as BBPS
-import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Action.UI.FRFSTicketService as FRFSTicketService
 import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
 import qualified Domain.Action.UI.RidePayment as DRidePayment
 import qualified Domain.Action.UI.TicketService as TicketService
 import qualified Domain.Types.Booking as DRB
-import qualified Domain.Types.BookingCancellationReason as SBCR
-import qualified Domain.Types.BookingPayment as DBP
-import qualified Domain.Types.BookingStatus as SRB
-import Domain.Types.CancellationReason (CancellationReasonCode (..), CancellationStage (..))
-import qualified Domain.Types.EDCMachineMapping as Fields
 -- TODO: Uncomment when PaytmEDC module is available in shared-kernel
 -- import qualified Kernel.External.Payment.PaytmEDC.Checksum as PaytmEDCChecksum
 
 import Domain.Types.Extra.MerchantPaymentMethod ()
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
-import qualified Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.MerchantServiceConfig as DMSC
 import qualified Domain.Types.Person as DP
-import qualified Domain.Types.PersonFlowStatus as DPFS
 import qualified Domain.Types.PlaceBasedServiceConfig as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
@@ -88,63 +68,40 @@ import qualified Kernel.External.Payment.Interface.Stripe as Stripe
 import qualified Kernel.External.Payment.Interface.Types as Payment
 import qualified Kernel.External.Payment.Stripe.Types.Common as Stripe
 import qualified Kernel.External.Payment.Types as Payment
-import Kernel.External.Types (SchedulerFlow, ServiceFlow)
-import qualified Kernel.External.Wallet as Wallet
 import Kernel.Prelude hiding (head)
-import Kernel.Sms.Config (SmsConfig)
 import Kernel.Storage.Esqueleto as Esq hiding (Value)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import Kernel.Tools.Logging (withDynamicLogLevel)
+import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Common hiding (id)
 import Kernel.Types.Id
 import Kernel.Types.Servant (RawByteString (..))
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import qualified Lib.Finance.Domain.Types.Account as Fields
-import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
-import qualified Lib.Finance.Domain.Types.Transfer as DT
-import qualified Lib.Finance.Transfer.Inbound as Inbound
-import qualified Lib.Finance.Transfer.Rail as Rail
 import qualified Lib.JourneyModule.Utils as JMU
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.Common as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
-import qualified Lib.Payment.Domain.Types.PersonWallet as DPersonWallet
 import qualified Lib.Payment.Domain.Types.Refunds as DRefunds
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
-import qualified Lib.Payment.Storage.Queries.PersonWallet as QPersonWallet
-import qualified Lib.Types.SpecialLocation as SL
 import Servant (BasicAuthData)
-import qualified SharedLogic.BookingDeposit as BookingDeposit
-import qualified SharedLogic.CallBPP as CallBPP
-import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
-import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
-import qualified SharedLogic.Finance.Rails as FinanceRails
-import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import qualified SharedLogic.Payment as SPayment
+import qualified SharedLogic.RiderPayment.Refund as Refund
+import qualified SharedLogic.RiderPayment.Webhook as Webhook
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
-import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.CachedQueries.PlaceBasedServiceConfig as CQPBSC
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRideB
-import qualified Storage.Queries.BookingPartiesLink as QBPL
-import qualified Storage.Queries.BookingPayment as QBookingPayment
-import qualified Storage.Queries.EDCMachineMappingExtra as QEDCMachineMapping
-import qualified Storage.Queries.FareBreakup as QFareBreakup
 import qualified Storage.Queries.Person as QP
-import qualified Storage.Queries.RefundRequest as QRefundRequest
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.TicketBooking as QTB
 import Tools.Error
-import Tools.Metrics
 import qualified Tools.Payment as Payment
-import qualified Tools.Wallet as TWallet
-import qualified UrlShortner.Common as UrlShortner
 
 -- create order -----------------------------------------------------
 
@@ -205,662 +162,7 @@ createOrder (personId, merchantId) rideId = do
       commonPersonId = cast @DP.Person @DPayment.Person personId
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
   let createOrderCall = Payment.createOrder merchantId person.merchantOperatingCityId Nothing Payment.Normal (Just person.id.getId) person.clientSdkVersion (Just False)
-      createWalletCall = TWallet.createWallet merchantId person.merchantOperatingCityId
-  DPayment.createOrderService commonMerchantId (Just $ cast person.merchantOperatingCityId) commonPersonId Nothing Nothing Payment.Normal isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False >>= fromMaybeM (InternalError "Order expired please try again")
-
--- | Create a RideBooking payment order (payment-before-confirm flow). Sets domainEntityId = bookingId on the order.
-createRideBookingPaymentOrder :: DRB.Booking -> Flow (Maybe Payment.CreateOrderResp)
-createRideBookingPaymentOrder booking = do
-  person <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-  let merchantOperatingCityId = booking.merchantOperatingCityId
-  customerEmail <- fromMaybe "noreply@nammayatri.in" <$> mapM decrypt person.email
-  customerPhone <- person.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
-  staticCustomerId <- SLUtils.getStaticCustomerId person customerPhone
-  paymentOrderId <- generateGUID
-  orderShortId <- generateShortId
-  -- Parking amount (when EDC-collected) has to be read back from the fare breakup persisted at
-  -- on_init (createFareBreakup) - the rider-app's Booking only carries fare totals, not an
-  -- itemized breakdown, so there's no other source for "just the parking portion" on this side.
-  parkingAmount <-
-    if SL.edcCollectsParking booking.fareSettlementType
-      then do
-        breakups <-
-          SFareBreakupInfo.getFareBreakupsWithFallback
-            booking.id.getId
-            DFareBreakup.BOOKING
-            (QFareBreakup.findAllByEntityIdAndEntityType booking.id.getId DFareBreakup.BOOKING)
-        let lineSums = FB.componentLines ((\b -> FB.BreakupLine b.description b.amount.amount) <$> breakups)
-            resolvedParkingAmount = sum [base + tax | (base, tax) <- [lineSums.parking, lineSums.airportEntryFee]]
-        when (resolvedParkingAmount == 0) $
-          logError $
-            "createRideBookingPaymentOrder: resolved parking amount is 0 for bookingId="
-              <> booking.id.getId
-              <> ", fareSettlementType="
-              <> show booking.fareSettlementType
-        pure resolvedParkingAmount
-      else pure 0
-  let commissionAmount = fromMaybe 0 booking.commission
-      amount = case booking.fareSettlementType of
-        Just SL.CommissionOnly -> commissionAmount
-        Just SL.ParkingOnly -> parkingAmount
-        Just SL.CommissionAndParking -> commissionAmount + parkingAmount
-        _ -> booking.estimatedTotalFare.amount
-  isSplitEnabled <- Payment.getIsSplitEnabled booking.merchantId merchantOperatingCityId Nothing DOrder.RideBooking
-  isPercentageSplitEnabled <- Payment.getIsPercentageSplit booking.merchantId merchantOperatingCityId Nothing DOrder.RideBooking
-  splitSettlementDetails <- Payment.mkSplitSettlementDetails isSplitEnabled amount [] isPercentageSplitEnabled False
-  nwAddress <- asks (.nwAddress)
-
-  -- Check if dashboardAgentId exists and fetch EDC machine mapping
-  mbPaytmTid <- case booking.dashboardAgentId of
-    Just dashboardAgentId -> do
-      -- Dashboard user must have assigned EDC machine
-      mapping <-
-        QEDCMachineMapping.findActiveByPersonIdAndMerchant
-          (Id dashboardAgentId)
-          booking.merchantId
-          merchantOperatingCityId
-          >>= fromMaybeM (InvalidRequest "Dashboard user does not have an assigned EDC machine. Booking cannot be done.")
-      -- terminalId is plain Text (not encrypted) - use directly
-      pure $ Just mapping.terminalId
-    Nothing -> pure Nothing
-
-  udf1 <- SLUtils.getPersonUdf1 person
-  offerBasket <- Payment.mkOfferBasket booking.merchantId merchantOperatingCityId Nothing DOrder.RideBooking amount 1
-  let createOrderReq =
-        Payment.CreateOrderReq
-          { orderId = paymentOrderId,
-            orderShortId = orderShortId.getShortId,
-            amount,
-            customerId = staticCustomerId,
-            customerEmail,
-            customerPhone,
-            customerFirstName = person.firstName,
-            customerLastName = person.lastName,
-            createMandate = Nothing,
-            mandateMaxAmount = Nothing,
-            mandateFrequency = Nothing,
-            mandateStartDate = Nothing,
-            mandateEndDate = Nothing,
-            optionsGetUpiDeepLinks = Nothing,
-            metadataExpiryInMins = Nothing,
-            metadataGatewayReferenceId = mbPaytmTid, -- Set terminal ID from machine mapping
-            webhookUrl = Just nwAddress,
-            splitSettlementDetails = splitSettlementDetails,
-            basket = offerBasket,
-            paymentRules = Nothing,
-            autoRefundPostSuccess = Nothing,
-            paymentFilter = Nothing,
-            udf1 = udf1,
-            udf2 = Nothing,
-            udf3 = Nothing
-          }
-  let commonMerchantId = cast @DM.Merchant @DPayment.Merchant booking.merchantId
-      commonPersonId = cast @DP.Person @DPayment.Person person.id
-      createOrderCall = Payment.createOrder booking.merchantId merchantOperatingCityId Nothing DOrder.RideBooking (Just person.id.getId) person.clientSdkVersion Nothing
-  isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  let createWalletCall = TWallet.createWallet booking.merchantId merchantOperatingCityId
-  mbOrderResp <- DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId Nothing Nothing DOrder.RideBooking isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) False Nothing False
-  whenJust mbOrderResp $ \resp -> do
-    void $ QOrder.updatePaymentFulfillmentStatus (Id paymentOrderId) (Just DPayment.FulfillmentPending) (Just booking.id.getId) Nothing
-    -- Store paytmTid in PaymentOrder for audit trail (plain text)
-    whenJust mbPaytmTid $ \paytmTid ->
-      void $ QOrder.updatePaytmTid (Id paymentOrderId) (Just paytmTid)
-    whenJust resp.payment_links $ \links ->
-      whenJust links.web $ \url ->
-        void $ QRideB.updatePaymentInfo booking.id booking.estimatedFare booking.discount booking.estimatedTotalFare (Just $ showBaseUrl url)
-    -- Fork background status polling as fallback alongside Paytm EDC webhook
-    fork "RideBooking:PaytmEDC:StatusPoll" $
-      pollPaytmEdcPaymentStatus booking.merchantId booking.merchantOperatingCityId booking.riderId (Id paymentOrderId)
-  pure mbOrderResp
-
-data BookingDepositOrderResult
-  = BookingDepositCoveredByBalance
-  | BookingDepositOrderReady Payment.CreateOrderResp
-  | BookingDepositOrderProcessing
-  | BookingDepositOrderUnavailable
-  | BookingDepositPayWindowClosed
-
--- | Claim the withheld confirm before sending it
-claimWithheldConfirm :: CacheFlow m r => Id DRB.Booking -> m Bool
-claimWithheldConfirm = BookingDeposit.claimBookingDepositConfirm
-
--- | Send a claimed confirm. On failure the claim is released so the next sync retries.
-sendWithheldConfirm ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    EncFlow m r,
-    MonadMask m,
-    HasBAPMetrics m r,
-    HasShortDurationRetryCfg r c,
-    CallFRFSBPP.BecknAPICallFlow m r
-  ) =>
-  Id DRB.Booking ->
-  Id DP.Person ->
-  m ()
-sendWithheldConfirm bookingId riderId = do
-  res <- withTryCatch "bookingDeposit:sendWithheldConfirm" $ do
-    onInitRes <- DOnInit.buildOnInitResFromBooking bookingId
-    confirmReq <- ACL.buildConfirmReqV2 onInitRes
-    void . withShortRetry $ CallBPP.confirmV2 onInitRes.bppUrl confirmReq onInitRes.merchant.id
-  case res of
-    Left err -> do
-      BookingDeposit.releaseBookingDepositConfirm bookingId
-      throwM err
-    Right () ->
-      -- Clear only if the slot is still OUR fee wait. The flow status is one key per rider
-      -- (PersonFlowStatus.hs:44-45) and clearCache is an unguarded del, so a confirm that lands late --
-      -- after the rider abandoned this booking and started a new search -- would otherwise wipe that
-      -- search's WAITING_FOR_DRIVER_OFFERS and drop them to IDLE. Mirrors the opposite-direction guards
-      -- in Search.hs:499-502 and OnSearch.hs:377-380, which stop other flows clearing the fee status.
-      QPFS.getStatus riderId >>= \case
-        Just DPFS.WAITING_FOR_BOOKING_FEE_PAYMENT {bookingId = feeBookingId}
-          | feeBookingId == bookingId -> QPFS.clearCache riderId
-        _ -> pure ()
-
---   Charges the SHORTFALL, not the whole fee, so balance released by an earlier completed ride is actually reused
-createBookingDepositPaymentOrder :: DRB.Booking -> Bool -> Flow (BookingDepositOrderResult, Maybe HighPrecMoney)
-createBookingDepositPaymentOrder booking isMockPayment = do
-  fee <- booking.bookingDepositAmount & fromMaybeM (InvalidRequest "Booking has no booking fee to fund")
-  decision <- BookingDeposit.decideAndSecureBookingDeposit booking fee
-  case decision of
-    (BookingDeposit.FeeSecured, available) -> do
-      logInfo $ "Booking fee secured from balance, no order needed: " <> booking.id.getId
-      pure (BookingDepositCoveredByBalance, Just available)
-    (BookingDeposit.FeeShortfall shortfall, available) -> do
-      attempts <- QBookingPayment.findAllByBookingIdAndServiceType booking.id DOrder.BookingDeposit
-      paidInFlight <- fst <$> BookingDeposit.depositAttemptVerdict (listToMaybe attempts)
-      if paidInFlight
-        then do
-          logInfo $ "Booking fee order already CHARGED for " <> booking.id.getId <> "; fulfilment in flight"
-          pure (BookingDepositOrderProcessing, Just available)
-        else do
-          res <- mintOrder shortfall attempts
-          pure (res, Just available)
-  where
-    mintOrder shortfall attempts = do
-      let mintLockKey = "BookingDeposit:OrderMint:" <> booking.id.getId
-      eRes <-
-        Redis.whenWithLockRedisAndReturnValue mintLockKey 120 $
-          withTryCatch "bookingDeposit:mintOrder" (mintViaKernel shortfall attempts)
-      case eRes of
-        Left () -> do
-          logInfo $ "Booking fee order mint already in flight for " <> booking.id.getId <> "; not issuing a second gateway call"
-          pure BookingDepositOrderUnavailable
-        Right (Left err) -> do
-          logError $ "Booking fee order mint failed for " <> booking.id.getId <> ": " <> show err
-          pure BookingDepositOrderUnavailable
-        Right (Right res) -> pure res
-    -- The kernel owns the payment's intent (gate, the order's transfer row, its status); the closure below is
-    -- how this domain creates or re-serves the gateway order, as the driver's topup rail does.
-    mintViaKernel shortfall attempts =
-      BookingDeposit.depositTopupAccount booking.riderId booking.merchantId booking.merchantOperatingCityId >>= \case
-        Nothing -> BookingDepositOrderUnavailable <$ logError ("Booking fee wallet account unavailable for " <> booking.id.getId)
-        Just account -> do
-          outcomeRef <- liftIO (newIORef Nothing)
-          let collect _req = do
-                res <- mint shortfall attempts
-                liftIO (writeIORef outcomeRef (Just res))
-                case res of
-                  BookingDepositOrderReady orderResp -> do
-                    latest <- listToMaybe <$> QBookingPayment.findAllByBookingIdAndServiceType booking.id DOrder.BookingDeposit
-                    attempt <- fromMaybeM (InternalError "Booking fee attempt missing after order mint") latest
-                    -- one live order per booking: the reuse rule above is the rider's own, and no other booking's order is replaced
-                    pure Rail.RailCollectResult {railOrderId = attempt.paymentOrderId.getId, payload = toJSON orderResp, replacesOrderIds = []}
-                  -- no order to serve: stop the intent here; the outcome is read back from outcomeRef
-                  _ -> throwError (InternalError "Booking fee order not issued")
-          issued <-
-            withTryCatch "bookingDeposit:initiateTransferIn" $
-              Inbound.initiateTransferIn
-                (FinanceRails.mkDepositInboundRail collect)
-                Inbound.InboundSpec
-                  { amount = shortfall,
-                    referenceType = FinanceRails.depositTopupTransferRefType,
-                    accountId = account.id,
-                    metadata = DT.emptyTransferMetadata,
-                    merchantOperatingCityId = booking.merchantOperatingCityId.getId
-                  }
-          liftIO (readIORef outcomeRef) >>= \case
-            -- the closure ran: its outcome stands, ready or not
-            Just outcome -> pure outcome
-            -- the kernel stopped before the closure (top-up disabled, account trouble) or the closure itself threw
-            Nothing -> do
-              logError $ "Booking fee intent not issued for " <> booking.id.getId <> ": " <> either show (either show (const "no order")) issued
-              pure BookingDepositOrderUnavailable
-    mint shortfall attempts =
-      case listToMaybe attempts of
-        -- Reused even when its oka no longer equals the shortfall: replacing a live order leaves two
-        -- payable orders. A surplus is credited and returned by the booking's per-order refund.
-        Just row | row.status == DBP.PENDING -> do
-          mbOrd <- QOrder.findById row.paymentOrderId
-          -- Final at the gateway (e.g. written by a webhook): never reissue its sheet. CLIENT_AUTH_TOKEN_EXPIRED
-          -- is NOT in this list on purpose: reuseOrMint re-syncs it first, since a payment may still be in flight.
-          if maybe False (\o -> o.status `elem` [Payment.CANCELLED, Payment.AUTO_REFUNDED]) mbOrd
-            then do
-              QBookingPayment.updateStatusById DBP.FAILED row.id
-              FinanceRails.updateDepositTopupTransferStatus row.paymentOrderId.getId Nothing DT.FAILED
-              freshMint shortfall
-            else reuseOrMint shortfall row
-        _ -> freshMint shortfall
-    reuseOrMint shortfall row = do
-      mbResp <- callCreateOrder row.paymentOrderId.getId shortfall Nothing
-      case mbResp of
-        Just orderResp -> pure (BookingDepositOrderReady orderResp)
-        Nothing -> do
-          mbOrd <- QOrder.findById row.paymentOrderId
-          let orderIsDead = maybe False (BookingDeposit.isDeadDepositOrder . (.status)) mbOrd
-          if orderIsDead
-            then do
-              -- Dead here can mean only that our client token lapsed; a payment begun before that can
-              -- still complete. Refresh the gateway status first so it is honoured and stays sweepable.
-              whenJust mbOrd $ \ord ->
-                void . withTryCatch "bookingDeposit:syncBeforeReplace" $
-                  SPayment.syncOrderStatus (mkFulfillmentHandler DOrder.BookingDeposit (cast ord.merchantId) ord.id) booking.merchantId booking.riderId ord
-              ordNow <- QOrder.findById row.paymentOrderId
-              if maybe False (\o -> o.status `elem` [Payment.CHARGED, Payment.PENDING_VBV, Payment.AUTHORIZING, Payment.STARTED]) ordNow
-                then do
-                  logInfo $ "Booking fee order " <> row.paymentOrderId.getId <> " is charged or mid-payment (" <> show ((.status) <$> ordNow) <> "); not minting a replacement for " <> booking.id.getId
-                  pure BookingDepositOrderProcessing
-                else do
-                  QBookingPayment.updateStatusById DBP.FAILED row.id
-                  FinanceRails.updateDepositTopupTransferStatus row.paymentOrderId.getId Nothing DT.FAILED
-                  logInfo $ "Booking fee order " <> row.paymentOrderId.getId <> " can no longer be paid from this session (" <> show ((.status) <$> ordNow) <> "); minting fresh order for " <> booking.id.getId
-                  freshMint shortfall
-            else do
-              logError $ "Booking fee order " <> row.paymentOrderId.getId <> " gave no SDK payload but is not dead (" <> show ((.status) <$> mbOrd) <> "); not minting a second order for " <> booking.id.getId
-              pure BookingDepositOrderUnavailable
-    freshMint shortfall = do
-      now <- getCurrentTime
-      case BookingDeposit.depositOrderExpiryMinutesFor booking.createdAt now of
-        Nothing -> do
-          logInfo $ "Booking fee pay window for " <> booking.id.getId <> " has closed; not minting an order"
-          pure BookingDepositPayWindowClosed
-        Just expiryMins -> mintNew shortfall expiryMins
-    mintNew shortfall expiryMins = do
-      orderIdText <- generateGUID
-      mbResp <- callCreateOrder orderIdText shortfall (Just expiryMins)
-      case mbResp of
-        Nothing -> do
-          logError $ "Booking fee order unavailable for booking " <> booking.id.getId <> " (expired or no SDK payload)"
-          pure BookingDepositOrderUnavailable
-        Just orderResp -> do
-          rowId <- generateGUID
-          now <- getCurrentTime
-          QBookingPayment.create $
-            DBP.BookingPayment
-              { id = rowId,
-                bookingId = booking.id,
-                paymentOrderId = Id orderIdText,
-                paymentServiceType = DOrder.BookingDeposit,
-                status = DBP.PENDING,
-                merchantId = Just booking.merchantId,
-                merchantOperatingCityId = Just booking.merchantOperatingCityId,
-                createdAt = now,
-                updatedAt = now
-              }
-          void $ QOrder.updatePaymentFulfillmentStatus (Id orderIdText) (Just DPayment.FulfillmentPending) (Just booking.id.getId) Nothing
-          pure (BookingDepositOrderReady orderResp)
-    callCreateOrder orderIdText amount expiryMins = do
-      person <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-      let merchantOperatingCityId = booking.merchantOperatingCityId
-      customerEmail <- fromMaybe "noreply@nammayatri.in" <$> mapM decrypt person.email
-      customerPhone <- person.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
-      staticCustomerId <- SLUtils.getStaticCustomerId person customerPhone
-      orderShortId <- generateShortId
-      nwAddress <- asks (.nwAddress)
-      udf1 <- SLUtils.getPersonUdf1 person
-      let createOrderReq =
-            Payment.CreateOrderReq
-              { orderId = orderIdText,
-                orderShortId = orderShortId.getShortId,
-                amount = amount,
-                customerId = staticCustomerId,
-                customerEmail,
-                customerPhone,
-                customerFirstName = person.firstName,
-                customerLastName = person.lastName,
-                createMandate = Nothing,
-                mandateMaxAmount = Nothing,
-                mandateFrequency = Nothing,
-                mandateStartDate = Nothing,
-                mandateEndDate = Nothing,
-                optionsGetUpiDeepLinks = Nothing,
-                metadataExpiryInMins = expiryMins,
-                metadataGatewayReferenceId = Nothing,
-                webhookUrl = Just nwAddress,
-                splitSettlementDetails = Nothing,
-                basket = [],
-                paymentRules = Nothing,
-                autoRefundPostSuccess = Nothing,
-                paymentFilter = Nothing,
-                udf1 = udf1,
-                udf2 = Nothing,
-                udf3 = Nothing
-              }
-          commonMerchantId = cast @DM.Merchant @DPayment.Merchant booking.merchantId
-          commonPersonId = cast @DP.Person @DPayment.Person person.id
-          createOrderCall = Payment.createOrder booking.merchantId merchantOperatingCityId Nothing DOrder.BookingDeposit (Just person.id.getId) person.clientSdkVersion (Just isMockPayment)
-      let depositOrderValidity = Just . Seconds $ (BookingDeposit.depositOrderExpiryMinutes + 30) * 60
-      isMetroTestTransaction <- asks (.isMetroTestTransaction)
-      let createWalletCall = TWallet.createWallet booking.merchantId merchantOperatingCityId
-      DPayment.createOrderService commonMerchantId (Just $ cast merchantOperatingCityId) commonPersonId depositOrderValidity Nothing DOrder.BookingDeposit isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) isMockPayment Nothing False
-
--- | Payment succeeded for a booking fee: credit, hold, then resume the withheld Beckn confirm.
-bookingDepositOrderStatusHandler ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    EsqDBReplicaFlow m r,
-    ServiceFlow m r,
-    EncFlow m r,
-    MonadMask m,
-    HasActorInfo m r,
-    SchedulerFlow r,
-    HasBAPMetrics m r,
-    HasShortDurationRetryCfg r c,
-    CallFRFSBPP.BecknAPICallFlow m r,
-    HasField "blackListedJobs" r [Text],
-    HasFlowEnv m r '["maxNotificationShards" ::: Int]
-  ) =>
-  Bool ->
-  Id DOrder.PaymentOrder ->
-  Id DM.Merchant ->
-  DPayment.PaymentStatusResp ->
-  m (DPayment.PaymentFulfillmentStatus, Maybe Text, Maybe Text)
-bookingDepositOrderStatusHandler suppressConfirm orderId _merchantId paymentStatusResp = do
-  status <- DPayment.getTransactionStatus paymentStatusResp
-  case status of
-    Payment.CHARGED -> settleCharged
-    _ -> do
-      -- A failed transaction leaves the order open (a retry on it can still be CHARGED), so the
-      -- attempt stays PENDING and keeps being synced; only a dead order closes it.
-      when (BookingDeposit.isDeadDepositOrder status) $ do
-        setAttemptStatus orderId DBP.FAILED
-        FinanceRails.updateDepositTopupTransferStatus orderId.getId (Just (show status)) DT.FAILED
-      pure (DPayment.FulfillmentPending, Nothing, Nothing)
-  where
-    settleCharged = do
-      order <- QOrder.findById orderId >>= fromMaybeM (PaymentOrderNotFound orderId.getId)
-      bookingIdText <- order.domainEntityId & fromMaybeM (InvalidRequest "BookingDeposit order has no domainEntityId")
-      let bookingId = Id bookingIdText :: Id DRB.Booking
-      action <- BookingDeposit.withBookingDepositFulfilLock bookingId $ creditAndDecide order bookingId bookingIdText
-      case action of
-        SettleTerminal bookingNow -> do
-          BookingDeposit.refundBookingDeposit bookingNow
-          pure (DPayment.FulfillmentRefundInitiated, Just bookingIdText, Nothing)
-        Fulfilled mbConfirmFor -> do
-          whenJust mbConfirmFor $ sendWithheldConfirm bookingId
-          pure (DPayment.FulfillmentSucceeded, Just bookingIdText, Nothing)
-
-    creditAndDecide order bookingId bookingIdText = do
-      booking <- QRideB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingIdText)
-      outcome <- withTryCatch "bookingDeposit:creditAndSecure" $ BookingDeposit.creditAndSecureBookingDeposit booking order
-      credited <- BookingDeposit.hasCreditForOrder order.id.getId
-      when credited $ markAttemptsPaid order.id
-      case outcome of
-        Left err -> do
-          bookingNow <- QRideB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingIdText)
-          if credited && bookingNow.status `elem` DRB.terminalBookingStatus
-            then pure (SettleTerminal bookingNow)
-            else throwM err
-        Right (BookingDeposit.CreditedBookingTerminal bookingNow) -> pure (SettleTerminal bookingNow)
-        Right result -> do
-          let secured = case result of
-                BookingDeposit.CreditedShortBy _ -> False
-                _ -> True
-          unless secured $ logInfo $ "Booking deposit payment credited for " <> bookingIdText <> " but still short of the deposit"
-          alreadyTriggered <- BookingDeposit.isBookingDepositConfirmTriggered bookingId
-          if not suppressConfirm && secured && not alreadyTriggered && booking.status == SRB.NEW
-            then do
-              void $ booking.bppBookingId & fromMaybeM (InvalidRequest $ "Booking deposit paid but on_init not yet processed for " <> bookingIdText <> "; deferring confirm")
-              claimed <- claimWithheldConfirm bookingId
-              pure (Fulfilled (if claimed then Just booking.riderId else Nothing))
-            else pure (Fulfilled Nothing)
-
-    setAttemptStatus oid st = do
-      rows <- QBookingPayment.findAllByOrderId oid
-      forM_ rows $ \row ->
-        when (row.status /= st) $ QBookingPayment.updateStatusById st row.id
-
-    -- PENDING/FAILED only: CheckRefundStatus re-runs this handler after refundStatusHandler has written
-    -- REFUNDED/REFUND_*, and a paid order must not be pulled back to SUCCESS ("refund in progress").
-    markAttemptsPaid oid = do
-      rows <- QBookingPayment.findAllByOrderId oid
-      forM_ rows $ \row ->
-        when (row.status `elem` [DBP.PENDING, DBP.FAILED]) $ QBookingPayment.updateStatusById DBP.SUCCESS row.id
-
--- | What a CHARGED deposit payment calls for: decided under the fulfil lock, acted on after it.
-data PaidDepositAction
-  = SettleTerminal DRB.Booking
-  | Fulfilled (Maybe (Id DP.Person))
-
-reconcileDepositPayment ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    EsqDBReplicaFlow m r,
-    ServiceFlow m r,
-    EncFlow m r,
-    MonadMask m,
-    HasActorInfo m r,
-    SchedulerFlow r,
-    HasBAPMetrics m r,
-    HasLongDurationRetryCfg r c,
-    HasShortDurationRetryCfg r c,
-    CallFRFSBPP.BecknAPICallFlow m r,
-    HasFlowEnv m r '["googleSAPrivateKey" ::: String],
-    HasFlowEnv m r '["smsCfg" ::: SmsConfig],
-    HasFlowEnv m r '["urlShortnerConfig" ::: UrlShortner.UrlShortnerConfig],
-    HasField "ltsHedisEnv" r Redis.HedisEnv,
-    HasField "isMetroTestTransaction" r Bool,
-    HasField "blackListedJobs" r [Text],
-    HasFlowEnv m r '["maxNotificationShards" ::: Int]
-  ) =>
-  Bool ->
-  DRB.Booking ->
-  m ()
-reconcileDepositPayment suppressConfirm booking =
-  when (isJust booking.bookingDepositAmount) $ do
-    -- FAILED too: a row superseded by a re-mint keeps a gateway order that can still be CHARGED.
-    attempts <- filter (\a -> a.status `elem` [DBP.PENDING, DBP.FAILED]) <$> QBookingPayment.findAllByBookingIdAndServiceType booking.id DOrder.BookingDeposit
-    forM_ attempts $ \attempt -> do
-      mbOrder <- QOrder.findById attempt.paymentOrderId
-      whenJust mbOrder $ \paymentOrder -> do
-        let fulfillmentHandler resp = bookingDepositOrderStatusHandler suppressConfirm paymentOrder.id booking.merchantId resp
-        void . withTryCatch "reconcileDepositPayment" $
-          SPayment.syncOrderStatus fulfillmentHandler booking.merchantId booking.riderId paymentOrder
-
--- | Resume the withheld Beckn confirm for a booking whose fee is already secured. Idempotent
-resumeBookingDepositConfirm ::
-  ( CacheFlow m r,
-    EsqDBFlow m r,
-    EncFlow m r,
-    MonadMask m,
-    HasBAPMetrics m r,
-    HasShortDurationRetryCfg r c,
-    CallFRFSBPP.BecknAPICallFlow m r
-  ) =>
-  Id DRB.Booking ->
-  m ()
-resumeBookingDepositConfirm bookingId = do
-  let bookingIdText = bookingId.getId
-  result <- BookingDeposit.whenWithBookingDepositFulfilLock bookingId $ do
-    alreadyTriggered <- BookingDeposit.isBookingDepositConfirmTriggered bookingId
-    if alreadyTriggered
-      then pure Nothing
-      else do
-        booking <- QRideB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingIdText)
-        if booking.status /= SRB.NEW
-          then Nothing <$ logInfo ("Booking " <> bookingIdText <> " already " <> show booking.status <> "; not resuming confirm")
-          else case booking.bppBookingId of
-            Nothing -> Nothing <$ logError ("Booking fee confirm resume for " <> bookingIdText <> " deferred: on_init not yet processed")
-            Just _ -> do
-              claimed <- claimWithheldConfirm bookingId
-              pure (if claimed then Just booking.riderId else Nothing)
-  case result of
-    Left () -> logInfo $ "Booking fee confirm resume for " <> bookingIdText <> " skipped: another resumer holds the lock"
-    Right mbConfirmFor -> whenJust mbConfirmFor $ sendWithheldConfirm bookingId
-
-isTerminalStatus :: Payment.TransactionStatus -> Bool
-isTerminalStatus = \case
-  Payment.CHARGED -> True
-  Payment.AUTHENTICATION_FAILED -> True
-  Payment.AUTHORIZATION_FAILED -> True
-  Payment.JUSPAY_DECLINED -> True
-  Payment.CANCELLED -> True
-  Payment.CLIENT_AUTH_TOKEN_EXPIRED -> True
-  _ -> False
-
--- | Concurrent callers queue on orderStatusHandler's per-order lock and re-check the attempt, so the gateway is
---   called again only while the attempt is still PENDING.
-syncBookingDepositOrderStatus :: Id DM.Merchant -> Id DP.Person -> Id DOrder.PaymentOrder -> Flow ()
-syncBookingDepositOrderStatus merchantId personId orderId = do
-  mbOrder <- QOrder.findById orderId
-  case mbOrder of
-    Nothing -> logError $ "BookingDeposit status sync: order not found " <> orderId.getId
-    Just order -> do
-      stillPending <- any (\r -> r.status == DBP.PENDING) <$> QBookingPayment.findAllByOrderId orderId
-      unless (BookingDeposit.isDeadDepositOrder order.status || not stillPending) $ do
-        let fulfillmentHandler = mkFulfillmentHandler DOrder.BookingDeposit (cast order.merchantId) order.id
-        eitherResult <- withTryCatch "BookingDeposit:StatusSync" $ SPayment.syncOrderStatus fulfillmentHandler merchantId personId order
-        case eitherResult of
-          Left err -> logError $ "BookingDeposit status sync for order " <> orderId.getId <> " errored: " <> show err
-          Right statusResp -> do
-            resolvedStatus <- DPayment.getTransactionStatus statusResp
-            logInfo $ "BookingDeposit status sync: order " <> orderId.getId <> " at " <> show resolvedStatus
-
--- | Background polling for Paytm EDC payment status.
--- Reuses orderStatusHandler (via syncOrderStatus): one status fetch + fulfillment handling per attempt.
--- Starts first poll after initialDelaySec, then polls every pollIntervalSec.
--- Stops when a terminal status is reached or max attempts / consecutive failures exhausted.
-pollPaytmEdcPaymentStatus ::
-  Id DM.Merchant ->
-  Id DMOC.MerchantOperatingCity ->
-  Id DP.Person ->
-  Id DOrder.PaymentOrder ->
-  Flow ()
-pollPaytmEdcPaymentStatus merchantId _merchantOperatingCityId personId orderId = do
-  let initialDelaySec = 10 :: Int -- wait 10s after create order before first poll
-      pollIntervalSec = 10 :: Int -- poll every 10s
-      maxAttempts = 20 :: Int
-      pollKey = "PaytmEDC:StatusPoll:" <> orderId.getId
-      maxConsecutiveFailures = 3 :: Int
-  Redis.setExp pollKey ("polling" :: Text) (initialDelaySec + maxAttempts * pollIntervalSec + 60)
-  liftIO $ threadDelay (initialDelaySec * 1000000)
-  go pollKey 1 maxAttempts pollIntervalSec maxConsecutiveFailures 0
-  where
-    go pollKey attempt maxAttempts pollIntervalSec maxConsecutiveFailures consecutiveFailures = do
-      when (attempt <= maxAttempts) $ do
-        when (attempt > 1) $ liftIO (threadDelay (pollIntervalSec * 1000000))
-        mbOrder <- QOrder.findById orderId
-        case mbOrder of
-          Nothing -> logError $ "PaytmEDC poll: Order not found " <> orderId.getId
-          Just order -> do
-            let paymentServiceType = fromMaybe DOrder.Normal order.paymentServiceType
-            if isTerminalStatus order.status
-              then do
-                logInfo $ "PaytmEDC poll: Order " <> orderId.getId <> " already terminal: " <> show order.status
-                when (paymentServiceType == DOrder.RideBooking && order.status /= Payment.CHARGED) $
-                  cancelBookingOnPollFailure order
-                Redis.del pollKey
-              else do
-                logInfo $ "PaytmEDC poll attempt " <> show attempt <> "/" <> show maxAttempts <> " for order " <> orderId.getId
-                let fulfillmentHandler = mkFulfillmentHandler paymentServiceType (cast order.merchantId) order.id
-                eitherResult <-
-                  withTryCatch "PaytmEDC:StatusPoll" $
-                    SPayment.syncOrderStatus fulfillmentHandler merchantId personId order
-                case eitherResult of
-                  Left err -> do
-                    let newConsecutiveFailures = consecutiveFailures + 1 :: Int
-                    logError $ "PaytmEDC poll error for " <> orderId.getId <> ": " <> show err <> " (consecutive failures: " <> show newConsecutiveFailures <> ")"
-                    if newConsecutiveFailures >= maxConsecutiveFailures
-                      then do
-                        logError $ "PaytmEDC poll: Cancelling booking due to " <> show newConsecutiveFailures <> " consecutive failures for order " <> orderId.getId
-                        cancelBookingOnPollFailure order
-                        Redis.del pollKey
-                      else go pollKey (attempt + 1) maxAttempts pollIntervalSec maxConsecutiveFailures newConsecutiveFailures
-                  Right statusResp -> do
-                    resolvedStatus <- DPayment.getTransactionStatus statusResp
-                    if isTerminalStatus resolvedStatus
-                      then do
-                        logInfo $ "PaytmEDC poll: Order " <> orderId.getId <> " resolved to " <> show resolvedStatus
-                        when (paymentServiceType == DOrder.RideBooking && resolvedStatus /= Payment.CHARGED) $
-                          cancelBookingOnPollFailure order
-                        Redis.del pollKey
-                      else
-                        if attempt >= maxAttempts
-                          then do
-                            logError $ "PaytmEDC poll: Exhausted " <> show maxAttempts <> " attempts for order " <> orderId.getId <> " - status " <> show resolvedStatus <> ". Cancelling booking."
-                            cancelBookingOnPollFailure order
-                            Redis.del pollKey
-                          else go pollKey (attempt + 1) maxAttempts pollIntervalSec maxConsecutiveFailures 0
-
-    cancelBookingOnPollFailure :: DOrder.PaymentOrder -> Flow ()
-    cancelBookingOnPollFailure paymentOrder = do
-      case paymentOrder.domainEntityId of
-        Just bookingIdText -> do
-          let bookingId = Id bookingIdText :: Id DRB.Booking
-          mbBooking <- QRideB.findById bookingId
-          case mbBooking of
-            Just booking -> do
-              -- Only cancel if booking is still in a cancellable state (not confirmed/started/completed)
-              if booking.status `elem` [SRB.NEW, SRB.AWAITING_REASSIGNMENT]
-                then do
-                  let cancelReq =
-                        DCancel.CancelReq
-                          { reasonCode = CancellationReasonCode "Paytm EDC status check failed: unable to verify payment status",
-                            reasonStage = OnInit,
-                            additionalInfo = Just "Payment status polling failed repeatedly - unable to verify payment status",
-                            reallocate = Nothing,
-                            blockOnCancellationRate = Nothing,
-                            abortPaytmEdc = Nothing
-                          }
-                  eitherCancelResult <- withTryCatch "PaytmEDC:CancelBookingOnPollFailure" $ DCancel.cancel booking Nothing cancelReq SBCR.ByApplication
-                  case eitherCancelResult of
-                    Right dCancelRes -> do
-                      void $ QRideB.updateStatus booking.riderId booking.id SRB.CANCELLED
-                      void $ QBPL.makeAllInactiveByBookingId booking.id
-                      void $ withTryCatch "PaytmEDC:refundBookingDeposit" $ BookingDeposit.refundBookingDeposit booking
-                      void . withShortRetry $ CallBPP.cancelV2 booking.merchantId dCancelRes.bppUrl =<< CancelACL.buildCancelReqV2 dCancelRes Nothing
-                      logInfo $ "PaytmEDC poll: Successfully cancelled booking " <> bookingIdText <> " due to poll failures"
-                    Left cancelErr -> logError $ "PaytmEDC poll: Failed to cancel booking " <> bookingIdText <> ": " <> show cancelErr
-                else logInfo $ "PaytmEDC poll: Booking " <> bookingIdText <> " already in non-cancellable state: " <> show booking.status
-            Nothing -> logError $ "PaytmEDC poll: Booking not found for domainEntityId: " <> bookingIdText
-        Nothing -> logError $ "PaytmEDC poll: PaymentOrder " <> paymentOrder.id.getId <> " has no domainEntityId, cannot cancel booking"
-
--- | Abort an in-flight Paytm EDC transaction for a booking, if one exists.
--- Should be called when a dashboard cancel is initiated for a BoothOnline booking
--- that had payment-before-confirm enabled (i.e. an EDC popup was already sent to the machine).
--- This is fire-and-forget; failures are logged but do not block the cancel flow.
-abortPaytmEdcIfActive :: Id DRB.Booking -> Flow ()
-abortPaytmEdcIfActive bookingId = do
-  mbPaymentOrder <- QOrder.findByDomainEntityIdAndServiceType bookingId.getId DOrder.RideBooking
-  case mbPaymentOrder of
-    Nothing -> logInfo $ "abortPaytmEdc: No payment order found for booking " <> bookingId.getId
-    Just paymentOrder -> do
-      let isRideBookingOrder = fromMaybe DOrder.Normal paymentOrder.paymentServiceType == DOrder.RideBooking
-          isPending = paymentOrder.paymentFulfillmentStatus == Just DPayment.FulfillmentPending
-      if not (isRideBookingOrder && isPending)
-        then logInfo $ "abortPaytmEdc: Order " <> paymentOrder.id.getId <> " is not a pending RideBooking order, skipping abort"
-        else case paymentOrder.paytmTid of
-          Nothing -> logInfo $ "abortPaytmEdc: No paytmTid on order " <> paymentOrder.id.getId <> ", skipping abort"
-          Just _paytmTid -> do
-            let merchantId = cast @DPayment.Merchant @DM.Merchant paymentOrder.merchantId
-                mbMerchantOperatingCityId = cast @DPayment.MerchantOperatingCity @DMOC.MerchantOperatingCity <$> paymentOrder.merchantOperatingCityId
-            case mbMerchantOperatingCityId of
-              Nothing -> logError $ "abortPaytmEdc: No merchantOperatingCityId on order " <> paymentOrder.id.getId <> ", cannot abort"
-              Just merchantOperatingCityId -> do
-                let abortReq =
-                      Payment.OrderStatusReq
-                        { orderShortId = paymentOrder.shortId.getShortId,
-                          orderId = paymentOrder.id.getId,
-                          transactionDateTime = Just paymentOrder.createdAt,
-                          terminalId = paymentOrder.paytmTid
-                        }
-                logInfo $ "abortPaytmEdc: Aborting Paytm EDC for order " <> paymentOrder.id.getId
-                eitherResult <-
-                  withTryCatch "PaytmEDC:Abort" $
-                    Payment.abortOrder merchantId merchantOperatingCityId Nothing DOrder.RideBooking Nothing Nothing Nothing abortReq
-                case eitherResult of
-                  Left err -> logError $ "abortPaytmEdc: Abort call failed for order " <> paymentOrder.id.getId <> ": " <> show err
-                  Right _ -> logInfo $ "abortPaytmEdc: Abort successful for order " <> paymentOrder.id.getId
+  DPayment.createOrderService commonMerchantId (Just $ cast person.merchantOperatingCityId) commonPersonId Nothing Nothing Payment.Normal isMetroTestTransaction createOrderReq createOrderCall False Nothing False >>= fromMaybeM (InternalError "Order expired please try again")
 
 -- | Get payment status by booking id. With Paytm EDC callback, confirm is triggered server-side on success; this is optional (UI refresh / fallback only).
 getRideBookingPaymentStatusByBookingId ::
@@ -1006,7 +308,6 @@ fetchPaymentServiceConfig merchantShortId mbCity mbServiceType mbPlaceId service
     Just (DMSC.PassPaymentServiceConfig vsc) -> pure vsc
     Just (DMSC.ParkingPaymentServiceConfig vsc) -> pure vsc
     Just (DMSC.DepositPaymentServiceConfig vsc) -> pure vsc
-    Just (DMSC.JuspayWalletServiceConfig vsc) -> pure vsc
     _ -> throwError $ InternalError "Unknown Service Config"
   where
     getPaymentServiceByType = \case
@@ -1018,7 +319,6 @@ fetchPaymentServiceConfig merchantShortId mbCity mbServiceType mbPlaceId service
       Just Payment.FRFSPassPurchase -> DMSC.PassPaymentService service
       Just Payment.ParkingBooking -> DMSC.ParkingPaymentService service
       Just DOrder.BookingDeposit -> DMSC.DepositPaymentService service
-      Just DOrder.Wallet -> DMSC.JuspayWalletService service
       Just DOrder.RideBooking -> DMSC.PaymentService service
       _ -> DMSC.PaymentService service
 
@@ -1063,25 +363,9 @@ juspayWebhookHandler merchantShortId mbCity mbServiceType mbPlaceId authData val
           fulfillmentHandler = mkFulfillmentHandler paymentServiceType (cast paymentOrder.merchantId) paymentOrder.id
       SPayment.orderStatusHandler merchantOperatingCity.id fulfillmentHandler paymentServiceType paymentOrder orderStatusCall
 
--- | Idempotent: confirm ride booking after payment success. Single place for Paytm EDC callback and rideBookingOrderStatusHandler.
-confirmRideBookingFromPaymentOrder :: DOrder.PaymentOrder -> Flow (DPayment.PaymentFulfillmentStatus, Maybe Text, Maybe Text)
-confirmRideBookingFromPaymentOrder paymentOrder = do
-  bookingIdText <- paymentOrder.domainEntityId & fromMaybeM (InvalidRequest "RideBooking order has no domainEntityId")
-  let bookingId = Id bookingIdText :: Id DRB.Booking
-      confirmLockKey = "RideBooking:Confirm:" <> bookingIdText
-      confirmTriggeredKey = "RideBooking:ConfirmTriggered:" <> bookingIdText
-  Redis.whenWithLockRedis confirmLockKey 60 $ do
-    alreadyTriggered <- Redis.get @Text confirmTriggeredKey
-    unless (alreadyTriggered == Just "1") $ do
-      onInitRes <- DOnInit.buildOnInitResFromBooking bookingId
-      confirmReq <- ACL.buildConfirmReqV2 onInitRes
-      void . withShortRetry $ CallBPP.confirmV2 onInitRes.bppUrl confirmReq onInitRes.merchant.id
-      Redis.setExp confirmTriggeredKey ("1" :: Text) 86400
-  pure (DPayment.FulfillmentSucceeded, Just bookingIdText, Nothing)
-
 -- | Paytm EDC callback. The route is unauthenticated and Paytm's checksum is not verified, so nothing in
 -- the body is trusted: it only names the order. Its real status is fetched from Paytm and fulfilled from
--- that, exactly as the background poller ('pollPaytmEdcPaymentStatus') does.
+-- that, exactly as the terminal poll in SharedLogic.RiderPayment.BeforeConfirm does.
 paytmEdcCallbackHandler :: PaytmEdcCallbackReq -> Flow AckResponse
 paytmEdcCallbackHandler req = do
   -- merchantRefereneceNo is our orderId (UUID) we sent to Paytm
@@ -1098,19 +382,6 @@ paytmEdcCallbackHandler req = do
   Redis.whenWithLockRedis lockKey 60 $
     void $ SPayment.syncOrderStatus fulfillmentHandler (cast paymentOrder.merchantId) (cast paymentOrder.personId) paymentOrder
   pure Ack
-
-rideBookingOrderStatusHandler ::
-  Id DOrder.PaymentOrder ->
-  Id DM.Merchant ->
-  DPayment.PaymentStatusResp ->
-  Flow (DPayment.PaymentFulfillmentStatus, Maybe Text, Maybe Text)
-rideBookingOrderStatusHandler orderId _merchantId paymentStatusResp = do
-  status <- DPayment.getTransactionStatus paymentStatusResp
-  case status of
-    Payment.CHARGED -> do
-      paymentOrder <- QOrder.findById orderId >>= fromMaybeM (PaymentOrderNotFound orderId.getId)
-      confirmRideBookingFromPaymentOrder paymentOrder
-    _ -> pure (DPayment.FulfillmentPending, Nothing, Nothing)
 
 -- | Webhook path for ticket orders (the ticket booking id is the order id); other Normal orders, such as ride payments, keep the fallback.
 ticketBookingOrderStatusHandler :: Id DOrder.PaymentOrder -> Id DM.Merchant -> DPayment.PaymentStatusResp -> Flow (DPayment.PaymentFulfillmentStatus, Maybe Text, Maybe Text)
@@ -1129,24 +400,28 @@ ticketBookingOrderStatusHandler orderId merchantId paymentStatusResp =
         DTB.RefundInitiated -> pure (DPayment.FulfillmentRefundInitiated, Just booking.id.getId, Nothing)
         _ -> SPayment.fallbackOrderStatusHandler paymentStatusResp
 
+-- | The fulfilment handler of an order: ride-hailing orders go to the rider payment webhook, every
+--   other service keeps its own.
 mkFulfillmentHandler :: Payment.PaymentServiceType -> Id DM.Merchant -> Id DOrder.PaymentOrder -> SPayment.FulfillmentStatusHandler Flow
-mkFulfillmentHandler paymentServiceType merchantId orderId paymentStatusResp = case paymentServiceType of
-  DOrder.FRFSBooking -> FRFSTicketService.frfsOrderStatusHandler merchantId paymentStatusResp JMU.switchFRFSQuoteTierUtil
-  DOrder.FRFSBusBooking -> FRFSTicketService.frfsOrderStatusHandler merchantId paymentStatusResp JMU.switchFRFSQuoteTierUtil
-  DOrder.FRFSMultiModalBooking -> FRFSTicketService.frfsOrderStatusHandler merchantId paymentStatusResp JMU.switchFRFSQuoteTierUtil
-  DOrder.FRFSPassPurchase -> do
-    status <- DPayment.getTransactionStatus paymentStatusResp
-    Pass.passOrderStatusHandler orderId merchantId status
-  DOrder.ParkingBooking -> do
-    status <- DPayment.getTransactionStatus paymentStatusResp
-    ParkingBooking.parkingBookingOrderStatusHandler orderId merchantId status
-  DOrder.BBPS -> do
-    paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler merchantId paymentStatusResp
-    pure (paymentFulfillStatus, Nothing, Nothing)
-  DOrder.RideBooking -> rideBookingOrderStatusHandler orderId merchantId paymentStatusResp
-  DOrder.BookingDeposit -> bookingDepositOrderStatusHandler False orderId merchantId paymentStatusResp
-  DOrder.Normal -> ticketBookingOrderStatusHandler orderId merchantId paymentStatusResp
-  _ -> SPayment.fallbackOrderStatusHandler paymentStatusResp
+mkFulfillmentHandler paymentServiceType merchantId orderId paymentStatusResp = case Webhook.rideHailingFulfillmentHandler paymentServiceType merchantId orderId of
+  Just rideHailing -> rideHailing paymentStatusResp
+  Nothing -> otherServices
+  where
+    otherServices = case paymentServiceType of
+      DOrder.FRFSBooking -> FRFSTicketService.frfsOrderStatusHandler merchantId paymentStatusResp JMU.switchFRFSQuoteTierUtil
+      DOrder.FRFSBusBooking -> FRFSTicketService.frfsOrderStatusHandler merchantId paymentStatusResp JMU.switchFRFSQuoteTierUtil
+      DOrder.FRFSMultiModalBooking -> FRFSTicketService.frfsOrderStatusHandler merchantId paymentStatusResp JMU.switchFRFSQuoteTierUtil
+      DOrder.FRFSPassPurchase -> do
+        status <- DPayment.getTransactionStatus paymentStatusResp
+        Pass.passOrderStatusHandler orderId merchantId status
+      DOrder.ParkingBooking -> do
+        status <- DPayment.getTransactionStatus paymentStatusResp
+        ParkingBooking.parkingBookingOrderStatusHandler orderId merchantId status
+      DOrder.BBPS -> do
+        paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler merchantId paymentStatusResp
+        pure (paymentFulfillStatus, Nothing, Nothing)
+      DOrder.Normal -> ticketBookingOrderStatusHandler orderId merchantId paymentStatusResp
+      _ -> SPayment.fallbackOrderStatusHandler paymentStatusResp
 
 mkOrderStatusCheckKey :: Text -> Payment.TransactionStatus -> Text
 mkOrderStatusCheckKey orderId status = "lockKey:orderId:" <> orderId <> ":status" <> show status
@@ -1247,129 +522,17 @@ stripeWebhookAction paymentMode merchantOperatingCityId resp respDump = do
         refundsId <- (Id @DRefunds.Refunds <$>) $ refundInfo.refundsId & fromMaybeM (InvalidRequest "refundsId not found")
         Redis.whenWithLockRedis (DRidePayment.refundRequestProccessingKey orderId) 60 $ do
           void $ DPayment.stripeWebhookService commonMerchantOperatingCityId resp respDump stripeWebhookData
-          QRefundRequest.findByRefundsId (Just refundsId) >>= \case
-            Nothing -> logInfo $ "No refund request found for update in webhook with refundsId: " <> refundsId.getId
-            Just refundRequest -> do
-              let updStatus = SPayment.refundStatusToRequestStatus refundInfo.status
-              DRidePayment.processRefundResult refundRequest updStatus Nothing
+          -- the gateway's answer lands through the kernel transfer of this attempt; the refund
+          -- request, the ride, the invoice and the BPP follow it
+          Refund.landAttempt Refund.fullAfterEffects refundsId refundInfo.status False
         pure Ack
       DPayment.OrderTxnWebhookData (_mbOrderShortId, orderTxn) -> do
         ackResp <- DPayment.stripeWebhookService commonMerchantOperatingCityId resp respDump stripeWebhookData
         whenJust _mbOrderShortId $ \orderShortId -> do
           mbOrder <- QOrder.findByShortId (ShortId orderShortId)
-          whenJust mbOrder $ \order ->
-            withRideIdFromOrderObj order $ \rideId -> do
-              let status = orderTxn.transactionStatus
-              pendingEntries <- RidePaymentFinance.findUnsettledRidePaymentEntries rideId
-              case pendingEntries of
-                [] -> pure ()
-                (firstEntry : _) -> do
-                  let entryIds = map (.id) pendingEntries
-                  case status of
-                    KPayment.CHARGED -> do
-                      let ctx =
-                            RidePaymentFinance.buildRiderFinanceCtx
-                              order.merchantId.getId
-                              (maybe "" (.getId) order.merchantOperatingCityId)
-                              firstEntry.currency
-                              True
-                              order.personId.getId
-                              rideId
-                              Nothing
-                              Nothing
-                              Nothing
-                      RidePaymentFinance.settleRidePaymentLedger ctx entryIds RidePaymentFinance.settledReasonRidePayment
-                        >>= \case
-                          Right () -> logInfo $ "Settled " <> show (length entryIds) <> " pending ledger entries via webhook for ride: " <> rideId
-                          Left err -> logError $ "Webhook failed to settle ledger entries for ride " <> rideId <> ": " <> show err
-                    KPayment.CANCELLED -> logInfo $ "Payment intent cancelled via webhook for ride: " <> rideId <> ", " <> show (length entryIds) <> " unsettled ledger entries left as is"
-                    _ -> pure ()
+          whenJust mbOrder $ \order -> case orderTxn.transactionStatus of
+            KPayment.CHARGED -> Webhook.onRideHailingOrderCharged order
+            KPayment.CANCELLED -> logInfo $ "payment intent cancelled via webhook for order " <> order.id.getId <> "; its holds are released by the cancellation flow"
+            _ -> pure ()
         pure ackResp
       _ -> DPayment.stripeWebhookService commonMerchantOperatingCityId resp respDump stripeWebhookData
-
-withRideIdFromOrderObj :: DOrder.PaymentOrder -> (Text -> Flow ()) -> Flow ()
-withRideIdFromOrderObj order action =
-  whenJust order.domainEntityId $ \rideId ->
-    unless (Data.Text.null rideId) $ action rideId
-
------------------------------------------ wallet apis -----------------------------------------------------
-
-postWalletRecharge ::
-  (Id DP.Person, Id DM.Merchant) ->
-  PaymentAPI.WalletRechargeReq ->
-  Flow Payment.CreateOrderResp
-postWalletRecharge (personId, merchantId) req = do
-  person <- QP.findById personId >>= fromMaybeM (PersonNotFound "personId")
-  paymentOrderId <- generateGUID
-  operationId <- generateShortId
-  personEmail <- mapM decrypt person.email
-  personPhone <- person.mobileNumber & fromMaybeM (PersonFieldNotPresent "mobileNumber") >>= decrypt
-  nwAddress <- asks (.nwAddress)
-  let paymentRules =
-        Payment.PaymentRules
-          { paymentFlows =
-              Payment.PaymentFlows
-                { loyaltyOsTopup =
-                    Payment.PaymentFlowStatus
-                      { status = "REQUIRED",
-                        info = Payment.PaymentFlowInfo {programId = req.programId}
-                      }
-                }
-          }
-  udf1 <- SLUtils.getPersonUdf1 person
-  offerBasket <- Payment.mkOfferBasket merchantId person.merchantOperatingCityId Nothing DOrder.Wallet (fromIntegral req.pointsAmount) 1
-  let createOrderReq =
-        Payment.CreateOrderReq
-          { orderId = paymentOrderId,
-            orderShortId = operationId.getShortId,
-            amount = fromIntegral req.pointsAmount,
-            customerId = person.id.getId,
-            customerEmail = fromMaybe "growth@nammayatri.in" personEmail,
-            customerPhone = personPhone,
-            customerFirstName = person.firstName,
-            customerLastName = person.lastName,
-            createMandate = Nothing,
-            mandateMaxAmount = Nothing,
-            mandateFrequency = Nothing,
-            mandateEndDate = Nothing,
-            mandateStartDate = Nothing,
-            optionsGetUpiDeepLinks = Nothing,
-            metadataExpiryInMins = Nothing,
-            metadataGatewayReferenceId = Nothing,
-            webhookUrl = Just nwAddress,
-            splitSettlementDetails = Nothing,
-            basket = offerBasket,
-            paymentRules = Just paymentRules,
-            autoRefundPostSuccess = Nothing,
-            paymentFilter = Nothing,
-            udf1 = udf1,
-            udf2 = Nothing,
-            udf3 = Nothing
-          }
-
-  let commonMerchantId = cast @DM.Merchant @DPayment.Merchant merchantId
-      commonPersonId = cast @DP.Person @DPayment.Person personId
-      commonMerchantOperatingCityId = cast @DMOC.MerchantOperatingCity @DPayment.MerchantOperatingCity person.merchantOperatingCityId
-      createOrderCall = Payment.createOrder merchantId person.merchantOperatingCityId Nothing DOrder.Wallet (Just person.id.getId) person.clientSdkVersion Nothing
-  mbPaymentOrderValidTill <- Payment.getPaymentOrderValidity merchantId person.merchantOperatingCityId Nothing DOrder.Wallet
-  isMetroTestTransaction <- asks (.isMetroTestTransaction)
-  mbOrderResp <- DPayment.createOrderService commonMerchantId (Just commonMerchantOperatingCityId) commonPersonId mbPaymentOrderValidTill Nothing DOrder.Wallet isMetroTestTransaction createOrderReq createOrderCall Nothing False Nothing False
-  orderResp <- mbOrderResp & fromMaybeM (InternalError "Failed to create payment order")
-  pure orderResp
-
-getWalletBalance ::
-  (Id DP.Person, Id DM.Merchant) ->
-  Flow Wallet.WalletBalanceData
-getWalletBalance (personId, merchantId) = do
-  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  personWallet <- QPersonWallet.findByPersonId personId.getId >>= fromMaybeM (InternalError $ "Person wallet not found for personId: " <> show personId.getId)
-  let merchantOperatingCityId = person.merchantOperatingCityId
-  let walletBalanceReq = Wallet.WalletBalanceReq {customerId = personWallet.personId, requireHistory = Just True}
-      walletBalanceCall = TWallet.walletBalance merchantId merchantOperatingCityId
-  walletBalanceResp <- DPayment.walletBalanceService walletBalanceReq walletBalanceCall
-  case walletBalanceResp.success of
-    True -> do
-      now <- getCurrentTime
-      QPersonWallet.updateByPrimaryKey personWallet {DPersonWallet.pointsAmount = walletBalanceResp.walletData.pointsAmount, DPersonWallet.cashAmount = walletBalanceResp.walletData.cashAmount, DPersonWallet.expiredBalance = walletBalanceResp.walletData.expiredBalance, DPersonWallet.cashFromPointsRedemption = walletBalanceResp.walletData.cashFromPointsRedemption, DPersonWallet.usablePointsAmount = walletBalanceResp.walletData.usablePointsAmount, DPersonWallet.usableCashAmount = walletBalanceResp.walletData.usableCashAmount, DPersonWallet.updatedAt = now}
-      return walletBalanceResp.walletData
-    False -> throwError (InternalError $ "Failed to get wallet balance for personId: " <> show personId.getId)

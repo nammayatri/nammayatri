@@ -32,6 +32,7 @@ data RiderPreferredOption
   | PublicTransport
   | FixedRoute
   | EasyBooking -- new destination-less, Regular/Progressive-fare category; fully derived, no hand-written instances to update
+  | SharedRoute -- a seat on a shared-route run (corporate shuttle): the rider's leg from their stop, never a search the rider typed; funnel queries split it out by this value
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(mkBeamInstancesForEnumAndList ''RiderPreferredOption)

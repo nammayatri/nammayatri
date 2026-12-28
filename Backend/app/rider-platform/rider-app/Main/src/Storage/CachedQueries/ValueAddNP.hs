@@ -15,6 +15,7 @@
 
 module Storage.CachedQueries.ValueAddNP
   ( isValueAddNP,
+    getValueAddNPList,
   )
 where
 

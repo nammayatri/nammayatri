@@ -14,7 +14,7 @@ INSERT INTO atlas_app.merchant_push_notification (
     updated_at
 )
 SELECT
-    'TRIGGER_FCM',
+    'TRIP_UPDATED',
     'RIDE_FARE_UPDATED',
     moc.merchant_id,
     moc.id,

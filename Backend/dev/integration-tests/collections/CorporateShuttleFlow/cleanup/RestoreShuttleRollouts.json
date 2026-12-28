@@ -1,0 +1,40 @@
+{
+ "info": {
+  "name": "Restore corporate shuttle rollouts",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+ },
+ "item": [
+  {
+   "name": "Restore RiderConfig Rollout (BAP)",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
+    "body": {
+     "mode": "raw",
+     "raw": "{{_shuttle_rider_rollout_snapshot}}"
+    }
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('RiderConfig rollout restored', function () { pm.response.to.have.status(200); });"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

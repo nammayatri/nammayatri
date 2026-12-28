@@ -7,7 +7,6 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
@@ -16,7 +15,6 @@ import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Lib.Types.SpecialLocation
 import Servant
-import Servant.Client
 
 data PricingAdjustment = PricingAdjustment
   { adjustmentId :: Kernel.Types.Id.Id Dashboard.Common.FareAdjustment,
@@ -127,43 +125,25 @@ data PricingAdjustmentStatusReq = PricingAdjustmentStatusReq {status :: PricingA
 instance Kernel.Types.HideSecrets.HideSecrets PricingAdjustmentStatusReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("pricingAdjustment" :> (GetPricingAdjustmentList :<|> PostPricingAdjustmentCreate :<|> PostPricingAdjustmentUpdate :<|> PostPricingAdjustmentStatus :<|> PostPricingAdjustmentPreview :<|> GetPricingAdjustmentResults))
+type GetPricingAdjustmentList = "list" :> Get '[JSON] PricingAdjustmentListRes
 
-type GetPricingAdjustmentList = ("list" :> Get '[JSON] PricingAdjustmentListRes)
-
-type PostPricingAdjustmentCreate = ("create" :> ReqBody '[JSON] PricingAdjustmentReq :> Post '[JSON] PricingAdjustmentRes)
+type PostPricingAdjustmentCreate = "create" :> ReqBody '[JSON] PricingAdjustmentReq :> Post '[JSON] PricingAdjustmentRes
 
 type PostPricingAdjustmentUpdate =
-  ( Capture "adjustmentId" (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment) :> "update" :> ReqBody '[JSON] PricingAdjustmentReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "adjustmentId" (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment) :> "update" :> ReqBody '[JSON] PricingAdjustmentReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
 type PostPricingAdjustmentStatus =
-  ( Capture "adjustmentId" (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment) :> "status" :> ReqBody '[JSON] PricingAdjustmentStatusReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "adjustmentId" (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment) :> "status" :> ReqBody '[JSON] PricingAdjustmentStatusReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type PostPricingAdjustmentPreview = ("preview" :> ReqBody '[JSON] PricingAdjustmentPreviewReq :> Post '[JSON] PricingAdjustmentPreviewRes)
+type PostPricingAdjustmentPreview = "preview" :> ReqBody '[JSON] PricingAdjustmentPreviewReq :> Post '[JSON] PricingAdjustmentPreviewRes
 
-type GetPricingAdjustmentResults = (Capture "adjustmentId" (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment) :> "results" :> Get '[JSON] PricingAdjustmentResultsRes)
-
-data PricingAdjustmentAPIs = PricingAdjustmentAPIs
-  { getPricingAdjustmentList :: EulerHS.Types.EulerClient PricingAdjustmentListRes,
-    postPricingAdjustmentCreate :: PricingAdjustmentReq -> EulerHS.Types.EulerClient PricingAdjustmentRes,
-    postPricingAdjustmentUpdate :: Kernel.Types.Id.Id Dashboard.Common.FareAdjustment -> PricingAdjustmentReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postPricingAdjustmentStatus :: Kernel.Types.Id.Id Dashboard.Common.FareAdjustment -> PricingAdjustmentStatusReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postPricingAdjustmentPreview :: PricingAdjustmentPreviewReq -> EulerHS.Types.EulerClient PricingAdjustmentPreviewRes,
-    getPricingAdjustmentResults :: Kernel.Types.Id.Id Dashboard.Common.FareAdjustment -> EulerHS.Types.EulerClient PricingAdjustmentResultsRes
-  }
-
-mkPricingAdjustmentAPIs :: (Client EulerHS.Types.EulerClient API -> PricingAdjustmentAPIs)
-mkPricingAdjustmentAPIs pricingAdjustmentClient = (PricingAdjustmentAPIs {..})
-  where
-    getPricingAdjustmentList :<|> postPricingAdjustmentCreate :<|> postPricingAdjustmentUpdate :<|> postPricingAdjustmentStatus :<|> postPricingAdjustmentPreview :<|> getPricingAdjustmentResults = pricingAdjustmentClient
+type GetPricingAdjustmentResults = Capture "adjustmentId" (Kernel.Types.Id.Id Dashboard.Common.FareAdjustment) :> "results" :> Get '[JSON] PricingAdjustmentResultsRes
 
 data PricingAdjustmentUserActionType
   = GET_PRICING_ADJUSTMENT_LIST

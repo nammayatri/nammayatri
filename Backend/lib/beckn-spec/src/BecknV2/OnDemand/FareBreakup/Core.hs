@@ -17,6 +17,7 @@ module BecknV2.OnDemand.FareBreakup.Core
     fixedPriceChargeCodes,
     clampDiscount,
     clampOfferDiscount,
+    collectPaymentPayable,
     includedChargesDiscountLines,
     chargesDiscountTotal,
     rateCardLineTitle,
@@ -203,6 +204,19 @@ clampOfferDiscount :: Maybe [Text] -> HighPrecMoney -> [BreakupLine] -> HighPrec
 clampOfferDiscount Nothing fare ls discount = clampDiscount fare ls discount
 clampOfferDiscount (Just includedCharges) fare ls discount =
   max 0 (min discount (discountableAmount fare ls + linesAmount (maybe False (`elem` includedCharges) . offerChargeCode) ls))
+
+-- | Collect payment: what the rider pays for a mid-ride fare snapshot, the fare minus the offer discount (never
+--   below 0) plus the tip. The driver side (amount to collect) and the rider side (payable, push) both use this,
+--   so the two apps always show the same number.
+collectPaymentPayable ::
+  -- | The fare, before the offer discount.
+  HighPrecMoney ->
+  -- | Offer discount.
+  Maybe HighPrecMoney ->
+  -- | Tip.
+  Maybe HighPrecMoney ->
+  HighPrecMoney
+collectPaymentPayable fare mbDiscount mbTip = max 0 (fare - fromMaybe 0 mbDiscount) + fromMaybe 0 mbTip
 
 -- | The part of a fixed-price discount above the discountable amount, taken off the lines of the charges the
 --   offer includes: toll, parking, airport entry fee, cancellation fee, platform fee, then the rest, each charge

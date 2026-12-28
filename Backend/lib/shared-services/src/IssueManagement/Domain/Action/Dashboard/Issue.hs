@@ -122,7 +122,7 @@ issueCategoryList merchantShortId city issueHandle identifier = do
     mkIssueCategory (issueCategory, issueTranslation) =
       Common.IssueCategoryRes
         { issueCategoryId = cast issueCategory.id,
-          label = issueCategory.category & T.toUpper & T.replace " " "_",
+          label = fromMaybe (issueCategory.category & T.toUpper & T.replace " " "_") issueCategory.label,
           category = fromMaybe issueCategory.category $ issueTranslation <&> (.translation),
           logoUrl = issueCategory.logoUrl,
           categoryType = issueCategory.categoryType,
@@ -292,6 +292,8 @@ createIssueReportV2 _merchantShortId _city Common.IssueReportReqV2 {..} issueHan
             issueFlowType = Nothing,
             submitLabel = Nothing,
             additionalTicketIds = Nothing,
+            ticketDisplayId = Nothing,
+            xyneChannelId = Nothing,
             ticketFormFields = Nothing,
             scheduledBookingTransactionId = Nothing,
             ..
@@ -362,7 +364,7 @@ issueList merchantShortId opCity mbLimit mbOffset mbStatus mbCategoryId mbCatego
     mkIssueReport issueReport = do
       mbCategory <- forM issueReport.categoryId $ \catId -> CQIC.findById catId identifier >>= fromMaybeM (IssueCategoryNotFound catId.getId)
       let categoryText = fromMaybe (maybe "" (.category) mbCategory) issueReport.categoryName
-      unread <- B.runInReplica $ QCM.countUnread issueReport.id DCM.SENDER_RIDER
+      unread <- B.runInReplica $ QCM.countUnread issueReport.id (UIR.chatSenderTypeFor identifier)
       pure $
         Common.IssueReportListItem
           { issueReportId = cast issueReport.id,
@@ -436,8 +438,9 @@ issueInfo merchantShortId opCity mbIssueReportId mbIssueReportShortId issueHandl
           >>= fromMaybeM (IssueConfigNotFound merchantOpCityId.getId)
       issueChats <- case identifier of
         CUSTOMER -> Just <$> UIR.recreateIssueChats issueReport issueConfig Nothing ENGLISH identifier
-        _ -> return Nothing
-      unread <- B.runInReplica $ QCM.countUnread issueReport.id DCM.SENDER_RIDER
+        DRIVER -> Just <$> UIR.recreateIssueChats issueReport issueConfig Nothing ENGLISH identifier
+        IGM -> return Nothing
+      unread <- B.runInReplica $ QCM.countUnread issueReport.id (UIR.chatSenderTypeFor identifier)
       pure $
         Common.IssueInfoDRes
           { issueReportId = cast issueReport.id,
@@ -1528,7 +1531,7 @@ getCategoryDetail merchantShortId city categoryId mbLanguage issueHandle identif
     mkIssueCategoryRes issueCategory mbTranslation =
       Common.IssueCategoryRes
         { issueCategoryId = cast issueCategory.id,
-          label = issueCategory.category & T.toUpper & T.replace " " "_",
+          label = fromMaybe (issueCategory.category & T.toUpper & T.replace " " "_") issueCategory.label,
           category = fromMaybe issueCategory.category $ mbTranslation <&> (.translation),
           logoUrl = issueCategory.logoUrl,
           categoryType = issueCategory.categoryType,
@@ -1762,7 +1765,7 @@ previewCategoryFlow merchantShortId city categoryId mbLanguage issueHandle ident
     mkIssueCategoryResForPreview issueCategory mbTranslation =
       Common.IssueCategoryRes
         { issueCategoryId = cast issueCategory.id,
-          label = issueCategory.category & T.toUpper & T.replace " " "_",
+          label = fromMaybe (issueCategory.category & T.toUpper & T.replace " " "_") issueCategory.label,
           category = fromMaybe issueCategory.category $ mbTranslation <&> (.translation),
           logoUrl = issueCategory.logoUrl,
           categoryType = issueCategory.categoryType,
@@ -2481,12 +2484,13 @@ markDashboardChatRead ::
   Context.City ->
   Id DIR.IssueReport ->
   ServiceHandle m ->
+  Identifier ->
   Common.MarkChatReadByUserReq ->
   m APISuccess
-markDashboardChatRead merchantShortId opCity issueReportId issueHandle req = do
+markDashboardChatRead merchantShortId opCity issueReportId issueHandle identifier req = do
   issueReport <- QIR.findById issueReportId >>= fromMaybeM (IssueReportDoesNotExist issueReportId.getId)
   _merchantOpCity <- checkMerchantCityAccess merchantShortId opCity issueReport Nothing issueHandle
-  QCM.markReadUpTo issueReportId DCM.SENDER_RIDER req.upTo
+  QCM.markReadUpTo issueReportId (UIR.chatSenderTypeFor identifier) req.upTo
   pure Success
 
 ---------------------------------------------------------

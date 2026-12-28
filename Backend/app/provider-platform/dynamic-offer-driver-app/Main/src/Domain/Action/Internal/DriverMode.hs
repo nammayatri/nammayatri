@@ -27,6 +27,7 @@ import qualified Domain.Types.TransporterConfig as DTC
 import Environment
 import EulerHS.Prelude
 import qualified Kernel.Storage.Clickhouse.Config as CH
+import qualified Kernel.Storage.ClickhouseV2 as CHV2
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
@@ -160,7 +161,7 @@ incrementFleetOperatorStatusKeyForDriver ::
   Text ->
   Maybe DDFS.DriverFlowStatus ->
   m ()
-incrementFleetOperatorStatusKeyForDriver = updateAtomicallyFleetOperatorStatusKeyForDriver Redis.incr
+incrementFleetOperatorStatusKeyForDriver = updateAtomicallyFleetOperatorStatusKeyForDriver (Redis.incr Redis.ApproxCounter)
 
 decrementFleetOperatorStatusKeyForDriver ::
   ( MonadFlow m,
@@ -174,7 +175,7 @@ decrementFleetOperatorStatusKeyForDriver ::
   Text ->
   Maybe DDFS.DriverFlowStatus ->
   m ()
-decrementFleetOperatorStatusKeyForDriver = updateAtomicallyFleetOperatorStatusKeyForDriver Redis.decr
+decrementFleetOperatorStatusKeyForDriver = updateAtomicallyFleetOperatorStatusKeyForDriver (Redis.decr Redis.ApproxCounter)
 
 updateAtomicallyOperatorStatusKeyForFleetOwner ::
   ( MonadFlow m,
@@ -244,7 +245,7 @@ incrementOperatorStatusKeyForFleetOwner ::
   Text ->
   Text ->
   m ()
-incrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFleetOwner Redis.incrby
+incrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFleetOwner (Redis.incrby Redis.ApproxCounter)
 
 decrementOperatorStatusKeyForFleetOwner ::
   ( MonadFlow m,
@@ -257,7 +258,7 @@ decrementOperatorStatusKeyForFleetOwner ::
   Text ->
   Text ->
   m ()
-decrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFleetOwner Redis.decrby
+decrementOperatorStatusKeyForFleetOwner = updateAtomicallyOperatorStatusKeyForFleetOwner (Redis.decrby Redis.ApproxCounter)
 
 -- | Common function to update both the fleet/operator status key and the driver activity in the DB
 updateDriverModeAndFlowStatus ::
@@ -268,6 +269,7 @@ updateDriverModeAndFlowStatus ::
     Metrics.CoreMetrics m,
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    CHV2.HasClickhouseEnv CHV2.ATLAS_KAFKA m,
     HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Redis.HedisLTSFlowEnv r
@@ -299,6 +301,7 @@ forceDriverOfflineOnVehicleChange ::
     Metrics.CoreMetrics m,
     HasField "serviceClickhouseCfg" r CH.ClickhouseCfg,
     HasField "serviceClickhouseEnv" r CH.ClickhouseEnv,
+    CHV2.HasClickhouseEnv CHV2.ATLAS_KAFKA m,
     HasKafkaProducer r,
     HasField "ijBehaviorTickPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
     Redis.HedisLTSFlowEnv r

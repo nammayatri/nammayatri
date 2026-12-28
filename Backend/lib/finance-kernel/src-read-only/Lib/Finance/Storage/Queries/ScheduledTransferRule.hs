@@ -16,29 +16,31 @@ import qualified Lib.Finance.Storage.Beam.BeamFlow
 import qualified Lib.Finance.Storage.Beam.ScheduledTransferRule as Beam
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule] -> m ()
 createMany = traverse_ create
 
-findAllByCity :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule])
+findAllByCity :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule]
 findAllByCity merchantOperatingCityId = do findAllWithKV [Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOperatingCityId]
 
 findById ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule -> m (Maybe Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule ->
+  m (Maybe Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByName :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Text -> Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule))
+findByName :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule)
 findByName merchantOperatingCityId name = do findOneWithKV [Se.And [Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOperatingCityId, Se.Is Beam.name $ Se.Eq name]]
 
 findByPrimaryKey ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule -> m (Maybe Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule ->
+  m (Maybe Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTransferRule {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -60,6 +62,7 @@ updateByPrimaryKey (Lib.Finance.Domain.Types.ScheduledTransferRule.ScheduledTran
       Se.Set Beam.minimumAmount minimumAmount,
       Se.Set Beam.name name,
       Se.Set Beam.orderType orderType,
+      Se.Set Beam.payoutRetryIntervalMinutes payoutRetryIntervalMinutes,
       Se.Set Beam.remark remark,
       Se.Set Beam.rescheduleBufferMinutes rescheduleBufferMinutes,
       Se.Set Beam.subLedger subLedger,
@@ -94,6 +97,7 @@ instance FromTType' Beam.ScheduledTransferRule Lib.Finance.Domain.Types.Schedule
             minimumAmount = minimumAmount,
             name = name,
             orderType = orderType,
+            payoutRetryIntervalMinutes = payoutRetryIntervalMinutes,
             remark = remark,
             rescheduleBufferMinutes = rescheduleBufferMinutes,
             subLedger = subLedger,
@@ -125,6 +129,7 @@ instance ToTType' Beam.ScheduledTransferRule Lib.Finance.Domain.Types.ScheduledT
         Beam.minimumAmount = minimumAmount,
         Beam.name = name,
         Beam.orderType = orderType,
+        Beam.payoutRetryIntervalMinutes = payoutRetryIntervalMinutes,
         Beam.remark = remark,
         Beam.rescheduleBufferMinutes = rescheduleBufferMinutes,
         Beam.subLedger = subLedger,

@@ -10,6 +10,7 @@ imports:
   PaymentOrder: Lib.Payment.Domain.Types.PaymentOrder
   APISuccess: Kernel.Types.APISuccess
   Pass: Domain.Types.Pass
+  PassOrganization: Domain.Types.PassOrganization
   PurchasedPass: Domain.Types.PurchasedPass
   PurchasedPassPayment: Domain.Types.PurchasedPassPayment
   Day: Data.Time
@@ -26,6 +27,7 @@ imports:
   HighPrecMoney: Kernel.Types.Common
   Seconds: Kernel.Types.Common
   Value: Data.Aeson
+  TranslatedText: Domain.Types.TranslationKey
 
 importPackageOverrides:
   Domain.Types.Person: "rider-app"
@@ -82,6 +84,7 @@ types:
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
+    passOrganizationId: Maybe (Id PassOrganization) # the programme (corporate shuttle company) whose riders buy it; none: city-wide
     derive: "'HideSecrets"
 
   # Partial patch — every field optional, absent means "leave as is".
@@ -115,18 +118,19 @@ types:
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
+    passOrganizationId: Maybe (Id PassOrganization)
     derive: "'HideSecrets"
 
   PassCatalogItem:
     id: Id Pass
     passTypeId: Id PassType
-    passTypeTitle: Text
-    passCategoryName: Text
-    code: Text
-    name: Maybe Text
-    description: Maybe Text
+    passTypeTitle: TranslatedText
+    passCategoryName: TranslatedText
+    code: "!Text"
+    name: Maybe TranslatedText
+    description: Maybe TranslatedText
     amount: HighPrecMoney
-    benefitDescription: Text
+    benefitDescription: TranslatedText
     benefit: Maybe Benefit
     applicableVehicleServiceTiers: "[ServiceTierType]"
     vehicleType: VehicleCategory
@@ -150,6 +154,7 @@ types:
     timeOverlappingFrfsBookingsLimit: Maybe Int
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: "Maybe [Int]"
+    passOrganizationId: Maybe (Id PassOrganization)
 
   PassCreateResp:
     passId: Id Pass
@@ -157,11 +162,11 @@ types:
   PassTypeItem:
     id: Id PassType
     passCategoryId: Id PassCategory
-    passCategoryName: Text
-    name: Maybe Text
-    catchline: Maybe Text
-    title: Text
-    description: Maybe Text
+    passCategoryName: TranslatedText
+    name: Maybe TranslatedText
+    catchline: Maybe TranslatedText
+    title: TranslatedText
+    description: Maybe TranslatedText
     order: Int
     passEnum: Maybe PassEnum
     maxPhotoChangeLimit: Maybe Int
@@ -199,8 +204,8 @@ types:
 
   PassCategoryItem:
     id: Id PassCategory
-    name: Text
-    description: Text
+    name: TranslatedText
+    description: TranslatedText
     order: Maybe Int
     enable: Bool
 
@@ -224,12 +229,12 @@ types:
   PurchasedPassPaymentTripsResp:
     purchasedPassPaymentId: Id PurchasedPassPayment
     purchasedPassId: Id PurchasedPass
-    passCode: Text
+    passCode: "!Text"
     status: StatusType
     startDate: Day
     endDate: Day
-    sourceStopCode: Maybe Text
-    destinationStopCode: Maybe Text
+    sourceStopCode: "Maybe !Text"
+    destinationStopCode: "Maybe !Text"
     unlimitedTripCount: Bool
     maximumTripCount: Maybe Int
     remainingTripCount: Maybe Int
@@ -247,15 +252,15 @@ types:
     derive: "'HideSecrets"
 
   EntityChangeLogEntry:
-    operationId: Text
-    operationType: Text
-    status: Text
+    operationId: "!Text"
+    operationType: "!Text"
+    status: "!Text"
     delta: Maybe Int
-    valueBefore: Maybe Text
-    valueAfter: Maybe Text
-    reason: Maybe Text
-    actorType: Text
-    actorId: Maybe Text
+    valueBefore: "Maybe !Text"
+    valueAfter: "Maybe !Text"
+    reason: "Maybe !Text"
+    actorType: "!Text"
+    actorId: "Maybe !Text"
     createdAt: UTCTime
 
 apis:

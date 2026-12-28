@@ -7,8 +7,9 @@ LocationMapping:
   tableName: location_mapping
 
   types:
+    # SHUTTLE_INTEREST: a corporate shuttle rider's places, entityId = their personId (SharedLogic.CorporateShuttle.Places)
     LocationMappingTags:
-      enum: "WALK_LEG, BOOKING, SEARCH_REQUEST, RIDE, BOOKING_UPDATE_REQUEST"
+      enum: "WALK_LEG, BOOKING, SEARCH_REQUEST, RIDE, BOOKING_UPDATE_REQUEST, SHUTTLE_INTEREST"
 
   fields:
     id : Id LocationMapping

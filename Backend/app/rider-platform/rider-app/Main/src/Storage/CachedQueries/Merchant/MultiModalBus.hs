@@ -11,6 +11,11 @@ module Storage.CachedQueries.Merchant.MultiModalBus
     getUpcomingRoutesBuses,
     getBusesForRoutes,
     hasLiveVehicles,
+    StopArrival (..),
+    isStopArrivalIndexReady,
+    getStopArrivals,
+    mkStopEtaKey,
+    mkStopEtaReadyKey,
     mkRouteKey,
     mkUpcomingRouteKey,
     utcToIST,
@@ -20,12 +25,14 @@ where
 import Data.Aeson
 import Data.Aeson.Types
 import qualified Data.Map as M
+import qualified Data.Text as T
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import Domain.Utils (mapConcurrently)
 import EulerHS.Prelude hiding (encodeUtf8, fromStrict, id, map)
 import Kernel.Prelude hiding (encodeUtf8)
 import qualified Kernel.Storage.Hedis as Hedis
+import qualified Kernel.Storage.InMem as IM
 import Kernel.Types.Version (CloudType (..))
 import Kernel.Utils.Common
 
@@ -165,3 +172,83 @@ hasLiveVehicles routeId integratedBppConfig = do
     Just GCP -> Hedis.runInMasterLTSRedisCell $ Hedis.ttl key
     _ -> Hedis.withLTSReplicaRedis $ Hedis.ttl key
   return $ res >= -1
+
+-- | One bus due at a stop, from the per-stop arrival index gps-processor writes next to
+-- @route:{id}@ (its @stop_eta_index@): @{prefix}:stop_eta:{stopCode}@, field
+-- @{vehicleNumber}|{routeId}@, value @{"stop_id","arrival_time","ts"}@. @stop_id@ and
+-- @arrival_time@ have their @eta_data@ names, so the value decodes to the same 'BusStopETA'.
+-- @ts@ is when the entry was last written.
+data StopArrival = StopArrival
+  { vehicleNumber :: Text,
+    routeId :: Text,
+    publishedAt :: Maybe Integer,
+    eta :: BusStopETA
+  }
+  deriving (Generic, Show, Eq)
+
+data StopArrivalRecord = StopArrivalRecord
+  { publishedAt :: Maybe Integer,
+    eta :: BusStopETA
+  }
+
+instance FromJSON StopArrivalRecord where
+  parseJSON = withObject "StopArrivalRecord" $ \v ->
+    StopArrivalRecord <$> v .:? "ts" <*> parseJSON (Object v)
+
+-- | Field @{vehicleNumber}|{routeId}@ and its record; Nothing for a malformed field.
+toStopArrival :: (Text, StopArrivalRecord) -> Maybe StopArrival
+toStopArrival (hashField, record) =
+  case T.breakOn "|" hashField of
+    (vehicleNumber, rest)
+      | vehicleNumber /= "",
+        Just routeId <- T.stripPrefix "|" rest,
+        routeId /= "" ->
+        Just StopArrival {vehicleNumber, routeId, publishedAt = record.publishedAt, eta = record.eta}
+    _ -> Nothing
+
+mkStopEtaKey :: Maybe Text -> Text -> Text
+mkStopEtaKey mbRedisPrefix stopCode = case mbRedisPrefix of
+  Just prefix | prefix /= "" -> prefix <> ":stop_eta:" <> stopCode
+  _ -> "stop_eta:" <> stopCode
+
+mkStopEtaReadyKey :: Maybe Text -> Text
+mkStopEtaReadyKey mbRedisPrefix = case mbRedisPrefix of
+  Just prefix | prefix /= "" -> prefix <> ":stop_eta:ready"
+  _ -> "stop_eta:ready"
+
+busRedisPrefix :: DIBC.IntegratedBPPConfig -> Maybe Text
+busRedisPrefix integratedBppConfig = case integratedBppConfig.providerConfig of
+  DIBC.ONDC config -> config.redisPrefix
+  DIBC.DIRECT config -> config.redisPrefix
+  _ -> Nothing
+
+-- | Index entries older than this belong to a bus gps-processor lost track of (a restart
+-- before it removed them): a live bus is rewritten every few seconds.
+stopArrivalMaxAgeSeconds :: Integer
+stopArrivalMaxAgeSeconds = 900
+
+-- | Whether gps-processor keeps this fleet's per-stop index complete. It keeps
+-- @{prefix}:stop_eta:ready@ alive (2 min TTL) only while it writes the index on every pod, so
+-- turning the index off sends readers back to the route hashes. Read from the local cloud
+-- only (an absent key must not fan out to peer clouds) and cached in memory for 30 s; any
+-- error counts as not ready.
+isStopArrivalIndexReady :: (MonadFlow m, CacheFlow m r, Hedis.HedisLTSFlowEnv r) => DIBC.IntegratedBPPConfig -> m Bool
+isStopArrivalIndexReady integratedBppConfig = do
+  let key = mkStopEtaReadyKey (busRedisPrefix integratedBppConfig)
+  IM.withInMemCache ["StopEtaIndexReady", key] 30 $ do
+    res <- withTryCatch "isStopArrivalIndexReady" $ Hedis.withLTSReplicaRedis (Hedis.safeGet @Value key)
+    pure $ either (const False) isJust res
+
+-- | Buses due at any of @stopCodes@ (a station's platforms), from the per-stop index: one
+-- small hash per stop instead of every route through it. Local cloud only, like the ready
+-- check that gates it. Drops entries older than 'stopArrivalMaxAgeSeconds'.
+getStopArrivals :: (MonadFlow m, CacheFlow m r, Hedis.HedisLTSFlowEnv r) => [Text] -> DIBC.IntegratedBPPConfig -> m [StopArrival]
+getStopArrivals stopCodes integratedBppConfig = do
+  let redisPrefix = busRedisPrefix integratedBppConfig
+  now <- floor . utcTimeToPOSIXSeconds <$> getCurrentTime
+  arrivals <-
+    concat
+      <$> mapConcurrently
+        (\stopCode -> mapMaybe toStopArrival <$> Hedis.withLTSReplicaRedis (Hedis.hGetAll @StopArrivalRecord (mkStopEtaKey redisPrefix stopCode)))
+        stopCodes
+  pure $ filter (\a -> maybe True (\ts -> now - ts <= stopArrivalMaxAgeSeconds) a.publishedAt) arrivals

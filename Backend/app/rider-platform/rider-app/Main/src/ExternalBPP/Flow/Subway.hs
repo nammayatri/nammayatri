@@ -22,10 +22,12 @@ import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Esqueleto.Config as DB
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
+import Kernel.Types.Error (GenericError (InvalidRequest))
 import Kernel.Utils.Common
 import qualified Lib.JourneyModule.Utils as JMU
 import SharedLogic.FRFSUtils
 import qualified Storage.CachedQueries.OTPRest.OTPRest as OTPRest
+import Tools.Error (RouteError (..))
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics.BAPMetrics as Metrics
 
@@ -80,6 +82,8 @@ buildCrisViaRouteQuotes merchant merchantOperatingCity integratedBPPConfig searc
           True
       )
       ("crisViaRoutes:getFares search: " <> searchReq.id.getId)
+  when (null fares) $
+    throwError $ RouteFareNotFound "CRIS" searchReq.fromStationCode searchReq.toStationCode
   -- map keyed on both unique via path and the service tier type
   let bestFarePerPath = M.toList $ M.fromListWith mergeSamePath [((mkStopPath fd, fare.vehicleServiceTier.serviceTierType), (fare, fd.providerRouteId, [])) | fare <- fares, Just fd <- [fare.fareDetails]]
       stopPaths = nub $ map (fst . fst) bestFarePerPath
@@ -92,9 +96,13 @@ buildCrisViaRouteQuotes merchant merchantOperatingCity integratedBPPConfig searc
   let resolvedPaths = [((segments, serviceTierType), fareEntry) | ((stopPath, serviceTierType), fareEntry) <- bestFarePerPath, Just segments <- [M.lookup stopPath segmentsPerPath]]
       bestFarePerJourney = M.toList $ M.fromListWith mergeSamePath resolvedPaths
   logDebug $ "CRIS journeys for search " <> searchReq.id.getId <> ": " <> show (length bestFarePerJourney) <> " from " <> show (length resolvedPaths) <> " servable of " <> show (length bestFarePerPath) <> " paths"
-  JMU.measureLatency
-    (concat <$> mapConcurrently buildRouteQuoteSafely (sortRoutes bestFarePerJourney))
-    ("crisViaRoutes:buildQuotes search: " <> searchReq.id.getId <> " journeys: " <> show (length bestFarePerJourney))
+  quotes <-
+    JMU.measureLatency
+      (concat <$> mapConcurrently buildRouteQuoteSafely (sortRoutes bestFarePerJourney))
+      ("crisViaRoutes:buildQuotes search: " <> searchReq.id.getId <> " journeys: " <> show (length bestFarePerJourney))
+  when (null quotes) $
+    throwError $ InvalidRequest ("No CRIS routes found between " <> searchReq.fromStationCode <> " and " <> searchReq.toStationCode)
+  return quotes
   where
     mkStopPath fareDetails = dropAdjacentDuplicates $ [searchReq.fromStationCode] <> splitVia fareDetails.via <> [searchReq.toStationCode]
 

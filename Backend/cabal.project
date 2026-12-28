@@ -23,7 +23,6 @@ packages:
   lib/sessionizer-metrics
   lib/yudhishthira
   lib/incentive-journey
-  lib/permit
   lib/config-pilot
   lib/finance-kernel
   lib/producer
@@ -36,6 +35,7 @@ packages:
   lib/consequence-engine
   lib/communication-engine
   lib/behavior-engine
+  lib/shuttle-route-planner
 -- ## 6 parallel jobs by default.
 --
 -- # since we now use "-j4" in "ghc-options" for all packages,

@@ -19,6 +19,7 @@ instance FromTType' Beam.PayoutConfig Domain.Types.PayoutConfig.PayoutConfig whe
       Just
         Domain.Types.PayoutConfig.PayoutConfig
           { batchLimit = batchLimit,
+            coinAutoWithdrawEnabled = coinAutoWithdrawEnabled,
             coinRedemptionMinimumLimit = coinRedemptionMinimumLimit,
             d2dPayoutType = fromMaybe Domain.Types.PayoutConfig.NO_PAYOUT d2dPayoutType,
             expand = expand,
@@ -50,6 +51,7 @@ instance ToTType' Beam.PayoutConfig Domain.Types.PayoutConfig.PayoutConfig where
   toTType' (Domain.Types.PayoutConfig.PayoutConfig {..}) = do
     Beam.PayoutConfigT
       { Beam.batchLimit = batchLimit,
+        Beam.coinAutoWithdrawEnabled = coinAutoWithdrawEnabled,
         Beam.coinRedemptionMinimumLimit = coinRedemptionMinimumLimit,
         Beam.d2dPayoutType = Just d2dPayoutType,
         Beam.expand = expand,

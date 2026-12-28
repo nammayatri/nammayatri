@@ -156,7 +156,9 @@ data DRideFareUpdatedReq = DRideFareUpdatedReq
     fareParams :: DFParams.FareParameters,
     -- | When the fare was computed; the BAP drops an update older than the one it already has.
     computedAt :: UTCTime,
-    tollPendingConfirmation :: Bool
+    tollPendingConfirmation :: Bool,
+    -- | Offer discount on the fare (quote.price stays the fare before it). Nothing: no discount.
+    discountAmount :: Maybe HighPrecMoney
   }
 
 data DDriverReachedDestinationReq = DDriverReachedDestinationReq

@@ -8,13 +8,11 @@ import qualified Data.Singletons.TH
 import qualified Data.Time
 import qualified Domain.Types.RsfReconLedgerEntry
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
 import Servant
-import Servant.Client
 
 data AllocationLine = AllocationLine {orderId :: Kernel.Prelude.Text, utr :: Kernel.Prelude.Text, amount :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
@@ -142,74 +140,54 @@ data UtrSummary = UtrSummary
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("rSFReconciliation" :> (GetRSFReconciliationRsfOrders :<|> GetRSFReconciliationRsfSummary :<|> GetRSFReconciliationRsfUtrs :<|> GetRSFReconciliationRsfUtr :<|> PostRSFReconciliationRsfUtrBankVerify :<|> PostRSFReconciliationRsfAutoAllocation :<|> PostRSFReconciliationRsfOrdersConfirm :<|> PostRSFReconciliationRsfAllocationsManual :<|> PostRSFReconciliationRsfSend :<|> GetRSFReconciliationRsfReconUnmatched))
-
 type GetRSFReconciliationRsfOrders =
-  ( "rsf" :> "orders" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam "rideId" Kernel.Prelude.Text
-      :> Get ('[JSON]) OrderListRes
-  )
+  "rsf" :> "orders" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> QueryParam "limit" Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> QueryParam "rideId" Kernel.Prelude.Text
+    :> Get '[JSON] OrderListRes
 
-type GetRSFReconciliationRsfSummary = ("rsf" :> "summary" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> Get ('[JSON]) DaySummaryRes)
+type GetRSFReconciliationRsfSummary = "rsf" :> "summary" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> Get '[JSON] DaySummaryRes
 
 type GetRSFReconciliationRsfUtrs =
-  ( "rsf" :> "utrs" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam
-           "offset"
-           Kernel.Prelude.Int
-      :> QueryParam "rideId" Kernel.Prelude.Text
-      :> Get ('[JSON]) UtrListRes
-  )
+  "rsf" :> "utrs" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> QueryParam "limit" Kernel.Prelude.Int
+    :> QueryParam
+         "offset"
+         Kernel.Prelude.Int
+    :> QueryParam "rideId" Kernel.Prelude.Text
+    :> Get '[JSON] UtrListRes
 
-type GetRSFReconciliationRsfUtr = ("rsf" :> "utrs" :> Capture "utr" Kernel.Prelude.Text :> Get ('[JSON]) UtrDetailRes)
+type GetRSFReconciliationRsfUtr = "rsf" :> "utrs" :> Capture "utr" Kernel.Prelude.Text :> Get '[JSON] UtrDetailRes
 
-type PostRSFReconciliationRsfUtrBankVerify = ("rsf" :> "utrs" :> Capture "utr" Kernel.Prelude.Text :> "verify" :> ReqBody ('[JSON]) BankVerifyReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess)
+type PostRSFReconciliationRsfUtrBankVerify =
+  "rsf" :> "utrs" :> Capture "utr" Kernel.Prelude.Text :> "verify" :> ReqBody '[JSON] BankVerifyReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type PostRSFReconciliationRsfAutoAllocation = ("rsf" :> "autoAllocation" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> Post ('[JSON]) AutoAllocationRes)
+type PostRSFReconciliationRsfAutoAllocation = "rsf" :> "autoAllocation" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> Post '[JSON] AutoAllocationRes
 
 type PostRSFReconciliationRsfOrdersConfirm =
-  ( "rsf" :> "orders" :> Capture "orderId" Kernel.Prelude.Text :> "confirm" :> ReqBody ('[JSON]) ManualConfirmReq
-      :> Post
-           ('[JSON])
-           Kernel.Types.APISuccess.APISuccess
-  )
+  "rsf" :> "orders" :> Capture "orderId" Kernel.Prelude.Text :> "confirm" :> ReqBody '[JSON] ManualConfirmReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type PostRSFReconciliationRsfAllocationsManual = ("rsf" :> "allocations" :> "manual" :> ReqBody ('[JSON]) ManualAllocationReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess)
+type PostRSFReconciliationRsfAllocationsManual = "rsf" :> "allocations" :> "manual" :> ReqBody '[JSON] ManualAllocationReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostRSFReconciliationRsfSend = ("rsf" :> "send" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> Post ('[JSON]) SendForDateRes)
+type PostRSFReconciliationRsfSend = "rsf" :> "send" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day :> Post '[JSON] SendForDateRes
 
 type GetRSFReconciliationRsfReconUnmatched =
-  ( "rsf" :> "recon" :> "unmatched" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day
-      :> QueryParam
-           "limit"
-           Kernel.Prelude.Int
-      :> QueryParam "offset" Kernel.Prelude.Int
-      :> QueryParam "rideId" Kernel.Prelude.Text
-      :> Get
-           ('[JSON])
-           ReconGridListRes
-  )
-
-data RSFReconciliationAPIs = RSFReconciliationAPIs
-  { getRSFReconciliationRsfOrders :: (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Data.Time.Day) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient OrderListRes),
-    getRSFReconciliationRsfSummary :: (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Data.Time.Day) -> EulerHS.Types.EulerClient DaySummaryRes),
-    getRSFReconciliationRsfUtrs :: (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Data.Time.Day) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient UtrListRes),
-    getRSFReconciliationRsfUtr :: (Kernel.Prelude.Text -> EulerHS.Types.EulerClient UtrDetailRes),
-    postRSFReconciliationRsfUtrBankVerify :: (Kernel.Prelude.Text -> BankVerifyReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
-    postRSFReconciliationRsfAutoAllocation :: (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Data.Time.Day) -> EulerHS.Types.EulerClient AutoAllocationRes),
-    postRSFReconciliationRsfOrdersConfirm :: (Kernel.Prelude.Text -> ManualConfirmReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
-    postRSFReconciliationRsfAllocationsManual :: (ManualAllocationReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess),
-    postRSFReconciliationRsfSend :: (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Data.Time.Day) -> EulerHS.Types.EulerClient SendForDateRes),
-    getRSFReconciliationRsfReconUnmatched :: (Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> Kernel.Prelude.Maybe (Data.Time.Day) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Text) -> EulerHS.Types.EulerClient ReconGridListRes)
-  }
-
-mkRSFReconciliationAPIs :: (Client EulerHS.Types.EulerClient API -> RSFReconciliationAPIs)
-mkRSFReconciliationAPIs rSFReconciliationClient = (RSFReconciliationAPIs {..})
-  where
-    getRSFReconciliationRsfOrders :<|> getRSFReconciliationRsfSummary :<|> getRSFReconciliationRsfUtrs :<|> getRSFReconciliationRsfUtr :<|> postRSFReconciliationRsfUtrBankVerify :<|> postRSFReconciliationRsfAutoAllocation :<|> postRSFReconciliationRsfOrdersConfirm :<|> postRSFReconciliationRsfAllocationsManual :<|> postRSFReconciliationRsfSend :<|> getRSFReconciliationRsfReconUnmatched = rSFReconciliationClient
+  "rsf" :> "recon" :> "unmatched" :> QueryParam "bapId" Kernel.Prelude.Text :> QueryParam "date" Data.Time.Day
+    :> QueryParam
+         "limit"
+         Kernel.Prelude.Int
+    :> QueryParam "offset" Kernel.Prelude.Int
+    :> QueryParam "rideId" Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         ReconGridListRes
 
 data RSFReconciliationUserActionType
   = GET_RSF_RECONCILIATION_RSF_ORDERS
@@ -225,4 +203,4 @@ data RSFReconciliationUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [(''RSFReconciliationUserActionType)])
+$(Data.Singletons.TH.genSingletons [''RSFReconciliationUserActionType])

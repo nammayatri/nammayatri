@@ -26,7 +26,9 @@ import Kernel.Types.Id
 import Sequelize as Se
 import Storage.Beam.BeamFlow
 import qualified Storage.Beam.Merchant as BeamM
+import Storage.CachedQueries.AuthKeys (bumpMerchants)
 
+-- | Every update here retires the cached merchants after writing ('Storage.CachedQueries.AuthKeys'). A create retires nothing: a row that is not there yet is never cached.
 create :: BeamFlow m r => Merchant -> m ()
 create = createWithKV
 
@@ -35,6 +37,10 @@ findById ::
   Id Merchant ->
   m (Maybe Merchant)
 findById merchantId = findOneWithKV [Se.Is BeamM.id $ Se.Eq $ getId merchantId]
+
+findAllByIds :: BeamFlow m r => [Id Merchant] -> m [Merchant]
+findAllByIds [] = pure []
+findAllByIds ids = findAllWithKV [Se.Is BeamM.id $ Se.In (map getId ids)]
 
 findByShortId :: BeamFlow m r => ShortId Merchant -> m (Maybe Merchant)
 findByShortId shortId = do
@@ -54,6 +60,7 @@ updateSupportedOperatingCities mShortId cities = do
   updateWithKV
     [Se.Set BeamM.supportedOperatingCities cities]
     [Se.Is BeamM.shortId $ Se.Eq $ getShortId mShortId]
+  bumpMerchants
 
 findAllMerchants' :: BeamFlow m r => Int -> Int -> m [Merchant]
 findAllMerchants' limit offset = do
@@ -87,6 +94,7 @@ updateEnableStatus mShortId status = do
   updateWithKV
     [Se.Set BeamM.enabled (Just status)]
     [Se.Is BeamM.shortId $ Se.Eq $ getShortId mShortId]
+  bumpMerchants
 
 instance FromTType' BeamM.Merchant Domain.Merchant where
   fromTType' BeamM.MerchantT {..} = do

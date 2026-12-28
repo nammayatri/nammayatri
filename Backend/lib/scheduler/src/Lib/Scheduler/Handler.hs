@@ -140,9 +140,13 @@ runnerIterationRedis SchedulerHandle {..} runTask = do
           logDebug $ "Blacklisted job IDs: " <> show (map (\(AnyJob Job {..}, _) -> id.getId) blacklistedTasks)
         pure (nonBlacklistedTasks', map snd readyTasks) -- Delete all (both blacklisted and non-blacklisted)
   mapM_ (runTask . fst) nonBlacklistedTasks
-  fork "removingFromStream" . unless (null recordIdsToDelete) $ do
-    void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xAck key groupName recordIdsToDelete
-    void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xDel key recordIdsToDelete
+  -- Fork only when there is something to ack/delete. Most iterations come back empty
+  -- (XREADGROUP BLOCK times out), and forking anyway started a thread per iteration
+  -- that did nothing (~90% of these forks in prod).
+  unless (null recordIdsToDelete) $
+    fork "removingFromStream" $ do
+      void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xAck key groupName recordIdsToDelete
+      void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xDel key recordIdsToDelete
   where
     isBlacklisted :: [Text] -> (AnyJob t, BS.ByteString) -> Bool
     isBlacklisted blackList (AnyJob Job {..}, _) =
@@ -268,9 +272,10 @@ registerExecutionResult SchedulerHandle {..} j@(AnyJob job@Job {..}) result = do
         then -- Non-longRunning retries are requeued onto the stream (Part B) by handleStreamRetry,
         -- after the locks are released. Skip the DB/sorted-set reschedule here to avoid double-enqueue.
           logDebug $ "retry deferred to stream requeue for non-longRunning jobId:" <> show job.id
-        else
+        else do
+          maxAllowedErrors <- getMaxErrors jobType' job.maxErrors
           let newErrorsCount = job.currErrors + 1
-           in if newErrorsCount >= job.maxErrors
+           in if newErrorsCount >= maxAllowedErrors
                 then do
                   logError $ "retries amount exceeded for jobId:" <> show job.id <> ", job failed after try " <> show newErrorsCount
                   updateErrorCountAndFail jobType' job.id newErrorsCount
@@ -324,6 +329,11 @@ mkStreamRetryCounterKey jobId = "JobStreamRetryCount:" <> jobId.getId
 streamRetryCounterTtlSec :: Int
 streamRetryCounterTtlSec = 86400
 
+getMaxErrors :: Text -> Int -> SchedulerM Int
+getMaxErrors jobType' storedMaxErrors = do
+  maxErrorsByJobType <- asks (.maxErrorsByJobType)
+  pure $ fromMaybe storedMaxErrors (M.lookup jobType' maxErrorsByJobType)
+
 isJobLongRunning :: Text -> SchedulerM Bool
 isJobLongRunning jobType' = do
   jobInfoMap <- asks (.jobInfoMap)
@@ -345,7 +355,7 @@ reAddToStream payload = do
 incrStreamRetryCounter :: Id AnyJob -> SchedulerM Integer
 incrStreamRetryCounter jobId = Hedis.withNonCriticalCrossAppRedis $ do
   let key = mkStreamRetryCounterKey jobId
-  n <- Hedis.incr key
+  n <- Hedis.incr Hedis.ApproxCounter key
   when (n == 1) $ Hedis.expire key streamRetryCounterTtlSec
   pure n
 
@@ -356,10 +366,11 @@ delStreamRetryCounter jobId = Hedis.withNonCriticalCrossAppRedis $ Hedis.del (mk
 requeueOrFailByBudget :: forall t. (JobProcessor t) => SchedulerHandle t -> AnyJob t -> BS.ByteString -> Text -> SchedulerM ()
 requeueOrFailByBudget hnd (AnyJob job) payload retryReason = do
   let jobType' = show (fromSing $ jobType job.jobInfo)
+  maxAllowedErrors <- getMaxErrors jobType' job.maxErrors
   n <- incrStreamRetryCounter job.id
-  if n <= toInteger job.maxErrors
+  if n < toInteger maxAllowedErrors
     then do
-      logError $ "STREAM_RETRY_REQUEUED jobId=" <> job.id.getId <> " attempt=" <> show n <> "/" <> show job.maxErrors <> " jobType=" <> jobType' <> " reason=" <> retryReason
+      logError $ "STREAM_RETRY_REQUEUED jobId=" <> job.id.getId <> " attempt=" <> show n <> "/" <> show maxAllowedErrors <> " jobType=" <> jobType' <> " reason=" <> retryReason
       reAddToStream payload
     else do
       logError $ "STREAM_RETRY_BUDGET_EXCEEDED jobId=" <> job.id.getId <> " attempts=" <> show n <> " jobType=" <> jobType' <> " lastReason=" <> retryReason

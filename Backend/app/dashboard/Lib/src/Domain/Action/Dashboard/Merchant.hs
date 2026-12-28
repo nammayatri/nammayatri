@@ -17,7 +17,9 @@ module Domain.Action.Dashboard.Merchant where
 import Dashboard.Common
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
+import qualified Domain.Action.Dashboard.AssignmentSync as AssignSync
 import qualified Domain.Action.Dashboard.Person as DPerson
+import qualified Domain.Types.FleetScopeMode as DFSM
 import Domain.Types.Merchant
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantAccess as Fields
@@ -27,6 +29,7 @@ import qualified Domain.Types.Role as DRole
 import qualified Domain.Types.ServerName as DTServer
 import Kernel.External.Encryption (decrypt, encrypt, getDbHash)
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.APISuccess (APISuccess (..))
 import qualified Kernel.Types.Beckn.City as City
@@ -107,6 +110,7 @@ createMerchantWithAdmin _tokenInfo req = do
   -- merchant's own default operating city (the token no longer carries a city).
   merchantAccess <- DPerson.buildMerchantAccess person.id merchant.id merchant.shortId merchant.defaultOperatingCity
   QAccess.create merchantAccess
+  AssignSync.syncPersonAssignments person.id
   pure $ AP.makePersonAPIEntity decPerson role [merchant.shortId] (Just [AP.AvailableCitiesForMerchant {merchantShortId = merchant.shortId, operatingCity = [req.defaultOperatingCity]}]) [] Nothing
 
 createMerchant ::
@@ -150,7 +154,8 @@ buildMerchant req = do
         isStrongNameCheckRequired = Just True,
         singleActiveSessionOnly = Just False,
         trackLoginLogoutForRoles = [],
-        adminEmailDomains = []
+        adminEmailDomains = [],
+        fleetScopeMode = DFSM.OFF
       }
 
 changeMerchantEnableState ::
@@ -199,7 +204,7 @@ listMerchants _ mbLimit mbOffset mbShortId = do
   pure ListMerchantResp {list = list, summary = Summary {totalCount = 10000, count = length list}}
 
 createUserForMerchant ::
-  (BeamFlow m r, EncFlow m r, CoreMetrics m, HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]], HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["merchantUserAccountNumber" ::: Int]) =>
+  (BeamFlow m r, EncFlow m r, CoreMetrics m, MonadMask m, Redis.HedisFlow m r, HasFlowEnv m r '["controlCentreUrl" ::: Maybe Text], HasFlowEnv m r '["dataServers" ::: [DTServer.DataServer]], HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["merchantUserAccountNumber" ::: Int]) =>
   TokenInfo ->
   DPerson.CreatePersonReq ->
   m DPerson.CreatePersonRes
@@ -248,6 +253,7 @@ buildPersonCreateReq req role merchantId = do
         language = Nothing,
         secretKey = Nothing,
         twoFaMode = DRole.AUTHENTICATOR_APP,
+        allowMultiSession = Nothing,
         tokenNo = Nothing,
         vpa = Nothing
       }

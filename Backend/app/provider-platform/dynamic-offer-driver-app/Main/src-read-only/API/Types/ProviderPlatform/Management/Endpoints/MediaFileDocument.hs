@@ -8,14 +8,12 @@ import qualified Dashboard.Common
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data MediaFileDocumentReq = MediaFileDocumentReq {mediaFileDocumentId :: Kernel.Types.Id.Id Dashboard.Common.File}
   deriving stock (Generic)
@@ -48,55 +46,13 @@ data UploadMediaFileDocumentReq = UploadMediaFileDocumentReq {fileType :: AWS.S3
 instance Kernel.Types.HideSecrets.HideSecrets UploadMediaFileDocumentReq where
   hideSecrets = Kernel.Prelude.identity
 
-type API = ("mediaFileDocument" :> (PostMediaFileDocumentUploadLinkHelper :<|> PostMediaFileDocumentConfirmHelper :<|> PostMediaFileDocumentDeleteHelper :<|> GetMediaFileDocumentDownloadLinkHelper))
+type PostMediaFileDocumentUploadLink = "uploadLink" :> ReqBody '[JSON] UploadMediaFileDocumentReq :> Post '[JSON] MediaFileDocumentResp
 
-type PostMediaFileDocumentUploadLink = ("uploadLink" :> ReqBody '[JSON] UploadMediaFileDocumentReq :> Post '[JSON] MediaFileDocumentResp)
+type PostMediaFileDocumentConfirm = "confirm" :> ReqBody '[JSON] MediaFileDocumentReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostMediaFileDocumentUploadLinkHelper =
-  ( "uploadLink" :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] UploadMediaFileDocumentReq
-      :> Post
-           '[JSON]
-           MediaFileDocumentResp
-  )
+type PostMediaFileDocumentDelete = "delete" :> ReqBody '[JSON] MediaFileDocumentReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostMediaFileDocumentConfirm = ("confirm" :> ReqBody '[JSON] MediaFileDocumentReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type PostMediaFileDocumentConfirmHelper =
-  ( "confirm" :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] MediaFileDocumentReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-type PostMediaFileDocumentDelete = ("delete" :> ReqBody '[JSON] MediaFileDocumentReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
-
-type PostMediaFileDocumentDeleteHelper =
-  ( "delete" :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text :> ReqBody '[JSON] MediaFileDocumentReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
-
-type GetMediaFileDocumentDownloadLink = ("downloadLink" :> MandatoryQueryParam "fileId" Kernel.Prelude.Text :> Get '[JSON] MediaFileDocumentResp)
-
-type GetMediaFileDocumentDownloadLinkHelper =
-  ( "downloadLink" :> MandatoryQueryParam "fileId" Kernel.Prelude.Text :> MandatoryQueryParam "requestorId" Kernel.Prelude.Text
-      :> Get
-           '[JSON]
-           MediaFileDocumentResp
-  )
-
-data MediaFileDocumentAPIs = MediaFileDocumentAPIs
-  { postMediaFileDocumentUploadLink :: Kernel.Prelude.Text -> UploadMediaFileDocumentReq -> EulerHS.Types.EulerClient MediaFileDocumentResp,
-    postMediaFileDocumentConfirm :: Kernel.Prelude.Text -> MediaFileDocumentReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postMediaFileDocumentDelete :: Kernel.Prelude.Text -> MediaFileDocumentReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getMediaFileDocumentDownloadLink :: Kernel.Prelude.Text -> Kernel.Prelude.Text -> EulerHS.Types.EulerClient MediaFileDocumentResp
-  }
-
-mkMediaFileDocumentAPIs :: (Client EulerHS.Types.EulerClient API -> MediaFileDocumentAPIs)
-mkMediaFileDocumentAPIs mediaFileDocumentClient = (MediaFileDocumentAPIs {..})
-  where
-    postMediaFileDocumentUploadLink :<|> postMediaFileDocumentConfirm :<|> postMediaFileDocumentDelete :<|> getMediaFileDocumentDownloadLink = mediaFileDocumentClient
+type GetMediaFileDocumentDownloadLink = "downloadLink" :> MandatoryQueryParam "fileId" Kernel.Prelude.Text :> Get '[JSON] MediaFileDocumentResp
 
 data MediaFileDocumentUserActionType
   = POST_MEDIA_FILE_DOCUMENT_UPLOAD_LINK

@@ -340,6 +340,7 @@ handler (UAddBaggageReq AddBaggageReq {..}) = do
   let params =
         CalculateFareParametersParams
           { farePolicy = fullFarePolicy,
+            sharing = Nothing,
             computationPhase = FCEstimate,
             mbCapConfig = Nothing,
             mbEstimateFareParams = Nothing,
@@ -578,6 +579,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
               FC.calculateFareParameters
                 CalculateFareParametersParams
                   { farePolicy = farePolicy',
+                    sharing = Nothing,
                     computationPhase = FCEstimate,
                     mbCapConfig = Nothing,
                     mbEstimateFareParams = Nothing,

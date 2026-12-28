@@ -8,13 +8,11 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Prelude
-import qualified EulerHS.Types
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data CallExternalSOSReq = CallExternalSOSReq {comments :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -121,32 +119,17 @@ data SosType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("sos" :> (GetSosTracking :<|> GetSosDetails :<|> PostSosCallExternalSOS :<|> PostSosErssStatusUpdate))
+type GetSosTracking = Capture "sosId" (Kernel.Types.Id.Id Dashboard.Common.Sos) :> "tracking" :> Get '[JSON] SosTrackingRes
 
-type GetSosTracking = (Capture "sosId" (Kernel.Types.Id.Id Dashboard.Common.Sos) :> "tracking" :> Get '[JSON] SosTrackingRes)
-
-type GetSosDetails = (Capture "sosId" (Kernel.Types.Id.Id Dashboard.Common.Sos) :> "details" :> Get '[JSON] SosDetailsMaybeRes)
+type GetSosDetails = Capture "sosId" (Kernel.Types.Id.Id Dashboard.Common.Sos) :> "details" :> Get '[JSON] SosDetailsMaybeRes
 
 type PostSosCallExternalSOS =
-  ( Capture "sosId" (Kernel.Types.Id.Id Dashboard.Common.Sos) :> "callExternalSOS" :> ReqBody '[JSON] CallExternalSOSReq
-      :> Post
-           '[JSON]
-           Kernel.Types.APISuccess.APISuccess
-  )
+  Capture "sosId" (Kernel.Types.Id.Id Dashboard.Common.Sos) :> "callExternalSOS" :> ReqBody '[JSON] CallExternalSOSReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
 
-type PostSosErssStatusUpdate = ("erss" :> "statusUpdate" :> ReqBody '[JSON] ErssStatusUpdateReq :> Post '[JSON] ErssStatusUpdateRes)
-
-data SosAPIs = SosAPIs
-  { getSosTracking :: Kernel.Types.Id.Id Dashboard.Common.Sos -> EulerHS.Types.EulerClient SosTrackingRes,
-    getSosDetails :: Kernel.Types.Id.Id Dashboard.Common.Sos -> EulerHS.Types.EulerClient SosDetailsMaybeRes,
-    postSosCallExternalSOS :: Kernel.Types.Id.Id Dashboard.Common.Sos -> CallExternalSOSReq -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postSosErssStatusUpdate :: ErssStatusUpdateReq -> EulerHS.Types.EulerClient ErssStatusUpdateRes
-  }
-
-mkSosAPIs :: (Client EulerHS.Types.EulerClient API -> SosAPIs)
-mkSosAPIs sosClient = (SosAPIs {..})
-  where
-    getSosTracking :<|> getSosDetails :<|> postSosCallExternalSOS :<|> postSosErssStatusUpdate = sosClient
+type PostSosErssStatusUpdate = "erss" :> "statusUpdate" :> ReqBody '[JSON] ErssStatusUpdateReq :> Post '[JSON] ErssStatusUpdateRes
 
 data SosUserActionType
   = GET_SOS_TRACKING

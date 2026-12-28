@@ -313,7 +313,6 @@ extractPaymentServiceConfig = \case
   DMSC.RentalPaymentServiceConfig cfg -> Just cfg
   DMSC.CautioPaymentServiceConfig cfg -> Just cfg
   DMSC.MembershipPaymentServiceConfig cfg -> Just cfg
-  DMSC.JuspayWalletServiceConfig cfg -> Just cfg
   _ -> Nothing
 
 -- ---------------------------------------------------------------------------

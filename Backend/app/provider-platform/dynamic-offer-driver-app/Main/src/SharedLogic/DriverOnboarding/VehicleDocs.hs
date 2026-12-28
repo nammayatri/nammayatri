@@ -27,7 +27,7 @@ import qualified Domain.Types.OperationHubRequests as DOHR
 import qualified Domain.Types.Person as DP
 import Domain.Types.Plan as Plan
 import qualified Domain.Types.ReviewRequest as DRR
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextToText)
+import Domain.Types.TranslationKey (TranslatedText, storedText, textAsReceived, translatedTextToText, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (DocumentRejectReason, TranslationKey (..), VerificationMessage (..), documentRejectReasonText)
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DVC
@@ -215,6 +215,7 @@ data VehicleDocumentItem = VehicleDocumentItem
     isVerified :: Bool,
     isActive :: Bool,
     isApproved :: Maybe Bool,
+    vehicleManufacturer :: Maybe Text,
     vehicleModel :: Maybe Text,
     documents :: [DocumentStatusItem],
     dateOfUpload :: UTCTime,
@@ -414,6 +415,7 @@ fetchProcessedVehicleDocumentsWithRC entityImagesInfo allDocumentVerificationCon
           isVerified = False,
           isActive,
           isApproved = processedVehicle.approved,
+          vehicleManufacturer = processedVehicle.vehicleManufacturer,
           vehicleModel = processedVehicle.vehicleModel,
           documents,
           dateOfUpload,
@@ -462,6 +464,7 @@ fetchProcessedVehicleDocumentsWithoutRC entityImagesInfo allDocumentVerification
                   isVerified = True,
                   isActive = True,
                   isApproved = Nothing,
+                  vehicleManufacturer = vehicle.make,
                   vehicleModel = Just vehicle.model,
                   documents,
                   dateOfUpload = vehicle.createdAt,
@@ -554,6 +557,7 @@ fetchInprogressVehicleDocuments entityImagesInfo allDocumentVerificationConfigs 
                           isVerified = False,
                           isActive = False,
                           isApproved = Nothing,
+                          vehicleManufacturer = Nothing,
                           vehicleModel = Nothing,
                           documents,
                           dateOfUpload = verificationReqRecord.createdAt,
@@ -925,7 +929,7 @@ storedRejectReason _ mbText = mbText
 translateRejectReason :: OnboardingFlow m r => Id DMOC.MerchantOperatingCity -> Language -> Maybe Text -> m (Maybe TranslatedText)
 translateRejectReason merchantOpCityId language = traverse $ \reason ->
   case documentRejectReasonByKey reason of
-    Just keyed -> CQTranslations.findTranslatedText (Just merchantOpCityId) language (DocumentReason_Text keyed) (documentRejectReasonText keyed)
+    Just keyed -> translatedTextWithFallback (documentRejectReasonText keyed) <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (DocumentReason_Text keyed)
     Nothing -> pure (textAsReceived reason)
 
 documentStatusMessage :: OnboardingFlow m r => ResponseStatus -> Maybe Text -> DDVC.DocumentType -> Maybe BaseUrl -> Id DMOC.MerchantOperatingCity -> Language -> Bool -> m (Maybe Text)
@@ -973,7 +977,7 @@ mapStatus = \case
   Documents.PULL_REQUIRED -> PULL_REQUIRED
 
 toVerificationMessage :: OnboardingFlow m r => VerificationMessage -> Id DMOC.MerchantOperatingCity -> Language -> m Text
-toVerificationMessage msg merchantOpCityId lang = fromMaybe "Something went wrong" <$> CQTranslations.findTextByKey (Just merchantOpCityId) lang (Verification_Message msg)
+toVerificationMessage msg merchantOpCityId lang = fromMaybe "Something went wrong" . storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) lang (Verification_Message msg)
 
 mkInProgressMetadata :: OnboardingFlow m r => SDO.VerificationReqRecord -> m (Maybe DocumentMetadata)
 mkInProgressMetadata req = do

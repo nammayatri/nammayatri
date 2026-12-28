@@ -60,6 +60,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Pass as DPass
 import qualified Domain.Types.PassCategory as DPassCategory
 import qualified Domain.Types.PassDetails as DPassDetails
+import qualified Domain.Types.PassOrganization as DPassOrganization
 import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
 import qualified Domain.Types.PassType as DPassType
 import qualified Domain.Types.PassVerifyTransaction as DPassVerifyTransaction
@@ -69,7 +70,8 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKey (storedText, textAsReceived)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Utils (mapConcurrently)
 import qualified Environment
 import qualified EulerHS.Prelude as EHS
@@ -110,6 +112,7 @@ import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import qualified Lib.Payment.Storage.Queries.Refunds as QRefunds
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.CorporateMembership as SCorporate
 import qualified SharedLogic.External.Nandi.Types
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSUtils as FRFSUtils
@@ -121,7 +124,6 @@ import qualified SharedLogic.Pass.Eligibility as SLE
 import qualified SharedLogic.PaymentVendorSplits as PaymentVendorSplits
 import qualified SharedLogic.PersonPTStats as SPUS
 import qualified SharedLogic.RoutePassPricing as RoutePassPricing
-import qualified SharedLogic.SharedCab.WalkUp as SharedCab
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.Payment ()
@@ -155,7 +157,6 @@ import Tools.Metrics.BAPMetrics (HasBAPMetrics)
 import qualified Tools.Metrics.BAPMetrics as Metrics
 import qualified Tools.Payment as TPayment
 import Tools.SMS as Sms hiding (Success)
-import qualified Tools.Wallet as TWallet
 
 getMaxSwitchCount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id.Id DPassType.PassType -> m Int
 getMaxSwitchCount passTypeId = do
@@ -186,13 +187,17 @@ getMultimodalPassAvailablePasses (mbPersonId, _merchantId) mbLanguage = do
   (eligibilityLogics, _mbVersion) <-
     TDL.getAppDynamicLogic (Id.cast person.merchantOperatingCityId) LYT.PASS_PURCHASE_ELIGIBILITY localTime Nothing Nothing
 
+  -- a programme's plan (a pass with passOrganizationId) is sold to the programme's members only: the riders whose verified
+  -- work email is the organisation's
+  mbRiderOrgId <- fmap (\(org :: DPassOrganization.PassOrganization, _) -> org.id) <$> SCorporate.findCorporateOrg person
+  let forRider (pass :: DPass.Pass) = maybe True (\orgId -> mbRiderOrgId == Just orgId) pass.passOrganizationId
   forM passCategories $ \category -> do
     passTypes <- filter isEnabledPassType <$> CQPassType.findAllByPassCategoryId category.id
     when (null passTypes) $
       logError $ "getMultimodalPassAvailablePasses: no pass types for categoryId " <> category.id.getId
 
     allPasses <- forM passTypes $ \passType -> do
-      passes <- CQPass.findAllByPassTypeIdAndEnabled passType.id True
+      passes <- filter forRider <$> CQPass.findAllByPassTypeIdAndEnabled passType.id True
       when (null passes) $
         logError $ "getMultimodalPassAvailablePasses: no enabled passes for passTypeId " <> passType.id.getId
       return (passType, passes)
@@ -493,8 +498,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
             createOrderCall = TPayment.createOrder merchantId person.merchantOperatingCityId Nothing TPayment.FRFSPassPurchase (Just staticCustomerId) person.clientSdkVersion (Just isMockPayment)
         mbPaymentOrderValidity <- TPayment.getPaymentOrderValidity merchantId person.merchantOperatingCityId Nothing TPayment.FRFSPassPurchase
         isMetroTestTransaction <- asks (.isMetroTestTransaction)
-        let createWalletCall = TWallet.createWallet merchantId person.merchantOperatingCityId
-        DPayment.createOrderService commonMerchantId (Just $ Id.cast person.merchantOperatingCityId) commonPersonId mbPaymentOrderValidity Nothing TPayment.FRFSPassPurchase isMetroTestTransaction createOrderReq createOrderCall (Just createWalletCall) isMockPayment (Just purchasedPassId.getId) False
+        DPayment.createOrderService commonMerchantId (Just $ Id.cast person.merchantOperatingCityId) commonPersonId mbPaymentOrderValidity Nothing TPayment.FRFSPassPurchase isMetroTestTransaction createOrderReq createOrderCall isMockPayment (Just purchasedPassId.getId) False
       else return Nothing
   QPurchasedPassPayment.create purchasedPassPayment
   Metrics.incrementFRFSPassPaymentCount
@@ -514,11 +518,11 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
     getNextPassNumber =
       Hedis.safeGet makeLastPassNumberKey >>= \case
         Just (_ :: Integer) -> do
-          Hedis.incr makeLastPassNumberKey
+          Hedis.incr Hedis.StrictCounter makeLastPassNumberKey
         Nothing -> do
           lastPassNumber <- QPurchasedPass.getLastPassNumber
           cacheLastPassNumber (fromIntegral lastPassNumber)
-          Hedis.incr makeLastPassNumberKey
+          Hedis.incr Hedis.StrictCounter makeLastPassNumberKey
 
     cacheLastPassNumber :: (CacheFlow m r) => Integer -> m ()
     cacheLastPassNumber lastPassNumber = do
@@ -685,13 +689,13 @@ mkPassCatalogItem passType mbCategoryName passRow =
   DashPass.PassCatalogItem
     { id = passRow.id,
       passTypeId = passRow.passTypeId,
-      passTypeTitle = passType.title,
-      passCategoryName = fromMaybe "" mbCategoryName,
+      passTypeTitle = textAsReceived passType.title,
+      passCategoryName = textAsReceived (fromMaybe "" mbCategoryName),
       code = passRow.code,
-      name = passRow.name,
-      description = passRow.description,
+      name = textAsReceived <$> passRow.name,
+      description = textAsReceived <$> passRow.description,
       amount = passRow.amount,
-      benefitDescription = passRow.benefitDescription,
+      benefitDescription = textAsReceived passRow.benefitDescription,
       benefit = passRow.benefit,
       applicableVehicleServiceTiers = passRow.applicableVehicleServiceTiers,
       vehicleType = passRow.vehicleType,
@@ -714,7 +718,8 @@ mkPassCatalogItem passType mbCategoryName passRow =
       minDaysToSuggestRenewal = passRow.minDaysToSuggestRenewal,
       timeOverlappingFrfsBookingsLimit = passRow.timeOverlappingFrfsBookingsLimit,
       dynamicDayCount = passRow.dynamicDayCount,
-      dayCountRecommendations = passRow.dayCountRecommendations
+      dayCountRecommendations = passRow.dayCountRecommendations,
+      passOrganizationId = passRow.passOrganizationId
     }
 
 getPassCatalog :: Id.ShortId DM.Merchant -> Context.City -> Id.Id DPass.Pass -> Environment.Flow DashPass.PassCatalogItem
@@ -769,6 +774,7 @@ createPassCatalog merchantShortId opCity req = do
             timeOverlappingFrfsBookingsLimit = req.timeOverlappingFrfsBookingsLimit,
             dynamicDayCount = req.dynamicDayCount,
             dayCountRecommendations = req.dayCountRecommendations,
+            passOrganizationId = req.passOrganizationId,
             purchaseEligibilityJsonLogic = [],
             redeemEligibilityJsonLogic = [],
             frfsCancelLimit = req.frfsCancelLimit,
@@ -837,6 +843,7 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
             DPass.timeOverlappingFrfsBookingsLimit = req.timeOverlappingFrfsBookingsLimit <|> passRow.timeOverlappingFrfsBookingsLimit,
             DPass.dynamicDayCount = req.dynamicDayCount <|> passRow.dynamicDayCount,
             DPass.dayCountRecommendations = req.dayCountRecommendations <|> passRow.dayCountRecommendations,
+            DPass.passOrganizationId = req.passOrganizationId <|> passRow.passOrganizationId,
             DPass.updatedAt = now
           }
   validateValidityDays updatedPass
@@ -920,7 +927,8 @@ mkRoutePassConfig pricing =
       maximumPurchaseableTripCount = pricing.maximumPurchaseableTripCount,
       variableTripCount = pricing.variableTripCount == Just True,
       tripCountRecommendations = fromMaybe [] pricing.tripCountRecommendations,
-      allowRoundTripPurchase = pricing.allowRoundTripPurchase == Just True
+      allowRoundTripPurchase = pricing.allowRoundTripPurchase == Just True,
+      roundTripRecommendations = fromMaybe [] pricing.roundTripRecommendations
     }
 
 mkFrfsOverrideConfig :: FRFSPassOverride.OverrideBenefit -> PassAPI.FrfsOverrideConfigAPIEntity
@@ -1046,12 +1054,12 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
-  nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "benefitDescription")
-  descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey pass.id "description")
-  let name = maybe pass.name (Just . (.message)) nameTranslation
-  let benefitDescription = maybe pass.benefitDescription (.message) benefitTranslation
-  let description = maybe pass.description (Just . (.message)) descriptionTranslation
+  nameTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "name"))
+  benefitTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "benefitDescription"))
+  descriptionTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "description"))
+  let name = nameTranslation <|> pass.name
+  let benefitDescription = fromMaybe pass.benefitDescription benefitTranslation
+  let description = descriptionTranslation <|> pass.description
 
   offer <-
     withTryCatch
@@ -1132,13 +1140,13 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let passId = Id.cast purchasedPass.id :: Id.Id DPass.Pass
   let moid = purchasedPass.merchantOperatingCityId
-  nameTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "name")
-  benefitTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "benefitDescription")
-  descriptionTranslation <- QT.findByOpsKey moid language (mkPassMessageKey passId "description")
+  nameTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "name"))
+  benefitTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "benefitDescription"))
+  descriptionTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "description"))
 
-  let name = maybe purchasedPass.passName (Just . (.message)) nameTranslation
-  let benefitDescription = maybe purchasedPass.benefitDescription (.message) benefitTranslation
-  let description = maybe purchasedPass.passDescription (Just . (.message)) descriptionTranslation
+  let name = nameTranslation <|> purchasedPass.passName
+  let benefitDescription = fromMaybe purchasedPass.benefitDescription benefitTranslation
+  let description = descriptionTranslation <|> purchasedPass.passDescription
   let routeOriginalAmount = do
         payment <- mbPayment
         farePerTicket <- payment.maximumOverrideableFarePerTicket
@@ -1703,7 +1711,7 @@ postMultimodalPassVerify (mbCallerPersonId, merchantId) purchasedPassId passVeri
         when isStudentPass $ rollbackStudentPassActivation purchasedPass
         throwError err
 
-  integratedBPPConfigs <- SharedCab.withoutCabRows (.agencyKey) <$> SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  integratedBPPConfigs <- SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
 
   -- If autoActivated is requested, find the nearest fleet (vehicle number) from user location
   vehicleNumberToUse <-
@@ -1871,7 +1879,7 @@ reserveStudentPassActivationSlot ::
 reserveStudentPassActivationSlot purchasedPass mbPassDetails istTime = do
   let countKey = mkPassRouteActivationCountKey purchasedPass.personId purchasedPass.passTypeId
       activationLimit = studentPassActivationLimit mbPassDetails
-  newCount <- Hedis.incr countKey
+  newCount <- Hedis.incr Hedis.ApproxCounter countKey
   let istOffset = 19800 :: NominalDiffTime
       tomorrowMidnightIST = DT.UTCTime (DT.addDays 1 (DT.utctDay istTime)) 0
       tomorrowMidnightUTC = DT.addUTCTime (negate istOffset) tomorrowMidnightIST
@@ -1879,7 +1887,7 @@ reserveStudentPassActivationSlot purchasedPass mbPassDetails istTime = do
   let secsUntilMidnight = max 1 (round (DT.diffUTCTime tomorrowMidnightUTC now) :: Int)
   void $ Hedis.expire countKey secsUntilMidnight
   when (newCount > fromIntegral activationLimit) $ do
-    void $ Hedis.decr countKey
+    void $ Hedis.decr Hedis.ApproxCounter countKey
     throwError (InvalidRequest "Pass activation limit reached for this pass type")
 
 rollbackStudentPassActivation ::
@@ -1887,7 +1895,7 @@ rollbackStudentPassActivation ::
   Environment.Flow ()
 rollbackStudentPassActivation purchasedPass = do
   let countKey = mkPassRouteActivationCountKey purchasedPass.personId purchasedPass.passTypeId
-  void $ Hedis.decr countKey
+  void $ Hedis.decr Hedis.ApproxCounter countKey
 
 postMultimodalPassSwitchDeviceId ::
   ( ( Maybe (Id.Id DP.Person),

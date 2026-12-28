@@ -21,6 +21,7 @@ back to a few fixed Bangalore places when Photon can't be reached.
 
 import base64
 import math
+import re
 import os
 import urllib.request
 import json as _json
@@ -395,16 +396,107 @@ def _place_details(handler):
     }
 
 
+# Reverse geocoding (latlng → address) is answered by Photon's reverse search over OpenStreetMap: the real places,
+# streets and areas at a point, as Google-style results (a named place first, then the street, the area, the city).
+_REVERSE_CACHE = {}
+_REVERSE_RADIUS_KM = 0.15
+# OpenStreetMap kinds that are a place riders know (not a road, an area or an address)
+_NOT_LANDMARK_KEYS = {"highway", "place", "boundary", "landuse", "building"}
+_LANDMARK_VALUES = {
+    "mall", "hospital", "clinic", "school", "college", "university", "place_of_worship", "temple", "church", "mosque",
+    "park", "stadium", "bus_station", "station", "halt", "subway_entrance", "cinema",
+    "townhall", "marketplace", "supermarket", "department_store", "hotel", "attraction", "museum", "lake", "garden",
+}
+_LANDMARK_WORDS = re.compile(r"\b(mall|hospital|college|university|school|temple|church|masjid|mosque|metro|station|"
+                             r"tech ?park|it park|park|tower|stadium|lake|circle|junction|bus stand|depot|market)\b", re.I)
+
+
+def _reverse_components(props):
+    """Google address_components from a Photon feature's properties."""
+    comps = []
+
+    def add(name, types):
+        if name and all(name != c["long_name"] for c in comps):
+            comps.append({"long_name": name, "short_name": name, "types": types})
+
+    if props.get("osm_key") not in _NOT_LANDMARK_KEYS and props.get("name"):
+        # a landmark riders know (a mall, hospital, college, temple, park, station, tech park...); a small shop is
+        # only a store
+        known = props.get("osm_value") in _LANDMARK_VALUES or _LANDMARK_WORDS.search(props["name"])
+        add(props["name"], ["point_of_interest", "establishment"] if known else ["store"])
+    if props.get("osm_key") == "highway" and props.get("name"):
+        add(props["name"], ["route"])
+    add(props.get("street"), ["route"])
+    add(props.get("locality"), ["sublocality_level_2", "sublocality", "political"])
+    add(props.get("district"), ["sublocality_level_1", "sublocality", "political"])
+    add(props.get("city"), ["locality", "political"])
+    add(props.get("state"), ["administrative_area_level_1", "political"])
+    add(props.get("postcode"), ["postal_code"])
+    add(props.get("country"), ["country", "political"])
+    return comps
+
+
+def _photon_reverse(lat, lon):
+    """Google geocode results for a point from Photon's reverse search, nearest first; [] when Photon fails."""
+    key = (round(lat, 5), round(lon, 5))
+    if key in _REVERSE_CACHE:
+        return _REVERSE_CACHE[key]
+    params = {"lat": lat, "lon": lon, "limit": 5, "radius": _REVERSE_RADIUS_KM, "lang": "en"}
+    req = urllib.request.Request(f"{_PHOTON_URL}/reverse?{urlencode(params)}", headers={"User-Agent": _USER_AGENT})
+    features = []
+    for _attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=_PHOTON_TIMEOUT_S * 2) as resp:
+                features = _json.loads(resp.read()).get("features", [])
+            break
+        except Exception:
+            features = []
+    results = []
+    for f in features:
+        flon, flat = f["geometry"]["coordinates"][:2]
+        props = f.get("properties", {})
+        comps = _reverse_components(props)
+        if not comps:
+            continue
+        results.append(
+            {
+                "address_components": comps,
+                "formatted_address": ", ".join(c["long_name"] for c in comps if "postal_code" not in c["types"]),
+                "geometry": {"location": {"lat": float(flat), "lng": float(flon)}, "location_type": "APPROXIMATE"},
+                "place_id": _photon_place_id(_photon_label(props) or f"{flat},{flon}", float(flat), float(flon)),
+                "types": ["point_of_interest"] if comps[0]["types"][0] == "point_of_interest" else ["street_address"],
+            }
+        )
+    if results:
+        _REVERSE_CACHE[key] = results
+    return results
+
+
 def _geocode(handler):
     """Geocoding API. place_id (a place picked from search) → that place, as real Google
-    answers; latlng (map pin / GPS) → that point; neither → the default point."""
+    answers; latlng (map pin / GPS) → the real address there (Photon reverse); neither → the default point."""
     qp = _qp(handler)
     place_id = qp.get("place_id", [""])[0]
     if place_id:
         pid, address, lat, lon = _place_for_id(place_id)
     else:
         lat, lon = _parse_lat_lon(qp.get("latlng", [""])[0]) or (12.97, 77.59)
-        pid, address = "mock_place_id", "Mock Address, Mock City, Mock State, India"
+        real = _photon_reverse(lat, lon)
+        if real:
+            return {"results": real, "status": "OK"}
+        # Photon unreachable: the point itself, with no made-up area or city
+        return {
+            "results": [
+                {
+                    "address_components": [{"long_name": "India", "short_name": "IN", "types": ["country"]}],
+                    "formatted_address": f"{lat:.5f}, {lon:.5f}",
+                    "geometry": {"location": {"lat": lat, "lng": lon}, "location_type": "APPROXIMATE"},
+                    "place_id": f"{lat:.6f}_{lon:.6f}",
+                    "types": ["street_address"],
+                }
+            ],
+            "status": "OK",
+        }
     return {
         "results": [
             {
@@ -422,6 +514,102 @@ def _geocode(handler):
         ],
         "status": "OK",
     }
+
+
+def _v2_components(comps):
+    """Geocoding v4 addressComponents from legacy address_components."""
+    return [{"longText": c["long_name"], "shortText": c["short_name"], "types": c["types"]} for c in comps]
+
+
+def _destination_of(result):
+    """A Geocoding v4 destination (what POST /v4/geocode/destinations returns) from a legacy geocode result."""
+    comps = result["address_components"]
+    loc = result["geometry"]["location"]
+    name = next((c["long_name"] for c in comps if "point_of_interest" in c["types"] or "store" in c["types"] or "route" in c["types"]), None)
+    return {
+        "primary": {
+            "place": f"places/{result['place_id']}",
+            "displayName": {"text": name or result["formatted_address"], "languageCode": "en"},
+            "primaryType": result["types"][0] if result.get("types") else "street_address",
+            "types": result.get("types") or ["street_address"],
+            "formattedAddress": result["formatted_address"],
+            "addressComponents": _v2_components(comps),
+            "structureType": "POINT",
+            "location": {"latitude": loc["lat"], "longitude": loc["lng"]},
+        },
+        "containingPlaces": [],
+        "subDestinations": [],
+        "entrances": [],
+        "navigationPoints": [],
+        "landmarks": [],
+    }
+
+
+def _nearest_known_place(lat, lon):
+    """Photon unreachable: the nearest of the mock's own places when it is within a few km (the home screen then shows
+    an area name, not bare coordinates), else the point itself with no made-up area."""
+    near = min(_PLACES, key=lambda p: _straight_meters(lat, lon, p[2], p[3]))
+    if _straight_meters(lat, lon, near[2], near[3]) <= 5000:
+        area, rest = near[1].split(",", 1) if "," in near[1] else (near[1], "")
+        comps = [{"long_name": area.strip(), "short_name": area.strip(), "types": ["sublocality_level_1", "sublocality", "political"]}]
+        for i, part in enumerate(x.strip() for x in rest.split(",") if x.strip()):
+            comps.append({"long_name": part, "short_name": part, "types": [["locality", "political"], ["administrative_area_level_1", "political"]][min(i, 1)]})
+        comps.append({"long_name": "India", "short_name": "IN", "types": ["country", "political"]})
+        return {
+            "address_components": comps,
+            "formatted_address": near[1],
+            "geometry": {"location": {"lat": lat, "lng": lon}, "location_type": "APPROXIMATE"},
+            "place_id": f"{lat:.6f}_{lon:.6f}",
+            "types": ["street_address"],
+        }
+    return {
+        "address_components": [{"long_name": "India", "short_name": "IN", "types": ["country"]}],
+        "formatted_address": f"{lat:.5f}, {lon:.5f}",
+        "geometry": {"location": {"lat": lat, "lng": lon}, "location_type": "APPROXIMATE"},
+        "place_id": f"{lat:.6f}_{lon:.6f}",
+        "types": ["street_address"],
+    }
+
+
+def _geocode_destinations(body):
+    """Geocoding API v4, POST /v4/geocode/destinations (the rider app's SearchDestinations). locationQuery (a map pin
+    or GPS fix) → the real address there (Photon reverse); place (a picked place) → that place; addressQuery → the
+    matching places of the search index."""
+    try:
+        req = _json.loads(body.decode("utf-8") if isinstance(body, bytes) else (body or "{}"))
+    except (ValueError, AttributeError):
+        req = {}
+    results = []
+    loc = (req.get("locationQuery") or {}).get("location") or {}
+    if "latitude" in loc and "longitude" in loc:
+        lat, lon = float(loc["latitude"]), float(loc["longitude"])
+        results = _photon_reverse(lat, lon) or [_nearest_known_place(lat, lon)]
+    elif req.get("place"):
+        pid, address, lat, lon = _place_for_id(req["place"].split("/", 1)[-1])
+        results = [
+            {
+                "address_components": [{"long_name": address, "short_name": address, "types": ["point_of_interest", "establishment"]}, {"long_name": "India", "short_name": "IN", "types": ["country"]}],
+                "formatted_address": address,
+                "geometry": {"location": {"lat": lat, "lng": lon}, "location_type": "APPROXIMATE"},
+                "place_id": pid,
+                "types": ["point_of_interest"],
+            }
+        ]
+    else:
+        aq = req.get("addressQuery") or {}
+        text = aq.get("addressQuery") or " ".join((aq.get("address") or {}).get("addressLines") or [])
+        for place in _matching_places(text)[:5]:
+            pid, address, lat, lon = place
+            results.append(
+                {
+                    "address_components": [{"long_name": address, "short_name": address, "types": ["point_of_interest", "establishment"]}, {"long_name": "India", "short_name": "IN", "types": ["country"]}],
+                    "formatted_address": address,
+                    "geometry": {"location": {"lat": lat, "lng": lon}, "location_type": "APPROXIMATE"},
+                    "place_id": pid,
+                    "types": ["point_of_interest"],
+                }
+            )
+    return {"destinations": [_destination_of(r) for r in results]}
 
 
 def _snap_to_road(handler):
@@ -466,19 +654,39 @@ def _compute_routes(body):
         req = {}
     origin = _waypoint_lat_lon(req.get("origin")) if isinstance(req, dict) else None
     destination = _waypoint_lat_lon(req.get("destination")) if isinstance(req, dict) else None
-    if origin and destination:
-        meters, seconds = _road_estimate(f"{origin[0]},{origin[1]}", f"{destination[0]},{destination[1]}")
-        line = _straight_polyline(*origin, *destination)
-    else:
-        meters, seconds = 5000, 600
-        line = _straight_polyline(12.97, 77.59, 12.97, 77.59)
-    return {
-        "routes": [
+    # one leg per stretch: origin, each intermediate waypoint in order, destination (the rider-app's RouteV2
+    # decoder requires legs and viewport; the shuttle planner reads each leg's distance and duration)
+    points = [origin] + [p for p in map(_waypoint_lat_lon, (req.get("intermediates") or []) if isinstance(req, dict) else []) if p] + [destination] if origin and destination else [(12.97, 77.59), (12.97, 77.59)]
+    legs = []
+    for (lat1, lon1), (lat2, lon2) in zip(points, points[1:]):
+        meters, seconds = _road_estimate(f"{lat1},{lon1}", f"{lat2},{lon2}")
+        legs.append(
             {
                 "distanceMeters": meters,
                 "duration": f"{seconds}s",
                 "staticDuration": f"{seconds}s",
-                "polyline": {"encodedPolyline": line},
+                "startLocation": {"latLng": {"latitude": lat1, "longitude": lon1}},
+                "endLocation": {"latLng": {"latitude": lat2, "longitude": lon2}},
+                "polyline": {"encodedPolyline": _straight_polyline(lat1, lon1, lat2, lon2)},
+                "steps": [],
+            }
+        )
+    meters = sum(l["distanceMeters"] for l in legs)
+    seconds = sum(int(l["duration"][:-1]) for l in legs)
+    lats = [lat for lat, _ in points]
+    lons = [lon for _, lon in points]
+    return {
+        "routes": [
+            {
+                "legs": legs,
+                "viewport": {
+                    "low": {"latitude": min(lats), "longitude": min(lons)},
+                    "high": {"latitude": max(lats), "longitude": max(lons)},
+                },
+                "distanceMeters": meters,
+                "duration": f"{seconds}s",
+                "staticDuration": f"{seconds}s",
+                "polyline": {"encodedPolyline": _straight_polyline(points[0][0], points[0][1], points[-1][0], points[-1][1])},
             }
         ]
     }
@@ -510,6 +718,8 @@ def handle(handler, path, body):
         return handler._json(_place_details(handler))
     if "/place/autocomplete" in path:
         return handler._json(_autocomplete(handler))
+    if "/geocode/destinations" in path:
+        return handler._json(_geocode_destinations(body))
     if "/geocode" in path:
         return handler._json(_geocode(handler))
     if "/snapToRoads" in path or "/roads" in path:

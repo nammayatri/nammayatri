@@ -6,11 +6,9 @@ module API.Types.ProviderPlatform.Management.Endpoints.Message where
 import qualified AWS.S3
 import qualified Dashboard.Common
 import Data.Aeson
-import qualified Data.ByteString.Lazy
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import qualified Kernel.ServantMultipart
@@ -20,7 +18,6 @@ import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
 import Servant
-import Servant.Client
 
 data AddLinkAsMedia = AddLinkAsMedia {url :: Kernel.Prelude.Text, fileType :: AWS.S3.FileType}
   deriving stock (Generic)
@@ -159,52 +156,32 @@ newtype UploadFileResponse = UploadFileResponse {fileId :: Kernel.Types.Id.Id Da
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("message" :> (PostMessageUploadFile :<|> PostMessageAddLink :<|> PostMessageAdd :<|> PostMessageSend :<|> PostMessageEdit :<|> GetMessageList :<|> GetMessageInfo :<|> GetMessageDeliveryInfo :<|> GetMessageReceiverList))
+type PostMessageUploadFile = "uploadFile" :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp UploadFileRequest :> Post '[JSON] UploadFileResponse
 
-type PostMessageUploadFile = ("uploadFile" :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp UploadFileRequest :> Post '[JSON] UploadFileResponse)
+type PostMessageAddLink = "addLink" :> ReqBody '[JSON] AddLinkAsMedia :> Post '[JSON] UploadFileResponse
 
-type PostMessageAddLink = ("addLink" :> ReqBody '[JSON] AddLinkAsMedia :> Post '[JSON] UploadFileResponse)
+type PostMessageAdd = "add" :> ReqBody '[JSON] AddMessageRequest :> Post '[JSON] AddMessageResponse
 
-type PostMessageAdd = ("add" :> ReqBody '[JSON] AddMessageRequest :> Post '[JSON] AddMessageResponse)
+type PostMessageSend = "send" :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp SendMessageRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostMessageSend = ("send" :> Kernel.ServantMultipart.MultipartForm Kernel.ServantMultipart.Tmp SendMessageRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type PostMessageEdit = "edit" :> ReqBody '[JSON] EditMessageRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostMessageEdit = ("edit" :> ReqBody '[JSON] EditMessageRequest :> Post '[JSON] Kernel.Types.APISuccess.APISuccess)
+type GetMessageList = "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] MessageListResponse
 
-type GetMessageList = ("list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int :> Get '[JSON] MessageListResponse)
+type GetMessageInfo = Capture "messageId" (Kernel.Types.Id.Id Dashboard.Common.Message) :> "info" :> Get '[JSON] MessageInfoResponse
 
-type GetMessageInfo = (Capture "messageId" (Kernel.Types.Id.Id Dashboard.Common.Message) :> "info" :> Get '[JSON] MessageInfoResponse)
-
-type GetMessageDeliveryInfo = (Capture "messageId" (Kernel.Types.Id.Id Dashboard.Common.Message) :> "deliveryInfo" :> Get '[JSON] MessageDeliveryInfoResponse)
+type GetMessageDeliveryInfo = Capture "messageId" (Kernel.Types.Id.Id Dashboard.Common.Message) :> "deliveryInfo" :> Get '[JSON] MessageDeliveryInfoResponse
 
 type GetMessageReceiverList =
-  ( Capture "messageId" (Kernel.Types.Id.Id Dashboard.Common.Message) :> "receiverList" :> QueryParam "number" Kernel.Prelude.Text
-      :> QueryParam
-           "status"
-           MessageDeliveryStatus
-      :> QueryParam "limit" Kernel.Prelude.Int
-      :> QueryParam "offset" Kernel.Prelude.Int
-      :> Get
-           '[JSON]
-           MessageReceiverListResponse
-  )
-
-data MessageAPIs = MessageAPIs
-  { postMessageUploadFile :: (Data.ByteString.Lazy.ByteString, UploadFileRequest) -> EulerHS.Types.EulerClient UploadFileResponse,
-    postMessageAddLink :: AddLinkAsMedia -> EulerHS.Types.EulerClient UploadFileResponse,
-    postMessageAdd :: AddMessageRequest -> EulerHS.Types.EulerClient AddMessageResponse,
-    postMessageSend :: (Data.ByteString.Lazy.ByteString, SendMessageRequest) -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    postMessageEdit :: EditMessageRequest -> EulerHS.Types.EulerClient Kernel.Types.APISuccess.APISuccess,
-    getMessageList :: Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient MessageListResponse,
-    getMessageInfo :: Kernel.Types.Id.Id Dashboard.Common.Message -> EulerHS.Types.EulerClient MessageInfoResponse,
-    getMessageDeliveryInfo :: Kernel.Types.Id.Id Dashboard.Common.Message -> EulerHS.Types.EulerClient MessageDeliveryInfoResponse,
-    getMessageReceiverList :: Kernel.Types.Id.Id Dashboard.Common.Message -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe MessageDeliveryStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> EulerHS.Types.EulerClient MessageReceiverListResponse
-  }
-
-mkMessageAPIs :: (Client EulerHS.Types.EulerClient API -> MessageAPIs)
-mkMessageAPIs messageClient = (MessageAPIs {..})
-  where
-    postMessageUploadFile :<|> postMessageAddLink :<|> postMessageAdd :<|> postMessageSend :<|> postMessageEdit :<|> getMessageList :<|> getMessageInfo :<|> getMessageDeliveryInfo :<|> getMessageReceiverList = messageClient
+  Capture "messageId" (Kernel.Types.Id.Id Dashboard.Common.Message) :> "receiverList" :> QueryParam "number" Kernel.Prelude.Text
+    :> QueryParam
+         "status"
+         MessageDeliveryStatus
+    :> QueryParam "limit" Kernel.Prelude.Int
+    :> QueryParam "offset" Kernel.Prelude.Int
+    :> Get
+         '[JSON]
+         MessageReceiverListResponse
 
 data MessageUserActionType
   = POST_MESSAGE_UPLOAD_FILE

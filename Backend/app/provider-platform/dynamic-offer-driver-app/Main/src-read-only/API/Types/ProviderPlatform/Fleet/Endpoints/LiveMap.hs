@@ -8,14 +8,12 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types.VehicleVariant
 import EulerHS.Prelude hiding (id, state)
-import qualified EulerHS.Types
 import qualified Kernel.External.Maps.Types
 import qualified Kernel.Prelude
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
 import qualified Kernel.Types.Id
 import Servant
-import Servant.Client
 
 data DemandHotspotCategory = DemandHotspotCategory {tripOption :: Kernel.Prelude.Text, isScheduled :: Kernel.Prelude.Bool, frequency :: Kernel.Prelude.Int}
   deriving stock (Generic)
@@ -69,54 +67,20 @@ data Status
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type API = ("liveMap" :> (GetLiveMapDriversHelper :<|> GetLiveMapDemandHotspots))
-
 type GetLiveMapDrivers =
-  ( "drivers" :> Capture "radius" Kernel.Types.Common.Meters :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
-      :> QueryParam
-           "driverIdForRadius"
-           (Kernel.Types.Id.Id Dashboard.Common.Driver)
-      :> QueryParam "point" Kernel.External.Maps.Types.LatLong
-      :> QueryParam
-           "driverIds"
-           [Kernel.Types.Id.Id Dashboard.Common.Driver]
-      :> Get
-           '[JSON]
-           [MapDriverInfoRes]
-  )
+  "drivers" :> Capture "radius" Kernel.Types.Common.Meters :> QueryParam "fleetOwnerId" Kernel.Prelude.Text
+    :> QueryParam
+         "driverIdForRadius"
+         (Kernel.Types.Id.Id Dashboard.Common.Driver)
+    :> QueryParam "point" Kernel.External.Maps.Types.LatLong
+    :> QueryParam
+         "driverIds"
+         [Kernel.Types.Id.Id Dashboard.Common.Driver]
+    :> Get
+         '[JSON]
+         [MapDriverInfoRes]
 
-type GetLiveMapDriversHelper =
-  ( "drivers" :> Capture "radius" Kernel.Types.Common.Meters :> Capture "requestorId" Kernel.Prelude.Text
-      :> QueryParam
-           "fleetOwnerId"
-           Kernel.Prelude.Text
-      :> QueryParam "driverIdForRadius" (Kernel.Types.Id.Id Dashboard.Common.Driver)
-      :> QueryParam
-           "point"
-           Kernel.External.Maps.Types.LatLong
-      :> QueryParam
-           "driverIds"
-           ( Kernel.Prelude.Maybe
-               [ Kernel.Types.Id.Id
-                   Dashboard.Common.Driver
-               ]
-           )
-      :> Get
-           '[JSON]
-           [MapDriverInfoRes]
-  )
-
-type GetLiveMapDemandHotspots = ("demandHotspots" :> Get '[JSON] DemandHotspotsResp)
-
-data LiveMapAPIs = LiveMapAPIs
-  { getLiveMapDrivers :: Kernel.Types.Common.Meters -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver) -> Kernel.Prelude.Maybe Kernel.External.Maps.Types.LatLong -> Kernel.Prelude.Maybe (Kernel.Prelude.Maybe [Kernel.Types.Id.Id Dashboard.Common.Driver]) -> EulerHS.Types.EulerClient [MapDriverInfoRes],
-    getLiveMapDemandHotspots :: EulerHS.Types.EulerClient DemandHotspotsResp
-  }
-
-mkLiveMapAPIs :: (Client EulerHS.Types.EulerClient API -> LiveMapAPIs)
-mkLiveMapAPIs liveMapClient = (LiveMapAPIs {..})
-  where
-    getLiveMapDrivers :<|> getLiveMapDemandHotspots = liveMapClient
+type GetLiveMapDemandHotspots = "demandHotspots" :> Get '[JSON] DemandHotspotsResp
 
 data LiveMapUserActionType
   = GET_LIVE_MAP_DRIVERS

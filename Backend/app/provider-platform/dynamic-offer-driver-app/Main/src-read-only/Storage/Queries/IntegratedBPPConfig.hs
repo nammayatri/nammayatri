@@ -5,7 +5,6 @@
 module Storage.Queries.IntegratedBPPConfig where
 
 import qualified Domain.Types.IntegratedBPPConfig
-import qualified Domain.Types.MerchantOperatingCity
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -23,18 +22,6 @@ create = createWithKV
 
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig] -> m ()
 createMany = traverse_ create
-
-findAllByFeedKeyAndCity ::
-  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  Kernel.Prelude.Text ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig])
-findAllByFeedKeyAndCity feedKey merchantOperatingCityId = do
-  findAllWithKV
-    [ Se.And
-        [ Se.Is Beam.feedKey $ Se.Eq feedKey,
-          Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)
-        ]
-    ]
 
 findAllByPlatformAndVehicleCategory ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>

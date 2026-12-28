@@ -12,6 +12,7 @@ data AlertEntityType
   | TripTransactionEntity
   | RideEntity
   | ConfigChangeEntity
+  | VehiclePlateEntity
   deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(mkBeamInstancesForEnum ''AlertEntityType)

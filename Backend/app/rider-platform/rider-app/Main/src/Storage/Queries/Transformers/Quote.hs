@@ -59,7 +59,11 @@ toQuoteDetails fareProductType mbTripCategory distanceToNearestDriver rentalDeta
         OneWay OneWayOnDemandStaticOffer -> do
           distanceToNearestDriver' <- (mkDistanceWithDefault distanceUnit distanceToNearestDriverValue <$> distanceToNearestDriver) & fromMaybeM (QuoteFieldNotPresent "distanceToNearestDriver")
           getOneWayStaticQuoteDetails distanceToNearestDriver' staticQuoteId & fromMaybeM (InternalError "No static bpp quote details")
-        SharedRoute _ -> throwError $ InternalError "SharedRoute has no rider quote; passengers are FRFS tickets"
+        -- a corporate shuttle seat's quote is written as a one-way static quote whose quote id is the run key
+        -- (SharedLogic.CorporateShuttle.Trips.seatQuoteDetails), so it is read back the same way
+        SharedRoute _ -> do
+          distanceToNearestDriver' <- (mkDistanceWithDefault distanceUnit distanceToNearestDriverValue <$> distanceToNearestDriver) & fromMaybeM (QuoteFieldNotPresent "distanceToNearestDriver")
+          getOneWayStaticQuoteDetails distanceToNearestDriver' staticQuoteId & fromMaybeM (InternalError "No static bpp quote details")
         _ -> getDriverOfferDetails driverOfferId >>= fromMaybeM (InternalError "No driver offer details")
     -- TODO :: For backward compatibility, please do not maintain this in future. `fareProductType` is replaced with `tripCategory`.
     Nothing ->

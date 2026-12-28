@@ -31,7 +31,8 @@ import qualified Domain.Types.PayoutConfig as Fields
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Plan as DPlan
 import Domain.Types.PurchaseHistory
-import qualified Domain.Types.Translations as Fields
+import Domain.Types.TranslationKey (storedText)
+import qualified Domain.Types.TranslationKeys as TK
 import qualified Domain.Types.TransporterConfig as DTC
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.VehicleCategory as DVC
@@ -98,7 +99,8 @@ data CoinTransactionRes = CoinTransactionRes
     expiringDays :: Int,
     coinsExpiredOnThatDay :: Int,
     coinTransactionHistory :: [CoinTransactionHistoryItem],
-    hasMore :: Maybe Bool
+    hasMore :: Maybe Bool,
+    manualWithdrawDisabled :: Maybe Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -185,10 +187,16 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbO
       rows <- B.runInReplica $ CHistory.totalCoinEarnHistory driverId (Just (pageSize + 1)) (Just offset)
       pure (take (fromInteger pageSize) rows, Just (length rows > fromInteger pageSize))
     Nothing -> pure (coinSummary, Nothing)
-  let coinTransactionHistory = map (toTransactionHistoryItem displayNameByEvent) historyRows
+  mbCampaignBonusLabel <-
+    if any hasCampaignBonusLabel historyRows
+      then Just . fromMaybe (TK.coinLabelText TK.CampaignBonus) . storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) (fromMaybe ENGLISH driver.language) (TK.Coins_Label TK.CampaignBonus)
+      else pure Nothing
+  let coinTransactionHistory = map (toTransactionHistoryItem mbCampaignBonusLabel displayNameByEvent) historyRows
   coinsExpiring <- B.runInReplica $ CHistory.getExpiringCoinsInXDay driverId transporterConfig.coinExpireTime timeDiffFromUtc
   let totalExpiringCoins = sum $ map (\coinHistory -> coinHistory.coins - coinHistory.coinsUsed) coinsExpiring
       expiringDays_ = fromIntegral (nominalDiffTimeToSeconds transporterConfig.coinExpireTime) `div` 86400
+  payoutCfgsForCity <- getConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing}) Nothing
+  let manualWithdrawDisabled_ = Just (any (\pc -> pc.coinAutoWithdrawEnabled == Just True) payoutCfgsForCity)
   pure
     CoinTransactionRes
       { coinBalance = coinBalance_,
@@ -201,18 +209,26 @@ getCoinEventSummary (driverId, merchantId_, merchantOpCityId) mbDate mbLimit mbO
         expiringCoins = totalExpiringCoins,
         expiringDays = expiringDays_,
         coinsExpiredOnThatDay = coinsExpiredOnThatDay,
-        hasMore = hasMore_
+        hasMore = hasMore_,
+        manualWithdrawDisabled = manualWithdrawDisabled_
       }
   where
     maxTransactionPageSize :: Integer
     maxTransactionPageSize = 50
 
-    toTransactionHistoryItem :: Map.Map DriverCoinsFunctionType Text -> CoinHistory -> CoinTransactionHistoryItem
-    toTransactionHistoryItem displayNameByEvent historyItem =
+    -- Campaign milestone rows store the label in English; the driver sees it in their language, with
+    -- one read for all rows. A row without that label shows its event's name.
+    hasCampaignBonusLabel :: CoinHistory -> Bool
+    hasCampaignBonusLabel historyItem = case historyItem.eventFunction of
+      IncentiveJourneyMilestoneCompleted _ -> historyItem.displayName == Just (TK.coinLabelText TK.CampaignBonus)
+      _ -> False
+
+    toTransactionHistoryItem :: Maybe Text -> Map.Map DriverCoinsFunctionType Text -> CoinHistory -> CoinTransactionHistoryItem
+    toTransactionHistoryItem mbCampaignBonusLabel displayNameByEvent historyItem =
       CoinTransactionHistoryItem
         { coins = historyItem.coins,
           eventFunction = historyItem.eventFunction,
-          displayName = historyItem.displayName <|> Map.lookup historyItem.eventFunction displayNameByEvent,
+          displayName = (if hasCampaignBonusLabel historyItem then mbCampaignBonusLabel else Nothing) <|> historyItem.displayName <|> Map.lookup historyItem.eventFunction displayNameByEvent,
           createdAt = historyItem.createdAt,
           bulkUploadTitle = historyItem.bulkUploadTitle
         }
@@ -318,6 +334,9 @@ useCoinsHandler ::
   ConvertCoinToCashReq ->
   m APISuccess
 useCoinsHandler (driverId, merchantId, merchantOpCityId) ConvertCoinToCashReq {..} = do
+  payoutCfgsForCity <- getConfig (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing}) Nothing
+  when (any (\pc -> pc.coinAutoWithdrawEnabled == Just True) payoutCfgsForCity) $
+    throwError $ InvalidRequest "Manual coin withdraw is disabled; auto-withdraw is enabled for this city"
   isLocked <- withLockDriverId
   if isLocked
     then do
@@ -520,8 +539,8 @@ getCoinsInfo (driverId, merchantId, merchantOpCityId) = do
     mapM
       ( \activeConfg -> do
           let id = Text.strip (activeConfg.eventName <> "_" <> (show activeConfg.eventFunction))
-          translation <- CQTranslations.findByOpsKey (Just merchantOpCityId) language id >>= fromMaybeM (CoinInfoTranslationNotFound id (show language))
-          case Text.splitOn " | " translation.message of
+          translation <- (storedText <$> CQTranslations.findTextByKey (Just merchantOpCityId) language (TK.Untyped_Key id)) >>= fromMaybeM (CoinInfoTranslationNotFound id (show language))
+          case Text.splitOn " | " translation of
             [title, description] ->
               pure $
                 CoinInfo

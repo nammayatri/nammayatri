@@ -30,59 +30,56 @@ type API =
       :> Get
            '[JSON]
            [Lib.Queries.SpecialLocation.SpecialLocationWarrior]
-      :<|> TokenAuth
-      :> "getInfo"
-      :> "specialLocWarrior"
-      :> MandatoryQueryParam
-           "driverId"
-           (Kernel.Types.Id.Id Domain.Types.Person.Person)
-      :> Get
-           '[JSON]
-           API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoRes
-      :<|> TokenAuth
-      :> "updateInfo"
-      :> "specialLocWarrior"
-      :> MandatoryQueryParam
-           "driverId"
-           (Kernel.Types.Id.Id Domain.Types.Person.Person)
-      :> ReqBody
-           '[JSON]
-           API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoReq
-      :> Post
-           '[JSON]
-           API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoRes
   )
+    :<|> TokenAuth
+    :> "getInfo"
+    :> "specialLocWarrior"
+    :> MandatoryQueryParam
+         "driverId"
+         (Kernel.Types.Id.Id Domain.Types.Person.Person)
+    :> Get
+         '[JSON]
+         API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoRes
+    :<|> TokenAuth
+    :> "updateInfo"
+    :> "specialLocWarrior"
+    :> MandatoryQueryParam
+         "driverId"
+         (Kernel.Types.Id.Id Domain.Types.Person.Person)
+    :> ReqBody
+         '[JSON]
+         API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoReq
+    :> Post
+         '[JSON]
+         API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoRes
 
 handler :: Environment.FlowServer API
 handler = getSpecialLocationListCategory :<|> getGetInfoSpecialLocWarrior :<|> postUpdateInfoSpecialLocWarrior
 
 getSpecialLocationListCategory ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Data.Text.Text ->
-    Environment.FlowHandler [Lib.Queries.SpecialLocation.SpecialLocationWarrior]
-  )
-getSpecialLocationListCategory a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SpecialLocationWarrior.getSpecialLocationListCategory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Data.Text.Text ->
+  Environment.FlowHandler [Lib.Queries.SpecialLocation.SpecialLocationWarrior]
+getSpecialLocationListCategory auth category = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SpecialLocationWarrior.getSpecialLocationListCategory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) category
 
 getGetInfoSpecialLocWarrior ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.Person.Person ->
-    Environment.FlowHandler API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoRes
-  )
-getGetInfoSpecialLocWarrior a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a2) $ Domain.Action.UI.SpecialLocationWarrior.getGetInfoSpecialLocWarrior (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a2) a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Environment.FlowHandler API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoRes
+getGetInfoSpecialLocWarrior auth driverId = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SpecialLocationWarrior.getGetInfoSpecialLocWarrior (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) driverId
 
 postUpdateInfoSpecialLocWarrior ::
-  ( ( Kernel.Types.Id.Id Domain.Types.Person.Person,
-      Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
-      Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
-    ) ->
-    Kernel.Types.Id.Id Domain.Types.Person.Person ->
-    API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoReq ->
-    Environment.FlowHandler API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoRes
-  )
-postUpdateInfoSpecialLocWarrior a3 a2 a1 = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 a3) $ Domain.Action.UI.SpecialLocationWarrior.postUpdateInfoSpecialLocWarrior (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just a3) a2 a1
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoReq ->
+  Environment.FlowHandler API.Types.UI.SpecialLocationWarrior.SpecialLocWarriorInfoRes
+postUpdateInfoSpecialLocWarrior auth driverId req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.SpecialLocationWarrior.postUpdateInfoSpecialLocWarrior (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) driverId req

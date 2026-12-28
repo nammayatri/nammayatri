@@ -108,6 +108,7 @@ data BecknTagGroup
   | INSURANCE_INFO
   | OFFER_INFO
   | BOOKING_INFO
+  | SHARED_RUN_INFO -- init of a seat on a shared-route run: the run the seat is on (route, trip, its stops), so the BPP can make the run from the first seat's init
   | EMAIL_DOMAIN_INFO
   | BPP_INVOICE_INFO
   | BOOKING_DEPOSIT_INFO
@@ -142,6 +143,7 @@ instance CompleteTagGroup BecknTagGroup where
   -- getDescriptor :: tags -> (description, shortDescription)
   getTagGroupDescriptor tagGroup = uncurry (Spec.Descriptor (Just . T.pack $ show tagGroup) Nothing) $ case tagGroup of
     ROUTE_INFO -> (Just "Route Information", Nothing)
+    SHARED_RUN_INFO -> (Just "Shared Run Information", Nothing)
     BUYER_FINDER_FEES -> (Just "Buyer Finder Fees Information", Nothing)
     SETTLEMENT_TERMS -> (Just "Settlement Terms Information", Nothing)
     BAP_TERMS -> (Just "BAP Terms of Engagement", Nothing)
@@ -432,6 +434,13 @@ data BecknTag
   | NUMBER_OF_CHECKIN_BAGS
   | NUMBER_OF_CABIN_BAGS
   | RESCHEDULED_FROM_BOOKING_ID -- SEARCH_REQUEST_INFO: BPP booking id this search reschedules; the BPP retires it when the new booking is confirmed
+  | SHARED_RUN_ROUTE_CODE -- SHARED_RUN_INFO: the route the run drives
+  | SHARED_RUN_TRIP_ID -- SHARED_RUN_INFO: the trip (one run of the route on the service day)
+  | SHARED_RUN_SERVICE_DATE -- SHARED_RUN_INFO: the service day (YYYY-MM-DD, local to the city)
+  | SHARED_RUN_STOPS -- SHARED_RUN_INFO: the run's stops in driving order, JSON [{code,name,lat,lon,time}] with time in UTC
+  | SHARED_RUN_SERVICE_TIER -- SHARED_RUN_INFO: the service tier the route runs with (a ServiceTierType, e.g. SEDAN); none: the city's one run fare product
+  | SHARED_RUN_DRIVER_MOBILE -- SHARED_RUN_INFO: manual mode, the driver ops chose for the run, by mobile number
+  | SHARED_RUN_DRIVER_COUNTRY_CODE -- SHARED_RUN_INFO: the country code of that number
   | -- ## Payment tags ##
     -- SETTLEMENT_TERMS
     SETTLEMENT_WINDOW
@@ -537,6 +546,7 @@ data BecknTag
   | CUSTOMER_GENDER
   | DASHBOARD_USER
   | CUSTOMER_PHONE_NUMBER
+  | CUSTOMER_PHONE_COUNTRY_CODE -- CUSTOMER_INFO: country code of the rider's phone number
   | CONSENT_TO_SHARE_MOBILE_NUMBER -- CUSTOMER_INFO: rider consented to share their real mobile number with the driver
   | CUSTOMER_CALL_IDENTITY -- CUSTOMER_INFO: rider's per-person Twilio in-app call identity
   | USER_OS_TYPE
@@ -563,6 +573,7 @@ data BecknTag
   | DRIVER_TRACKING_URL
   | DRIVER_ACCOUNT_ID
   | DRIVER_ALTERNATE_NUMBER
+  | DRIVER_PHONE_COUNTRY_CODE -- DRIVER_DETAILS: country code of the driver's phone number
   | IS_ALREADY_FAVOURITE
   | FAVOURITE_COUNT
   | IS_SCHEDULED_RIDE_ACTIVATED -- scheduled ride activated at the BPP (UPCOMING -> NEW)
@@ -607,6 +618,7 @@ data BecknTag
   | -- rating tags
     RIDER_PHONE_NUMBER
   | SHOULD_FAVOURITE_DRIVER
+  | SHOULD_BLACKLIST_DRIVER
   | DEVICE_ID_FLAG
   | TO_UPDATE_DEVICE_ID
   | MEDIA_FILE_PATH
@@ -707,6 +719,13 @@ instance CompleteTag BecknTag where
     NUMBER_OF_CHECKIN_BAGS -> (Just "Check-in Bag Count", Nothing)
     NUMBER_OF_CABIN_BAGS -> (Just "Cabin Bag Count", Nothing)
     RESCHEDULED_FROM_BOOKING_ID -> (Just "Rescheduled From Booking Id", Nothing)
+    SHARED_RUN_ROUTE_CODE -> (Just "Shared Run Route Code", Nothing)
+    SHARED_RUN_TRIP_ID -> (Just "Shared Run Trip Id", Nothing)
+    SHARED_RUN_SERVICE_DATE -> (Just "Shared Run Service Date", Nothing)
+    SHARED_RUN_STOPS -> (Just "Shared Run Stops", Nothing)
+    SHARED_RUN_SERVICE_TIER -> (Just "Shared Run Service Tier", Nothing)
+    SHARED_RUN_DRIVER_MOBILE -> (Just "Shared Run Driver Mobile", Nothing)
+    SHARED_RUN_DRIVER_COUNTRY_CODE -> (Just "Shared Run Driver Country Code", Nothing)
     DISTANCE_INFO_IN_M -> (Just "Distance Information In Meters", Nothing)
     DURATION_INFO_IN_S -> (Just "Duration Information In Seconds", Nothing)
     RETURN_TIME -> (Just "Return time in UTC", Nothing)
@@ -780,6 +799,13 @@ instance CompleteTag BecknTag where
     NUMBER_OF_CHECKIN_BAGS -> SEARCH_REQUEST_INFO
     NUMBER_OF_CABIN_BAGS -> SEARCH_REQUEST_INFO
     RESCHEDULED_FROM_BOOKING_ID -> SEARCH_REQUEST_INFO
+    SHARED_RUN_ROUTE_CODE -> SHARED_RUN_INFO
+    SHARED_RUN_TRIP_ID -> SHARED_RUN_INFO
+    SHARED_RUN_SERVICE_DATE -> SHARED_RUN_INFO
+    SHARED_RUN_STOPS -> SHARED_RUN_INFO
+    SHARED_RUN_SERVICE_TIER -> SHARED_RUN_INFO
+    SHARED_RUN_DRIVER_MOBILE -> SHARED_RUN_INFO
+    SHARED_RUN_DRIVER_COUNTRY_CODE -> SHARED_RUN_INFO
     DRIVER_IDENTITY -> DRIVER_IDENTIFIER
     BUYER_FINDER_FEES_PERCENTAGE -> BAP_TERMS
     SETTLEMENT_AMOUNT -> BPP_TERMS
@@ -820,6 +846,7 @@ instance CompleteTag BecknTag where
     CUSTOMER_LANGUAGE -> CUSTOMER_INFO
     CUSTOMER_VEHICLE_CATEGORY -> CUSTOMER_INFO
     CUSTOMER_PHONE_NUMBER -> CUSTOMER_INFO
+    CUSTOMER_PHONE_COUNTRY_CODE -> CUSTOMER_INFO
     CONSENT_TO_SHARE_MOBILE_NUMBER -> CUSTOMER_INFO
     CUSTOMER_CALL_IDENTITY -> CUSTOMER_INFO
     DASHBOARD_USER -> CUSTOMER_INFO
@@ -879,6 +906,7 @@ instance CompleteTag BecknTag where
     DRIVER_TRACKING_URL -> DRIVER_DETAILS
     DRIVER_ACCOUNT_ID -> DRIVER_DETAILS
     DRIVER_ALTERNATE_NUMBER -> DRIVER_DETAILS
+    DRIVER_PHONE_COUNTRY_CODE -> DRIVER_DETAILS
     IS_ALREADY_FAVOURITE -> DRIVER_DETAILS
     FAVOURITE_COUNT -> DRIVER_DETAILS
     IS_SCHEDULED_RIDE_ACTIVATED -> DRIVER_DETAILS
@@ -931,6 +959,7 @@ instance CompleteTag BecknTag where
     -- Rating tags
     RIDER_PHONE_NUMBER -> RATING_TAGS
     SHOULD_FAVOURITE_DRIVER -> RATING_TAGS
+    SHOULD_BLACKLIST_DRIVER -> RATING_TAGS
     RIDER_NAME -> RATING_TAGS
     MEDIA_FILE_PATH -> RATING_TAGS
     -- Device ID tags

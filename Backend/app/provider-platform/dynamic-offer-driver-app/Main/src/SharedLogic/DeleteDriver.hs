@@ -26,6 +26,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding (isFleetRole)
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as OF
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
+import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.SocialLogin as SSocialLogin
 import Storage.Beam.IssueManagement ()
@@ -90,6 +91,9 @@ deleteDriver merchantShortId reqDriverId = do
           QFleetOperatorAssociation.deleteByFleetOwnerId person.id.getId
           QFleetRCAssociation.deleteByFleetOwnerId person.id
           QFleetDriverAssociation.deleteByFleetOwnerId person.id.getId
+          fleetRCs <- QVehicleRC.findAllByFleetOwnerId Nothing Nothing (Just person.id.getId)
+          forM_ fleetRCs $ \rc -> SUniqueFields.releaseAllUniqueFieldValues rc.id.getId
+          SUniqueFields.releaseAllUniqueFieldValues person.id.getId
           QVehicleRC.deleteByFleetOwnerId person.id.getId
           QAadhaarCard.deleteByPersonId person.id
           QPanCard.deleteByDriverId person.id
@@ -139,6 +143,7 @@ deleteDriver merchantShortId reqDriverId = do
           QDriverIdentityInfo.deleteByDriverId person.id
           QDBA.deleteById person.id
           SSocialLogin.deleteSocialIdentities person.id
+          SUniqueFields.releaseAllUniqueFieldValues person.id.getId
           QPerson.deleteById person.id
           logTagInfo "deleteDriver : " (show reqDriverId)
         DP.OPERATOR -> do

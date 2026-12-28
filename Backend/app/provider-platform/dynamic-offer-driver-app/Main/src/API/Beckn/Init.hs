@@ -48,8 +48,10 @@ import Servant hiding (throwError)
 import qualified SharedLogic.Booking as SBooking
 import SharedLogic.Cancel
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.SharedRoute.Run as Run
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
+import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -103,20 +105,29 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
         then OSRInit.buildOndcScheduledRideInitReq transactionId reqV2 dInitReq
         else pure dInitReq
 
+    -- a seat on a shared-route run names the run it is on (its fulfillment is the run's key); the run (its search request,
+    -- quote and booking, with an id of their own) is made on the first seat's init, and every seat's init is validated
+    -- against the live run's quote
+    dInitReq'' <- case dInitReq'.sharedRun of
+      Nothing -> pure dInitReq'
+      Just runSpec -> do
+        transporter <- QM.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
+        runMoc <- CQMOC.findByMerchantIdAndCity transporterId dInitReq'.bapCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantId: " <> transporterId.getId <> " city: " <> show dInitReq'.bapCity)
+        run <- Run.ensureRunFromInit transporter runMoc (Run.RunOrigin {bapId = dInitReq'.bapId, bapUri = dInitReq'.bapUri}) runSpec
+        pure dInitReq' {DInit.fulfillmentId = DInit.QuoteId (Id run.quoteId)}
     let txnId = Just transactionId
-        initFulfillmentId =
-          case dInitReq'.fulfillmentId of
-            DInit.DriverQuoteId (Id fId) -> fId
-            DInit.QuoteId (Id fId) -> fId
+        -- a run's seat is told apart by its message (the seat's booking id): a rider who left the run and joins it again
+        -- has the same transaction, and their new seat's init is not the old one's repeated
+        initFulfillmentId = DInit.initLockScope dInitReq'' (if isJust dInitReq''.sharedRun then msgId else transactionId)
     Redis.whenWithLockRedis (initLockKey initFulfillmentId) 60 $ do
       mbProcessed :: Maybe Text <- Redis.withMasterRedis $ Redis.get (initProcessedKey initFulfillmentId)
       unless (isJust mbProcessed) $ do
-        validatedRes <- DInit.validateRequest transporterId dInitReq' isOndcScheduledRideSupportEnabled
+        validatedRes <- DInit.validateRequest transporterId dInitReq'' isOndcScheduledRideSupportEnabled
         fork "init request processing" $ do
           Redis.whenWithLockRedis (initProcessingLockKey initFulfillmentId) 60 $ do
             dInitRes <-
               callWithErrorHandling validatedRes.searchRequest.transactionId $ do
-                DInit.handler transporterId dInitReq' validatedRes
+                DInit.handler transporterId dInitReq'' validatedRes
             internalEndPointHashMap <- asks (.internalEndPointHashMap)
             let vehicleCategory = Utils.mapServiceTierToCategory dInitRes.booking.vehicleServiceTier
             bppConfig <- QBC.findByMerchantIdDomainAndVehicle dInitRes.transporter.id (show Context.MOBILITY) vehicleCategory >>= fromMaybeM (InternalError "Beckn Config not found")
