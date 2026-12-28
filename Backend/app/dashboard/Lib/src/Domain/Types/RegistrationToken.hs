@@ -38,8 +38,11 @@ data RegistrationToken = RegistrationToken
     -- | The fleets this session works on. Nothing means all the person holds.
     selectedFleetIds :: Maybe [Text],
     -- | The login this token belongs to. Rotation replaces the token and keeps the session.
-    sessionId :: Text,
+    sessionId :: Id DashboardSession,
     sessionStartedAt :: UTCTime
   }
   -- JSON only for the fleet scope cache ('Storage.CachedQueries.Auth'); never sent in a response.
   deriving (Generic, Show, FromJSON, ToJSON)
+
+-- | A login. Every token rotation issues for it carries the same session id.
+data DashboardSession
