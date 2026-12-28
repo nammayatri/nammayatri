@@ -296,23 +296,28 @@ getNearestPoints merchantId merchantOperatingCityId entityId req = do
     DMSC.MapsServiceConfig (OSRMConfig osrmCfg) -> OSRM.getNearestPoints entityId (Just merchantOperatingCityId.getId) osrmCfg req
     _ -> throwError $ InternalError "OSRM maps service config expected for nearest API"
 
--- | The roads through points, in order, always from the city's OSRM (our other providers do not tell a road's class and
--- speed): the whole road line (getRoutes' is cut down to a few points), and each step's road classes and speeds. Nothing
--- when OSRM finds no route.
+-- | The roads through points, in order, always from the city's OSRM (a road's class goes by its usual speed: Google tells
+-- none, and Disha's is the traffic's right now): the whole road line (getRoutes' is cut down to a few points), and each
+-- step's road classes and speeds. Nothing when OSRM finds no route.
 getRoadDetails :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
-getRoadDetails merchantId merchantOperatingCityId = runWithExplicitServiceConfig route merchantId merchantOperatingCityId Maps.OSRM Nothing
+getRoadDetails merchantId merchantOperatingCityId = runWithExplicitServiceConfig roadDetails merchantId merchantOperatingCityId Maps.OSRM Nothing
   where
-    route entityId cityId config points = case config of
-      OSRMConfig cfg -> do
-        resp <- OSRMRoads.callOsrmRouteAPI entityId cityId (Maps.GetRoutesReq points (Just Maps.CAR) True) cfg.osrmUrl Maps.CAR (OSRMRoads.PointsList (toList points)) True
-        pure (listToMaybe resp.routes)
+    roadDetails :: (ServiceFlow m r) => Maybe Text -> Maybe Text -> MapsServiceConfig -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
+    roadDetails entityId cityId config points = case config of
+      OSRMConfig cfg -> roadDetailsFrom cfg entityId cityId points
       _ -> throwError $ InternalError "OSRM maps service config expected for routes"
 
+-- | getRoadDetails from this server: the city's OSRM, or Disha, which answers as OSRM does.
+roadDetailsFrom :: (ServiceFlow m r) => OSRMCfg -> Maybe Text -> Maybe Text -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
+roadDetailsFrom cfg entityId cityId points = do
+  resp <- OSRMRoads.callOsrmRouteAPI entityId cityId (Maps.GetRoutesReq points (Just Maps.CAR) True) cfg.osrmUrl Maps.CAR (OSRMRoads.PointsList (toList points)) True
+  pure (listToMaybe resp.routes)
+
 -- | The way from one point to another, from the provider the city's MerchantServiceUsageConfig.getRouteAtDeparture names:
--- (seconds, metres, road line); Nothing when it has none. Leaving at a time: driving, with the traffic then by Google, as
--- OSRM has it (no traffic) by OSRM. Without one: walking, on the streets and paths people can walk, by Google only (the
--- city's OSRM knows only a car's roads). The kernel's transit request is its only Google request with a departure time; it
--- takes any travel mode.
+-- (seconds, metres, road line); Nothing when it has none. Leaving at a time: driving, with the traffic then by Google, with
+-- the traffic right now by Disha (it takes no departure time), as OSRM has it (no traffic) by OSRM. Without one: walking,
+-- on the streets and paths people can walk, by Google only (OSRM and Disha know only a car's roads). The kernel's
+-- transit request is its only Google request with a departure time; it takes any travel mode.
 getRouteAtDeparture :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe UTCTime -> (LatLong, LatLong) -> m (Maybe (Int, Int, [LatLong]))
 getRouteAtDeparture merchantId merchantOperatingCityId mbDepartAt = runWithServiceConfig route (.getRouteAtDeparture) merchantId merchantOperatingCityId Nothing
   where
@@ -328,12 +333,14 @@ getRouteAtDeparture merchantId merchantOperatingCityId mbDepartAt = runWithServi
           found <- listToMaybe resp.routes
           secs <- readMaybe (T.unpack (T.dropWhileEnd (== 's') found.duration)) :: Maybe Double
           pure (round secs, found.distanceMeters, concat [PolyLinePoints.decode step.polyline.encodedPolyline | leg <- found.legs, step <- leg.steps])
-      OSRMConfig _
-        | isJust mbDepartAt -> do
-          mbRoute <- getRoadDetails merchantId merchantOperatingCityId (from :| [to])
-          pure $ (\found -> (round found.duration, round found.distance, map (.getLatLong) found.geometry.coordinates)) <$> mbRoute
-        | otherwise -> pure Nothing
-      _ -> throwError $ InternalError "Google or OSRM maps service config expected for getRouteAtDeparture"
+      OSRMConfig cfg -> drivenBy cfg entityId cityId from to
+      DishaConfig cfg -> drivenBy cfg entityId cityId from to
+      _ -> throwError $ InternalError "Google, OSRM or Disha maps service config expected for getRouteAtDeparture"
+    drivenBy cfg entityId cityId from to
+      | isJust mbDepartAt = do
+        mbRoute <- roadDetailsFrom cfg entityId cityId (from :| [to])
+        pure $ (\found -> (round found.duration, round found.distance, map (.getLatLong) found.geometry.coordinates)) <$> mbRoute
+      | otherwise = pure Nothing
 
 callGetRoutesWrapper :: (ServiceFlow m r) => Bool -> Maybe Text -> Maybe Text -> MapsServiceConfig -> GetRoutesReq -> m GetRoutesResp
 callGetRoutesWrapper isAvoidToll entityId merchantCityId = Maps.getRoutes entityId merchantCityId isAvoidToll

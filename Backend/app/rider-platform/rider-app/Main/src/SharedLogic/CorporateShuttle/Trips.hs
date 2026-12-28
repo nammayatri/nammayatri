@@ -65,6 +65,11 @@ module SharedLogic.CorporateShuttle.Trips
     saveCrew,
     sessionVehicles,
     saveVehicles,
+    routeEntry,
+    cancelledEntry,
+    riderEntry,
+    sessionEntries,
+    saveEntries,
     confirmedWithoutRun,
     tripsWithRuns,
     manualPlan,
@@ -751,16 +756,21 @@ findAllOpenByPersonId personId now = do
   pure (map (.trip) rows)
 
 -- | The drivers ops named for trips of a date and session (trip id -> driver mobile number): each such trip's run is
--- handed to that driver when it is sent, instead of being searched for. The vehicles ops chose for the session's routes
--- before it is finalised are kept with them (vehicleEntry and the base route code -> service tier).
+-- handed to that driver when it is sent, instead of being searched for. What else ops chose for that session only is kept
+-- with them, each under a prefix of its own: the vehicles of its routes before it is finalised (vehicleEntry and the base
+-- route code -> service tier), its routes as ops changed or made them (routeEntry and the base route code), the trips ops
+-- cancelled (cancelledEntry and the base trip id) and the riders ops added (riderEntry and the person id).
 crewKey :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
 crewKey cityId date session = "CorporateShuttle:Crew:" <> cityId.getId <> ":" <> show date <> ":" <> show session
 
 sessionCrew :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow (Map.Map Text Text)
-sessionCrew cityId date session = Map.filterWithKey (\k _ -> not (vehicleEntry `T.isPrefixOf` k)) <$> crewEntries cityId date session
+sessionCrew cityId date session = Map.filterWithKey (\k _ -> not (any (`T.isPrefixOf` k) [vehicleEntry, routeEntry, cancelledEntry, riderEntry])) <$> crewEntries cityId date session
 
-vehicleEntry :: Text
+vehicleEntry, routeEntry, cancelledEntry, riderEntry :: Text
 vehicleEntry = "vehicle:"
+routeEntry = "route:"
+cancelledEntry = "cancelled:"
+riderEntry = "rider:"
 
 crewEntries :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow (Map.Map Text Text)
 crewEntries cityId date session = fromMaybe Map.empty <$> Redis.safeGet (crewKey cityId date session)
@@ -771,17 +781,25 @@ setCrewEntries cityId date session entries = do
   now <- getCurrentTime
   Redis.setExp (crewKey cityId date session) entries ((3 + max 0 (fromInteger (diffDays date (utctDay now)))) * 24 * 3600)
 
+-- | What is kept under a prefix (vehicleEntry, routeEntry, ...), by what follows it.
+sessionEntries :: Text -> Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow (Map.Map Text Text)
+sessionEntries prefix cityId date session = do
+  entries <- crewEntries cityId date session
+  pure (Map.fromList [(name, v) | (k, v) <- Map.toList entries, Just name <- [T.stripPrefix prefix k]])
+
+-- | Nothing: the entry goes.
+saveEntries :: Text -> Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text (Maybe Text) -> Flow ()
+saveEntries prefix cityId date session changed = unless (Map.null changed) $ do
+  old <- crewEntries cityId date session
+  setCrewEntries cityId date session (Map.foldrWithKey (\name v -> Map.alter (const v) (prefix <> name)) old changed)
+
 -- | The vehicles ops chose for an open session's routes, by base route code.
 sessionVehicles :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow (Map.Map Text DVST.ServiceTierType)
-sessionVehicles cityId date session = do
-  entries <- crewEntries cityId date session
-  pure (Map.fromList [(code, tier) | (k, v) <- Map.toList entries, Just code <- [T.stripPrefix vehicleEntry k], Just tier <- [readMaybe (T.unpack v)]])
+sessionVehicles cityId date session = Map.mapMaybe (readMaybe . T.unpack) <$> sessionEntries vehicleEntry cityId date session
 
 -- | Nothing: the route's own vehicle again.
 saveVehicles :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text (Maybe DVST.ServiceTierType) -> Flow ()
-saveVehicles cityId date session chosen = unless (Map.null chosen) $ do
-  old <- crewEntries cityId date session
-  setCrewEntries cityId date session (Map.foldrWithKey (\code tier -> Map.alter (const (show <$> tier)) (vehicleEntry <> code)) old chosen)
+saveVehicles cityId date session = saveEntries vehicleEntry cityId date session . Map.map (fmap show)
 
 saveCrew :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text Text -> Flow ()
 saveCrew cityId date session crew = unless (Map.null crew) $ do
