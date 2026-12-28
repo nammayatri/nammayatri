@@ -63,10 +63,7 @@ data OnePassAPIEntity = OnePassAPIEntity
     availablePoints :: Kernel.Types.Common.HighPrecMoney,
     grantedPoints :: Kernel.Types.Common.HighPrecMoney,
     maxFarePerTicket :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,
-    maxLegsPerJourney :: Kernel.Prelude.Int,
-    maxSavedJourneys :: Kernel.Prelude.Int,
-    maxTicketsPerBooking :: Data.Maybe.Maybe Kernel.Prelude.Int,
-    savedJourneys :: [SavedJourneyAPIEntity]
+    maxTicketsPerBooking :: Data.Maybe.Maybe Kernel.Prelude.Int
   }
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -299,33 +296,6 @@ data RoutePassConfigAPIEntity = RoutePassConfigAPIEntity
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data SavedJourneyAPIEntity = SavedJourneyAPIEntity {id :: Data.Text.Text, label :: Data.Text.Text, legs :: [SavedJourneyLegAPIEntity]}
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data SavedJourneyLegAPIEntity = SavedJourneyLegAPIEntity
-  { fromStopCode :: Data.Text.Text,
-    fromStopName :: Data.Maybe.Maybe Data.Text.Text,
-    sequenceNumber :: Kernel.Prelude.Int,
-    toStopCode :: Data.Text.Text,
-    toStopName :: Data.Maybe.Maybe Data.Text.Text,
-    vehicleType :: BecknV2.FRFS.Enums.VehicleCategory
-  }
-  deriving stock (Generic, Show)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data SavedJourneyLegReq = SavedJourneyLegReq {fromStopCode :: Data.Text.Text, sequenceNumber :: Kernel.Prelude.Int, toStopCode :: Data.Text.Text, vehicleType :: BecknV2.FRFS.Enums.VehicleCategory}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data SavedJourneyReq = SavedJourneyReq {id :: Data.Text.Text, label :: Data.Text.Text, legs :: [SavedJourneyLegReq]}
-  deriving stock (Generic)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
 data SetPassPrefSrcAndDestReq = SetPassPrefSrcAndDestReq {prefDest :: Data.Text.Text, prefSrc :: Data.Text.Text}
   deriving stock (Generic, Show)
-  deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-data SetSavedJourneysReq = SetSavedJourneysReq {journeys :: [SavedJourneyReq]}
-  deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

@@ -296,8 +296,8 @@ onConfirm merchant booking' quoteCategories dOrder = do
               -- One Pass: the points were reserved at confirm, so the ticket is already paid for.
               -- Settling moves the balance. Swallowed like the trip debit above: a settle that fails
               -- leaves a PENDING reservation the sweep resolves, and must never undo a live ticket.
-              FRFSPassOverride.PointsRedemptionToSettle termId searchId ->
-                void . withTryCatch "onConfirm:settleRedemption" $ OnePass.settleRedemption termId searchId
+              FRFSPassOverride.PointsRedemptionToSettle termId bookingId ->
+                void . withTryCatch "onConfirm:settleRedemption" $ OnePass.settleRedemption termId bookingId
               _ -> pure ()
             pure False
           Left err -> do

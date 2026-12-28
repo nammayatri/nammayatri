@@ -452,17 +452,17 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
         when (FRFSPassOverride.isPointsPass applicablePass) $ do
           let term = applicablePass.purchasedPassPayment
               required = fareParameters.totalPrice.amount
-          reservedAmount <- OnePass.heldPointsForSearches term.id [booking.searchId]
+          reservedAmount <- OnePass.heldPointsForBookings term.id [booking.id]
           when (reservedAmount /= required) $ do
             when (reservedAmount > 0) $
               void . withTryCatch "FRFSConfirm:releaseStaleReservation" $
                 OnePass.reverseRedemption booking "FRFS booking fare changed, reconciling reservation"
-            OnePass.reserveForSearches term [(booking.searchId, required)] >>= \case
+            OnePass.reserveForBookings term [(booking.id, required)] >>= \case
               Right () -> pure ()
               Left (OnePass.HoldShortOfPoints available required') ->
                 failReservation mayFailBooking booking $ "This pass has " <> show available <> " points left and this booking needs " <> show required' <> ", purchasedPassPaymentId=" <> term.id.getId
               Left err -> do
-                logError $ "FRFSConfirm: could not reserve One Pass points termId=" <> term.id.getId <> " searchId=" <> booking.searchId.getId <> " err=" <> show err
+                logError $ "FRFSConfirm: could not reserve One Pass points termId=" <> term.id.getId <> " bookingId=" <> booking.id.getId <> " err=" <> show err
                 failReservation mayFailBooking booking $ "This pass could not be used for this booking, purchasedPassPaymentId=" <> term.id.getId
     failReservation :: (CallExternalBPP.FRFSConfirmFlow m r c) => Bool -> DFRFSTicketBooking.FRFSTicketBooking -> Text -> m a
     failReservation mayFailBooking booking reason = do

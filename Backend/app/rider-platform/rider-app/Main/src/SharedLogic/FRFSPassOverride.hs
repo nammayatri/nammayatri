@@ -1410,7 +1410,7 @@ data TripDebitResult
   | -- | A One Pass purse funded this booking, so the reservation taken at confirm must now be
     -- settled. The caller does it rather than this module, which stays free of finance-ledger
     -- constraints so every FRFS path that calls it keeps its current signature.
-    PointsRedemptionToSettle (Id DPPP.PurchasedPassPayment) (Id DFRFSSearch.FRFSSearch)
+    PointsRedemptionToSettle (Id DPPP.PurchasedPassPayment) (Id DFRFSTicketBooking.FRFSTicketBooking)
   deriving (Show, Eq)
 
 -- | Which of these bookings their pass can no longer cover, judged TOGETHER.
@@ -1518,7 +1518,7 @@ spendTripForBooking person booking = case booking.overrideAppliedEntityId of
               quantity <- ticketQuantityForBooking booking
               bookingDay <- bookingTripDay booking
               FRFSPassTicketStatistics.recordTickets applicable.purchasedPassPayment bookingDay (FRFSPassTicketStatistics.bookingUsage booking quantity)
-            pure $ PointsRedemptionToSettle applicable.purchasedPassPayment.id booking.searchId
+            pure $ PointsRedemptionToSettle applicable.purchasedPassPayment.id booking.id
           Just applicable -> do
             quantity <- ticketQuantityForBooking booking
             consumeTripOnce booking.searchId applicable.purchasedPassPayment applicable.benefit quantity >>= \case

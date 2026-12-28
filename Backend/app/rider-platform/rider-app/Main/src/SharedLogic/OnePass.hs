@@ -20,13 +20,14 @@ module SharedLogic.OnePass
     purseBalancesFor,
     availablePointsForTermId,
     pointsConfigForTermId,
-    hasReservationForSearch,
+    hasReservationForBooking,
+    heldPointsForBookings,
     heldPointsForSearches,
     terminalWithoutTicketStatuses,
 
     -- * Redemption, reached from a booking
     HoldError (..),
-    reserveForSearches,
+    reserveForBookings,
     termForBooking,
     settleRedemption,
     settleRedemptionForBooking,
@@ -38,6 +39,7 @@ module SharedLogic.OnePass
 where
 
 import qualified BecknV2.FRFS.Enums as Spec
+import Control.Monad.Extra (mapMaybeM)
 import Data.Time (addDays, utctDay)
 import qualified Domain.Types.FRFSSearch as DFRFSSearch
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
@@ -58,6 +60,7 @@ import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import SharedLogic.Finance.PassPoints (HoldError (..))
 import qualified SharedLogic.Finance.PassPoints as PassPoints
 import Storage.Beam.Payment ()
+import qualified Storage.Queries.FRFSTicketBooking as QFRFSTicketBooking
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 
 -- | Constraints a One Pass purse read or posting needs, on top of what the FRFS paths already carry.
@@ -144,14 +147,14 @@ termForBooking booking =
     Nothing -> pure Nothing
     Just entityId -> QPurchasedPassPayment.findByPrimaryKey (Id entityId)
 
-reserveForSearches ::
+reserveForBookings ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  [(Id DFRFSSearch.FRFSSearch, HighPrecMoney)] ->
+  [(Id DFRFSTicketBooking.FRFSTicketBooking, HighPrecMoney)] ->
   m (Either HoldError ())
-reserveForSearches term legs = do
+reserveForBookings term bookings = do
   ensureGranted term
-  void <$> PassPoints.holdForSearches term legs
+  void <$> PassPoints.holdForBookings term bookings
 
 -- | How recently a sibling must have started to still be worth a grant retry, on startDate rather
 -- than endDate -- a long-validity term stays Active for months after any retry would have landed.
@@ -181,19 +184,19 @@ ensureGranted term = do
 settleRedemption ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   Id DPPP.PurchasedPassPayment ->
-  Id DFRFSSearch.FRFSSearch ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
   m ()
-settleRedemption termId searchId =
+settleRedemption termId bookingId =
   QPurchasedPassPayment.findByPrimaryKey termId >>= \case
-    Nothing -> logError $ "OnePass:settleRedemption term not found termId=" <> termId.getId <> " searchId=" <> searchId.getId
-    Just term -> PassPoints.settleHold term searchId
+    Nothing -> logError $ "OnePass:settleRedemption term not found termId=" <> termId.getId <> " bookingId=" <> bookingId.getId
+    Just term -> PassPoints.settleHold term bookingId
 
 -- | 'settleRedemption' reached from a booking, for callers holding one rather than a resolved term.
 settleRedemptionForBooking ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DFRFSTicketBooking.FRFSTicketBooking ->
   m ()
-settleRedemptionForBooking booking = withBookingTerm booking $ \term -> PassPoints.settleHold term booking.searchId
+settleRedemptionForBooking booking = withBookingTerm booking $ \term -> PassPoints.settleHold term booking.id
 
 -- | Return the points a booking reserved, because no ticket was issued.
 releaseRedemption ::
@@ -201,7 +204,7 @@ releaseRedemption ::
   DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m ()
-releaseRedemption booking reason = withBookingTerm booking $ \term -> PassPoints.voidHold term booking.searchId reason
+releaseRedemption booking reason = withBookingTerm booking $ \term -> PassPoints.voidHold term booking.id reason
 
 -- | Credit back the points a booking spent, because its ticket went away. Voids instead when the
 -- redemption was only reserved; a no-op for a non-points pass-covered booking, which has no purse.
@@ -216,7 +219,7 @@ reverseRedemption booking reason =
     Just term ->
       FRFSPassOverride.isPointsTerm term >>= \case
         False -> pure (Right ())
-        True -> PassPoints.reverseSettled term booking.searchId reason
+        True -> PassPoints.reverseSettled term booking.id reason
 
 -- | Claw back a refunded term's grant. A safe no-op for any non-points term, since it never had a purse.
 reverseGrant ::
@@ -241,13 +244,19 @@ withBookingTerm booking f =
         False -> pure ()
         True -> f term
 
-hasReservationForSearch :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> Id DFRFSSearch.FRFSSearch -> m Bool
-hasReservationForSearch = PassPoints.hasReservationForSearch
+hasReservationForBooking :: (OnePassFlow m r) => DPPP.PurchasedPassPayment -> Id DFRFSTicketBooking.FRFSTicketBooking -> m Bool
+hasReservationForBooking = PassPoints.hasReservationForBooking
 
+heldPointsForBookings :: (OnePassFlow m r) => Id DPPP.PurchasedPassPayment -> [Id DFRFSTicketBooking.FRFSTicketBooking] -> m HighPrecMoney
+heldPointsForBookings _ [] = pure 0
+heldPointsForBookings termId bookingIds =
+  QPurchasedPassPayment.findByPrimaryKey termId
+    >>= maybe (pure 0) (\term -> PassPoints.heldAmountForBookings term bookingIds)
+
+-- | What the bookings already made for these searches hold; a search with no booking yet holds nothing.
 heldPointsForSearches :: (OnePassFlow m r) => Id DPPP.PurchasedPassPayment -> [Id DFRFSSearch.FRFSSearch] -> m HighPrecMoney
 heldPointsForSearches termId searchIds =
-  QPurchasedPassPayment.findByPrimaryKey termId
-    >>= maybe (pure 0) (\term -> PassPoints.heldAmountForSearches term searchIds)
+  mapMaybeM QFRFSTicketBooking.findBySearchId searchIds >>= heldPointsForBookings termId . map (.id)
 
 -- | Booking states that ended with no ticket, so the points reserved for them are owed back. Shared
 -- by the booking handler and the sweep so they cannot disagree.

@@ -15,7 +15,7 @@
 -- | The One Pass points purse: prepaid ticket value held in the finance kernel's ledger, 1 point = 1 INR.
 --
 -- One purse per @purchased_pass@ (its @subLedger@), so a renewal credits the same account and unused
--- points roll over. Redemption is keyed by search id: 'holdForSearches' reserves (PENDING), 'settleHold'
+-- points roll over. Redemption is keyed by booking id: 'holdForBookings' reserves (PENDING), 'settleHold'
 -- spends once the ticket exists, 'voidHold' releases when no ticket was issued, 'reverseSettled' credits
 -- back a ticket that went away. Postings are idempotent on the kernel's leg rule.
 module SharedLogic.Finance.PassPoints
@@ -28,9 +28,9 @@ module SharedLogic.Finance.PassPoints
     grantedStatuses,
     isTermGranted,
     HoldError (..),
-    holdForSearches,
-    hasReservationForSearch,
-    heldAmountForSearches,
+    holdForBookings,
+    hasReservationForBooking,
+    heldAmountForBookings,
     liveRedemption,
     settleHold,
     voidHold,
@@ -40,7 +40,7 @@ module SharedLogic.Finance.PassPoints
   )
 where
 
-import qualified Domain.Types.FRFSSearch as DFRFSSearch
+import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
@@ -70,8 +70,7 @@ import qualified Lib.Finance.Storage.Queries.Account as QFAccount
 onePassGrantRefType :: Text
 onePassGrantRefType = "OnePassGrant"
 
--- | Reference id is the search id: a search exists before its booking, so a whole selection can be
--- reserved before any ticket is issued, and @on_confirm@ settles by @booking.searchId@.
+-- | Reference id is the FRFS ticket booking id, so a hold exists only once its booking does.
 onePassRedemptionRefType :: Text
 onePassRedemptionRefType = "OnePassRedemption"
 
@@ -344,15 +343,15 @@ data HoldError
 passOwnerLockKey :: Id DPurchasedPass.PurchasedPass -> Text
 passOwnerLockKey purchasedPassId = "OnePass:" <> purchasedPassId.getId
 
--- | Reserve points for a whole selection of legs as PENDING entries, all or none, under the pass's
--- lock and against the uncached available figure. A leg that already holds points keeps its hold, so a
+-- | Reserve points for a set of bookings as PENDING entries, all or none, under the pass's
+-- lock and against the uncached available figure. A booking that already holds points keeps its hold, so a
 -- retried call reserves once; a failure partway voids only what this call placed.
-holdForSearches ::
+holdForBookings ::
   (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  [(Id DFRFSSearch.FRFSSearch, HighPrecMoney)] ->
+  [(Id DFRFSTicketBooking.FRFSTicketBooking, HighPrecMoney)] ->
   m (Either HoldError [LedgerEntry])
-holdForSearches term legs
+holdForBookings term legs
   | not (isTermSpendable term.status) = pure . Left $ TermNotSpendable term.status
   | null legs = pure (Right [])
   | any ((<= 0) . snd) legs =
@@ -360,19 +359,19 @@ holdForSearches term legs
   | otherwise =
     findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
       Nothing -> do
-        logError $ "PassPoints:holdForSearches no purse for passId=" <> term.purchasedPassId.getId <> " termId=" <> term.id.getId
+        logError $ "PassPoints:holdForBookings no purse for passId=" <> term.purchasedPassId.getId <> " termId=" <> term.id.getId
         pure (Left PointsPurseMissing)
       Just pointsAcc ->
         pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
           Left err -> pure (Left (HoldRejected err))
           Right creditAcc -> FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $ do
-            existing <- forM legs $ \(searchId, amount) -> (searchId,amount,) <$> findHold pointsAcc.id searchId
-            let needed = [(searchId, amount) | (searchId, amount, Nothing) <- existing]
+            existing <- forM legs $ \(bookingId, amount) -> (bookingId,amount,) <$> findHold pointsAcc.id bookingId
+            let needed = [(bookingId, amount) | (bookingId, amount, Nothing) <- existing]
                 alreadyHeld = [entry | (_, _, Just entry) <- existing]
                 required = sum (map snd needed)
             if null needed
               then do
-                logInfo $ "PassPoints:holdForSearches every leg already reserved passId=" <> term.purchasedPassId.getId
+                logInfo $ "PassPoints:holdForBookings every leg already reserved passId=" <> term.purchasedPassId.getId
                 pure (Right alreadyHeld)
               else
                 QFAccount.findById pointsAcc.id >>= \case
@@ -381,7 +380,7 @@ holdForSearches term legs
                     spendable <- uncachedAvailablePoints term.merchantOperatingCityId currentPointsAcc
                     if spendable < required
                       then do
-                        logInfo $ "PassPoints:holdForSearches insufficient passId=" <> term.purchasedPassId.getId <> " available=" <> show spendable <> " required=" <> show required
+                        logInfo $ "PassPoints:holdForBookings insufficient passId=" <> term.purchasedPassId.getId <> " available=" <> show spendable <> " required=" <> show required
                         pure . Left $ HoldShortOfPoints spendable required
                       else do
                         placed <- placeHolds pointsAcc creditAcc needed
@@ -389,29 +388,29 @@ holdForSearches term legs
                         case placed of
                           Left err -> pure (Left err)
                           Right entries -> do
-                            logInfo $ "PassPoints:holdForSearches passId=" <> term.purchasedPassId.getId <> " legs=" <> show (length entries) <> " amount=" <> show required
+                            logInfo $ "PassPoints:holdForBookings passId=" <> term.purchasedPassId.getId <> " legs=" <> show (length entries) <> " amount=" <> show required
                             pure . Right $ alreadyHeld <> entries
   where
     placeHolds pointsAcc creditAcc needed = go [] needed
       where
         go placed [] = pure (Right (reverse placed))
-        go placed ((searchId, amount) : rest) =
-          try @_ @SomeException (LedgerService.createEntry (redemptionInput pointsAcc creditAcc searchId amount)) >>= \case
+        go placed ((bookingId, amount) : rest) =
+          try @_ @SomeException (LedgerService.createEntry (redemptionInput pointsAcc creditAcc bookingId amount)) >>= \case
             Right (Right entry) -> go (entry : placed) rest
             Right (Left err) -> do
-              logError $ "PassPoints:holdForSearches refused, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show err
+              logError $ "PassPoints:holdForBookings refused, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show err
               rollback placed
               pure (Left (HoldRejected err))
             Left exc -> do
-              logError $ "PassPoints:holdForSearches threw, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show exc
+              logError $ "PassPoints:holdForBookings threw, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show exc
               rollback placed
               throwM exc
 
         rollback placed = forM_ placed $ \entry ->
-          void . withTryCatch "PassPoints:holdForSearches:rollback" $
+          void . withTryCatch "PassPoints:holdForBookings:rollback" $
             LedgerService.voidEntry entry.id "One Pass selection could not be reserved in full"
 
-    redemptionInput pointsAcc creditAcc searchId amount =
+    redemptionInput pointsAcc creditAcc bookingId amount =
       LedgerEntryInput
         { fromAccountId = pointsAcc.id,
           toAccountId = creditAcc.id,
@@ -421,7 +420,7 @@ holdForSearches term legs
           entryType = LiabilitySettled,
           status = PENDING,
           referenceType = onePassRedemptionRefType,
-          referenceId = searchId.getId,
+          referenceId = bookingId.getId,
           entityReferenceId = Nothing,
           entityReferenceType = Nothing,
           metadata = Nothing,
@@ -431,9 +430,9 @@ holdForSearches term legs
           isOnline = Just True
         }
 
--- | The purse's redemption among one search's entries that is neither voided nor reversed: the kernel's
+-- | The purse's redemption among one booking's entries that is neither voided nor reversed: the kernel's
 -- own posted-leg rule ('LedgerService.findPostedLeg'). @getEntriesByReference@ still returns voided
--- entries and reversed originals (which stay SETTLED), so counting those would let a cancelled search
+-- entries and reversed originals (which stay SETTLED), so counting those would let a cancelled booking
 -- confirm again and settle nothing.
 liveRedemption :: Id Account -> [LedgerEntry] -> Maybe LedgerEntry
 liveRedemption pointsAccountId entries =
@@ -444,53 +443,53 @@ liveRedemption pointsAccountId entries =
 findHold ::
   (BeamFlow.BeamFlow m r) =>
   Id Account ->
-  Id DFRFSSearch.FRFSSearch ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
   m (Maybe LedgerEntry)
-findHold pointsAccountId searchId =
-  liveRedemption pointsAccountId <$> LedgerService.getEntriesByReference onePassRedemptionRefType searchId.getId
+findHold pointsAccountId bookingId =
+  liveRedemption pointsAccountId <$> LedgerService.getEntriesByReference onePassRedemptionRefType bookingId.getId
 
 liveHold ::
   (BeamFlow.BeamFlow m r) =>
   DPPP.PurchasedPassPayment ->
-  Id DFRFSSearch.FRFSSearch ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
   m (Maybe (Account, LedgerEntry))
-liveHold term searchId =
+liveHold term bookingId =
   findPointsAccount term.merchantId.getId term.personId term.purchasedPassId
-    >>= maybe (pure Nothing) (\pointsAcc -> fmap (pointsAcc,) <$> findHold pointsAcc.id searchId)
+    >>= maybe (pure Nothing) (\pointsAcc -> fmap (pointsAcc,) <$> findHold pointsAcc.id bookingId)
 
--- | Whether this search holds a live redemption on the term's purse. The reservation, not the
+-- | Whether this booking holds a live redemption on the term's purse. The reservation, not the
 -- balance, authorises a purse to pay: without it 'settleHold' has nothing to settle and the ticket
 -- would be free. A settled one still counts, so re-confirming an already-paid booking passes.
-hasReservationForSearch ::
+hasReservationForBooking ::
   (BeamFlow.BeamFlow m r) =>
   DPPP.PurchasedPassPayment ->
-  Id DFRFSSearch.FRFSSearch ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
   m Bool
-hasReservationForSearch term searchId = isJust <$> liveHold term searchId
+hasReservationForBooking term bookingId = isJust <$> liveHold term bookingId
 
-heldAmountForSearches ::
+heldAmountForBookings ::
   (BeamFlow.BeamFlow m r) =>
   DPPP.PurchasedPassPayment ->
-  [Id DFRFSSearch.FRFSSearch] ->
+  [Id DFRFSTicketBooking.FRFSTicketBooking] ->
   m HighPrecMoney
-heldAmountForSearches term searchIds =
+heldAmountForBookings term bookingIds =
   findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
     Nothing -> pure 0
-    Just pointsAcc -> sum <$> mapM (fmap (maybe 0 (.amount)) . findHold pointsAcc.id) searchIds
+    Just pointsAcc -> sum <$> mapM (fmap (maybe 0 (.amount)) . findHold pointsAcc.id) bookingIds
 
 -- | Spend a leg's reservation now that its ticket exists. A no-op once settled, so a replayed
 -- @on_confirm@ costs nothing.
 settleHold ::
   (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  Id DFRFSSearch.FRFSSearch ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
   m ()
-settleHold term searchId =
+settleHold term bookingId =
   FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
-    liveHold term searchId >>= \case
-      Nothing -> logError $ "PassPoints:settleHold nothing live to settle, ticket issued without points passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId
+    liveHold term bookingId >>= \case
+      Nothing -> logError $ "PassPoints:settleHold nothing live to settle, ticket issued without points passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId
       Just (_, entry)
-        | entry.status == SETTLED -> logInfo $ "PassPoints:settleHold already settled searchId=" <> searchId.getId <> " entryId=" <> entry.id.getId
+        | entry.status == SETTLED -> logInfo $ "PassPoints:settleHold already settled bookingId=" <> bookingId.getId <> " entryId=" <> entry.id.getId
       Just (pointsAcc, entry) -> do
         -- settleEntry does not re-run the negative-balance gate; the hold was checked against the
         -- available figure, so this should never fire.
@@ -498,36 +497,36 @@ settleHold term searchId =
           logError $ "PassPoints:settleHold settling past the purse balance passId=" <> term.purchasedPassId.getId <> " balance=" <> show pointsAcc.balance <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
         LedgerService.settleEntry entry.id
         invalidateAvailablePointsCache term.purchasedPassId
-        logInfo $ "PassPoints:settleHold passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
+        logInfo $ "PassPoints:settleHold passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
 
 -- | Release a leg's reservation; a settled one needs 'reverseSettled'. Takes the same owner lock as
 -- 'settleHold' so a concurrent settle can't land in the gap and get overwritten to VOIDED.
 voidHold ::
   (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  Id DFRFSSearch.FRFSSearch ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m ()
-voidHold term searchId reason =
+voidHold term bookingId reason =
   FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
-    voidHoldLocked term searchId reason
+    voidHoldLocked term bookingId reason
 
 -- | 'voidHold''s body, for callers that already hold the owner lock (namely 'reverseSettled').
 voidHoldLocked ::
   (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  Id DFRFSSearch.FRFSSearch ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m ()
-voidHoldLocked term searchId reason =
-  liveHold term searchId >>= \case
-    Nothing -> logInfo $ "PassPoints:voidHold nothing reserved searchId=" <> searchId.getId
+voidHoldLocked term bookingId reason =
+  liveHold term bookingId >>= \case
+    Nothing -> logInfo $ "PassPoints:voidHold nothing reserved bookingId=" <> bookingId.getId
     Just (_, entry)
-      | entry.status == SETTLED -> logError $ "PassPoints:voidHold redemption is settled, needs a reversal instead searchId=" <> searchId.getId <> " entryId=" <> entry.id.getId
+      | entry.status == SETTLED -> logError $ "PassPoints:voidHold redemption is settled, needs a reversal instead bookingId=" <> bookingId.getId <> " entryId=" <> entry.id.getId
     Just (_, entry) -> do
       LedgerService.voidEntry entry.id reason
       invalidateAvailablePointsCache term.purchasedPassId
-      logInfo $ "PassPoints:voidHold passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " reason=" <> reason
+      logInfo $ "PassPoints:voidHold passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " amount=" <> show entry.amount <> " reason=" <> reason
 
 -- | Credit back a settled redemption whose ticket went away, as a reversing entry so the history shows
 -- both. Only reserved, it is voided instead. Idempotent on the kernel's leg rule.
@@ -537,26 +536,26 @@ voidHoldLocked term searchId reason =
 reverseSettled ::
   (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  Id DFRFSSearch.FRFSSearch ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m (Either FinanceError ())
-reverseSettled term searchId reason =
+reverseSettled term bookingId reason =
   FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
-    liveHold term searchId >>= \case
+    liveHold term bookingId >>= \case
       Nothing -> do
-        logInfo $ "PassPoints:reverseSettled nothing to reverse searchId=" <> searchId.getId
+        logInfo $ "PassPoints:reverseSettled nothing to reverse bookingId=" <> bookingId.getId
         pure (Right ())
       Just (_, entry)
-        | entry.status /= SETTLED -> Right <$> voidHoldLocked term searchId reason
+        | entry.status /= SETTLED -> Right <$> voidHoldLocked term bookingId reason
       Just (_, entry) -> do
         result <- LedgerService.createReversal entry.id reason
         invalidateAvailablePointsCache term.purchasedPassId
         case result of
           Left err -> do
-            logError $ "PassPoints:reverseSettled refused passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " err=" <> show err
+            logError $ "PassPoints:reverseSettled refused passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show err
             pure (Left err)
           Right reversal -> do
-            logInfo $ "PassPoints:reverseSettled passId=" <> term.purchasedPassId.getId <> " searchId=" <> searchId.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
+            logInfo $ "PassPoints:reverseSettled passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
             pure (Right ())
 
 -- | The purse's grant among one term's entries that is neither voided nor reversed -- mirrors
