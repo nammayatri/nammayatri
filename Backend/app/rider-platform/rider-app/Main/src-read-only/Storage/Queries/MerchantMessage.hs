@@ -26,7 +26,8 @@ createMany = traverse_ create
 deleteByMerchantOperatingCityIdAndMessageKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.MerchantMessage.MessageKey -> m ())
+  Domain.Types.MerchantMessage.MessageKey ->
+  m ()
 deleteByMerchantOperatingCityIdAndMessageKey merchantOperatingCityId messageKey = do
   deleteWithKV
     [ Se.And
@@ -44,7 +45,8 @@ findAllByMerchantOpCityId merchantOperatingCityId = do findAllWithKV [Se.Is Beam
 findAllByMerchantOpCityIdAndMessageKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.MerchantMessage.MessageKey -> m [Domain.Types.MerchantMessage.MerchantMessage])
+  Domain.Types.MerchantMessage.MessageKey ->
+  m [Domain.Types.MerchantMessage.MerchantMessage]
 findAllByMerchantOpCityIdAndMessageKey merchantOperatingCityId messageKey = do
   findAllWithKV
     [ Se.And
@@ -56,7 +58,9 @@ findAllByMerchantOpCityIdAndMessageKey merchantOperatingCityId messageKey = do
 findByMerchantOperatingCityIdAndMessageKeyLanguage ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.MerchantMessage.MessageKey -> (Kernel.External.Types.Language -> m (Maybe Domain.Types.MerchantMessage.MerchantMessage)))
+  Domain.Types.MerchantMessage.MessageKey ->
+  Kernel.External.Types.Language ->
+  m (Maybe Domain.Types.MerchantMessage.MerchantMessage)
 findByMerchantOperatingCityIdAndMessageKeyLanguage merchantOperatingCityId messageKey language = do
   findOneWithKV
     [ Se.And
