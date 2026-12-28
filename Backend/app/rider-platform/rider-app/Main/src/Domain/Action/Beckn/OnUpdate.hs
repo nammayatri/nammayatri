@@ -132,6 +132,7 @@ import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import qualified SharedLogic.SharedRoute.Seats as Seats
+import qualified SharedLogic.SharedRoute.StopEta as StopEta
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import qualified Storage.CachedQueries.Merchant as QCM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
@@ -982,8 +983,8 @@ data RunDispatch = ToSeats Seats.Concern (Flow ()) | NotForSeats Text
 
 runDispatch :: DRB.Booking -> ValidatedOnUpdateReq -> RunDispatch
 runDispatch booking = \case
-  OUValidatedScheduledRideAssignedReq req -> toSeats (Seats.Unassigned req.isScheduledRideActivated)
-  OUValidatedRideAssignedReq req -> toSeats (Seats.Unassigned req.isScheduledRideActivated)
+  OUValidatedScheduledRideAssignedReq req -> rideAssigned req
+  OUValidatedRideAssignedReq req -> rideAssigned req
   -- the run left its first stop: the seats boarding there are on board, and the stop's progress is written (the driver
   -- platform sends no stop event for the first stop, its arrival and departure being the ride's own)
   OUValidatedRideStartedReq _ -> ToSeats Seats.Boarding (Seats.firstStopLeft booking)
@@ -1001,6 +1002,11 @@ runDispatch booking = \case
   _ -> NotForSeats "callback not applied to seats (the run's stops are followed through its stop events)"
   where
     toSeats concern = ToSeats concern (pure ())
+    -- the run's driver is activated: its waiting riders start getting ETA pushes
+    rideAssigned :: Common.ValidatedRideAssignedReq -> RunDispatch
+    rideAssigned req =
+      ToSeats (Seats.Unassigned req.isScheduledRideActivated) $
+        when req.isScheduledRideActivated $ Seats.safely "stops ETA job" (StopEta.startStopEtaJob booking req.bookingDetails.bppRideId)
 
 -- | The ride a callback was validated with, and the BPP ride it names.
 validatedRide :: ValidatedOnUpdateReq -> (Maybe DRide.Ride, Maybe (Id DRide.BPPRide))

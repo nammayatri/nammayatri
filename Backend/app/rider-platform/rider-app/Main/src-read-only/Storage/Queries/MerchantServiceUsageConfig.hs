@@ -35,7 +35,8 @@ findByMerchantOperatingCityId merchantOperatingCityId = do findOneWithKV [Se.Is 
 updateSmsProvidersPriorityList ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.External.SMS.Types.SmsService] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateSmsProvidersPriorityList smsProvidersPriorityList merchantOperatingCityId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.smsProvidersPriorityList smsProvidersPriorityList, Se.Set Beam.updatedAt _now] [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
@@ -43,7 +44,8 @@ updateSmsProvidersPriorityList smsProvidersPriorityList merchantOperatingCityId 
 updateWhatsappProvidersPriorityList ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.External.Whatsapp.Types.WhatsappService] ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m ())
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
 updateWhatsappProvidersPriorityList whatsappProvidersPriorityList merchantOperatingCityId = do
   _now <- getCurrentTime
   updateWithKV

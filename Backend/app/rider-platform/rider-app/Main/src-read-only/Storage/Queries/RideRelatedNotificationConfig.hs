@@ -31,7 +31,8 @@ findAllByMerchantOperatingCityId merchantOperatingCityId = do findAllWithKV [Se.
 findAllByMerchantOperatingCityIdAndTimeDiffEvent ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
-  (Domain.Types.RideRelatedNotificationConfig.TimeDiffEvent -> m [Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig])
+  Domain.Types.RideRelatedNotificationConfig.TimeDiffEvent ->
+  m [Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig]
 findAllByMerchantOperatingCityIdAndTimeDiffEvent merchantOperatingCityId timeDiffEvent = do
   findAllWithKV
     [ Se.And
@@ -43,7 +44,8 @@ findAllByMerchantOperatingCityIdAndTimeDiffEvent merchantOperatingCityId timeDif
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m (Maybe Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig))
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m (Maybe Domain.Types.RideRelatedNotificationConfig.RideRelatedNotificationConfig)
 findByPrimaryKey id merchantOperatingCityId = do
   findOneWithKV
     [ Se.And
@@ -64,6 +66,7 @@ updateByPrimaryKey (Domain.Types.RideRelatedNotificationConfig.RideRelatedNotifi
       Se.Set Beam.onScheduledBooking onScheduledBooking,
       Se.Set Beam.timeDiff (Kernel.Utils.Common.nominalDiffTimeToSeconds timeDiff),
       Se.Set Beam.timeDiffEvent timeDiffEvent,
+      Se.Set Beam.tripCategory tripCategory,
       Se.Set Beam.updatedAt _now
     ]
     [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id), Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]]
@@ -83,6 +86,7 @@ instance FromTType' Beam.RideRelatedNotificationConfig Domain.Types.RideRelatedN
             onScheduledBooking = onScheduledBooking,
             timeDiff = Kernel.Utils.Common.secondsToNominalDiffTime timeDiff,
             timeDiffEvent = timeDiffEvent,
+            tripCategory = tripCategory,
             createdAt = createdAt,
             updatedAt = updatedAt
           }
@@ -100,6 +104,7 @@ instance ToTType' Beam.RideRelatedNotificationConfig Domain.Types.RideRelatedNot
         Beam.onScheduledBooking = onScheduledBooking,
         Beam.timeDiff = Kernel.Utils.Common.nominalDiffTimeToSeconds timeDiff,
         Beam.timeDiffEvent = timeDiffEvent,
+        Beam.tripCategory = tripCategory,
         Beam.createdAt = createdAt,
         Beam.updatedAt = updatedAt
       }

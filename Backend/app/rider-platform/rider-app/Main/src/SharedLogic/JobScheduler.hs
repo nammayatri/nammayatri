@@ -86,6 +86,7 @@ data RiderJobType
   | FavouriteBusCardStart
   | FavouriteBusRouteTick
   | FRFSTripCancel
+  | SendPickupEtaNotification
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 genSingletons [''RiderJobType]
@@ -140,6 +141,7 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SSendRideInvoiceEmail jobData = AnyJobInfo <$> restoreJobInfo SSendRideInvoiceEmail jobData
   restoreAnyJobInfo SFavouriteBusCardStart jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusCardStart jobData
   restoreAnyJobInfo SFavouriteBusRouteTick jobData = AnyJobInfo <$> restoreJobInfo SFavouriteBusRouteTick jobData
+  restoreAnyJobInfo SSendPickupEtaNotification jobData = AnyJobInfo <$> restoreJobInfo SSendPickupEtaNotification jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -593,3 +595,15 @@ data FavouriteBusRouteTickJobData = FavouriteBusRouteTickJobData
 instance JobInfoProcessor 'FavouriteBusRouteTick
 
 type instance JobContent 'FavouriteBusRouteTick = FavouriteBusRouteTickJobData
+
+data SendPickupEtaNotificationJobData = SendPickupEtaNotificationJobData
+  { merchantId :: Id DM.Merchant,
+    merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
+    bppRideId :: Id DRide.BPPRide,
+    startedAt :: UTCTime
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'SendPickupEtaNotification
+
+type instance JobContent 'SendPickupEtaNotification = SendPickupEtaNotificationJobData
