@@ -104,10 +104,8 @@ visibleKey state = (state.mode, sort [(b.vehicleNumber, minutes <$> b.etaSeconds
 cardKey :: CardState -> Text
 cardKey = show . visibleKey
 
-isUrgent :: CardState -> Bool
-isUrgent state = state.mode == LIVE && any (maybe False (< urgentEtaSeconds) . (.etaSeconds)) (take 1 state.buses)
-  where
-    urgentEtaSeconds = 120
+isUrgent :: Integer -> CardState -> Bool
+isUrgent urgentEtaSeconds state = state.mode == LIVE && any (maybe False (< urgentEtaSeconds) . (.etaSeconds)) (take 1 state.buses)
 
 maxCardBuses :: Int
 maxCardBuses = 2
