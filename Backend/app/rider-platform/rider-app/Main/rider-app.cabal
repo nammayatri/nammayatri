@@ -641,6 +641,7 @@ library
       SharedLogic.FavouriteBusLive.Plan
       SharedLogic.FavouriteBusLive.Store
       SharedLogic.FavouriteBusLive.Types
+      SharedLogic.FavouriteBusLive.Watcher
       SharedLogic.FavouriteBusSchedule
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout

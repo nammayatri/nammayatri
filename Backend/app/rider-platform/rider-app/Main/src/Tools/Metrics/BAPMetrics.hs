@@ -124,6 +124,24 @@ incrementVehicleNoEtaCounter merchantName merchantOperatingCityId source = do
   let vehicleNoEtaCounter = bmContainer.vehicleNoEtaCounter
   liftIO $ P.withLabel vehicleNoEtaCounter (merchantName, version.getDeploymentVersion, merchantOperatingCityId, source) P.incCounter
 
+incrementFavBusPushSentCounter :: HasBAPMetrics m r => Text -> Text -> Text -> m ()
+incrementFavBusPushSentCounter merchantOperatingCityId platform kind = do
+  bmContainer <- asks (.bapMetrics)
+  version <- asks (.version)
+  liftIO $ P.withLabel bmContainer.favBusPushSentCounter (version.getDeploymentVersion, merchantOperatingCityId, platform, kind) P.incCounter
+
+incrementFavBusRouteTickCounter :: HasBAPMetrics m r => Text -> Text -> Text -> Text -> m ()
+incrementFavBusRouteTickCounter merchantOperatingCityId route shard outcome = do
+  bmContainer <- asks (.bapMetrics)
+  version <- asks (.version)
+  liftIO $ P.withLabel bmContainer.favBusRouteTickCounter (version.getDeploymentVersion, merchantOperatingCityId, route, shard, outcome) P.incCounter
+
+addFavBusRouteTickSeconds :: HasBAPMetrics m r => Text -> Text -> Text -> Double -> m ()
+addFavBusRouteTickSeconds merchantOperatingCityId route shard secs = do
+  bmContainer <- asks (.bapMetrics)
+  version <- asks (.version)
+  liftIO $ P.withLabel bmContainer.favBusRouteTickSecondsCounter (version.getDeploymentVersion, merchantOperatingCityId, route, shard) (void . (`P.addCounter` secs))
+
 incrementEmptyVehiclesCounter :: HasBAPMetrics m r => Text -> Text -> Text -> m ()
 incrementEmptyVehiclesCounter merchantName merchantOperatingCityId serviceTier = do
   bmContainer <- asks (.bapMetrics)

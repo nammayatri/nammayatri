@@ -267,9 +267,9 @@ endFavouriteBusCard ::
   ) =>
   Person ->
   DSRL.SavedReqLocation ->
-  m ()
+  m Bool
 endFavouriteBusCard person savedLocation =
-  whenJust (savedLocation.activityStartedAt >> savedLocation.activityPushToken) $ \cardToken -> do
+  fmap (fromMaybe False) . forM (savedLocation.activityStartedAt >> savedLocation.activityPushToken) $ \cardToken -> do
     nowUnix <- floor . utcTimeToPOSIXSeconds <$> KUC.getCurrentTime
     let endReq =
           FCMType.LiveActivityReq
@@ -288,9 +288,9 @@ endFavouriteBusCard person savedLocation =
             }
     result <- try @_ @SomeException $ sendLiveActivityToPerson person.merchantId person.merchantOperatingCityId person.id person.deviceToken endReq
     case result of
-      Right FCMType.LiveActivitySent -> logInfo $ "FAV_BUS_CARD_ENDED riderId=" <> person.id.getId <> " tag=" <> savedLocation.tag
-      Right other -> logError $ "FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " result=" <> show other
-      Left err -> logError $ "FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " err=" <> show err
+      Right FCMType.LiveActivitySent -> logInfo ("FAV_BUS_CARD_ENDED riderId=" <> person.id.getId <> " tag=" <> savedLocation.tag) >> pure True
+      Right other -> logError ("FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " result=" <> show other) >> pure False
+      Left err -> logError ("FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " err=" <> show err) >> pure False
 
 clearDeviceToken :: (MonadFlow m, EsqDBFlow m r) => Id Person -> m ()
 clearDeviceToken = Person.clearDeviceTokenByPersonId

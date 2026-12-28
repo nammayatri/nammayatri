@@ -19,7 +19,6 @@ module SharedLogic.FavouriteBusCardSender
     startCard,
     endCard,
     mkRequest,
-    staleAfterSeconds,
     AndroidCardEntity (..),
     androidEntity,
     androidEndEntity,
@@ -58,10 +57,11 @@ import Kernel.Types.Id
 import Kernel.Types.Version (Device (..), DeviceType (..))
 import Kernel.Utils.Common
 import SharedLogic.FavouriteBusCard
-import SharedLogic.FavouriteBusLive.Types (LiveRider (..))
+import SharedLogic.FavouriteBusLive.Types (LiveRider (..), LiveSettings (..), UpdatePriority, apnsPriority, liveSettings)
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.SavedReqLocation as QSavedReqLocation
+import Tools.Metrics.BAPMetrics (HasBAPMetrics, incrementFavBusPushSentCounter)
 import Tools.Notifications (createKeyedNotificationReq)
 import qualified Tools.Notifications as Notifications
 
@@ -72,7 +72,8 @@ type FavouriteBusCardFlow m r =
     Hedis.HedisLTSFlowEnv r,
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     HasField "shortDurationRetryCfg" r RetryCfg,
-    HasField "blackListedJobs" r [Text]
+    HasField "blackListedJobs" r [Text],
+    HasBAPMetrics m r
   )
 
 defaultWindowMins :: Int
@@ -88,15 +89,22 @@ cardAttributesType = "BusReminderAttributes"
 -- | Returns the run time of the card this call started, Nothing when it started none.
 startCard :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> CardState -> m (Maybe UTCTime)
 startCard riderConfig person row attributes state = case platformOf person of
-  Just IOS -> startIos riderConfig person row attributes state
-  Just ANDROID -> startAndroid person row attributes state
+  Just IOS -> startIos riderConfig person row attributes state >>= countedStart IOS
+  Just ANDROID -> startAndroid person row attributes state >>= countedStart ANDROID
   Nothing -> logInfo ("FAV_BUS_CARD_START_SKIPPED unknown platform riderId=" <> person.id.getId) >> pure Nothing
+  where
+    countedStart platform started = do
+      when (isJust started) $ countPush person.merchantOperatingCityId platform "start"
+      pure started
+
+countPush :: HasBAPMetrics m r => Id DMOC.MerchantOperatingCity -> DeviceType -> Text -> m ()
+countPush cityId platform = incrementFavBusPushSentCounter cityId.getId (show platform)
 
 endCard :: FavouriteBusCardFlow m r => DP.Person -> DSRL.SavedReqLocation -> m ()
 endCard person row = do
   case platformOf person of
-    Just IOS -> Notifications.endFavouriteBusCard person row
-    Just ANDROID -> when (isJust row.activityStartedAt) $ void $ sendAndroid person (androidEndEntity row)
+    Just IOS -> Notifications.endFavouriteBusCard person row >>= \sent -> when sent $ countPush person.merchantOperatingCityId IOS "end"
+    Just ANDROID -> when (isJust row.activityStartedAt) $ sendAndroid person (androidEndEntity row) >>= \sent -> when sent $ countPush person.merchantOperatingCityId ANDROID "end"
     Nothing -> pure ()
   now <- getCurrentTime
   -- Clear only this run: a late end must not wipe a newer one.
@@ -114,7 +122,7 @@ startIos riderConfig person row attributes state = case (row.activityStartedAt, 
     let windowEnd = unixSeconds now + cardWindowSeconds row
     (alertTitle, alertBody) <- startAlert riderConfig person attributes state
     let req =
-          (mkRequest startToken "start" (Just attributes) state "10" windowEnd (unixSeconds now))
+          (mkRequest startToken "start" (Just attributes) state "10" (liveSettings riderConfig.favouriteBusConfig).staleAfterSecs windowEnd (unixSeconds now))
             { FCMType.liveActivityAlertTitle = Just alertTitle,
               FCMType.liveActivityAlertBody = Just alertBody
             }
@@ -299,17 +307,14 @@ sendAndroidTo merchantId cityId personId deviceToken notificationToken entity = 
       logError $ "FAV_BUS_CARD_ANDROID_FAILED riderId=" <> personId.getId <> " err=" <> show err
       pure False
 
-staleAfterSeconds :: Int
-staleAfterSeconds = 4 * 60
-
 withUpdatedAt :: Int -> Value -> Value
 withUpdatedAt nowSecs = \case
   Object content -> Object (KM.insert "updatedAtMs" (toJSON (toInteger nowSecs * 1000)) content)
   other -> other
 
 -- | No alert, so updates are silent. The stale and dismissal dates are a safety net if the end push never arrives.
-mkRequest :: Text -> Text -> Maybe CardAttributes -> CardState -> Text -> Int -> Int -> FCMType.LiveActivityReq
-mkRequest token reqType mbAttributes state priority windowEnd nowSecs =
+mkRequest :: Text -> Text -> Maybe CardAttributes -> CardState -> Text -> Int -> Int -> Int -> FCMType.LiveActivityReq
+mkRequest token reqType mbAttributes state priority staleAfterSecs windowEnd nowSecs =
   FCMType.LiveActivityReq
     { liveActivityToken = token,
       liveActivityReqType = reqType,
@@ -317,7 +322,7 @@ mkRequest token reqType mbAttributes state priority windowEnd nowSecs =
       liveActivityContentState = Just (withUpdatedAt nowSecs (toJSON state)),
       liveActivityAttributesType = cardAttributesType <$ mbAttributes,
       liveActivityAttributes = toJSON <$> mbAttributes,
-      liveActivityStaleDate = Just (min (nowSecs + staleAfterSeconds) windowEnd),
+      liveActivityStaleDate = Just (min (nowSecs + staleAfterSecs) windowEnd),
       liveActivityDismissalDate = Just windowEnd,
       liveActivityAlertTitle = Nothing,
       liveActivityAlertBody = Nothing,
@@ -338,16 +343,15 @@ unixSeconds = floor . utcTimeToPOSIXSeconds
 data SendResult = PushSent | PushTokenDead | PushFailed
   deriving (Show, Eq)
 
-updateLive :: FavouriteBusCardFlow m r => CardAttributes -> LiveRider -> CardState -> m SendResult
-updateLive attributes rider state = case rider.platform of
+updateLive :: FavouriteBusCardFlow m r => Int -> UpdatePriority -> CardAttributes -> LiveRider -> CardState -> m SendResult
+updateLive staleAfterSecs priority attributes rider state = case rider.platform of
   IOS -> case rider.activityToken of
     Nothing -> pure PushFailed
     Just cardToken -> do
       nowUnix <- unixSeconds <$> getCurrentTime
-      let priority = if isUrgent state then "10" else "5"
-          req = mkRequest cardToken "update" Nothing state priority (unixSeconds rider.windowEnd) nowUnix
+      let req = mkRequest cardToken "update" Nothing state (apnsPriority priority) staleAfterSecs (unixSeconds rider.windowEnd) nowUnix
       sendTo rider.merchantId rider.cityId rider.riderId rider.deviceToken req >>= \case
-        FCMType.LiveActivitySent -> pure PushSent
+        FCMType.LiveActivitySent -> countPush rider.cityId IOS ("update_" <> apnsPriority priority) >> pure PushSent
         FCMType.LiveActivityTokenUnregistered -> do
           logError $ "FAV_BUS_CARD_TOKEN_UNREGISTERED riderId=" <> rider.riderId.getId
           clearLiveRun rider
@@ -357,6 +361,7 @@ updateLive attributes rider state = case rider.platform of
           pure PushFailed
   ANDROID -> do
     sent <- sendAndroidTo rider.merchantId rider.cityId rider.riderId rider.deviceToken rider.notificationToken (androidEntity "UPDATE" (windowEndMs rider) attributes state)
+    when sent $ countPush rider.cityId ANDROID "update"
     pure $ if sent then PushSent else PushFailed
 
 endLive :: FavouriteBusCardFlow m r => Text -> LiveRider -> m ()
@@ -365,25 +370,30 @@ endLive routeCode rider = do
     IOS -> whenJust rider.activityToken $ \cardToken -> do
       nowUnix <- unixSeconds <$> getCurrentTime
       sendTo rider.merchantId rider.cityId rider.riderId rider.deviceToken (endRequest cardToken nowUnix) >>= \case
-        FCMType.LiveActivitySent -> logInfo $ "FAV_BUS_CARD_ENDED riderId=" <> rider.riderId.getId
+        FCMType.LiveActivitySent -> countPush rider.cityId IOS "end" >> logInfo ("FAV_BUS_CARD_ENDED riderId=" <> rider.riderId.getId)
         other -> logError $ "FAV_BUS_CARD_END_FAILED riderId=" <> rider.riderId.getId <> " result=" <> show other
-    ANDROID -> void $ sendAndroidTo rider.merchantId rider.cityId rider.riderId rider.deviceToken rider.notificationToken (androidEndEntityFor routeCode rider.stopCode)
+    ANDROID -> sendAndroidTo rider.merchantId rider.cityId rider.riderId rider.deviceToken rider.notificationToken (androidEndEntityFor routeCode rider.stopCode) >>= \sent -> when sent $ countPush rider.cityId ANDROID "end"
   clearLiveRun rider
 
 clearLiveRun :: FavouriteBusCardFlow m r => LiveRider -> m ()
 clearLiveRun rider = getCurrentTime >>= QSavedReqLocation.clearActivityStateIfRun rider.reminderId rider.startedAt
 
 endRequest :: Text -> Int -> FCMType.LiveActivityReq
-endRequest cardToken nowUnix = (mkRequest cardToken "end" Nothing (CardState NONE []) "10" nowUnix nowUnix) {FCMType.liveActivityStaleDate = Nothing}
+endRequest cardToken nowUnix = (mkRequest cardToken "end" Nothing (CardState NONE []) "10" 0 nowUnix nowUnix) {FCMType.liveActivityStaleDate = Nothing}
 
 alertLive :: FavouriteBusCardFlow m r => CardAttributes -> LiveRider -> CardBus -> m Bool
 alertLive attributes rider bus = do
   sent <- withPerson rider False $ \person -> sendArrivingPush person attributes bus
-  when sent $ logInfo $ "FAV_BUS_ARRIVING_ALERT_SENT riderId=" <> rider.riderId.getId
+  when sent $ do
+    countPush rider.cityId rider.platform "arrival"
+    logInfo $ "FAV_BUS_ARRIVING_ALERT_SENT riderId=" <> rider.riderId.getId
   pure sent
 
 secondPushLive :: FavouriteBusCardFlow m r => RiderConfig -> CardAttributes -> LiveRider -> CardState -> m Bool
-secondPushLive riderConfig attributes rider state = withPerson rider False $ \person -> sendReminderPush riderConfig person attributes state
+secondPushLive riderConfig attributes rider state = do
+  sent <- withPerson rider False $ \person -> sendReminderPush riderConfig person attributes state
+  when sent $ countPush rider.cityId rider.platform "second_push"
+  pure sent
 
 withPerson :: FavouriteBusCardFlow m r => LiveRider -> a -> (DP.Person -> m a) -> m a
 withPerson rider missing action =

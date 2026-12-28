@@ -105,6 +105,9 @@ in  { hedisCfg
     , metricsPort = Natural/toInteger (env:METRICS_PORT ? 9990)
     , kvConfigUpdateFrequency
     , runReviver = True
+    , runFavBusWatcher = True
+    , favBusWatcherIntervalSecs = +60
+    , favBusWatcherBatch = +200
     , kafkaProducerCfg
     , secondaryKafkaProducerCfg
     , producersPerPod = +5
