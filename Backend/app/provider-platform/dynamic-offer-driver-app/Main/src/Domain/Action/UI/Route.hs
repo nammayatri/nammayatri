@@ -26,6 +26,9 @@ module Domain.Action.UI.Route
     prepareGuidedRoute,
     NavigationTilesResp (..),
     getNavigationTiles,
+    NavigationIssueReq (..),
+    reportNavigationIssue,
+    navigationIssueErrors,
     TilesRelease (..),
     TilesFetchFailure (..),
     tilesFailureForStatus,
@@ -51,6 +54,7 @@ import Domain.Action.UI.Ride.EndRide.Internal (pickNWayPoints)
 import qualified Domain.Types.Location as DLoc
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.NavigationSdkIssue as DNSI
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRoute as RI
@@ -63,6 +67,7 @@ import qualified Kernel.External.Maps.OSRM.RoadsClient as OSRM
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
+import Kernel.Types.APISuccess (APISuccess (..))
 import Kernel.Types.Common (HighPrecMeters (..), Meters (..), Seconds (..))
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -70,6 +75,7 @@ import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
 import Kernel.Types.Time (MonadTime (..))
 import Kernel.Types.TryException (withTryCatch)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
+import Kernel.Utils.Common (generateGUID)
 import Kernel.Utils.Error.Throwing
 import Kernel.Utils.Logging
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
@@ -80,6 +86,7 @@ import SharedLogic.ClientFeatures (ClientFeature (IN_APP_NAVIGATION), supportsCl
 import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp)
 import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersBetween, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, quoteSecondsFor, restAfterStop, routeLine, routeTraffic)
 import SharedLogic.Ride (searchRequestKey)
+import qualified Storage.Queries.NavigationSdkIssue as QNSI
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.Ride as QRide
@@ -727,3 +734,90 @@ navigationTilesRateLimitOptions = APIRateLimitOptions {limit = 10, limitResetTim
 
 navigationTilesHitsKey :: Id DP.Person -> Text
 navigationTilesHitsKey personId = "NavigationTilesHits:" <> personId.getId <> ":hitsCount"
+
+-- Issues the driver reports from in-app navigation
+
+-- | What the driver reports from in-app navigation ('DNSI.NavigationSdkIssue'): a road issue, with where they were
+-- ('location'), the road ('roadName'), its OSM node pairs ('segments', the driver's own first, as Disha keys road
+-- blocks) and the route ahead ('routeGeometry', polyline6), or written feedback ('description'). 'rideId' is the
+-- ride being navigated, when there is one.
+data NavigationIssueReq = NavigationIssueReq
+  { issueType :: DNSI.NavigationSdkIssueType,
+    rideId :: Maybe (Id DRide.Ride),
+    description :: Maybe Text,
+    roadName :: Maybe Text,
+    location :: Maybe Maps.LatLong,
+    segments :: Maybe [Text],
+    routeGeometry :: Maybe Text
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | @POST /ui/navigation/issue@: keeps the report for the dashboard to check and solve, status @OPEN@. Written
+-- feedback needs a description. A ride given must be the driver's. Rate limited per driver
+-- ('navigationIssueRateLimitOptions'); the sizes of what is kept are bounded ('navigationIssueErrors').
+reportNavigationIssue ::
+  ServiceFlow m r =>
+  (Id DP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) ->
+  NavigationIssueReq ->
+  m APISuccess
+reportNavigationIssue (personId, merchantId, merchantOpCityId) req = do
+  case navigationIssueErrors req of
+    [] -> pure ()
+    errors -> throwError . InvalidRequest $ T.intercalate "; " errors
+  checkSlidingWindowLimitWithOptions (navigationIssueHitsKey personId) navigationIssueRateLimitOptions
+  forM_ req.rideId $ \rideId -> do
+    ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
+    unless (ride.driverId == personId) $ throwError (RideDoesNotExist rideId.getId)
+  issueId <- generateGUID
+  now <- getCurrentTime
+  QNSI.create
+    DNSI.NavigationSdkIssue
+      { id = issueId,
+        driverId = personId,
+        rideId = req.rideId,
+        issueType = req.issueType,
+        description = T.strip <$> req.description,
+        roadName = req.roadName,
+        lat = (.lat) <$> req.location,
+        lon = (.lon) <$> req.location,
+        segments = req.segments,
+        routeGeometry = req.routeGeometry,
+        status = DNSI.OPEN,
+        merchantId,
+        merchantOperatingCityId = merchantOpCityId,
+        createdAt = now,
+        updatedAt = now
+      }
+  logInfo $ "NavigationIssue id=" <> issueId.getId <> " type=" <> show req.issueType <> " ride=" <> maybe "none" (.getId) req.rideId
+  pure Success
+
+-- | What is wrong with a report, if anything: written feedback without text, a position off the globe, or a field
+-- longer than is kept ('navigationIssueMaxDescription', 'navigationIssueMaxRoadName', 'navigationIssueMaxSegments',
+-- 'navigationIssueMaxRouteGeometry').
+navigationIssueErrors :: NavigationIssueReq -> [Text]
+navigationIssueErrors req =
+  catMaybes
+    [ guardError (req.issueType == DNSI.WRITTEN_FEEDBACK && maybe True (T.null . T.strip) req.description) "description is needed for written feedback",
+      guardError (maybe False ((> navigationIssueMaxDescription) . T.length) req.description) "description is too long",
+      guardError (maybe False ((> navigationIssueMaxRoadName) . T.length) req.roadName) "roadName is too long",
+      guardError (maybe False (\l -> abs l.lat > 90 || abs l.lon > 180) req.location) "location is not a valid position",
+      guardError (maybe False (\s -> length s > navigationIssueMaxSegments || any ((> navigationIssueMaxSegment) . T.length) s) req.segments) "segments are too many or too long",
+      guardError (maybe False ((> navigationIssueMaxRouteGeometry) . T.length) req.routeGeometry) "routeGeometry is too long"
+    ]
+  where
+    guardError failed message = if failed then Just message else Nothing
+
+navigationIssueMaxDescription, navigationIssueMaxRoadName, navigationIssueMaxSegments, navigationIssueMaxSegment, navigationIssueMaxRouteGeometry :: Int
+navigationIssueMaxDescription = 1000
+navigationIssueMaxRoadName = 200
+navigationIssueMaxSegments = 50
+navigationIssueMaxSegment = 50
+-- A polyline6 of about 3 km of route, the most the app sends, is well under this.
+navigationIssueMaxRouteGeometry = 20000
+
+-- | At most 10 reports an hour per driver.
+navigationIssueRateLimitOptions :: APIRateLimitOptions
+navigationIssueRateLimitOptions = APIRateLimitOptions {limit = 10, limitResetTimeInSec = 3600}
+
+navigationIssueHitsKey :: Id DP.Person -> Text
+navigationIssueHitsKey personId = "NavigationIssueHits:" <> personId.getId <> ":hitsCount"

@@ -27,6 +27,7 @@ import qualified Domain.Types.Person as Person
 import Environment
 import qualified Kernel.External.Maps as Maps
 import Kernel.Prelude
+import qualified Kernel.Types.APISuccess as APISuccess
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Servant
@@ -59,9 +60,15 @@ type API =
       :> "tiles"
       :> TokenAuth
       :> Get '[JSON] DRoute.NavigationTilesResp
+    -- @POST /ui/navigation/issue@: a road issue or written feedback the driver reports from in-app navigation.
+    :<|> "navigation"
+      :> "issue"
+      :> TokenAuth
+      :> ReqBody '[JSON] DRoute.NavigationIssueReq
+      :> Post '[JSON] APISuccess.APISuccess
 
 handler :: FlowServer API
-handler = getRoute :<|> getPickupRoute :<|> getTripRoute :<|> getNavigationRoute :<|> getNavigationTiles
+handler = getRoute :<|> getPickupRoute :<|> getTripRoute :<|> getNavigationRoute :<|> getNavigationTiles :<|> reportNavigationIssue
 
 getRoute :: (Id Person.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maps.GetRoutesReq -> FlowHandler Maps.GetRoutesResp
 getRoute (personId, merchantId, merchantOpCityId) = withFlowHandlerAPI . withPersonIdLogTag personId . DRoute.getRoutes (personId, merchantId, merchantOpCityId) (Just personId.getId)
@@ -77,3 +84,6 @@ getNavigationRoute auth@(personId, _, _) = withFlowHandlerAPI . withPersonIdLogT
 
 getNavigationTiles :: (Id Person.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> FlowHandler DRoute.NavigationTilesResp
 getNavigationTiles (personId, _, _) = withFlowHandlerAPI . withPersonIdLogTag personId $ DRoute.getNavigationTiles personId
+
+reportNavigationIssue :: (Id Person.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> DRoute.NavigationIssueReq -> FlowHandler APISuccess.APISuccess
+reportNavigationIssue auth@(personId, _, _) = withFlowHandlerAPI . withPersonIdLogTag personId . DRoute.reportNavigationIssue auth

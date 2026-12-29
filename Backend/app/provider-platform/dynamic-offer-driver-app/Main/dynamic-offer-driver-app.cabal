@@ -1864,6 +1864,7 @@ library
       Domain.Types.ModuleCompletionInformation
       Domain.Types.MonetaryRewardConfig
       Domain.Types.MorthVerification
+      Domain.Types.NavigationSdkIssue
       Domain.Types.Notification
       Domain.Types.OperationHub
       Domain.Types.OperationHubRequests
@@ -2087,6 +2088,7 @@ library
       Storage.Beam.ModuleCompletionInformation
       Storage.Beam.MonetaryRewardConfig
       Storage.Beam.MorthVerification
+      Storage.Beam.NavigationSdkIssue
       Storage.Beam.Notification
       Storage.Beam.OperationHub
       Storage.Beam.OperationHubRequests
@@ -2316,6 +2318,7 @@ library
       Storage.Queries.ModuleCompletionInformation
       Storage.Queries.MonetaryRewardConfig
       Storage.Queries.MorthVerification
+      Storage.Queries.NavigationSdkIssue
       Storage.Queries.Notification
       Storage.Queries.OperationHub
       Storage.Queries.OperationHubRequests
@@ -2808,6 +2811,7 @@ test-suite driver-app-test
       FinanceAccountConfigRulesTests
       GstBreakdownTests
       MgMetricsTimeWindowTests
+      NavigationIssueTests
       NavigationRouteChecksTests
       NavigationTilesTests
       OnlineHoursTests
