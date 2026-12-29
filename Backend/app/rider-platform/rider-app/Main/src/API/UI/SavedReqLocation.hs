@@ -23,6 +23,7 @@ where
 import qualified Domain.Action.UI.SavedReqLocation as DSavedReqLocation
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.Person as Person
+import Domain.Types.SavedReqLocation (SavedReqLocationKind)
 import Environment
 import EulerHS.Prelude hiding (state)
 import Kernel.Types.APISuccess (APISuccess)
@@ -41,9 +42,11 @@ type API =
            :> Post '[JSON] APISuccess
            :<|> TokenAuth
              :> "list"
+             :> QueryParam "kind" SavedReqLocationKind
              :> Get '[JSON] DSavedReqLocation.SavedReqLocationsListRes
            :<|> TokenAuth
              :> Capture "tag" Text
+             :> QueryParam "kind" SavedReqLocationKind
              :> Delete '[JSON] APISuccess
        )
 
@@ -56,8 +59,8 @@ handler =
 createSavedReqLocation :: (Id Person.Person, Id Merchant.Merchant) -> DSavedReqLocation.CreateSavedReqLocationReq -> FlowHandler APISuccess.APISuccess
 createSavedReqLocation (riderId, _) = withFlowHandlerAPIPersonId riderId . withPersonIdLogTag riderId . DSavedReqLocation.createSavedReqLocation riderId
 
-getSavedReqLocations :: (Id Person.Person, Id Merchant.Merchant) -> FlowHandler DSavedReqLocation.SavedReqLocationsListRes
-getSavedReqLocations (riderId, _) = withFlowHandlerAPIPersonId riderId . withPersonIdLogTag riderId $ DSavedReqLocation.getSavedReqLocations riderId
+getSavedReqLocations :: (Id Person.Person, Id Merchant.Merchant) -> Maybe SavedReqLocationKind -> FlowHandler DSavedReqLocation.SavedReqLocationsListRes
+getSavedReqLocations (riderId, _) = withFlowHandlerAPIPersonId riderId . withPersonIdLogTag riderId . DSavedReqLocation.getSavedReqLocations riderId
 
-deleteSavedReqLocation :: (Id Person.Person, Id Merchant.Merchant) -> Text -> FlowHandler APISuccess.APISuccess
-deleteSavedReqLocation (riderId, _) = withFlowHandlerAPIPersonId riderId . withPersonIdLogTag riderId . DSavedReqLocation.deleteSavedReqLocation riderId
+deleteSavedReqLocation :: (Id Person.Person, Id Merchant.Merchant) -> Text -> Maybe SavedReqLocationKind -> FlowHandler APISuccess.APISuccess
+deleteSavedReqLocation (riderId, _) tag = withFlowHandlerAPIPersonId riderId . withPersonIdLogTag riderId . DSavedReqLocation.deleteSavedReqLocation riderId tag

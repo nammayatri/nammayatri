@@ -55,7 +55,10 @@ getCustomerSavedLocations merchantShortId _opCity personId = do
           state = loc.state,
           street = loc.street,
           tag = loc.tag,
-          ward = loc.ward
+          ward = loc.ward,
+          kind = loc.kind,
+          routeCode = loc.routeCode,
+          fromStopCode = loc.fromStopCode
         }
 
 postCustomerSavedLocations :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Customer.CreateSavedReqLocationReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
@@ -63,8 +66,8 @@ postCustomerSavedLocations merchantShortId _opCity personId req = do
   _m <- findMerchantByShortId merchantShortId
   let createReq =
         DSavedReqLocation.CreateSavedReqLocationReq
-          { lat = req.lat,
-            lon = req.lon,
+          { lat = Just req.lat,
+            lon = Just req.lon,
             street = req.street,
             door = req.door,
             city = req.city,
@@ -73,19 +76,22 @@ postCustomerSavedLocations merchantShortId _opCity personId req = do
             building = req.building,
             areaCode = req.areaCode,
             area = req.area,
-            tag = req.tag,
+            tag = Just req.tag,
             placeId = req.placeId,
             ward = req.ward,
             isMoved = req.isMoved,
             locationName = req.locationName,
-            preferredServiceTierType = req.preferredServiceTierType
+            preferredServiceTierType = req.preferredServiceTierType,
+            kind = Nothing,
+            routeCode = Nothing,
+            fromStopCode = Nothing
           }
   DSavedReqLocation.createSavedReqLocation personId createReq
 
 deleteCustomerSavedLocations :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Kernel.Prelude.Text -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
 deleteCustomerSavedLocations merchantShortId _opCity personId tag = do
   _m <- findMerchantByShortId merchantShortId
-  DSavedReqLocation.deleteSavedReqLocation personId tag
+  DSavedReqLocation.deleteSavedReqLocation personId tag Nothing
 
 instance Kernel.Types.HideSecrets.HideSecrets API.Types.UI.Sos.SosReq where
   hideSecrets = Kernel.Prelude.identity

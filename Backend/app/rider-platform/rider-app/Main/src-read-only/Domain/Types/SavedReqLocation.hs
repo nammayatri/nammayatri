@@ -11,6 +11,7 @@ import qualified Domain.Types.ServiceTierType
 import qualified Kernel.Beam.Lib.UtilsTH
 import Kernel.Prelude
 import qualified Kernel.Types.Id
+import qualified Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data SavedReqLocation = SavedReqLocation
@@ -58,11 +59,14 @@ data SavedReqLocationAPIEntity = SavedReqLocationAPIEntity
     city :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     country :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     door :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fromStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    kind :: Kernel.Prelude.Maybe Domain.Types.SavedReqLocation.SavedReqLocationKind,
     lat :: Kernel.Prelude.Double,
     locationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     lon :: Kernel.Prelude.Double,
     placeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     preferredServiceTierType :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
+    routeCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     state :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     street :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tag :: Kernel.Prelude.Text,
@@ -73,6 +77,11 @@ data SavedReqLocationAPIEntity = SavedReqLocationAPIEntity
 data SavedReqLocationKind
   = PLACE
   | BUS_ROUTE
-  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+  | FAVOURITE_BUS
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''SavedReqLocationKind)
+
+$(Kernel.Utils.TH.mkFromHttpInstanceForEnum ''SavedReqLocationKind)
+
+$(Kernel.Utils.TH.mkToHttpInstanceForEnum ''SavedReqLocationKind)
