@@ -50,7 +50,7 @@ import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Finance.Account.Interface (AccountInput (..))
-import Lib.Finance.Account.Service (getOrCreateAccount)
+import Lib.Finance.Account.Service (getOrCreateAccount, withAccountWriteLock, withMasterReads)
 import qualified Lib.Finance.AccountConfig as FinanceConfig
 import qualified Lib.Finance.Balance as FinanceBalance
 import qualified Lib.Finance.Charge as Charge
@@ -346,6 +346,8 @@ holdForBooking term bookingId amount
                   logError $ "PassPoints:holdForBooking refused passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show err
                   pure (Left (HoldRejected err))
                 Right (Charge.AwaitingFunds shortfall) -> do
+                  -- Nothing retries a One Pass hold, so the Charge is closed instead of left awaiting funds.
+                  Charge.release pointsAcc charge "insufficient One Pass points"
                   logInfo $ "PassPoints:holdForBooking insufficient passId=" <> term.purchasedPassId.getId <> " required=" <> show amount <> " shortfall=" <> show shortfall
                   pure . Left $ HoldShortOfPoints (amount - shortfall) amount
                 Right _ -> do
@@ -497,13 +499,17 @@ reverseSettled term bookingId reason =
 -- | The purse's grant among one term's entries that is neither voided nor reversed -- mirrors
 -- 'liveRedemption', but a grant moves money INTO the purse, so it's the 'toAccountId' side.
 liveGrant :: Id Account -> [LedgerEntry] -> Maybe LedgerEntry
-liveGrant pointsAccountId entries =
-  find (\entry -> entry.toAccountId == pointsAccountId && entry.status /= VOIDED && isNothing entry.reversalOf && entry.id `notElem` reversed) entries
+liveGrant pointsAccountId = find ((== pointsAccountId) . (.toAccountId)) . liveGrants
+
+-- | One term's grants that are neither voided nor reversed, whichever purse received them.
+liveGrants :: [LedgerEntry] -> [LedgerEntry]
+liveGrants entries =
+  filter (\entry -> entry.status /= VOIDED && isNothing entry.reversalOf && entry.id `notElem` reversed) entries
   where
     reversed = [originalId | entry <- entries, entry.status /= VOIDED, Just originalId <- [entry.reversalOf]]
 
--- | Re-key a pass's purse to the person the pass is being moved to. The purse is found by person, so
--- a pass moved without it would show no balance and leave its points behind.
+-- | Re-key the rider's purse to the person their points pass is being moved to. The purse is found by
+-- person, so a pass moved without it would show no balance and leave its points behind.
 movePurse ::
   (BeamFlow.BeamFlow m r) =>
   Text ->
