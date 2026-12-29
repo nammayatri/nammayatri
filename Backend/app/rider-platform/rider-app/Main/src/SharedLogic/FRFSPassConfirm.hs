@@ -91,7 +91,7 @@ holdStillLive ::
   DFRFSTicketBooking.FRFSTicketBooking ->
   m Bool
 holdStillLive booking
-  -- A zero-fare leg was never held in the first place (holdForBookings refuses a non-positive
+  -- A zero-fare leg was never held in the first place (holdForBooking refuses a non-positive
   -- amount), so no live hold is the expected, not the suspicious, state.
   | booking.totalPrice.amount <= 0 = pure True
   | otherwise =

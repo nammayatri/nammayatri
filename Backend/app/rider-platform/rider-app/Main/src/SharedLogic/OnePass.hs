@@ -27,7 +27,7 @@ module SharedLogic.OnePass
 
     -- * Redemption, reached from a booking
     HoldError (..),
-    reserveForBookings,
+    reserveForBooking,
     termForBooking,
     settleRedemption,
     settleRedemptionForBooking,
@@ -147,14 +147,15 @@ termForBooking booking =
     Nothing -> pure Nothing
     Just entityId -> QPurchasedPassPayment.findByPrimaryKey (Id entityId)
 
-reserveForBookings ::
+reserveForBooking ::
   (OnePassFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  [(Id DFRFSTicketBooking.FRFSTicketBooking, HighPrecMoney)] ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
+  HighPrecMoney ->
   m (Either HoldError ())
-reserveForBookings term bookings = do
+reserveForBooking term bookingId amount = do
   ensureGranted term
-  void <$> PassPoints.holdForBookings term bookings
+  PassPoints.holdForBooking term bookingId amount
 
 -- | How recently a sibling must have started to still be worth a grant retry, on startDate rather
 -- than endDate -- a long-validity term stays Active for months after any retry would have landed.
