@@ -50,6 +50,7 @@ apis:
         type: RideListRes
   - GET:
       endpoint: /rideinfo/{rideId}
+      s2sAccessible: true
       name: GetRideInfo
       appServerHandler: custom
       auth: ApiAuthV2
@@ -142,6 +143,7 @@ apis:
 
   - GET: # BAPFlowDebugAPI
       endpoint: /flowDebug/bap
+      s2sAccessible: true
       auth: ApiAuthV2
       query:
         transactionId: Text

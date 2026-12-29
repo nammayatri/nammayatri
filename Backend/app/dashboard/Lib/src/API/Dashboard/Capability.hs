@@ -37,7 +37,7 @@ import Tools.Auth.DashboardLoginFlow (DashboardLoginFlow, withDashboardDbFlowHan
 type API =
   "user"
     :> "capabilities"
-    :> DashboardAuth 'DASHBOARD_USER
+    :> DashboardAuthS2S 'DASHBOARD_USER
     :> QueryParam "fleetIds" Text
     :> QueryParam "merchantId" (ShortId DMerchant.Merchant)
     :> QueryParam "city" City.City
