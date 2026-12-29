@@ -56,6 +56,7 @@ imports:
   PaymentStatusResp: Lib.Payment.Domain.Action
   CumulativeOfferResp: SharedLogic.Offer
   BusStopETA: Storage.CachedQueries.Merchant.MultiModalBus
+  RouteTraffic: Storage.CachedQueries.Merchant.MultiModalBus
   WaybillStatus: SharedLogic.External.Nandi.Types
   LegRefundInfo: Lib.JourneyModule.Types
   Integer: EulerHS.Prelude
@@ -976,3 +977,11 @@ apis:
         type: FavouriteBusUpcomingReq
       response:
         type: "[FavouriteBusUpcomingResp]"
+
+  - GET:
+      endpoint: /multimodal/route/{routeCode}/traffic
+      auth: TokenAuth
+      params:
+        routeCode: Text
+      response:
+        type: RouteTraffic
