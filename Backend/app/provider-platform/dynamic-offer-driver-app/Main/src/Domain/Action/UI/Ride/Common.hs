@@ -15,6 +15,7 @@ module Domain.Action.UI.Ride.Common
     RideAmounts (..),
     computeRideAmounts,
     mkDriverRideRes,
+    mkDriverRideResWith,
     translatedTierName,
     runPassengersFor,
     fetchSharedRunPassengers,
@@ -848,7 +849,38 @@ mkDriverRideRes ::
   Maybe Bool ->
   Maybe [CallBAPInternal.SharedRunPassenger] ->
   m DriverRideRes
-mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers =
+mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers = do
+  finalFareParams <- maybe (pure Nothing) SQFP.findById ride.fareParametersId
+  mbFullFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
+  mkDriverRideResWith finalFareParams mbFullFarePolicy language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers
+
+-- | 'mkDriverRideRes' for a caller that already holds the ride's fare params and fare policy.
+mkDriverRideResWith ::
+  ( EncFlow m r,
+    LYBF.BeamFlow m r,
+    Esq.EsqDBReplicaFlow m r,
+    CacheFlow m r
+  ) =>
+  Maybe DFareParams.FareParameters ->
+  Maybe FarePolicyD.FullFarePolicy ->
+  KET.Language ->
+  Maybe EarningsLabels ->
+  RD.RideDetails ->
+  Maybe Text ->
+  Maybe DRating.Rating ->
+  Maybe DExophone.Exophone ->
+  (DRide.Ride, DRB.Booking) ->
+  Maybe DSM.BapMetadata ->
+  Maybe (Id DDGR.DriverGoHomeRequest) ->
+  Maybe DI.DriverInformation ->
+  Bool ->
+  [DSI.StopInformation] ->
+  ResolvedCalling ->
+  Maybe Bool ->
+  Maybe Bool ->
+  Maybe [CallBAPInternal.SharedRunPassenger] ->
+  m DriverRideRes
+mkDriverRideResWith finalFareParams mbFullFarePolicy language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers =
   roundPriceByCurrency ride.currency <$> do
     let estimatedFareParams = booking.fareParams
         (customerBearsCharge, driverBearsCharge) = paymentChargeBearers ride.paymentChargeBearer
@@ -856,8 +888,6 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         ridePaymentCharge = fromMaybe 0 ride.paymentCharge
         edcCollectsParking = SL.edcCollectsParking booking.fareSettlementType
         displayParkingCharge = if edcCollectsParking then Nothing else estimatedFareParams.parkingCharge
-    finalFareParams <- maybe (pure Nothing) SQFP.findById ride.fareParametersId
-    mbFullFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId
     mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = ride.merchantOperatingCityId.getId}) Nothing
     let mbDriverTaxRates = rideDriverTaxRates booking mbFullFarePolicy mbTransporterConfig
     let mbWaitingChargeInfo = mbFullFarePolicy >>= getWaitingChargeInfo booking.estimatedDistance rideDetails.vehicleAge
