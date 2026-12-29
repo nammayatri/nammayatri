@@ -123,6 +123,9 @@ data FinanceCtx = FinanceCtx
     -- Invoice fields (pre-resolved by caller)
     merchantName :: Maybe Text,
     merchantShortId :: Maybe Text,
+    -- | Who issues the invoice, when it is not 'merchantId' (the rider app's ride invoice is issued
+    --   by the provider). Only for the invoice: accounts and entries always belong to 'merchantId'.
+    invoiceIssuedById :: Maybe Text,
     issuedByAddress :: Maybe Text,
     supplierName :: Maybe Text,
     supplierGSTIN :: Maybe Text,
@@ -863,7 +866,7 @@ invoiceInner ctx config = do
             issuedToName = config.issuedToName,
             issuedToAddress = config.issuedToAddress,
             issuedByType = "BUYER",
-            issuedById = fromMaybe ctx.merchantId config.issuedById,
+            issuedById = fromMaybe ctx.merchantId (config.issuedById <|> ctx.invoiceIssuedById),
             issuedByName = ctx.merchantName,
             issuedByAddress = ctx.issuedByAddress,
             supplierName = ctx.supplierName,

@@ -664,6 +664,7 @@ buildFinanceCtx booking ride mbDriver mbPanCard mbDriverInfo transporterConfig i
         fromLocationAddress = listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city],
         issuedToName = Nothing,
         initialSettlementStatus = initialSettlementStatus,
+        invoiceIssuedById = Nothing,
         enableWalletGatedTierCheck = fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck,
         buyerCounterpartyId = Just (normaliseBuyerCounterpartyId booking.bapId)
       }
@@ -742,6 +743,7 @@ financeCtxFromRide booking ride mbPanCard isOnline = do
         fromLocationAddress = listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city],
         issuedToName = Nothing,
         initialSettlementStatus = Nothing,
+        invoiceIssuedById = Nothing,
         enableWalletGatedTierCheck = False, -- no transporterConfig in scope here; this function has no real callers today
         buyerCounterpartyId = Nothing
       }

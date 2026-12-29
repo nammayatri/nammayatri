@@ -1818,6 +1818,7 @@ mkDriverWalletFinanceCtx driverId merchantId mocId currency referenceId walletGa
         emitLedgerEntries = True,
         fromLocationAddress = Nothing,
         issuedToName = issuedToName,
+        invoiceIssuedById = Nothing,
         enableWalletGatedTierCheck = walletGateEnabled,
         buyerCounterpartyId = Nothing,
         initialSettlementStatus = Nothing
