@@ -63,6 +63,7 @@ library
     , random
     , resourcet
     , saltine
+    , servant-client-core
     , text
     , vector
   default-language: Haskell2010

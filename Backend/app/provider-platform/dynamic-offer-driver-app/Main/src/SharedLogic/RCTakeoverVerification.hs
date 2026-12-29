@@ -82,6 +82,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Network.HTTP.Client as HTTP
 import Network.HTTP.Types (http11, status200, statusCode)
 import Passetto.Client.Error (PassettoClientError (..))
+import Passetto.Lib (maskQuoted)
 import Servant (Accept (..), Header, JSON, MimeUnrender (..), Post, ReqBody, (:>))
 import qualified Servant.Client as Servant
 import qualified SharedLogic.RCTransferNotice as RCTransferNotice
@@ -723,8 +724,8 @@ describeClientError = \case
     | otherwise -> (UnavailableRefunded, "connection error")
 
 -- | Why passetto couldn't decrypt the apiKey: its status and response body, or a JSON error (e.g. the key was
---   stored encrypted as raw text, not a JSON string). Aeson errors can quote the input ("... at 'sk-...'"),
---   which here is the decrypted key, so those are cut before the quote.
+--   stored encrypted as raw text, not a JSON string). Aeson errors quote the input (@Unexpected "sk-..."@ or
+--   @at 'sk-...'@), which here is the decrypted key, so quoted parts are masked.
 describePassettoFailure :: PassettoClientError -> Text
 describePassettoFailure = \case
   UnexpectedResponse msg -> "unexpected response: " <> withoutInput msg
@@ -733,7 +734,7 @@ describePassettoFailure = \case
       "status "
         <> show (statusCode (Servant.responseStatusCode resp))
         <> ", body="
-        <> T.take 300 (decodeUtf8 (BS.toStrict (Servant.responseBody resp)))
+        <> withoutInput (decodeUtf8 (BS.toStrict (Servant.responseBody resp)))
     Servant.DecodeFailure msg _ -> "response didn't decode: " <> withoutInput msg
     Servant.UnsupportedContentType _ _ -> "unsupported content type"
     Servant.InvalidContentTypeHeader _ -> "invalid content type header"
@@ -741,7 +742,7 @@ describePassettoFailure = \case
       | Just (HTTP.HttpExceptionRequest _ content) <- fromException e -> "connection error: " <> T.takeWhile (/= ' ') (show content)
       | otherwise -> "connection error: " <> show (typeOf e)
   where
-    withoutInput = T.take 300 . fst . T.breakOn " at '"
+    withoutInput = T.take 300 . maskQuoted
 
 -- `Grid.decide` with the request and raw response logged. The apiKey is never logged; the image is logged as
 -- size and sha256 only. Same call, manager and error mapping as the kernel's.
