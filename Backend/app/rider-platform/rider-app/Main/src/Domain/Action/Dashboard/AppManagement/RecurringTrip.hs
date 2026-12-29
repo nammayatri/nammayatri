@@ -57,11 +57,11 @@ getRecurringTripMapPoints merchantShortId opCity mbProgramId = do
   rows <- cityTrips merchantOperatingCity mbProgramId (Just DRT.APPROVED)
   API.RecurringTripMapResp <$> itemsOf merchantOperatingCity (take maxMapPoints rows)
 
--- | The requests for ops: waiting for them, or rejected (status narrows to one), newest first.
+-- | The requests for ops: waiting for them, or rejected (status narrows to one), newest first; not one the rider withdrew.
 getRecurringTripRequests :: Id.ShortId DMerchant.Merchant -> Context.City -> Maybe DRT.RecurringTripStatus -> Maybe (Id.Id DPassOrganization.PassOrganization) -> Environment.Flow API.RecurringRequestListResp
 getRecurringTripRequests merchantShortId opCity mbStatus mbProgramId = do
   merchantOperatingCity <- Sessions.findCity merchantShortId opCity
-  rows <- filter (\t -> t.status `elem` fromMaybe [DRT.REQUESTED, DRT.REJECTED] (pure <$> mbStatus)) <$> cityTrips merchantOperatingCity mbProgramId Nothing
+  rows <- filter (\t -> t.status `elem` maybe [DRT.REQUESTED, DRT.REJECTED] pure mbStatus && not (Store.withdrawn t)) <$> cityTrips merchantOperatingCity mbProgramId Nothing
   API.RecurringRequestListResp <$> itemsOf merchantOperatingCity rows
 
 -- | The city's rows, newest first, of one programme or all, of one status or every status but SUPERSEDED.
@@ -97,6 +97,7 @@ mkItem names companyNames stopNames t =
       programId = t.trip.programId,
       programName = t.trip.programId >>= (`Map.lookup` companyNames),
       status = t.trip.status,
+      discontinueReason = t.trip.discontinueReason,
       replaces = t.trip.replaces,
       daysOfWeek = t.trip.daysOfWeek,
       vehiclePreference = t.trip.vehiclePreference,
@@ -139,6 +140,7 @@ postRecurringTripRequestsReview merchantShortId opCity req = do
   row <- QRT.findByPrimaryKey req.id >>= fromMaybeM (InvalidRequest ("No recurring trip " <> req.id.getId))
   unless (row.merchantOperatingCityId == merchantOperatingCity.id) $ throwError (InvalidRequest "That rider is in another city")
   unless (row.status `elem` [DRT.REQUESTED, DRT.REJECTED]) $ throwError (InvalidRequest ("That request is " <> T.toLower (show row.status) <> " already"))
+  when (Store.withdrawn row) $ throwError (InvalidRequest "The rider withdrew that request")
   let note = mfilter (not . T.null) (T.strip <$> req.note)
   when (not req.approve && isNothing note) $ throwError (InvalidRequest "Say why the request is rejected: the rider sees it")
   t <- Store.load row

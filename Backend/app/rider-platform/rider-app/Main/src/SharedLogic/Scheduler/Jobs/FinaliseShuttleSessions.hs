@@ -4,7 +4,9 @@
 -- * finalises a session once finaliseBeforeSec (the city's rider_config.corporateShuttleConfig) before its first departure:
 --   the riders enrolled that day get their seats on the GIMS routes and the runs go to the driver platform
 --   (Sessions.finaliseSession); ops can finalise earlier from the control centre;
--- * sends a finalised session's trips to the driver platform again until they are all its runs.
+-- * sends a finalised session's trips to the driver platform again until they are all its runs;
+-- * cancels the seats of yesterday's and today's sessions no shuttle came for (Trips.cancelUnservedSeats);
+-- * cancels the seats a rider's discontinue did not get to (Sessions.finishDiscontinues).
 --
 -- Morning and evening are processed apart. Runs on the rider-app environment (ticket booking is an app-level flow).
 module SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
@@ -26,6 +28,7 @@ import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import qualified SharedLogic.CorporateShuttle.Sessions as DShuttleSession
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
+import qualified SharedLogic.CorporateShuttle.Trips as Trips
 import SharedLogic.JobScheduler
 import Storage.Beam.SchedulerJob ()
 
@@ -44,6 +47,13 @@ finaliseShuttleSessions Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ 
   -- one session failing (e.g. no base saved from GIMS yet) must not stop the others or the chain
   forM_ [(d, s) | (d, s, due, _) <- ahead, now >= due] $ \(date, session) -> step "finalise" date session (void (DShuttleSession.finaliseSession cityId date session))
   forM_ [(d, s) | (d, s, _, _) <- ahead] $ \(date, session) -> step "runs" date session (DShuttleSession.sendRunsIfUnsent cityId date session)
+  -- manual sessions too: their seats can go unserved the same
+  withTryCatch "FinaliseShuttleSessions:unserved" (cancelUnserved cityId now) >>= \case
+    Right () -> pure ()
+    Left err -> logError $ "FinaliseShuttleSessions: could not cancel unserved seats: " <> show err
+  withTryCatch "FinaliseShuttleSessions:discontinues" (DShuttleSession.finishDiscontinues cityId) >>= \case
+    Right () -> pure ()
+    Left err -> logError $ "FinaliseShuttleSessions: could not finish the discontinues: " <> show err
   scheduleNext jobData
   pure Complete
   where
@@ -61,6 +71,16 @@ sessionsAhead cityId now = do
   let today = TripRules.localDay timeDiff now
   firsts <- DShuttleSession.sessionFirstDepartures cityId [today, DT.addDays 1 today]
   pure [(d, s, TripRules.finaliseAt shuttleCfg departure, departure) | (d, s, departure) <- firsts, now < departure]
+
+-- | Seats no shuttle came for, in each session of yesterday and today; one session failing does not stop the others.
+cancelUnserved :: Id DMOC.MerchantOperatingCity -> UTCTime -> Environment.Flow ()
+cancelUnserved cityId now = do
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
+  let today = TripRules.localDay timeDiff now
+  forM_ [(d, s) | d <- [DT.addDays (-1) today, today], s <- [DShuttleTrip.MORNING, DShuttleTrip.EVENING]] $ \(date, session) ->
+    withTryCatch "FinaliseShuttleSessions:cancelUnserved" (Trips.cancelUnservedSeats cityId date session) >>= \case
+      Right () -> pure ()
+      Left err -> logError $ "FinaliseShuttleSessions: unserved seats of " <> show date <> " " <> show session <> " not cancelled: " <> show err
 
 -- | One next run per city per interval, however many times this run is triggered.
 scheduleNext :: FinaliseShuttleSessionsJobData -> Environment.Flow ()
