@@ -25,6 +25,7 @@ module Tools.Maps
     snapToRoadWithFallback,
     snapToRoadOSRMOnly,
     getDistancesOSRMOnly,
+    getRoutesOSRMOnly,
     getPickupRoutes,
     getTripRoutes,
     getDashboardRoutes,
@@ -241,6 +242,11 @@ getDistancesOSRMOnly merchantOpCityId entityId req = do
   case osrmServiceConfig.serviceConfig of
     DOSC.MapsServiceConfig msc -> Maps.getDistances entityId (Just merchantOpCityId.getId) msc req
     _ -> throwError $ InternalError "Unknown Service Config"
+
+getRoutesOSRMOnly :: ServiceFlow m r => Id MerchantOperatingCity -> Maybe Text -> GetRoutesReq -> m GetRoutesResp
+getRoutesOSRMOnly merchantOpCityId entityId req = do
+  msc <- getMapsServiceConfig merchantOpCityId Maps.OSRM
+  callGetRoutesWrapper False entityId (Just merchantOpCityId.getId) msc req
 
 autoComplete :: (ServiceFlow m r, HasShortDurationRetryCfg r c) => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> AutoCompleteReq -> m AutoCompleteResp
 autoComplete = runWithServiceConfig Maps.autoComplete (.autoComplete)

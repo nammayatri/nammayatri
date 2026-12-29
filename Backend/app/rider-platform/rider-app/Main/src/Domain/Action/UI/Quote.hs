@@ -40,7 +40,7 @@ import qualified BecknV2.FRFS.Enums as FRFSEnums
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import Data.Char (toLower)
 import qualified Data.HashMap.Strict as HM
-import Data.List (nub)
+import Data.List (nub, zipWith4)
 import qualified Data.Map.Strict as Map
 import Data.OpenApi (ToSchema (..), genericDeclareNamedSchema)
 import qualified Domain.Action.UI.Cancel as DCancel
@@ -596,15 +596,17 @@ mkQuoteAPIEntitiesWithOffers ::
   Flow [QuoteAPIEntity]
 mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFareBreakups bppDetailList isValueAddNPList language mbPaymentCharge = do
   quotesWithBreakups <- forM quoteList $ \q -> (\fareBreakups -> (q, fareBreakups)) <$> knownOrStoredFareBreakups knownFareBreakups q.id.getId DFareBreakup.QUOTE
+  let isSharedRide q = DTrip.hasSharedRouteTrip q.tripCategory
+  seatMinFares <- forM quoteList $ \q -> if isSharedRide q then sharedRideMinFare q.id else pure Nothing
   let quoteEntitiesWithCtx =
         zip
-          (zipWith3 (makeQuoteAPIEntity mbPaymentCharge) quoteList bppDetailList isValueAddNPList)
+          (zipWith4 (makeQuoteAPIEntity mbPaymentCharge) seatMinFares quoteList bppDetailList isValueAddNPList)
           ( quotesWithBreakups <&> \(q, fareBreakups) ->
               let (mbBreakup, offerBaseAmount) = SOffer.offerFareCtx q.fareSettlementType q.estimatedFare.amount fareBreakups
                   offerBasePrice = mkPrice (Just q.estimatedFare.currency) offerBaseAmount
                in (show q.vehicleServiceTierType, mbBreakup, offerBasePrice)
           )
-      products = map (\(_, (productId, mbBreakup, price)) -> (productId, price, SOffer.chargesOutsideOffer mbBreakup)) quoteEntitiesWithCtx
+      products = [(productId, price, SOffer.chargesOutsideOffer mbBreakup) | (quoteEntity, (productId, mbBreakup, price)) <- quoteEntitiesWithCtx, not (isSharedRide quoteEntity)]
   productOffers <-
     -- No products means no basket to price, and the response is only ever read back by
     -- productId, so the provider can have nothing to say. Skipping saves a full round trip
@@ -613,7 +615,7 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFa
       then
         withTryCatch
           "getOffers:offerListWithBasket"
-          (SOffer.offerListWithBasket searchReq.merchantId searchReq.riderId searchReq.merchantOperatingCityId DOrder.RideHailing products [] quoteList Nothing Nothing (Just searchReq) Nothing)
+          (SOffer.offerListWithBasket searchReq.merchantId searchReq.riderId searchReq.merchantOperatingCityId DOrder.RideHailing products [] (filter (not . isSharedRide) quoteList) Nothing Nothing (Just searchReq) Nothing)
           >>= \case
             Left _ -> pure []
             Right r -> pure r
@@ -622,10 +624,11 @@ mkQuoteAPIEntitiesWithOffers searchReq enableRideHailingOffers quoteList knownFa
   -- The rules depend only on the city, so fetch them once for the whole search, and only when some product has offers.
   cumulativeLogics <- if Map.null offerMap then pure [] else SOffer.getCumulativeOfferLogics searchReq.merchantOperatingCityId
   forM quoteEntitiesWithCtx $ \(quoteEntity, (productId, mbBreakup, _)) -> do
-    mbOffer <- case Map.lookup productId offerMap of
+    mbOffer <- case guard (not (isSharedRide quoteEntity)) *> Map.lookup productId offerMap of
       Nothing -> pure Nothing
       Just resp -> SOffer.mkCumulativeOfferRespWithLogics cumulativeLogics searchReq.merchantOperatingCityId resp [] mbBreakup Nothing Nothing
-    serviceTierName <- traverse (\text -> fromMaybe text . storedText <$> findServiceTierText searchReq.merchantOperatingCityId language (ServiceTier_Name quoteEntity.vehicleVariant) text) quoteEntity.serviceTierName
+    tierName <- traverse (\text -> fromMaybe text . storedText <$> findServiceTierText searchReq.merchantOperatingCityId language (ServiceTier_Name quoteEntity.vehicleVariant) text) quoteEntity.serviceTierName
+    serviceTierName <- if isSharedRide quoteEntity then traverse (sharedServiceTierName searchReq.merchantOperatingCityId language) tierName else pure tierName
     serviceTierShortDesc <- traverse (\text -> fromMaybe text . storedText <$> findServiceTierText searchReq.merchantOperatingCityId language (ServiceTier_ShortDescription quoteEntity.vehicleVariant) text) quoteEntity.serviceTierShortDesc
     let grossOffer offer = let gross = Settlement.grossTotalTaxInclusive mbPaymentCharge offer.postOfferAmount in offer {SOffer.postOfferAmount = gross, SOffer.estimatedPostOfferAmount = gross}
         displayedOffers = case DTrip.tripCategoryToPricingPolicy <$> quoteEntity.tripCategory of

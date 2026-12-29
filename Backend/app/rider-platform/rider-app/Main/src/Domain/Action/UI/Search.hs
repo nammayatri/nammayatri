@@ -555,7 +555,7 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
         city = originCity,
         distance = shortestRouteDistance,
         duration = shortestRouteDuration,
-        taggings = getTags tag searchRequest reservePricingTag updatedPerson shortestRouteDistance shortestRouteDuration returnTime roundTrip ((.points) <$> shortestRouteInfo) multipleRoutes txnCity isReallocationEnabled isDashboardRequest fareParametersInRateCard isMeterRide phoneNumber numberOfLuggages (searchRequest.fromSpecialLocationId) (searchRequest.toSpecialLocationId) emailDomain businessEmailDomain silentWindowSeconds rescheduledBppBookingId,
+        taggings = getTags tag searchRequest reservePricingTag updatedPerson shortestRouteDistance shortestRouteDuration returnTime roundTrip ((.points) <$> shortestRouteInfo) multipleRoutes txnCity isReallocationEnabled isDashboardRequest fareParametersInRateCard isMeterRide (if startTime <= addUTCTime merchant.scheduleRideBufferTime now then getSharedRideRequested req else Nothing) phoneNumber numberOfLuggages (searchRequest.fromSpecialLocationId) (searchRequest.toSpecialLocationId) emailDomain businessEmailDomain silentWindowSeconds rescheduledBppBookingId,
         riderGender = Just (show person.gender),
         origin = enrichedOrigin,
         stops = enrichedStops,
@@ -565,6 +565,10 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
     getIsMeterRideSearch rqst = case rqst of
       OneWaySearch reqData -> reqData.isMeterRideSearch
       _ -> Just False
+
+    getSharedRideRequested rqst = case rqst of
+      OneWaySearch reqData -> reqData.sharedRideRequested
+      _ -> Nothing
 
     mkDriverIdentifier :: Text -> Maybe DRL.DriverIdentifier
     mkDriverIdentifier refCode = DRL.mkDriverIdentifier (Just DRL.REFERRAL_CODE) (Just refCode)
@@ -586,7 +590,7 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
           Person.Person {customerNammaTags = Just [genderTag], ..}
         else Person.Person {..}
 
-    getTags tag searchRequest reservePricingTag person distance duration returnTime roundTrip mbPoints mbMultipleRoutes txnCity mbIsReallocationEnabled isDashboardRequest mbfareParametersInRateCard isMeterRideSearch phoneNumber numberOfLuggages mbFromSpecialLocationId mbToSpecialLocationId mbEmailDomain mbBusinessEmailDomain mbSilentWindowSeconds mbRescheduledBppBookingId = do
+    getTags tag searchRequest reservePricingTag person distance duration returnTime roundTrip mbPoints mbMultipleRoutes txnCity mbIsReallocationEnabled isDashboardRequest mbfareParametersInRateCard isMeterRideSearch mbSharedRideRequested phoneNumber numberOfLuggages mbFromSpecialLocationId mbToSpecialLocationId mbEmailDomain mbBusinessEmailDomain mbSilentWindowSeconds mbRescheduledBppBookingId = do
       let isReallocationEnabled = fromMaybe False mbIsReallocationEnabled
       let fareParametersInRateCard = fromMaybe False mbfareParametersInRateCard
       let reserveTag = case searchRequest.searchMode of
@@ -605,6 +609,7 @@ search personId req' bundleVersion clientVersion clientConfigVersion_ mbRnVersio
                      (Beckn.WAYPOINTS, LT.toStrict . TE.decodeUtf8 . encode <$> mbPoints),
                      (Beckn.MULTIPLE_ROUTES, LT.toStrict . TE.decodeUtf8 . encode <$> mbMultipleRoutes),
                      (Beckn.IS_METER_RIDE_SEARCH, show <$> isMeterRideSearch),
+                     (Beckn.SHARED_RIDE_REQUESTED, show <$> mbSharedRideRequested),
                      (Beckn.IS_REALLOCATION_ENABLED, Just $ show isReallocationEnabled),
                      (Beckn.IS_SILENT_REALLOCATION_ENABLED, show <$> searchRequest.isSilentReallocationEnabled),
                      (Beckn.SILENT_REALLOCATION_WINDOW_SECONDS, show . (.getSeconds) <$> mbSilentWindowSeconds),

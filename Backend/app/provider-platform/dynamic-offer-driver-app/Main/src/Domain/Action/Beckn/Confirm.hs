@@ -14,19 +14,16 @@
 
 module Domain.Action.Beckn.Confirm where
 
-import BecknV2.OnDemand.Settlement (EstimateOfferDiscount (EstimateOfferDiscount))
 import qualified BecknV2.OnDemand.Types as Spec
 import qualified Data.HashMap.Strict as HM
 import qualified Domain.Action.UI.Driver as DDriver
 import qualified Domain.Action.UI.DriverReferral as DUR
 import qualified Domain.Action.UI.Ride.CancelRide.Internal as CancelRideInternal
-import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import Domain.Types
 import Domain.Types.Booking as DRB
 import qualified Domain.Types.DriverQuote as DDQ
 import qualified Domain.Types.DriverReferral as Fields
 import qualified Domain.Types.DriverStats as Fields
-import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantPaymentMethod as DMPM
@@ -35,7 +32,6 @@ import qualified Domain.Types.Quote as DQ
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.SearchRequest as Fields
-import qualified Domain.Types.SearchTry as Fields
 import Domain.Types.SharedRoute (perSeatKey)
 import qualified Domain.Types.TransporterConfig as DTMT
 import qualified Domain.Types.Vehicle as DVeh
@@ -54,18 +50,18 @@ import qualified Kernel.Types.Registry.Subscriber as Subscriber
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Scheduler.JobStorageType.SchedulerType as JC
 import qualified SharedLogic.AddOn as SAddOn
 import qualified SharedLogic.Allocator as Alloc
-import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (sendSearchRequestToDrivers')
+import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (searchDriversForBooking)
 import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.CallBAP as BP
-import SharedLogic.DriverPool.Types
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.MerchantPaymentMethod
 import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride
 import qualified SharedLogic.RiderDetails as SRD
-import SharedLogic.SearchTry
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.SharedRoute.Run as Run
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import Storage.CachedQueries.Merchant as QM
@@ -111,7 +107,8 @@ data DConfirmReq = DConfirmReq
     bookingDepositSecured :: Maybe HighPrecMoney,
     -- | A BAP can select more than one add-on on the same item -- empty when
     -- none was echoed, never a single Maybe.
-    addOns :: [Spec.AddOn]
+    addOns :: [Spec.AddOn],
+    transactionId :: Text
   }
 
 -- | What a confirm was validated against: a driver's quote (dynamic offer), a static quote, a shared-route run's quote
@@ -136,7 +133,8 @@ data DConfirmResp = DConfirmResp
     isAlreadyFav :: Maybe Bool,
     favCount :: Maybe Int,
     -- | Rider reschedule: the booking the confirmed one replaces, retired once on_confirm is acked.
-    rescheduledFromBookingId :: Maybe Text
+    rescheduledFromBookingId :: Maybe Text,
+    sharedRideMatchingClosesAt :: Maybe UTCTime
   }
 
 data RideInfo = RideInfo
@@ -255,15 +253,23 @@ handler merchant req validatedQuote = do
     -- the run needs, on the run as it stands: else a later seat, still holding the copy from before the first seat gave the
     -- run its driver, would give it to a second driver too.
     handleSharedRunFlowOnce isNewRider quote seatBooking riderDetails =
-      Redis.withWaitAndLockRedis ("SharedRun:Handover:" <> seatBooking.id.getId) 60 50000 $ do
+      SPlan.withRunLock seatBooking.id.getId $ do
         booking <- QRB.findById seatBooking.id >>= fromMaybeM (BookingNotFound seatBooking.id.getId)
         handleSharedRunFlow isNewRider quote booking riderDetails
 
-    -- A seat on a shared-route run confirms the run's booking (Domain.Action.Beckn.Init bound it to the run). The first
-    -- seat gives the run its driver: the driver ops named in manual mode, else the vehicle bound to its route, else the
-    -- scheduled board and the run's driver search, as any scheduled static offer. Every later seat is acknowledged on
-    -- the run as it stands; when the run already has a driver, that seat is told so at once, as the first seats were.
     handleSharedRunFlow isNewRider quote booking riderDetails
+      | SPlan.isOnDemandRun booking = do
+        settings <- SPlan.citySettings booking.merchantOperatingCityId
+        plan <- SPlan.sellSeat settings booking.id.getId req.transactionId >>= fromMaybeM (QuoteExpired booking.quoteId)
+        let sold = SPlan.soldSeats plan
+            full = sold >= plan.capacity
+        QRB.updateNumberOfPassengers (Just sold) booking.id
+        when isNewRider $ QRD.create riderDetails
+        when full $
+          JC.createJobIn @_ @'Alloc.DispatchSharedRun (Just merchant.id) (Just booking.merchantOperatingCityId) 1 (Alloc.DispatchSharedRunJobData {runId = booking.id, attemptCount = Nothing})
+        now <- getCurrentTime
+        resp <- mkDConfirmResp Nothing booking {DRB.numberOfPassengers = Just sold} riderDetails Nothing
+        pure resp {sharedRideMatchingClosesAt = Just (if full then now else plan.windowClosesAt)}
       | isJust booking.searchTryId || booking.status /= DRB.NEW = do
         seatSold booking
         when isNewRider $ QRD.create riderDetails
@@ -319,35 +325,7 @@ handler merchant req validatedQuote = do
       -- Rider reschedule: the booking this one replaces is checked and its driver becomes this search's
       -- dedicated driver. It is retired only once the BAP has acked on_confirm (API.Beckn.Confirm).
       searchReq <- CancelRideInternal.prepareRescheduledBooking searchReq0
-      let mbDriverExtraFeeBounds = ((,) <$> searchReq.estimatedDistance <*> (join $ (.driverExtraFeeBounds) <$> quote.farePolicy)) <&> \(dist, driverExtraFeeBounds) -> DFP.findDriverExtraFeeBoundsByDistance dist driverExtraFeeBounds
-          driverPickUpCharge = join $ USRD.extractDriverPickupCharges <$> ((.farePolicyDetails) <$> quote.farePolicy)
-          driverParkingCharge = join $ (.parkingCharge) <$> quote.farePolicy
-      tripQuoteDetail <- buildTripQuoteDetail searchReq booking.tripCategory booking.vehicleServiceTier quote.vehicleServiceTierName booking.estimatedFare (Just booking.isDashboardRequest) (mbDriverExtraFeeBounds <&> (.minFee)) (mbDriverExtraFeeBounds <&> (.maxFee)) (mbDriverExtraFeeBounds <&> (.stepFee)) (mbDriverExtraFeeBounds <&> (.defaultStepFee)) driverPickUpCharge driverParkingCharge quote.id.getId [] False booking.fareParams.congestionCharge booking.fareParams.petCharges booking.fareParams.priorityCharges booking.commission booking.fareParams.tollCharges booking.fareParams.govtCharges booking.fareParams.driverCancellationNotAllowed booking.fareParams.bufferedFare Nothing Nothing
-      paymentMethodInfo <- resolveBookingPaymentMethodInfo booking
-      let driverSearchBatchInput =
-            DriverSearchBatchInput
-              { sendSearchRequestToDrivers = sendSearchRequestToDrivers',
-                merchant,
-                searchReq,
-                tripQuoteDetails = [tripQuoteDetail],
-                customerExtraFee = Nothing,
-                negativeFareAdjustment = Nothing,
-                paymentChargeDetails = booking.paymentChargeDetails,
-                estimateOfferDiscounts = [EstimateOfferDiscount tripQuoteDetail.estimateOrQuoteId discount booking.fixedPriceIncludedCharges (show <$> booking.fixedPriceRedemptionMethod) | Just discount <- [booking.discountAmount]],
-                messageId = booking.id.getId,
-                billingCategory = booking.billingCategory,
-                isRepeatSearch = False,
-                isAllocatorBatch = False,
-                paymentMethodInfo = paymentMethodInfo,
-                riderDetails = Just riderDetails,
-                emailDomain = booking.emailDomain,
-                businessEmailDomain = booking.businessEmailDomain,
-                driverPreference = req.driverPreference,
-                addOnData = booking.addOnData,
-                betterDriverSearchForBookingId = Nothing
-              }
-      searchTry <- initiateDriverSearchBatch driverSearchBatchInput
-      QRB.updateSearchTryId booking.id searchTry.id
+      (_, paymentMethodInfo) <- searchDriversForBooking merchant searchReq quote booking (Just riderDetails) req.driverPreference
       uBooking <- QRB.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
       -- Listed on the driver board only once the rider has confirmed, not at init.
       when uBooking.isScheduled $ SBooking.addScheduledBookingInRedis uBooking
@@ -415,7 +393,8 @@ handler merchant req validatedQuote = do
             paymentMethodInfo,
             isAlreadyFav = isFav,
             favCount = mDriverStats <&> (.favRiderCount),
-            rescheduledFromBookingId = Nothing
+            rescheduledFromBookingId = Nothing,
+            sharedRideMatchingClosesAt = Nothing
           }
 
 validateRequest ::
@@ -515,6 +494,9 @@ validateRequest subscriber transporterId req now transporterConfig = do
 
     -- a seat on a shared-route run confirms the run's booking, whose quote is the run's (a static offer)
     getSharedRunQuoteDetails booking transporter = do
+      when (SPlan.isOnDemandRun booking) $ do
+        held <- SPlan.holdsSeat booking.id.getId req.transactionId
+        unless held $ throwError (QuoteExpired booking.quoteId)
       quote <- getQuote booking transporter
       return (transporter, SharedRunQuote quote)
 

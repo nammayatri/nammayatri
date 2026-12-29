@@ -69,6 +69,7 @@ import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.Serviceability as Serviceability
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant as CQMerchant
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -190,6 +191,7 @@ editLocation rideId (personId, merchantId) req = do
   merchant <- CQMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   let bookingId = ride.bookingId
   booking <- B.runInReplica $ QRB.findById bookingId >>= fromMaybeM (BookingNotFound bookingId.getId)
+  whenM (Seats.isOnDemandSeat booking) $ throwError (InvalidRequest "Edit location is not supported for a shared ride")
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
   when (not isValueAddNP) $ throwError (InvalidRequest "Edit location is not supported for non value add NP")
   case (req.origin, req.destination) of

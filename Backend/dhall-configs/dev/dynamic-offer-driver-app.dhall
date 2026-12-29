@@ -363,6 +363,7 @@ let AllocatorJobType =
       | JudgeBehaviour
       | CancelUnassignedScheduledBooking
       | CompleteStaleNudgeRide
+      | DispatchSharedRun
       | CoinAutoWithdraw
       >
 
@@ -482,6 +483,7 @@ let jobInfoMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.CompleteStaleNudgeRide, mapValue = True }
+      , { mapKey = AllocatorJobType.DispatchSharedRun, mapValue = True }
       ]
 
 let LocationTrackingeServiceConfig =

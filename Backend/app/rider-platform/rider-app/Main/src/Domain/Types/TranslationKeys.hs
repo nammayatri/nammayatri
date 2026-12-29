@@ -37,6 +37,7 @@ import qualified Text.Show
 data RiderTranslationKey
   = ServiceTier_Name DST.ServiceTierType
   | ServiceTier_ShortDescription DST.ServiceTierType
+  | ServiceTier_SharedName
   | -- The description a refund gets when the admin or agent types none
     Refund_Description_AdminInitiated
   | Refund_Description_AgentInitiated
@@ -100,7 +101,8 @@ instance IsTranslationKey RiderTranslationKey where
     concat
       [ map ServiceTier_Name serviceTiers,
         map ServiceTier_ShortDescription serviceTiers,
-        [ Refund_Description_AdminInitiated,
+        [ ServiceTier_SharedName,
+          Refund_Description_AdminInitiated,
           Refund_Description_AgentInitiated,
           TripCategory_Name_Rental,
           TripCategory_Name_InterCity,
@@ -139,6 +141,7 @@ instance IsTranslationKey RiderTranslationKey where
   legacyKeyName = \case
     ServiceTier_Name _ -> Nothing
     ServiceTier_ShortDescription _ -> Nothing
+    ServiceTier_SharedName -> Nothing
     Refund_Description_AdminInitiated -> Nothing
     Refund_Description_AgentInitiated -> Nothing
     TripCategory_Name_Rental -> Nothing

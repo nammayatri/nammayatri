@@ -18,8 +18,13 @@
 module SharedLogic.SharedRoute.Passengers
   ( seatEnded,
     runSeatFor,
+    isOnDemandSeat,
+    keepMatchingClosesAt,
+    matchingClosesAt,
+    countCoRiders,
     unlessRun,
     stopCodeOf,
+    placeCode,
     sameStop,
     matchesStop,
     seatPickup,
@@ -40,12 +45,14 @@ import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.RiderPreferredOption as DRPO
 import qualified Domain.Types.StopInformation as DSI
 import qualified Domain.Types.Trip as Trip
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.External.Encryption (decrypt)
 import Kernel.External.Maps.Types (LatLong (..))
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
@@ -56,6 +63,8 @@ import qualified Safety.Storage.Queries.SafetySettingsExtra as QSafety
 import qualified SharedLogic.Person as SLP
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.PersonExtra as QPersonExtra
+import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
+import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSRLite
 import qualified Storage.Queries.Ride as QRide
 
 -- | A seat that is no longer on its run: cancelled, dropped, or moved to another run.
@@ -69,6 +78,28 @@ seatEnded status = status `elem` [DRB.CANCELLED, DRB.COMPLETED, DRB.REALLOCATED,
 -- then reaches every seat it concerns.
 runSeatFor :: (CacheFlow m r, EsqDBFlow m r) => Id DRB.BPPBooking -> (DRB.Booking -> Bool) -> m (Maybe DRB.Booking)
 runSeatFor bppBookingId fits = find (\seat -> Trip.hasSharedRouteTrip seat.tripCategory && fits seat) <$> QRB.findAllByBPPBookingId bppBookingId
+
+matchingClosesAtKey :: Id DRB.BPPBooking -> Text
+matchingClosesAtKey bppBookingId = "SharedRide:MatchingClosesAt:" <> bppBookingId.getId
+
+keepMatchingClosesAt :: (MonadFlow m, CacheFlow m r) => Id DRB.BPPBooking -> UTCTime -> m ()
+keepMatchingClosesAt bppBookingId closesAt = do
+  now <- getCurrentTime
+  earliest <- maybe closesAt (min closesAt) <$> matchingClosesAt bppBookingId
+  Redis.setExp (matchingClosesAtKey bppBookingId) earliest (max 0 (ceiling (diffUTCTime earliest now)) + 600)
+
+matchingClosesAt :: CacheFlow m r => Id DRB.BPPBooking -> m (Maybe UTCTime)
+matchingClosesAt bppBookingId = Redis.safeGet (matchingClosesAtKey bppBookingId)
+
+countCoRiders :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRB.Booking -> Id DRB.BPPBooking -> m Int
+countCoRiders bookingId bppBookingId = length . filter isCoRider <$> withoutOwnershipCheck (QBookingLite.findAllByBPPBookingIdLite bppBookingId)
+  where
+    isCoRider seat = seat.id /= bookingId && seat.status /= DRB.NEW && not (seatEnded seat.status)
+
+isOnDemandSeat :: (CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> m Bool
+isOnDemandSeat booking
+  | Trip.hasSharedRouteTrip booking.tripCategory && not booking.isScheduled = maybe False ((/= DRPO.SharedRoute) . (.riderPreferredOption)) <$> QSRLite.findByIdLite (Id booking.transactionId)
+  | otherwise = pure False
 
 -- | An internal callback of the driver platform about "the rider" of a ride, which on a shared-route run means nobody:
 -- its many riders ride at their booked fare, board at the route's stops, and are not rated as one. A run gets the
@@ -91,8 +122,17 @@ sameStop a = matchesStop (stopCodeOf a) (LatLong a.lat a.lon)
 
 matchesStop :: Maybe Text -> LatLong -> DL.Location -> Bool
 matchesStop code point location = case (code, stopCodeOf location) of
-  (Just a, Just b) -> a == b
+  (Just a, Just b) | not (any isPlaceCode [a, b]) -> a == b
   _ -> getHighPrecMeters (distanceBetweenInMeters point (LatLong location.lat location.lon)) <= 30
+
+placeCode :: LatLong -> Text
+placeCode point = placeCodePrefix <> show (round (point.lat * 1e5) :: Integer) <> "_" <> show (round (point.lon * 1e5) :: Integer)
+
+isPlaceCode :: Text -> Bool
+isPlaceCode = T.isPrefixOf placeCodePrefix
+
+placeCodePrefix :: Text
+placeCodePrefix = "OD_"
 
 seatPickup :: DRB.Booking -> DL.Location
 seatPickup seat = seat.fromLocation
@@ -106,11 +146,15 @@ seatDrop seat = case seat.bookingDetails of
 -- bookings, read on the run's behalf (a seat's fellow riders, the driver's passenger list), so a rider's request reads
 -- them with its ownership check off, as Storage.Queries.RideExtra reads a ride's booking.
 ridesOnRun :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRide.BPPRide -> m [(DRide.Ride, DRB.Booking)]
-ridesOnRun bppRideId = do
+ridesOnRun bppRideId = withoutOwnershipCheck $ do
+  rides <- QRide.findAllByBPPRideId bppRideId
+  catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+
+withoutOwnershipCheck :: MonadFlow m => m a -> m a
+withoutOwnershipCheck readSeats = do
   checkWasOn <- L.getOptionLocal OwnershipCheckEnabledKey
   L.setOptionLocal OwnershipCheckEnabledKey False
-  rides <- QRide.findAllByBPPRideId bppRideId
-  seats <- catMaybes <$> forM rides (\ride -> fmap (ride,) <$> QRB.findById ride.bookingId)
+  seats <- readSeats
   L.setOptionLocal OwnershipCheckEnabledKey (fromMaybe True checkWasOn)
   pure seats
 
@@ -128,6 +172,7 @@ runProgress booking progress = case booking.bookingDetails of
 runPassengers :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EncFlow m r, BeamFlow m r) => Id DRide.BPPRide -> m [API.SharedRunPassenger]
 runPassengers bppRideId = do
   seats <- filter onRun <$> ridesOnRun bppRideId
+  onDemand <- withoutOwnershipCheck $ maybe (pure False) (isOnDemandSeat . snd) (listToMaybe seats)
   persons <- QPersonExtra.findAllByIds (map ((.riderId) . snd) seats)
   forM seats $ \(ride, seat) -> do
     let mbPerson = find ((== seat.riderId) . (.id)) persons
@@ -140,8 +185,8 @@ runPassengers bppRideId = do
         { ticketBookingId = seat.id.getId,
           firstName = fromMaybe "Rider" (mbPerson >>= (.firstName) >>= listToMaybe . T.words),
           seats = 1,
-          boardStopCode = fromMaybe "" (stopCodeOf (seatPickup seat)),
-          dropStopCode = fromMaybe "" (seatDrop seat >>= stopCodeOf),
+          boardStopCode = fromMaybe "" (runStopCode onDemand seat (seatPickup seat)),
+          dropStopCode = fromMaybe "" (seatDrop seat >>= runStopCode onDemand seat),
           boarded = ride.status == DRide.INPROGRESS,
           dropped = ride.status == DRide.COMPLETED,
           fare = seat.estimatedFare.amount,
@@ -152,3 +197,10 @@ runPassengers bppRideId = do
   where
     -- the seats on this ride of the run that did not leave it (a dropped seat stays, as dropped)
     onRun (ride, seat) = ride.status /= DRide.CANCELLED && (seat.status == DRB.COMPLETED || not (seatEnded seat.status))
+
+runStopCode :: Bool -> DRB.Booking -> DL.Location -> Maybe Text
+runStopCode onDemand seat location = case seat.bookingDetails of
+  DRB.OneWayDetails details | onDemand -> listToMaybe (sortOn distanceTo details.stops) >>= stopCodeOf
+  _ -> stopCodeOf location
+  where
+    distanceTo stop = distanceBetweenInMeters (LatLong location.lat location.lon) (LatLong stop.lat stop.lon)

@@ -35,10 +35,13 @@ findByIdLite id = findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id
 -- read as a list (a single-row read finds nothing when two match) and a live one is preferred, as in
 -- Storage.Queries.BookingExtra.findByBPPBookingId.
 findByBPPBookingIdLite :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Booking.BPPBooking -> m (Maybe BookingLite)
-findByBPPBookingIdLite (Kernel.Types.Id.Id bppRbId) = do
-  bookings <- findAllWithKV [Se.Is Beam.bppBookingId $ Se.Eq $ Just bppRbId]
+findByBPPBookingIdLite bppBookingId = do
+  bookings <- findAllByBPPBookingIdLite bppBookingId
   let live = [b | b <- bookings, b.status `elem` [Domain.Types.BookingStatus.NEW, Domain.Types.BookingStatus.CONFIRMED, Domain.Types.BookingStatus.TRIP_ASSIGNED, Domain.Types.BookingStatus.AWAITING_REASSIGNMENT]]
   pure (listToMaybe live <|> listToMaybe bookings)
+
+findAllByBPPBookingIdLite :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Booking.BPPBooking -> m [BookingLite]
+findAllByBPPBookingIdLite (Kernel.Types.Id.Id bppRbId) = findAllWithKV [Se.Is Beam.bppBookingId $ Se.Eq $ Just bppRbId]
 
 data BookingLite = BookingLite
   { id :: Kernel.Types.Id.Id Domain.Types.Booking.Booking,

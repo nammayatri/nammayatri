@@ -78,6 +78,7 @@ triggerSubscriptionSearch subscription = do
             placeNameSource = Nothing,
             driverIdentifier = Nothing,
             isMeterRideSearch = Nothing,
+            sharedRideRequested = Nothing,
             recentLocationId = Nothing,
             platformType = Nothing,
             isReserveRide = Just True,

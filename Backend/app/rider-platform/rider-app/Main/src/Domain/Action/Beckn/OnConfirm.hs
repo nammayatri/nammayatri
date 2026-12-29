@@ -111,7 +111,8 @@ bppInvoiceProviderInfoToFields info =
 data BookingConfirmedInfo = BookingConfirmedInfo
   { bppBookingId :: Id DRB.BPPBooking,
     specialZoneOtp :: Maybe Text,
-    fareBreakups :: [DCommon.DFareBreakup]
+    fareBreakups :: [DCommon.DFareBreakup],
+    sharedRideMatchingClosesAt :: Maybe UTCTime
   }
 
 data RideAssignedInfo = RideAssignedInfo
@@ -153,7 +154,8 @@ data ValidatedBookingConfirmedReq = ValidatedBookingConfirmedReq
   { bppBookingId :: Id DRB.BPPBooking,
     specialZoneOtp :: Maybe Text,
     booking :: DRB.Booking,
-    fareBreakups :: [DCommon.DFareBreakup]
+    fareBreakups :: [DCommon.DFareBreakup],
+    sharedRideMatchingClosesAt :: Maybe UTCTime
   }
 
 onConfirm ::
@@ -210,7 +212,11 @@ onConfirmBooking (ValidatedBookingConfirmed ValidatedBookingConfirmedReq {..}) =
             logInfo "Merchant not configured to send dashboard sms"
   case booking.bookingDetails of
     DRB.DriverOfferDetails _ -> return ()
-    _ -> void $ QRB.updateStatus booking.riderId booking.id DRB.CONFIRMED
+    _ -> do
+      onDemandSeat <- Passengers.isOnDemandSeat booking
+      when onDemandSeat $ whenJust sharedRideMatchingClosesAt $ Passengers.keepMatchingClosesAt bppBookingId
+      stillNew <- if onDemandSeat then (== Just DRB.NEW) . fmap (.status) <$> QRB.findById booking.id else pure True
+      when stillNew $ void $ QRB.updateStatus booking.riderId booking.id DRB.CONFIRMED
 -- TODO: Find a Better way to remove this from on_confirm.
 -- void $ QRB.updateStatus booking.id DRB.CONFIRMED
 onConfirmBooking (ValidatedRideAssigned req) = DCommon.rideAssignedReqHandler req
@@ -259,4 +265,4 @@ validateRequest (RideAssigned RideAssignedInfo {..}) transactionId isValueAddNP 
         return $ Just DCommon.OnlinePaymentParameters {driverAccountId = driverAccountId_, ..}
       else return Nothing
   let bppInvoiceProviderFields = bppInvoiceProviderInfoToFields bppInvoiceProviderInfo
-  return $ ValidatedRideAssigned DCommon.ValidatedRideAssignedReq {onlinePaymentParameters, driverTrackingUrl = Nothing, isSynchronousOnUpdateProcessing = False, bppUri = Nothing, bookingPrePersisted = False, isScheduledRideActivated = False, ..}
+  return $ ValidatedRideAssigned DCommon.ValidatedRideAssignedReq {onlinePaymentParameters, driverTrackingUrl = Nothing, sharedRideSeatFare = Nothing, isSynchronousOnUpdateProcessing = False, bppUri = Nothing, bookingPrePersisted = False, isScheduledRideActivated = False, ..}

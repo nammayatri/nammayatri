@@ -58,7 +58,8 @@ data DRideAssignedReq = DRideAssignedReq
     isTierUpgrade :: Bool,
     assignedServiceTierType :: Maybe Text,
     assignedServiceTierName :: Maybe Text,
-    betterDriverAbortRadiusMeters :: Maybe Meters
+    betterDriverAbortRadiusMeters :: Maybe Meters,
+    sharedRideSeats :: Maybe (Int, HighPrecMoney)
   }
 
 data DRideStartedReq = DRideStartedReq

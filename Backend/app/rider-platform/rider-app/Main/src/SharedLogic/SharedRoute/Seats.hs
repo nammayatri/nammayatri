@@ -24,6 +24,7 @@
 -- when a code is missing).
 module SharedLogic.SharedRoute.Seats
   ( isSeat,
+    isOnDemandSeat,
     runKey,
     runBookingId,
     seatEnded,
@@ -40,6 +41,8 @@ module SharedLogic.SharedRoute.Seats
     ridesOnRun,
     onBoard,
     runStops,
+    saveRunStops,
+    pointAddress,
     runStopOfOrder,
     firstStopReached,
     firstStopLeft,
@@ -74,9 +77,12 @@ import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.BookingStatus as DBS
 import Domain.Types.Extra.CancellationReason (CancellationReasonCode (..), getCancellationReasonCode)
 import qualified Domain.Types.Location as DL
+import qualified Domain.Types.LocationAddress as DLA
 import qualified Domain.Types.LocationMapping as DLM
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
+import qualified Domain.Types.SharedRoute as SharedRoute
 import qualified Domain.Types.StopInformation as DSI
 import qualified Domain.Types.Trip as Trip
 import Environment
@@ -84,8 +90,9 @@ import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
-import SharedLogic.SharedRoute.Passengers (matchesStop, ridesOnRun, sameStop, seatDrop, seatEnded, seatPickup, stopCodeOf)
+import SharedLogic.SharedRoute.Passengers (isOnDemandSeat, matchesStop, ridesOnRun, sameStop, seatDrop, seatEnded, seatPickup, stopCodeOf)
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingCancellationReason as QBCR
@@ -191,6 +198,43 @@ runStopMappings seat = do
 runStopsKey :: DRB.Booking -> Text
 runStopsKey seat = "run:" <> runKey seat
 
+-- | The run's stops, kept once under the run's key for its seats' booking status (the seats' one-way details read them):
+-- location rows with the stop's code in the extras, mapped at orders 1..n. Left as they are when they say these stops.
+saveRunStops :: DMOC.MerchantOperatingCity -> Text -> [SharedRoute.SharedRunStop] -> Flow ()
+saveRunStops moc key stops = do
+  current <- QLM.getLatestStopsByEntityId' key
+  currentStops <- catMaybes <$> forM current (QL.findById . (.locationId))
+  -- numbered from 1 with no gaps (the last one aside), as the driver platform numbers a run it makes
+  let same = and (zipWith (==) (map DLM.order (take (length current - 1) current)) [1 ..]) && length currentStops == length stops && and (zipWith isStop currentStops stops)
+  unless same $ do
+    now <- getCurrentTime
+    (stopIds, _) <- foldM (placeStop now) ([], currentStops) stops
+    case stopIds of
+      lastId : restReversed -> SLM.syncStopMappings' key DLM.BOOKING (Just moc.merchantId) (Just moc.id) (reverse restReversed) lastId
+      [] -> pure ()
+  where
+    placeStop now (placed, unused) stop = case break (`isStop` stop) unused of
+      (before, location : after) -> pure (location.id : placed, before <> after)
+      _ -> do
+        locationId <- generateGUID
+        QL.create
+          DL.Location
+            { id = locationId,
+              lat = stop.lat,
+              lon = stop.lon,
+              address = pointAddress (Just stop.code) stop.name,
+              createdAt = now,
+              updatedAt = now,
+              merchantId = Just moc.merchantId,
+              merchantOperatingCityId = Just moc.id
+            }
+        pure (locationId : placed, unused)
+    isStop location stop = stopCodeOf location == Just stop.code && location.lat == stop.lat && location.lon == stop.lon
+
+-- | A stop's address: its name, and its code in the extras (where a seat is matched to the run's stops, Seats.stopCodeOf).
+pointAddress :: Maybe Text -> Maybe Text -> DLA.LocationAddress
+pointAddress code name = DLA.LocationAddress {street = Nothing, door = Nothing, city = Nothing, state = Nothing, country = Nothing, building = Nothing, areaCode = Nothing, area = name, ward = Nothing, placeId = Nothing, instructions = Nothing, title = name, extras = code}
+
 -- | The run's stop a driver-platform stop event names. The driver platform numbers the run's stops from 0, the pickup (the
 -- drop reaches no stop event), and they are mapped here from 1, so the stop of order k is mapped at k + 1. Both keep the
 -- numbers when a stop leaves the run; order 0 is whichever stop is the first then.
@@ -252,7 +296,9 @@ seatAlightsAt stop seat = maybe False (sameStop stop) (seatDrop seat)
 -- | The seats of this seat's run boarding at the stop with this code (or at this point, when a code is missing): what
 -- the location service's stop detection names.
 seatsBoardingAt :: DRB.Booking -> Maybe Text -> LatLong -> Flow [DRB.Booking]
-seatsBoardingAt seat code point = filter (matchesStop code point . seatPickup) <$> fellowSeats seat
+seatsBoardingAt seat code point = do
+  onDemand <- isOnDemandSeat seat
+  filter (matchesStop (if onDemand then Nothing else code) point . seatPickup) <$> fellowSeats seat
 
 -- | The seat's ride as a driver assignment describes one, from the seat's own ride: the run's driver and vehicle. What
 -- the ride-hailing start and end handlers read.

@@ -94,6 +94,7 @@ import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.CallBPPInternal as Est
 import qualified SharedLogic.CreateFareForMultiModal as SLCF
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
+import qualified SharedLogic.Quote as SQuote
 import qualified SharedLogic.Type as SLT
 import qualified Storage.CachedQueries.BppDetails as CQBppDetails
 import qualified Storage.CachedQueries.Merchant as QMerch
@@ -274,7 +275,8 @@ data QuoteInfo = QuoteInfo
     vehicleCategory :: Enums.VehicleCategory,
     vehicleIconUrl :: Maybe BaseUrl,
     area :: Maybe Text,
-    navigationInstruction :: Maybe Text
+    navigationInstruction :: Maybe Text,
+    sharedRideFareRange :: Maybe DEstimate.FareRange
   }
 
 data QuoteDetails
@@ -389,6 +391,7 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
       Redis.withWaitAndLockRedis lockKey 5 50000 $ do
         QEstimate.createMany estimates
         QQuote.createMany quotes
+        forM_ (zip preferredQuotesInfo quotes) $ \(info, quote) -> whenJust info.sharedRideFareRange $ \range -> SQuote.keepSharedRideMinFare quote.id quote.validTill range.minFare.amount
         -- Estimate and quote ids were just made by generateGUID above, so no fare_breakup_info row can
         -- exist for them yet: create directly instead of upsert (no per-entity lock, no lookup that
         -- always misses KV and falls through to Postgres). This block already holds estimateBuildLock.

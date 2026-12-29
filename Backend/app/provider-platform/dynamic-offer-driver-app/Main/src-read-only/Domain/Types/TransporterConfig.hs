@@ -360,6 +360,7 @@ data TransporterConfig = TransporterConfig
     sendMembershipIdInProfile :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     sendSmsOnEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     separateDriverVehicleEnablement :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    sharedRideConfig :: Kernel.Prelude.Maybe Domain.Types.TransporterConfig.SharedRideConfig,
     showGrossFares :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     showRoutePerRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     smsOtpAllowedCountryCodes :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
@@ -729,6 +730,27 @@ data ScheduledRideVisibilityStage = ScheduledRideVisibilityStage
     stage :: Kernel.Prelude.Text,
     untilRemainingMinutes :: Kernel.Prelude.Int,
     vehicleServiceTiers :: Kernel.Prelude.Maybe [Domain.Types.Common.ServiceTierType]
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
+
+data SharedRideConfig = SharedRideConfig
+  { detourFactor :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    enabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enabledTiers :: Kernel.Prelude.Maybe [Domain.Types.Common.ServiceTierType],
+    extraTimeWeight :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    firstPickupEtaSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    joinCostShare :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    joinRadiusMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    maxCandidates :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxSeats :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    minWindowLeftSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    ownDetourWeight :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    poolSampleMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    reservationSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    runLifetimeSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    windowSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 

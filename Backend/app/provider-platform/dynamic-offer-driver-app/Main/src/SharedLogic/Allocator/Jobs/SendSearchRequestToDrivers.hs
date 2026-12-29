@@ -14,22 +14,26 @@
 
 module SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers where
 
+import BecknV2.OnDemand.Settlement (EstimateOfferDiscount (EstimateOfferDiscount))
 import qualified Control.Monad.Catch as C
 import qualified Data.HashMap.Strict as HM
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.Map as M
 import qualified Domain.Action.UI.SearchRequestForDriver as USRD
 import Domain.Types as DTC
-import Domain.Types.Booking (BookingStatus (..))
+import Domain.Types.Booking (Booking, BookingStatus (..))
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.ConditionalCharges as DAC
 import Domain.Types.DriverPoolConfig
 import qualified Domain.Types.Estimate as DEst
+import qualified Domain.Types.FareParameters as Fields
 import qualified Domain.Types.FarePolicy as DFP
 import Domain.Types.GoHomeConfig (GoHomeConfig)
-import qualified Domain.Types.MerchantPaymentMethod as Fields
+import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Person as DPerson
-import qualified Domain.Types.Quote as Fields
+import qualified Domain.Types.Quote as DQuote
+import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.SearchRequestForDriver as DSRD
 import Domain.Types.SearchTry (SearchTry)
@@ -43,7 +47,7 @@ import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude hiding (handle)
 import Kernel.Storage.Clickhouse.Config as CH
 import qualified Kernel.Storage.ClickhouseV2 as CHV2
-import Kernel.Storage.Esqueleto as Esq
+import Kernel.Storage.Esqueleto as Esq hiding (isNothing)
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Streaming.Kafka.Producer.Types (KafkaProducerTools)
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics, DeploymentVersion)
@@ -55,9 +59,10 @@ import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler
+import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Types.SpecialLocation as SL
-import SharedLogic.Allocator (AllocatorJobType (..), CancelUnassignedScheduledBookingJobData (..), SendSearchRequestToDriverJobData (..))
+import SharedLogic.Allocator (AllocatorJobType (..), CancelUnassignedScheduledBookingJobData (..), DispatchSharedRunJobData (..), SendSearchRequestToDriverJobData (..))
 import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle (Handle (..), MetricsHandle (..), handler)
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal as I
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPoolUnified as UI
@@ -67,10 +72,11 @@ import SharedLogic.CallBAPInternal
 import SharedLogic.DriverPool
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.GoogleTranslate (TranslateFlow)
-import SharedLogic.MerchantPaymentMethod (mkPaymentMethodInfo)
+import SharedLogic.MerchantPaymentMethod (mkPaymentMethodInfo, resolveBookingPaymentMethodInfo)
 import SharedLogic.ScheduledRideTopDrivers (topDriversRoundCutoff)
 import qualified SharedLogic.SearchTry as SST
 import qualified SharedLogic.SearchTryLocker as CS
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -286,6 +292,120 @@ cancelUnassignedScheduledBooking Job {id, jobInfo} = withLogTag ("JobId-" <> id.
     _ -> do
       logInfo $ "Booking " <> bookingId.getId <> " is no longer unassigned; nothing to cancel"
       pure Complete
+
+dispatchSharedRun ::
+  SendSearchRequestJobFlow m r c =>
+  Job 'DispatchSharedRun ->
+  m ExecutionResult
+dispatchSharedRun Job {id, jobInfo, merchantId, merchantOperatingCityId} = withLogTag ("JobId-" <> id.getId) . B.runInMasterRedis $ do
+  let jobData = jobInfo.jobData
+      sharedRunId = jobData.runId
+      attempt = fromMaybe 1 jobData.attemptCount
+  result <- withTryCatch "dispatchSharedRun" $ do
+    mbRun <- QRB.findById sharedRunId
+    case mbRun of
+      Just run
+        | awaitsDispatch run -> do
+          merchant <- CQM.findById run.providerId >>= fromMaybeM (MerchantNotFound run.providerId.getId)
+          settings <- SPlan.citySettings run.merchantOperatingCityId
+          SPlan.closeWindow settings sharedRunId.getId (dispatchRun merchant sharedRunId) >>= fromMaybeM (InternalError "the run has no plan")
+        | run.status == CANCELLED -> SPlan.dropRun sharedRunId.getId
+      _ -> logInfo $ "shared ride run " <> sharedRunId.getId <> " is no longer waiting for its window"
+  case result of
+    Right () -> pure ()
+    Left err
+      | attempt < dispatchSharedRunAttempts -> do
+        logError $ "shared ride run " <> sharedRunId.getId <> ": dispatch attempt " <> show attempt <> " failed, retrying: " <> show err
+        createJobIn @_ @'DispatchSharedRun merchantId merchantOperatingCityId dispatchSharedRunRetrySec (DispatchSharedRunJobData {runId = sharedRunId, attemptCount = Just (attempt + 1)})
+      | otherwise -> do
+        logError $ "shared ride run " <> sharedRunId.getId <> ": dispatch failed " <> show attempt <> " times, cancelling: " <> show err
+        cancelUndispatchedRun sharedRunId
+  pure Complete
+
+awaitsDispatch :: Booking -> Bool
+awaitsDispatch run = run.status == NEW && isNothing run.searchTryId
+
+cancelUndispatchedRun ::
+  SendSearchRequestJobFlow m r c =>
+  Id Booking ->
+  m ()
+cancelUndispatchedRun sharedRunId = do
+  cancelled <- SPlan.withRunLock sharedRunId.getId $ do
+    run <- QRB.findById sharedRunId >>= fromMaybeM (BookingNotFound sharedRunId.getId)
+    when (awaitsDispatch run) $ do
+      merchant <- CQM.findById run.providerId >>= fromMaybeM (MerchantNotFound run.providerId.getId)
+      SBooking.cancelBooking run Nothing merchant
+    pure (awaitsDispatch run)
+  when cancelled $ SPlan.dropRun sharedRunId.getId
+
+dispatchSharedRunAttempts :: Int
+dispatchSharedRunAttempts = 3
+
+dispatchSharedRunRetrySec :: NominalDiffTime
+dispatchSharedRunRetrySec = 5
+
+dispatchRun ::
+  SendSearchRequestJobFlow m r c =>
+  DM.Merchant ->
+  Id Booking ->
+  SPlan.RunPlan ->
+  m ()
+dispatchRun merchant sharedRunId plan = do
+  run <- QRB.findById sharedRunId >>= fromMaybeM (BookingNotFound sharedRunId.getId)
+  case run.searchTryId of
+    _ | run.status /= NEW -> logInfo $ "shared ride run " <> sharedRunId.getId <> " is " <> show run.status <> "; nothing to dispatch"
+    Just searchTryId -> logInfo $ "shared ride run " <> sharedRunId.getId <> " already has driver search " <> searchTryId.getId
+    Nothing
+      | null plan.seats -> do
+        SBooking.cancelBooking run Nothing merchant
+        logInfo $ "shared ride run " <> sharedRunId.getId <> " closed with no seat sold; cancelled"
+      | otherwise -> do
+        settled <- SPlan.settleRun run plan
+        quote <- QQuote.findById (Id settled.quoteId) >>= fromMaybeM (QuoteNotFound settled.quoteId)
+        searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+        (searchTry, _) <- searchDriversForBooking merchant searchReq quote settled Nothing Nothing
+        logInfo $ "shared ride run " <> sharedRunId.getId <> " closed with " <> show (length plan.seats) <> " seats; driver search " <> searchTry.id.getId
+
+searchDriversForBooking ::
+  SendSearchRequestJobFlow m r c =>
+  DM.Merchant ->
+  DSR.SearchRequest ->
+  DQuote.Quote ->
+  Booking ->
+  Maybe DRD.RiderDetails ->
+  Maybe [Text] ->
+  m (SearchTry, Maybe DMPM.PaymentMethodInfo)
+searchDriversForBooking merchant searchReq quote booking mbRiderDetails driverPreference = do
+  let mbDriverExtraFeeBounds = ((,) <$> searchReq.estimatedDistance <*> (join $ (.driverExtraFeeBounds) <$> quote.farePolicy)) <&> \(dist, driverExtraFeeBounds) -> DFP.findDriverExtraFeeBoundsByDistance dist driverExtraFeeBounds
+      driverPickUpCharge = join $ USRD.extractDriverPickupCharges <$> ((.farePolicyDetails) <$> quote.farePolicy)
+      driverParkingCharge = join $ (.parkingCharge) <$> quote.farePolicy
+  tripQuoteDetail <- SST.buildTripQuoteDetail searchReq booking.tripCategory booking.vehicleServiceTier quote.vehicleServiceTierName booking.estimatedFare (Just booking.isDashboardRequest) (mbDriverExtraFeeBounds <&> (.minFee)) (mbDriverExtraFeeBounds <&> (.maxFee)) (mbDriverExtraFeeBounds <&> (.stepFee)) (mbDriverExtraFeeBounds <&> (.defaultStepFee)) driverPickUpCharge driverParkingCharge quote.id.getId [] False booking.fareParams.congestionCharge booking.fareParams.petCharges booking.fareParams.priorityCharges booking.commission booking.fareParams.tollCharges booking.fareParams.govtCharges booking.fareParams.driverCancellationNotAllowed booking.fareParams.bufferedFare Nothing Nothing
+  paymentMethodInfo <- resolveBookingPaymentMethodInfo booking
+  searchTry <-
+    SST.initiateDriverSearchBatch
+      DriverSearchBatchInput
+        { sendSearchRequestToDrivers = sendSearchRequestToDrivers',
+          merchant,
+          searchReq,
+          tripQuoteDetails = [tripQuoteDetail],
+          customerExtraFee = Nothing,
+          negativeFareAdjustment = Nothing,
+          paymentChargeDetails = booking.paymentChargeDetails,
+          estimateOfferDiscounts = [EstimateOfferDiscount tripQuoteDetail.estimateOrQuoteId discount booking.fixedPriceIncludedCharges (show <$> booking.fixedPriceRedemptionMethod) | Just discount <- [booking.discountAmount]],
+          messageId = booking.id.getId,
+          billingCategory = booking.billingCategory,
+          isRepeatSearch = False,
+          isAllocatorBatch = False,
+          paymentMethodInfo,
+          riderDetails = mbRiderDetails,
+          emailDomain = booking.emailDomain,
+          businessEmailDomain = booking.businessEmailDomain,
+          driverPreference,
+          addOnData = booking.addOnData,
+          betterDriverSearchForBookingId = Nothing
+        }
+  QRB.updateSearchTryId booking.id searchTry.id
+  pure (searchTry, paymentMethodInfo)
 
 processSendSearchRequestJob ::
   SendSearchRequestJobFlow m r c =>

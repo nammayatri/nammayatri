@@ -260,7 +260,8 @@ tfAssignedReqToOrder Common.DRideAssignedReq {..} mbFarePolicy becknConfig fulfi
       isSafetyPlusTagGroup = if isValueAddNP then Utils.mkIsSafetyPlusTagGroupV2 isSafetyPlus else Nothing
       tierUpgradeTagGroup = if isValueAddNP then Utils.mkTierUpgradeTagGroupV2 isTierUpgrade assignedServiceTierType assignedServiceTierName else Nothing
       betterDriverAbortRadiusTagGroup = if isValueAddNP then Utils.mkBetterDriverAbortRadiusTagGroupV2 betterDriverAbortRadiusMeters else Nothing
-      tagGroups = currentRideDropLocation <> arrivalTimeTagGroup <> vehicleAgeTagGroup <> isSafetyPlusTagGroup <> tierUpgradeTagGroup <> betterDriverAbortRadiusTagGroup
+      sharedRideSeatsTagGroup = if isValueAddNP then Utils.mkSharedRideSeatsTagGroupV2 sharedRideSeats else Nothing
+      tagGroups = currentRideDropLocation <> arrivalTimeTagGroup <> vehicleAgeTagGroup <> isSafetyPlusTagGroup <> tierUpgradeTagGroup <> betterDriverAbortRadiusTagGroup <> sharedRideSeatsTagGroup
       quote = Utils.tfQuotation isValueAddNP booking
       farePolicy = FarePolicyD.fullFarePolicyToFarePolicy <$> mbFarePolicy
       items = UtilsOU.tfItems ride booking merchant.shortId.getShortId Nothing farePolicy booking.paymentId

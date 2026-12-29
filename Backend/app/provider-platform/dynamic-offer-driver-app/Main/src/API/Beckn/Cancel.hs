@@ -42,7 +42,6 @@ import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Types (TxnIdKey (..))
-import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Beckn.Ack
 import qualified Kernel.Types.Beckn.Context as Context
@@ -56,9 +55,9 @@ import qualified SharedLogic.CancellationOrchestrator as SCO
 import qualified SharedLogic.FareCalculator as FC
 import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
 import qualified SharedLogic.FindAnotherDriver as FindAnotherDriver
-import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.OndcCancellationReason as SOCR
 import qualified SharedLogic.SearchTryLocker as STL
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.SharedRoute.Run as Run
 import SharedLogic.SyncRide (rideSync)
 import Storage.Beam.SystemConfigs ()
@@ -124,11 +123,18 @@ cancel transporterId subscriber reqV2 = withFlowHandlerBecknAPI subscriber.subsc
           ttl <- bppConfig.onCancelTTLSec & fromMaybeM (InternalError "Invalid ttl") <&> Utils.computeTtlISO8601
           context <- ContextV2.buildContextV2 Context.ON_CANCEL Context.MOBILITY msgId txnId bapId callbackUrl bppId bppUri city country (Just ttl)
           let cancelStatus = A.decode . A.encode =<< cancelRideReq.cancelStatus
+          onDemandSeatStays <- case (cancelStatus, txnId) of
+            (Just Enums.CONFIRM_CANCEL, Just seatKey) | SPlan.isOnDemandRun booking -> do
+              void $ DCancel.validateCancelRequest transporterId subscriber cancelRideReq
+              Run.leaveRun booking seatKey
+            _ -> pure False
           case cancelStatus of
+            Just Enums.CONFIRM_CANCEL
+              | onDemandSeatStays -> logInfo $ "shared ride " <> booking.id.getId <> ": a seat left; the run goes on"
             -- a seat left a shared-route run that still carries other riders (the rider platform says so): one passenger
             -- fewer, and the run goes on; the run's last seat, or ops dropping the run, cancels it below like any booking
             Just Enums.CONFIRM_CANCEL
-              | DTC.isSharedRouteTrip booking.tripCategory && cancelRideReq.cancellationReason == Just DSharedRoute.seatLeftCancellationReason && fromMaybe 0 booking.numberOfPassengers > 1 -> do
+              | DTC.isSharedRouteTrip booking.tripCategory && not (SPlan.isOnDemandRun booking) && cancelRideReq.cancellationReason == Just DSharedRoute.seatLeftCancellationReason && fromMaybe 0 booking.numberOfPassengers > 1 -> do
                 let remaining = fromMaybe 0 booking.numberOfPassengers - 1
                 QRB.updateNumberOfPassengers (Just remaining) booking.id
                 -- the stops nobody uses without that rider leave the run
@@ -138,10 +144,7 @@ cancel transporterId subscriber reqV2 = withFlowHandlerBecknAPI subscriber.subsc
                   Run.removeEmptyStops booking mbRide emptyStops
                   whenJust mbRide $ \ride -> fork "FleetEngine:runStopsChanged" $ do
                     changed <- QRB.findById booking.id >>= fromMaybeM (BookingDoesNotExist booking.id.getId)
-                    let point location = LatLong location.lat location.lon
-                    unless (changed.fromLocation.id == booking.fromLocation.id) $ FleetEngine.notifyPickupChanged ride.merchantOperatingCityId ride.id (point changed.fromLocation)
-                    FleetEngine.notifyStopsChanged ride.merchantOperatingCityId ride.id (map point changed.stops)
-                    whenJust changed.toLocation $ FleetEngine.notifyDropoffChanged ride.merchantOperatingCityId ride.id . point
+                    Run.tellFleetEngineStopsChanged booking changed ride
                 logInfo $ "shared run " <> booking.id.getId <> ": a seat left on the rider platform; " <> show remaining <> " riders remain"
             Just Enums.CONFIRM_CANCEL -> do
               Redis.whenWithLockRedis (cancelLockKey cancelRideReq.bookingId.getId) 60 $ do

@@ -109,6 +109,7 @@ data BecknTagGroup
   | OFFER_INFO
   | BOOKING_INFO
   | SHARED_RUN_INFO -- init of a seat on a shared-route run: the run the seat is on (route, trip, its stops), so the BPP can make the run from the first seat's init
+  | SHARED_RIDE_INFO
   | EMAIL_DOMAIN_INFO
   | BPP_INVOICE_INFO
   | BOOKING_DEPOSIT_INFO
@@ -144,6 +145,7 @@ instance CompleteTagGroup BecknTagGroup where
   getTagGroupDescriptor tagGroup = uncurry (Spec.Descriptor (Just . T.pack $ show tagGroup) Nothing) $ case tagGroup of
     ROUTE_INFO -> (Just "Route Information", Nothing)
     SHARED_RUN_INFO -> (Just "Shared Run Information", Nothing)
+    SHARED_RIDE_INFO -> (Just "Shared Ride Information", Nothing)
     BUYER_FINDER_FEES -> (Just "Buyer Finder Fees Information", Nothing)
     SETTLEMENT_TERMS -> (Just "Settlement Terms Information", Nothing)
     BAP_TERMS -> (Just "BAP Terms of Engagement", Nothing)
@@ -441,6 +443,9 @@ data BecknTag
   | SHARED_RUN_SERVICE_TIER -- SHARED_RUN_INFO: the service tier the route runs with (a ServiceTierType, e.g. SEDAN); none: the city's one run fare product
   | SHARED_RUN_DRIVER_MOBILE -- SHARED_RUN_INFO: manual mode, the driver ops chose for the run, by mobile number
   | SHARED_RUN_DRIVER_COUNTRY_CODE -- SHARED_RUN_INFO: the country code of that number
+  | SHARED_RIDE_WINDOW_CLOSES_AT
+  | SHARED_RIDE_SEATS_SOLD
+  | SHARED_RIDE_SEAT_FARE
   | -- ## Payment tags ##
     -- SETTLEMENT_TERMS
     SETTLEMENT_WINDOW
@@ -532,6 +537,7 @@ data BecknTag
   | SILENT_REALLOCATION_WINDOW_SECONDS
   | -- Meter ride tags
     IS_METER_RIDE_SEARCH
+  | SHARED_RIDE_REQUESTED
   | -- FareParametersInRatwCard tag
     FARE_PARAMETERS_IN_RATECARD
   | -- Driver identifier tags
@@ -726,6 +732,9 @@ instance CompleteTag BecknTag where
     SHARED_RUN_SERVICE_TIER -> (Just "Shared Run Service Tier", Nothing)
     SHARED_RUN_DRIVER_MOBILE -> (Just "Shared Run Driver Mobile", Nothing)
     SHARED_RUN_DRIVER_COUNTRY_CODE -> (Just "Shared Run Driver Country Code", Nothing)
+    SHARED_RIDE_WINDOW_CLOSES_AT -> (Just "Shared Ride Window Closes At", Nothing)
+    SHARED_RIDE_SEATS_SOLD -> (Just "Shared Ride Seats Sold", Nothing)
+    SHARED_RIDE_SEAT_FARE -> (Just "Shared Ride Seat Fare", Nothing)
     DISTANCE_INFO_IN_M -> (Just "Distance Information In Meters", Nothing)
     DURATION_INFO_IN_S -> (Just "Duration Information In Seconds", Nothing)
     RETURN_TIME -> (Just "Return time in UTC", Nothing)
@@ -750,6 +759,7 @@ instance CompleteTag BecknTag where
     IS_SILENT_REALLOCATION_ENABLED -> (Just "Is Silent Reallocation Enabled", Nothing)
     SILENT_REALLOCATION_WINDOW_SECONDS -> (Just "Silent Reallocation Window Seconds", Nothing)
     IS_METER_RIDE_SEARCH -> (Just "Is Meter ride search", Nothing)
+    SHARED_RIDE_REQUESTED -> (Just "Shared ride requested", Nothing)
     IS_MULTIMODAL_SEARCH -> (Just "Is Multimodal Search", Nothing)
     RESERVED_RIDE_TAG -> (Just "Reserved Ride Tag", Nothing)
     RESERVED_PRICING_TAG -> (Just "Reserved Pricing Tag", Nothing)
@@ -806,6 +816,9 @@ instance CompleteTag BecknTag where
     SHARED_RUN_SERVICE_TIER -> SHARED_RUN_INFO
     SHARED_RUN_DRIVER_MOBILE -> SHARED_RUN_INFO
     SHARED_RUN_DRIVER_COUNTRY_CODE -> SHARED_RUN_INFO
+    SHARED_RIDE_WINDOW_CLOSES_AT -> SHARED_RIDE_INFO
+    SHARED_RIDE_SEATS_SOLD -> SHARED_RIDE_INFO
+    SHARED_RIDE_SEAT_FARE -> SHARED_RIDE_INFO
     DRIVER_IDENTITY -> DRIVER_IDENTIFIER
     BUYER_FINDER_FEES_PERCENTAGE -> BAP_TERMS
     SETTLEMENT_AMOUNT -> BPP_TERMS
@@ -836,6 +849,7 @@ instance CompleteTag BecknTag where
     IS_SILENT_REALLOCATION_ENABLED -> REALLOCATION_INFO
     SILENT_REALLOCATION_WINDOW_SECONDS -> REALLOCATION_INFO
     IS_METER_RIDE_SEARCH -> SEARCH_REQUEST_INFO
+    SHARED_RIDE_REQUESTED -> SEARCH_REQUEST_INFO
     IS_MULTIMODAL_SEARCH -> SEARCH_REQUEST_INFO
     RESERVED_RIDE_TAG -> SEARCH_REQUEST_INFO
     RESERVED_PRICING_TAG -> SEARCH_REQUEST_INFO

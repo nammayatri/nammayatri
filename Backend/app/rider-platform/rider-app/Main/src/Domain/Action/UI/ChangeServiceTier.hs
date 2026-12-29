@@ -12,7 +12,7 @@ import qualified Domain.Types.BookingStatus as DBS
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as DQuote
-import Domain.Types.Trip (isRideOtpTrip)
+import Domain.Types.Trip (hasSharedRouteTrip, isRideOtpTrip)
 import Environment
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess (..))
@@ -53,7 +53,7 @@ getChangeServiceTierQuotes (_personId, _merchantId) bookingId = do
 
   -- Filter quotes: different tier
   let notSameTierQuote = \case
-        QuoteAction.OnDemandCab q -> q.vehicleVariant /= booking.vehicleServiceTierType
+        QuoteAction.OnDemandCab q -> q.vehicleVariant /= booking.vehicleServiceTierType && not (hasSharedRouteTrip q.tripCategory)
         QuoteAction.OnRentalCab q -> q.vehicleVariant /= booking.vehicleServiceTierType
         QuoteAction.OnMeterRide q -> q.vehicleVariant /= booking.vehicleServiceTierType
         _ -> False

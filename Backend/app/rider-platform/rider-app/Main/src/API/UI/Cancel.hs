@@ -44,6 +44,7 @@ import Servant hiding (throwError)
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Cancel as SharedCancel
 import qualified SharedLogic.CorporateShuttle.Sessions as DShuttleSession
+import qualified SharedLogic.CorporateShuttle.Trips as Trips
 import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc
@@ -142,11 +143,10 @@ cancel bookingId (personId, merchantId) req =
         SilentRealloc.clearSilentReallocation personId
         void $ SharedCancel.cancelSearchUtil (personId, merchantId) silentCtx.estimateId
         return Success
-      -- a seat on a shared-route run: the rider cancels their trip under the session's rules (its cancellation window),
-      -- and the seat is cancelled here only; a Beckn cancel would carry the run's booking and cancel the run for every seat
       _ | Seats.isSeat booking -> do
-        person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-        DShuttleSession.cancelSeat person booking
+        Trips.cancelOnDemandSeatOr booking req SBCR.ByUser $ do
+          person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+          DShuttleSession.cancelSeat person booking
         return Success
       _ -> do
         SReschedule.ensureNotBeingRescheduled booking

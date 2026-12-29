@@ -28,6 +28,7 @@ module SharedLogic.CallBAP
     sendDriverArrivalUpdateToBAP,
     sendStopArrivalUpdateToBAP,
     sendStopsUpdatedToBAP,
+    sendRunStopsToBAP,
     sendDestinationArrivalUpdateToBAP,
     sendRideFareUpdatedToBAP,
     sendDriverNearPickupUpdateToBAP,
@@ -171,6 +172,7 @@ import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.GatewayDispatch as GatewayDispatch
 import qualified SharedLogic.MerchantPaymentMethod as DMPM
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.VehicleServiceTier as SVST
 import Storage.Beam.IssueManagement ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
@@ -661,6 +663,7 @@ rideAssignedCommonPrefetched prefetch booking ride driver veh = do
           )
       _ -> pure (False, Nothing, Nothing)
   betterDriverAbortRadiusMeters <- forM (mbTransporterConfig >>= (.betterDriverSearchMaxRadiusMeters)) $ \searchRadius -> highPrecMetersToMeters <$> betterDriverCutoffRadius searchRadius (mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters)) booking ride.driverId
+  let sharedRideSeats = SPlan.onDemandSeats booking
   pure $ (if ride.status == SRide.UPCOMING then ACL.ScheduledRideAssignedBuildReq else ACL.RideAssignedBuildReq) ACL.DRideAssignedReq {vehicleAge = rideDetails.vehicleAge, ..}
   where
     extractRCManufacturerModel :: Idfy.VerificationResponse -> Maybe Text
@@ -1533,6 +1536,25 @@ sendStopsUpdatedToBAP booking ride stopsVersion stops = do
     stopsUpdatedMsgV2 <- ACL.buildOnUpdateMessageV2 bookingDetails.merchant booking Nothing stopsUpdatedBuildReq
     retryConfig <- asks (.shortDurationRetryCfg)
     void $ callOnUpdateV2 stopsUpdatedMsgV2 retryConfig bookingDetails.merchant.id
+
+sendRunStopsToBAP ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EncFlow m r,
+    HasHttpClientOptions r c,
+    HasShortDurationRetryCfg r c,
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools]
+  ) =>
+  DRB.Booking ->
+  SRide.Ride ->
+  Int ->
+  m ()
+sendRunStopsToBAP booking ride stopsVersion =
+  sendStopsUpdatedToBAP booking ride stopsVersion (zipWith (\stopOrder stopLocation -> DOU.RentalStop {order = stopOrder, location = stopLocation, reachedAt = Nothing}) [0 ..] (booking.fromLocation : booking.stops <> maybeToList booking.toLocation))
 
 sendNewMessageToBAP ::
   ( CacheFlow m r,

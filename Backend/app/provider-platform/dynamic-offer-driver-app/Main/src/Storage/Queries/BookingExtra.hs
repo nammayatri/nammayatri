@@ -262,6 +262,13 @@ updateMultipleById estimatedFare maxEstimatedDistance estimatedDistance mbEstima
     )
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
+updateCommission :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe HighPrecMoney -> Id Booking -> m ()
+updateCommission commission bookingId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [Se.Set BeamB.commission commission, Se.Set BeamB.updatedAt now]
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
 updateVehicleServiceTierAndFare :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Booking -> m ()
 updateVehicleServiceTierAndFare booking = do
   now <- getCurrentTime

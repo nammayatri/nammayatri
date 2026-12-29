@@ -184,6 +184,9 @@ tfQuotesInfo provider fulfillments validTill item = do
             }
     QuoteBased _ -> do
       quoteBreakupList_ <- Beckn.OnDemand.Utils.OnSearch.buildQuoteBreakupList item currency
+      sharedRideFareRange_ <- case tripCategory of
+        SharedRoute _ -> Just <$> Beckn.OnDemand.Utils.OnSearch.getTotalFareRange item currency
+        _ -> pure Nothing
       quoteDetails_ <-
         case tripCategory of
           Rental _ -> do
@@ -194,6 +197,7 @@ tfQuotesInfo provider fulfillments validTill item = do
             pure $ Domain.Action.Beckn.OnSearch.RentalDetails quoteInfo
           OneWay OneWayRideOtp -> pure $ Domain.Action.Beckn.OnSearch.OneWaySpecialZoneDetails (Domain.Action.Beckn.OnSearch.OneWaySpecialZoneQuoteDetails {quoteId = quoteOrEstId_})
           OneWay OneWayOnDemandStaticOffer -> pure $ Domain.Action.Beckn.OnSearch.OneWayDetails (Domain.Action.Beckn.OnSearch.OneWayQuoteDetails {distanceToNearestDriver = HighPrecMeters 0, quoteId = quoteOrEstId_}) -- TODO: Calculate actual distance from driver pool instead of using default
+          SharedRoute _ -> pure $ Domain.Action.Beckn.OnSearch.OneWayDetails (Domain.Action.Beckn.OnSearch.OneWayQuoteDetails {distanceToNearestDriver = HighPrecMeters 0, quoteId = quoteOrEstId_})
           CrossCity OneWayRideOtp _ -> pure $ Domain.Action.Beckn.OnSearch.OneWaySpecialZoneDetails (Domain.Action.Beckn.OnSearch.OneWaySpecialZoneQuoteDetails {quoteId = quoteOrEstId_})
           InterCity _ _ -> do
             interCityQuoteInfo <- buildInterCityQuoteInfo item quoteOrEstId_ currency & Kernel.Utils.Error.fromMaybeM (Tools.Error.InvalidRequest "Missing intercity quote details")
@@ -240,7 +244,8 @@ tfQuotesInfo provider fulfillments validTill item = do
               vehicleCategory,
               vehicleIconUrl = vehicleIconUrl,
               area = area_,
-              navigationInstruction = navigationInstruction_
+              navigationInstruction = navigationInstruction_,
+              sharedRideFareRange = sharedRideFareRange_
             }
 
 getCurrency :: Kernel.Types.App.MonadFlow m => BecknV2.OnDemand.Types.Item -> m Currency

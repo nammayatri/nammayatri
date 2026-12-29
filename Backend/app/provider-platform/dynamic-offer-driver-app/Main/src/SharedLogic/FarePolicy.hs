@@ -372,6 +372,16 @@ addSpotRidePolicies vehicleServiceTierMap isScheduled farePolicies
             _ -> Nothing
      in farePolicies <> derived
 
+addSharedRidePolicies :: Bool -> (ServiceTierType -> Bool) -> [FarePolicyD.FullFarePolicy] -> [FarePolicyD.FullFarePolicy]
+addSharedRidePolicies sharedRideAsked tierShared farePolicies
+  | not sharedRideAsked = farePolicies
+  | otherwise = [fp | fp <- farePolicies, not (isOneWayStatic fp)] <> [asSharedRidePolicy fp | fp <- farePolicies, isOneWayStatic fp, tierShared fp.vehicleServiceTier]
+  where
+    isOneWayStatic fp = fp.tripCategory == DTC.OneWay DTC.OneWayOnDemandStaticOffer
+
+asSharedRidePolicy :: FarePolicyD.FullFarePolicy -> FarePolicyD.FullFarePolicy
+asSharedRidePolicy fp = fp {DFullFarePolicy.tripCategory = DTC.SharedRoute DTC.OnDemandStaticOffer}
+
 -- | Intercity: the state entry permit charge for this trip, looked up by the drop's state in the
 -- policy's per-state charges. Same-state trips and states without a charge pay nothing.
 applyStateEntryPermitCharges :: Maybe Context.IndianState -> FarePolicyD.FullFarePolicy -> FarePolicyD.FullFarePolicy
