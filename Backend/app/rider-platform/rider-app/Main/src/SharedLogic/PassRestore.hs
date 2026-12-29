@@ -33,6 +33,7 @@ import qualified Kernel.Types.Id as Fields
 import Kernel.Utils.Common
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QPaymentOrder
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
+import qualified SharedLogic.Finance.PassPoints as PassPoints
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.Queries.DeletedPerson as QDeletedPerson
@@ -92,6 +93,9 @@ restorePurchasedPassesIfNeeded newPerson mobileNumber = do
 
     migratePass newPersonId purchasedPass = do
       payments <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+      -- Before the pass moves, so a failure leaves a points pass and the rider's purse together on the old person.
+      whenM (anyM FRFSPassOverride.isPointsTerm payments) $
+        PassPoints.movePurse purchasedPass.merchantId.getId purchasedPass.personId newPersonId purchasedPass.id
       traverse_ (\p -> QPaymentOrder.updatePersonId p.orderId newPersonId.getId) payments
       QPurchasedPassPayment.updatePersonIdByPurchasedPassId newPersonId purchasedPass.id
       QPurchasedPass.updatePersonIdById newPersonId purchasedPass.id
