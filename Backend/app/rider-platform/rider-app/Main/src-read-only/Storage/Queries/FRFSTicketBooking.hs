@@ -57,15 +57,15 @@ updateBPPOrderIdAndStatusById ::
   (Domain.Types.FRFSTicketBookingStatus.FRFSTicketBookingStatus -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ()))
 updateBPPOrderIdAndStatusById bppOrderId status id = do
   _now <- getCurrentTime
-  updateWithKV [Se.Set Beam.bppOrderId bppOrderId, Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+  updateOneWithKV [Se.Set Beam.bppOrderId bppOrderId, Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateBPPOrderIdById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
-updateBPPOrderIdById bppOrderId id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.bppOrderId bppOrderId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+updateBPPOrderIdById bppOrderId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.bppOrderId bppOrderId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateBPPPaymentIdById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
 updateBPPPaymentIdById bppPaymentId id = do
   _now <- getCurrentTime
-  updateWithKV [Se.Set Beam.bppPaymentId bppPaymentId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+  updateOneWithKV [Se.Set Beam.bppPaymentId bppPaymentId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateBppBankDetailsById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
@@ -73,7 +73,7 @@ updateBppBankDetailsById ::
   (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ()))
 updateBppBankDetailsById bppBankAccountNumber bppBankCode id = do
   _now <- getCurrentTime
-  updateWithKV [Se.Set Beam.bppBankAccountNumber bppBankAccountNumber, Se.Set Beam.bppBankCode bppBankCode, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+  updateOneWithKV [Se.Set Beam.bppBankAccountNumber bppBankAccountNumber, Se.Set Beam.bppBankCode bppBankCode, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateCustomerCancelledByBookingId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
 updateCustomerCancelledByBookingId customerCancelled id = do
@@ -106,7 +106,7 @@ updateIsBookingCancellableByBookingId isBookingCancellable id = do
 updateIsFareChangedById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
 updateIsFareChangedById isFareChanged id = do
   _now <- getCurrentTime
-  updateWithKV [Se.Set Beam.isFareChanged isFareChanged, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+  updateOneWithKV [Se.Set Beam.isFareChanged isFareChanged, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateOnInitDone :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
 updateOnInitDone journeyOnInitDone id = do
@@ -151,7 +151,7 @@ updatePassOverrideById ::
   (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ()))))
 updatePassOverrideById overrideType overriddenAmount overrideAppliedEntityId settleableAmount id = do
   _now <- getCurrentTime
-  updateWithKV
+  updateOneWithKV
     [ Se.Set Beam.overrideType overrideType,
       Se.Set Beam.overriddenAmount overriddenAmount,
       Se.Set Beam.overrideAppliedEntityId overrideAppliedEntityId,
@@ -209,7 +209,7 @@ updateStatusById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.FRFSTicketBookingStatus.FRFSTicketBookingStatus ->
   (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
-updateStatusById status id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+updateStatusById status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateStatusValidTillAndPaymentTxnByIdAndTicketBookingPaymentId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
@@ -217,7 +217,7 @@ updateStatusValidTillAndPaymentTxnByIdAndTicketBookingPaymentId ::
   (Kernel.Prelude.UTCTime -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ()))))
 updateStatusValidTillAndPaymentTxnByIdAndTicketBookingPaymentId status validTill paymentTxnId frfsTicketBookingPaymentIdForTicketGeneration id = do
   _now <- getCurrentTime
-  updateWithKV
+  updateOneWithKV
     [ Se.Set Beam.status status,
       Se.Set Beam.validTill validTill,
       Se.Set Beam.paymentTxnId paymentTxnId,
@@ -237,7 +237,7 @@ updateTotalPriceById totalPrice id = do
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateValidTillById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
-updateValidTillById validTill id = do _now <- getCurrentTime; updateWithKV [Se.Set Beam.validTill validTill, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+updateValidTillById validTill id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.validTill validTill, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m (Maybe Domain.Types.FRFSTicketBooking.FRFSTicketBooking)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]

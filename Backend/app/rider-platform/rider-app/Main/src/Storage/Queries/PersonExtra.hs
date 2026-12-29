@@ -110,7 +110,7 @@ updateImeiNumber ::
   (Kernel.Prelude.Maybe (Kernel.External.Encryption.EncryptedHashedField 'AsEncrypted Kernel.Prelude.Text) -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ())
 updateImeiNumber imeiNumber id = do
   _now <- getCurrentTime
-  updateWithKV
+  updateOneWithKV
     [ Se.Set BeamP.imeiNumberEncrypted (imeiNumber <&> unEncrypted . (.encrypted)),
       Se.Set BeamP.imeiNumberHash (imeiNumber <&> (.hash)),
       Se.Set BeamP.updatedAt _now
