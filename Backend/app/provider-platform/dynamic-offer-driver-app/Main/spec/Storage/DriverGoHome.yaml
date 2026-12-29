@@ -50,6 +50,12 @@ DriverGoHomeRequest:
     driverId: "!SecondaryKey"
 
   queries:
+    existsByDriverIdAndStatus:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - driverId
+          - status
     findById:
       kvFunction: findOneWithKV
       where: id

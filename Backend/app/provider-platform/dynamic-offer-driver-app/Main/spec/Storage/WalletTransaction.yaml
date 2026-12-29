@@ -36,6 +36,9 @@ WalletTransaction:
     paymentOrderId: SecondaryKey
 
   queries:
+    existsByPaymentOrderId:
+      kvFunction: atLeastOneExist
+      where: paymentOrderId
     updateStatus:
       kvFunction: updateOneWithKV
       params: [status, updatedAt]
