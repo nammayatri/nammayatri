@@ -371,7 +371,7 @@ checkDriverPickupProgress Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) 
         let mbVehicleCategory = mbVehicle >>= (.category)
         mbOverlay <- CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory merchantOpCityId overlayKey (fromMaybe ENGLISH driver.language) Nothing mbVehicleCategory Nothing
         case mbOverlay of
-          Just overlay -> TN.sendOverlay merchantOpCityId driver $ TN.mkOverlayReq overlay
+          Just overlay -> TN.sendOverlayWithAudio merchantOpCityId driver (TN.mkOverlayAudioEntityData overlay) (TN.mkOverlayReq overlay)
           Nothing -> logWarning $ "No merchant_overlay row found for pickup stall overlay key: " <> overlayKey
 
     etaCheckOn booking cfg = booking.isScheduled && cfg.scheduledMonitoringMode == Just DTC.TIME_BASED

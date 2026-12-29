@@ -499,7 +499,7 @@ sendOverlayByKey ctx driverId overlayKey mbTemplateParams = do
       mbOverlay <- CMP.findByMerchantOpCityIdPNKeyLangaugeUdfVehicleCategory ctx.merchantOperatingCityId overlayKey (fromMaybe ENGLISH driver.language) Nothing Nothing Nothing
       forM mbOverlay $ \overlay -> do
         let fcmOverlayReq = substituteOverlayParams mbTemplateParams (Notify.mkOverlayReq overlay)
-        Notify.sendOverlay ctx.merchantOperatingCityId driver fcmOverlayReq
+        Notify.sendOverlayWithAudio ctx.merchantOperatingCityId driver (Notify.mkOverlayAudioEntityData overlay) fcmOverlayReq
         pure fcmOverlayReq
 
 -- | Fill {#key#} placeholders in the overlay's user-visible text fields from the

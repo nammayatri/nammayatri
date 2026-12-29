@@ -18,15 +18,18 @@ module Domain.Action.Dashboard.AppManagement.Overlay
     getOverlayList,
     getOverlayInfo,
     postOverlaySchedule,
+    overlayAudioErrors,
   )
 where
 
 import qualified API.Types.Dashboard.AppManagement.Overlay as DAO
 import Data.Ord
+import qualified Data.Text as T
 import Data.Time hiding (getCurrentTime)
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Overlay as DTMO
+import Domain.Types.TranslationKey (textAsReceived)
 import Environment
 import Kernel.External.Types (Language (..))
 import Kernel.Prelude
@@ -52,6 +55,8 @@ import qualified Tools.Fields as Fields
 
 postOverlayCreate :: ShortId DM.Merchant -> Context.City -> DAO.CreateOverlayReq -> Flow APISuccess
 postOverlayCreate merchantShortId opCity req = do
+  let audioErrors = concatMap overlayAudioErrors req.contents
+  unless (null audioErrors) $ throwError $ InvalidRequest (T.intercalate "; " audioErrors)
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   overlayPresent <- SQMO.findAllByOverlayKeyUdfVehicleCategory merchantOpCityId req.overlayKey req.udf1 req.vehicleCategory
@@ -72,6 +77,28 @@ postOverlayCreate merchantShortId opCity req = do
             vehicleCategory = vehicleCategory,
             ..
           }
+
+-- | Why a language's audio can't be saved. Empty when it can, or when the language has no audio.
+overlayAudioErrors :: DAO.OverlayContent -> [Text]
+overlayAudioErrors content =
+  map ((show content.language <> ": ") <>) $
+    maybe [] spokenLineErrors content.audioText <> maybe [] audioUrlErrors content.audioUrl
+  where
+    audioUrlErrors audioUrl =
+      ["audioUrl must be an https link" | not ("https://" `T.isPrefixOf` audioUrl)]
+        <> ["audioUrl needs the audioText it was generated from" | isNothing content.audioText]
+
+-- | Why a line can't be turned into audio. It is spoken exactly as typed, so a placeholder would be read out.
+spokenLineErrors :: Text -> [Text]
+spokenLineErrors audioText =
+  ["audioText is empty" | T.null (T.strip audioText)]
+    <> ["audioText is longer than " <> show maxSpokenLineLength <> " characters" | T.length audioText > maxSpokenLineLength]
+    <> ["audioText can't have a {#placeholder#}" | "{#" `T.isInfixOf` audioText]
+
+-- | The push carries the line next to the overlay's own text, and FCM refuses a push over 4 KB. An Indian
+-- language takes about 3 bytes a character, so this is about 600 bytes.
+maxSpokenLineLength :: Int
+maxSpokenLineLength = 200
 
 -- =============================================
 ------------- delete overlay -------------------
@@ -99,7 +126,16 @@ getOverlayList merchantShortId opCity = do
   SQMO.findAllByLanguage merchantOpCityId ENGLISH >>= mapM buildListOverlayResp
   where
     buildListOverlayResp _overlay@DTMO.Overlay {..} = do
-      return DAO.OverlayItem {..}
+      return
+        DAO.OverlayItem
+          { title = textAsReceived <$> title,
+            description = textAsReceived <$> description,
+            okButtonText = textAsReceived <$> okButtonText,
+            cancelButtonText = textAsReceived <$> cancelButtonText,
+            toastMessage = textAsReceived <$> toastMessage,
+            audioText = textAsReceived <$> audioText,
+            ..
+          }
 
 -- ============================================
 -------------- overlay Info -------------------
@@ -118,15 +154,23 @@ getOverlayInfo merchantShortId opCity udf1Req overlayReqKey = do
           let _res@DTMO.Overlay {..} = minimumBy (comparing (.language)) overlays
           groupedContents <- mapM buildGroupedContents overlays
           return
-            DAO.CreateOverlayReq
+            DAO.OverlayInfoResp
               { contents = groupedContents,
                 actions2 = Just actions2,
-                vehicleCategory = vehicleCategory,
+                toastMessage = textAsReceived <$> toastMessage,
                 ..
               }
 
     buildGroupedContents _overlay@DTMO.Overlay {..} = do
-      return DAO.OverlayContent {..}
+      return
+        DAO.OverlayInfoContent
+          { title = textAsReceived <$> title,
+            description = textAsReceived <$> description,
+            okButtonText = textAsReceived <$> okButtonText,
+            cancelButtonText = textAsReceived <$> cancelButtonText,
+            audioText = textAsReceived <$> audioText,
+            ..
+          }
 
 -- ==================================================
 ---------------- schedule Overlay -------------------

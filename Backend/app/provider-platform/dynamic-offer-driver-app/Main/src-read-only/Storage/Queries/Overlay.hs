@@ -164,6 +164,8 @@ instance FromTType' Beam.Overlay Domain.Types.Overlay.Overlay where
         Domain.Types.Overlay.Overlay
           { actions = actions,
             actions2 = fromMaybe [] $ Kernel.Utils.JSON.valueToMaybe actions2,
+            audioText = audioText,
+            audioUrl = audioUrl,
             cancelButtonText = cancelButtonText,
             contactSupportNumber = contactSupportNumber,
             delay = delay,
@@ -194,6 +196,8 @@ instance ToTType' Beam.Overlay Domain.Types.Overlay.Overlay where
     Beam.OverlayT
       { Beam.actions = actions,
         Beam.actions2 = toJSON actions2,
+        Beam.audioText = audioText,
+        Beam.audioUrl = audioUrl,
         Beam.cancelButtonText = cancelButtonText,
         Beam.contactSupportNumber = contactSupportNumber,
         Beam.delay = delay,

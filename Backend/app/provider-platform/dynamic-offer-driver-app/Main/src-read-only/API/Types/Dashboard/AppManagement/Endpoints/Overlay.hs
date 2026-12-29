@@ -7,6 +7,7 @@ import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types.Overlay
+import qualified Domain.Types.TranslationKey
 import qualified Domain.Types.VehicleCategory
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.External.Notification.FCM.Types
@@ -58,7 +59,9 @@ data OverlayContent = OverlayContent
     title :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     okButtonText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    cancelButtonText :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    cancelButtonText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    audioText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    audioUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -66,7 +69,46 @@ data OverlayContent = OverlayContent
 instance Kernel.Types.HideSecrets.HideSecrets OverlayContent where
   hideSecrets = Kernel.Prelude.identity
 
-type OverlayInfoResp = CreateOverlayReq
+data OverlayInfoContent = OverlayInfoContent
+  { language :: Kernel.External.Types.Language,
+    title :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    description :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    okButtonText :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    cancelButtonText :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    audioText :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    audioUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets OverlayInfoContent where
+  hideSecrets = Kernel.Prelude.identity
+
+data OverlayInfoResp = OverlayInfoResp
+  { overlayKey :: Kernel.Prelude.Text,
+    udf1 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    actions :: [Kernel.Prelude.Text],
+    link :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    imageUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    reqBody :: Data.Aeson.Value,
+    method :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    endPoint :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    contents :: [OverlayInfoContent],
+    delay :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    contactSupportNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    toastMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    secondaryActions :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
+    actions2 :: Kernel.Prelude.Maybe [Kernel.External.Notification.FCM.Types.FCMActions],
+    socialMediaLinks :: Kernel.Prelude.Maybe [Kernel.External.Notification.FCM.Types.FCMMediaLink],
+    secondaryActions2 :: Kernel.Prelude.Maybe [Kernel.External.Notification.FCM.Types.FCMActions],
+    showPushNotification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    vehicleCategory :: Kernel.Prelude.Maybe Domain.Types.VehicleCategory.VehicleCategory
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets OverlayInfoResp where
+  hideSecrets = Kernel.Prelude.identity
 
 data OverlayItem = OverlayItem
   { overlayKey :: Kernel.Prelude.Text,
@@ -74,16 +116,18 @@ data OverlayItem = OverlayItem
     actions :: [Kernel.Prelude.Text],
     link :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     imageUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    title :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    okButtonText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    cancelButtonText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    title :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    description :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    okButtonText :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    cancelButtonText :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    audioText :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    audioUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     reqBody :: Data.Aeson.Value,
     method :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     endPoint :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     delay :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     contactSupportNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    toastMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    toastMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     secondaryActions :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     socialMediaLinks :: Kernel.Prelude.Maybe [Kernel.External.Notification.FCM.Types.FCMMediaLink],
     showPushNotification :: Kernel.Prelude.Maybe Kernel.Prelude.Bool

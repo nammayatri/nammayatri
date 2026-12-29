@@ -30,3 +30,9 @@ ALTER TABLE atlas_driver_offer_bpp.merchant_overlay ADD PRIMARY KEY ( id);
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.merchant_overlay ADD COLUMN vehicle_category text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.merchant_overlay ADD COLUMN audio_url text ;
+ALTER TABLE atlas_driver_offer_bpp.merchant_overlay ADD COLUMN audio_text text ;

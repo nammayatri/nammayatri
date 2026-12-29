@@ -78,6 +78,8 @@ types:
     - description: Maybe Text
     - okButtonText: Maybe Text
     - cancelButtonText: Maybe Text
+    - audioText: Maybe Text
+    - audioUrl: Maybe Text
     - derive: "'HideSecrets"
   DeleteOverlayReq:
     - overlayKey: Text
@@ -88,28 +90,56 @@ types:
     - recordType: Type
     - type: [OverlayItem]
   OverlayItem:
-    - overlayKey: Text
-    - udf1: Maybe Text
-    - actions: [Text]
-    - link: Maybe Text
-    - imageUrl: Maybe Text
-    - title: Maybe Text
-    - description: Maybe Text
-    - okButtonText: Maybe Text
-    - cancelButtonText: Maybe Text
+    - overlayKey: "!Text"
+    - udf1: "Maybe !Text"
+    - actions: "[!Text]"
+    - link: "Maybe !Text"
+    - imageUrl: "Maybe !Text"
+    - title: Maybe TranslatedText
+    - description: Maybe TranslatedText
+    - okButtonText: Maybe TranslatedText
+    - cancelButtonText: Maybe TranslatedText
+    - audioText: Maybe TranslatedText
+    - audioUrl: "Maybe !Text"
     - reqBody: Value
-    - method: Maybe Text
-    - endPoint: Maybe Text
+    - method: "Maybe !Text"
+    - endPoint: "Maybe !Text"
     - delay: Maybe Int
-    - contactSupportNumber: Maybe Text
-    - toastMessage: Maybe Text
-    - secondaryActions: Maybe [Text]
+    - contactSupportNumber: "Maybe !Text"
+    - toastMessage: Maybe TranslatedText
+    - secondaryActions: "Maybe [!Text]"
     - socialMediaLinks: Maybe [FCMMediaLink]
     - showPushNotification: Maybe Bool
     - derive: "'HideSecrets"
   OverlayInfoResp:
-    - recordType: Type
-    - type: CreateOverlayReq
+    - overlayKey: "!Text"
+    - udf1: "Maybe !Text"
+    - actions: "[!Text]"
+    - link: "Maybe !Text"
+    - imageUrl: "Maybe !Text"
+    - reqBody: Value
+    - method: "Maybe !Text"
+    - endPoint: "Maybe !Text"
+    - contents: [OverlayInfoContent]
+    - delay: Maybe Int
+    - contactSupportNumber: "Maybe !Text"
+    - toastMessage: Maybe TranslatedText
+    - secondaryActions: "Maybe [!Text]"
+    - actions2: Maybe [FCMActions]
+    - socialMediaLinks: Maybe [FCMMediaLink]
+    - secondaryActions2: Maybe [FCMActions]
+    - showPushNotification: Maybe Bool
+    - vehicleCategory: Maybe VehicleCategory
+    - derive: "'HideSecrets"
+  OverlayInfoContent:
+    - language: Language
+    - title: Maybe TranslatedText
+    - description: Maybe TranslatedText
+    - okButtonText: Maybe TranslatedText
+    - cancelButtonText: Maybe TranslatedText
+    - audioText: Maybe TranslatedText
+    - audioUrl: "Maybe !Text"
+    - derive: "'HideSecrets"
   ScheduleOverlay:
     - scheduleTime: TimeOfDay
     - rescheduleInterval: Maybe Seconds
