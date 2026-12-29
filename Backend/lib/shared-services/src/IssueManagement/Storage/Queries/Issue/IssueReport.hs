@@ -117,11 +117,13 @@ findById (Id issueReportId) = findOneWithKV [And [Is BeamIR.id $ Eq issueReportI
 findByShortId :: BeamFlow m r => ShortId IssueReport -> m (Maybe IssueReport)
 findByShortId (ShortId issueReportShortId) = findOneWithKV [And [Is BeamIR.shortId $ Eq $ Just issueReportShortId, Is BeamIR.deleted $ Eq False]]
 
-findAllByPerson :: BeamFlow m r => Id Person -> Maybe [IssueStatus] -> Maybe UTCTime -> Maybe Int -> Maybe Int -> m [IssueReport]
-findAllByPerson (Id personId) mbStatuses mbUpdatedFrom mbLimit mbOffset =
+-- | The excluded categories are left out by the query and not after it, so a page is never short while there are more reports.
+findAllByPerson :: BeamFlow m r => Id Person -> [Id IssueCategory] -> Maybe [IssueStatus] -> Maybe UTCTime -> Maybe Int -> Maybe Int -> m [IssueReport]
+findAllByPerson (Id personId) excludedCategoryIds mbStatuses mbUpdatedFrom mbLimit mbOffset =
   findAllWithOptionsKV
     [ And $
         [Is BeamIR.personId $ Eq personId, Is BeamIR.deleted $ Eq False]
+          <> [Or [Is BeamIR.categoryId $ Eq Nothing, Is BeamIR.categoryId $ Not $ In (map (Just . getId) excludedCategoryIds)] | not (null excludedCategoryIds)]
           <> maybe [] (\statuses -> [Is BeamIR.status $ In statuses]) mbStatuses
           <> maybe [] (\updatedFrom -> [Is BeamIR.updatedAt $ GreaterThanOrEq (T.utcToLocalTime T.utc updatedFrom)]) mbUpdatedFrom
     ]

@@ -525,6 +525,7 @@ getXyneTicketRouting merchantId merchantOperatingCityId = do
   pure
     Common.XyneTicketRouting
       { specialRideChannelId = mbCfg >>= (.specialRideChannelId) >>= nonBlank,
+        shareDocumentsChannelId = Nothing,
         autoClosedAssigneeEmail = mbCfg >>= (.autoClosedAssigneeEmail) >>= nonBlank
       }
   where
