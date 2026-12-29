@@ -52,6 +52,7 @@ import Kernel.Types.APISuccess (APISuccess (Success))
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Kernel.Utils.Text as KText
 import SharedLogic.Merchant (findMerchantAndCity)
 import SharedLogic.SupportRefund.Core
 import SharedLogic.SupportRefund.Evaluate
@@ -140,6 +141,7 @@ postSupportRefundSubmit merchantShortId city dashboardUser req = do
         ev <- evaluate cfg hasCap subject ((.id) <$> mbDraft) req.form
         let checks =
               ev.checks
+                <> payoutVpaChecks (payoutVpaFor req.form (mbDraft >>= (.details.payoutVpa)))
                 <> [API.PROOF_REQUIRED | maybe False (.proofRequired) ev.rule, proofCount == 0]
                 <> [API.PAID_SAME_REASON_NOTE_REQUIRED | ev.paidSameReason, isNothing (nonBlank req.paidSameReasonNote)]
         unless (null checks) $ throwError (SupportRefundFormInvalid $ T.intercalate ", " (show <$> checks))
@@ -187,7 +189,7 @@ postSupportRefundEdit merchantShortId city dashboardUser requestId form = do
         _ -> do
           let proofCount = length req.details.proofFileIds
           ev <- evaluate cfg hasCap subject (Just req.id) form
-          let checks = ev.checks <> [API.PROOF_REQUIRED | maybe False (.proofRequired) ev.rule, proofCount == 0]
+          let checks = ev.checks <> payoutVpaChecks updated.details.payoutVpa <> [API.PROOF_REQUIRED | maybe False (.proofRequired) ev.rule, proofCount == 0]
           unless (null checks) $ throwError (SupportRefundFormInvalid $ T.intercalate ", " (show <$> checks))
           -- The paid-same-reason note is given on submit for the reason submitted; an edit has none.
           when (ev.paidSameReason && (form.reason /= req.reason || isNothing req.details.paidSameReasonNote)) $
@@ -399,6 +401,7 @@ getSupportRefundInfo merchantShortId city dashboardUser requestId = do
         notes = textAsReceived <$> req.details.notes,
         customerMessage = textAsReceived <$> req.details.customerMessage,
         paidSameReasonNote = textAsReceived <$> req.details.paidSameReasonNote,
+        payoutVpaMasked = KText.maskText <$> req.details.payoutVpa,
         paidUtr = req.details.paidUtr,
         paidOn = req.details.paidOn,
         paidByName = lastOf DEvent.PAID >>= (.actorName),
@@ -437,14 +440,14 @@ proofContentType path
   | ".jpg" `T.isSuffixOf` path = "image/jpeg"
   | otherwise = "application/pdf"
 
--- | The unmasked phone numbers. Every reveal is logged on the request.
+-- | The unmasked phone numbers and the customer's UPI id. Every reveal is logged on the request.
 postSupportRefundReveal :: ShortId DM.Merchant -> Context.City -> DashboardUser -> Text -> Flow API.RevealRes
 postSupportRefundReveal merchantShortId city dashboardUser requestId = do
   (_, moc) <- findMerchantAndCity merchantShortId city
   req <- getRequestInCity moc requestId
   contacts <- subjectContactsOf moc req
   logEvent req DEvent.PII_REVEALED (Just $ actorOf dashboardUser) noEventFields
-  pure API.RevealRes {customerPhone = contacts.customerPhone, driverPhone = contacts.driverPhone}
+  pure API.RevealRes {customerPhone = contacts.customerPhone, driverPhone = contacts.driverPhone, payoutVpa = req.details.payoutVpa}
 
 ---------------------------------------------------------------------------------------------------
 -- Approve
@@ -704,6 +707,7 @@ newRequest merchant moc me subject form = do
               noTicketReason = Nothing,
               notes = Nothing,
               customerMessage = Nothing,
+              payoutVpa = Nothing,
               paidSameReasonNote = Nothing,
               raisedByName = me.actorName,
               idempotencyKey = Nothing,
@@ -738,10 +742,14 @@ applyForm subject form req = do
               DRR.xyneTicketId = nonBlank form.xyneTicketId,
               DRR.noTicketReason = nonBlank form.noTicketReason,
               DRR.notes = nonBlank form.notes,
-              DRR.customerMessage = nonBlank form.customerMessage
+              DRR.customerMessage = nonBlank form.customerMessage,
+              DRR.payoutVpa = payoutVpaFor form req.details.payoutVpa
             },
         DSR.updatedAt = now
        }
+
+payoutVpaChecks :: Maybe Text -> [API.SupportRefundCheck]
+payoutVpaChecks mbVpa = [API.PAYOUT_VPA_INVALID | maybe False (not . Policy.isValidVpa) mbVpa]
 
 requireReason :: Text -> Flow Text
 requireReason = fromMaybeM (SupportRefundFormInvalid "a reason is required") . nonBlank . Just
