@@ -240,9 +240,6 @@ findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay
     minDayTime date = toUtc (UTCTime date 0)
     maxDayTime date = toUtc (UTCTime (addDays 1 date) 0)
 
-findOneByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe Ride)
-findOneByDriverId (Id personId) = findAllWithOptionsKV [Se.Is BeamR.driverId $ Se.Eq personId] (Se.Desc BeamR.createdAt) (Just 1) Nothing <&> listToMaybe
-
 findOneCompletedOrInProgressANdCreatedWithinByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> UTCTime -> m (Maybe Ride)
 findOneCompletedOrInProgressANdCreatedWithinByDriverId (Id personId) now = do
   let now6HrBefore = addUTCTime (- (6 * 60 * 60) :: NominalDiffTime) now

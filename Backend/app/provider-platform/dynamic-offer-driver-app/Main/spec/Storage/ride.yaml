@@ -372,6 +372,9 @@ Ride:
     shortId: SecondaryKey
 
   queries:
+    existsByDriverId:
+      kvFunction: atLeastOneExist
+      where: driverId
     updateReturnOtp:
       kvFunction: updateOneWithKV
       params: [returnOtp]

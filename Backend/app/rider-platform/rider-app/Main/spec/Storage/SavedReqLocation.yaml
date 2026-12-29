@@ -103,6 +103,12 @@ SavedReqLocation:
     - findByPrimaryKey
     - updateByPrimaryKey
   queries:
+    existsByRiderIdAndTag:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - riderId
+          - tag
     deleteAllByRiderId:
       kvFunction: deleteWithKV
       where: riderId

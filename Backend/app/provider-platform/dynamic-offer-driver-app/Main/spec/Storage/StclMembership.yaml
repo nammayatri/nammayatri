@@ -114,6 +114,12 @@ StclMembership:
     ifscCodeHash: bytea
     fuelTypes: text[]
   queries:
+    existsByDriverIdAndStatus:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - driverId
+          - status
     findById:
       kvFunction: findOneWithKV
       where: id

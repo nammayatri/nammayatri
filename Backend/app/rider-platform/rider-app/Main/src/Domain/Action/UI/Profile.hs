@@ -730,9 +730,7 @@ getDefaultEmergencyNumbers (personId, _) = do
     makeAPIEntityAndCheckOnRide :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r) => SafetyPDEN.DecryptedPersonDefaultEmergencyNumber -> m DPDEN.PersonDefaultEmergencyNumberAPIEntity
     makeAPIEntityAndCheckOnRide personEN = do
       onRide <- case (personEN.contactPersonId, personEN.priority == 0) of
-        (Just contactId, True) -> do
-          activeBookings <- runInReplica $ QBooking.findByRiderIdAndStatus (cast contactId) DBooking.activeBookingStatus
-          return $ not $ null activeBookings
+        (Just contactId, True) -> runInReplica $ QBooking.existsByRiderIdAndStatus (cast contactId) DBooking.activeBookingStatus
         _ -> return False
       return $ DPDEN.makePersonDefaultEmergencyNumberAPIEntity onRide personEN
 

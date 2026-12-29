@@ -27,6 +27,10 @@ data DriverGoHomeRequest = DriverGoHomeRequest
   }
   deriving (Generic, Kernel.External.Maps.HasCoordinates.HasCoordinates, Show)
 
-data DriverGoHomeRequestStatus = ACTIVE | SUCCESS | FAILED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data DriverGoHomeRequestStatus
+  = ACTIVE
+  | SUCCESS
+  | FAILED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''DriverGoHomeRequestStatus)
