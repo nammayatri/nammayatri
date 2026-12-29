@@ -3,6 +3,7 @@ module SharedLogic.DriverOnboarding.DocConfigs
     DocsRequired (..),
     findDocConfigs,
     findDocConfigsOfType,
+    rejectTakeoverPhotoConfig,
   )
 where
 
@@ -13,6 +14,7 @@ import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.VehicleCategory as DVC
 import Kernel.Prelude
+import Kernel.Types.Error (GenericError (InvalidRequest))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
@@ -60,3 +62,10 @@ resolveDocConfigs callerOnboardingType cityConfigs = DL.sortOn (.order) (concatM
       | otherwise = DL.nub [callerOnboardingType, DFO.individualBaseOnboardingType]
     configsForCategory category =
       fromMaybe [] $ find (not . null) [filter (\config -> config.vehicleCategory == category && config.onboardingType == preferred) cityConfigs | preferred <- preferenceOrder]
+
+-- | An RC takeover photo is taken during the takeover check, never uploaded in onboarding, so a config row for
+--   it could never be satisfied: a mandatory one would block onboarding.
+rejectTakeoverPhotoConfig :: (MonadThrow m, Log m) => DVC.DocumentType -> m ()
+rejectTakeoverPhotoConfig documentType =
+  when (documentType == DVC.RCTakeoverPhoto) $
+    throwError $ InvalidRequest "RCTakeoverPhoto is not an onboarding document and can't have a config"

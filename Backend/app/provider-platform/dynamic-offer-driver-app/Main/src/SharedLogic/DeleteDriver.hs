@@ -101,7 +101,7 @@ deleteDriver merchantShortId reqDriverId = do
           QDriverUdyam.deleteByDriverId person.id
           QDriverReferral.deleteByDriverId person.id
           QIV.deleteByPersonId person.id
-          QImage.deleteByPersonId person.id
+          QImage.deleteDocumentsByPersonId person.id
           QDocumentVersionMetadata.deleteByPersonId person.id
           QDBA.deleteById person.id
           QFleetOwnerInformation.deleteByFleetOwnerPersonId person.id
@@ -119,7 +119,7 @@ deleteDriver merchantShortId reqDriverId = do
           Auth.clearDriverSession person.id
           -- Esq.runTransaction $ do
           QIV.deleteByPersonId person.id
-          QImage.deleteByPersonId person.id
+          QImage.deleteDocumentsByPersonId person.id
           QDocumentVersionMetadata.deleteByPersonId person.id
           QDriverLicense.deleteByDriverId person.id
           QRCAssociation.deleteByDriverId person.id
@@ -153,7 +153,7 @@ deleteDriver merchantShortId reqDriverId = do
           QFleetOperatorAssociation.deleteByOperatorId person.id
           QDriverReferral.deleteByDriverId person.id
           QIV.deleteByPersonId person.id
-          QImage.deleteByPersonId person.id
+          QImage.deleteDocumentsByPersonId person.id
           QDocumentVersionMetadata.deleteByPersonId person.id
           SSocialLogin.deleteSocialIdentities person.id
           QPerson.deleteById person.id

@@ -42,6 +42,7 @@ module SharedLogic.RCTakeoverVerification
   )
 where
 
+import qualified AWS.S3 as S3
 import qualified Control.Monad.Catch as Catch
 import qualified Crypto.Hash as Hash
 import qualified Data.Aeson as A
@@ -54,8 +55,10 @@ import qualified Data.Time as Time
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Data.Typeable (typeOf)
 import qualified Domain.Types.Common as DCommon
+import qualified Domain.Types.DocumentVerificationConfig as DDVC
 import qualified Domain.Types.DriverInformation as DI
 import qualified Domain.Types.DriverRCAssociation as DRCA
+import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -84,11 +87,13 @@ import Network.HTTP.Types (http11, status200, statusCode)
 import Passetto.Client.Error (PassettoClientError (..))
 import Servant (Accept (..), Header, JSON, MimeUnrender (..), Post, ReqBody, (:>))
 import qualified Servant.Client as Servant
+import SharedLogic.DriverOnboarding.DocumentProtection (DocumentProtectionFlow, storeDocument)
 import qualified SharedLogic.RCTransferNotice as RCTransferNotice
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as DIQuery
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.FleetDriverAssociationExtra as FDA
+import qualified Storage.Queries.Image as QImage
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as RQuery
 import qualified Storage.Queries.Vehicle as VQuery
@@ -134,8 +139,8 @@ data StagedTakeoverVerification = StagedTakeoverVerification
     driverId :: Id DP.Person,
     rcId :: Id DVRC.VehicleRegistrationCertificate,
     holder :: HolderSnapshot,
-    -- | SHA-256 (hex) of the base64 sent to Grid (data-URI prefix stripped). The image itself is not kept
-    --   until audit storage exists.
+    -- | SHA-256 (hex) of the base64 sent to Grid (data-URI prefix stripped). The image itself is in
+    --   the image table, under verificationId ('storeTakeoverPhoto').
     imageSha256 :: Text,
     -- | Decoded image size.
     imageSizeBytes :: Int,
@@ -270,7 +275,7 @@ rcLinkCheck transporterConfig driverId rc now =
 --   refunded unless Grid may have run the model (a response timeout, a 5xx). Grid rejecting the request
 --   (another 4xx) or its answer not decoding is INVALID, and revokes an earlier VALID.
 verifyTakeoverPhoto ::
-  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, CoreMetrics m, HasRequestId r, MonadReader r m) =>
+  (DocumentProtectionFlow m r, EsqDBFlow m r, CacheFlow m r, EncFlow m r, CoreMetrics m, HasRequestId r) =>
   (Id DP.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Text ->
   Text ->
@@ -302,9 +307,9 @@ verifyTakeoverPhoto (driverId, merchantId, merchantOpCityId) rcNo rawImage = do
   rcNumber <- decrypt rc.certificateNumber
   -- the stored RC number, never client text, so nothing user-controlled reaches the prompt
   let mbPlate = Grid.normalizeIdentifier rcNumberBounds rcNumber
-  (mbGridResp, verdict) <- case mbPlate of
+  (mbGridResp, mbImage, verdict) <- case mbPlate of
     -- A data gap, not the photo's fault: INVALID, but no Grid call and no attempt charged.
-    Nothing -> pure (Nothing, Left (Rejection "RC number does not normalize" Nothing Nothing Nothing))
+    Nothing -> pure (Nothing, Nothing, Left (Rejection "RC number does not normalize" Nothing Nothing Nothing))
     Just plate -> do
       -- Charged only for a real photo check: precondition failures above must not burn the driver's attempts.
       chargeAttempt hitsKey (recordLimitHit ctx)
@@ -319,7 +324,7 @@ verifyTakeoverPhoto (driverId, merchantId, merchantOpCityId) rcNo rawImage = do
               UnavailableRefunded -> refundAttempt hitsKey >> checkUnavailable logCtx reason
               -- Grid may have run it, so the try stays charged and is counted; the stored verdict stays as it was
               UnavailableCharged -> recordChargedFailure ctx >> checkUnavailable logCtx reason
-              RequestRejected -> pure (Nothing, Left (Rejection reason Nothing Nothing Nothing))
+              RequestRejected -> pure (Nothing, Nothing, Left (Rejection reason Nothing Nothing Nothing))
         Right res -> pure res
   let key = takeoverKey driverId rc.id
       logVerdict result reason inputs score =
@@ -339,7 +344,71 @@ verifyTakeoverPhoto (driverId, merchantId, merchantOpCityId) rcNo rawImage = do
       pure $ TakeoverVerifyOutcome False rejectedInputs rejectedScore rejectedVehicleType (Just reason)
   -- counted only when charged, i.e. a real Grid check (a failed one threw above: counted there if charged)
   storeVerifyResponse ctx logCtx scoring mbGridResp (isJust mbPlate) outcome
+  -- Only a photo that came out VALID is kept; an INVALID one leaves just its verdict on the link.
+  when outcome.isValid $
+    whenJust mbImage $ \image ->
+      fork "storeTakeoverPhoto" $ storeTakeoverPhoto ctx logCtx (merchantId, merchantOpCityId) image
   pure outcome
+
+outcomeStatus :: TakeoverVerifyOutcome -> Documents.VerificationStatus
+outcomeStatus outcome = if outcome.isValid then Documents.VALID else Documents.INVALID
+
+-- | Keeps a photo that came out VALID: the file in S3 and a VALID image row, one per check. The row's id is
+--   the verificationId, which links it to the stored response. Saved through the document vault like an
+--   onboarding upload, so it's sealed if the vault's types include RCTakeoverPhoto. Best effort: a failure
+--   is only logged, and no row is written without its file.
+storeTakeoverPhoto ::
+  (DocumentProtectionFlow m r, EsqDBFlow m r, CacheFlow m r) =>
+  StageContext ->
+  Text ->
+  (Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
+  Grid.GridImage ->
+  m ()
+storeTakeoverPhoto StageContext {..} logCtx (merchantId, merchantOpCityId) image = do
+  -- Runs after the verify returns: an RC deleted in between gets no new photo row or file.
+  rcExists <- isJust <$> RCQuery.findById rcId
+  if not rcExists
+    then logWarning $ "RC takeover photo not stored, the RC is gone: " <> logCtx
+    else do
+      pathPrefix <- asks (.s3Env.pathPrefix)
+      let s3Path =
+            pathPrefix <> "/driver-onboarding/org-" <> merchantId.getId <> "/" <> driverId.getId <> "/"
+              <> show DDVC.RCTakeoverPhoto
+              <> "/"
+              <> verificationId
+              <> "."
+              <> extension
+      stored <- withTryCatch "storeTakeoverPhoto" $ do
+        encryptedDataKey <- storeDocument (Id verificationId) DDVC.RCTakeoverPhoto Nothing s3Path image.base64Data
+        now <- getCurrentTime
+        QImage.create
+          DImage.Image
+            { id = Id verificationId,
+              personId = driverId,
+              merchantId,
+              merchantOperatingCityId = Just merchantOpCityId,
+              s3Path,
+              imageType = DDVC.RCTakeoverPhoto,
+              failureReason = Nothing,
+              rcId = Just rcId.getId,
+              verificationStatus = Just Documents.VALID,
+              workflowTransactionId = Nothing,
+              documentVersionId = Nothing,
+              reviewerEmail = Nothing,
+              documentExpiry = Nothing,
+              metadata = Nothing,
+              encryptedDataKey,
+              createdAt = now,
+              updatedAt = now
+            }
+      case stored of
+        Left err -> logError $ "RC takeover photo not stored: " <> logCtx <> ", error=" <> show err
+        Right () -> pure ()
+  where
+    extension = case image.mime of
+      Grid.ImageJpeg -> "jpg"
+      Grid.ImagePng -> "png"
+      Grid.ImageWebp -> "webp"
 
 -- | Keeps the latest check on the driver's link to the RC, for debugging and calibration: the verdict, the
 --   scores and Grid's raw answers, plus the link's tallies ('CheckTallies') carried over from the check
@@ -353,7 +422,7 @@ storeVerifyResponse StageContext {..} logCtx scoring mbGridResp charged outcome 
           A.object
             [ "verificationId" A..= verificationId,
               "verifiedAt" A..= now,
-              "result" A..= (if outcome.isValid then "VALID" else "INVALID" :: Text),
+              "result" A..= outcomeStatus outcome,
               "reason" A..= outcome.reason,
               "inputs" A..= outcome.inputs,
               "takeoverScore" A..= outcome.takeoverScore,
@@ -363,10 +432,40 @@ storeVerifyResponse StageContext {..} logCtx scoring mbGridResp charged outcome 
               "attemptCount" A..= (tallies.attemptCount + if charged then 1 else 0),
               "limitHitCount" A..= tallies.limitHitCount
             ]
-    DAQuery.updateTakeoverVerifyResponse driverId rcId now response
+    DAQuery.updateTakeoverVerifyResult driverId rcId now (outcomeStatus outcome) response
   case stored of
     Left err -> logError $ "RC takeover verify response not stored: " <> logCtx <> ", error=" <> show err
     Right () -> pure ()
+
+-- | A fleet RC the driver wasn't linked to at verify time had no link to take the verdict
+--   ('DAQuery.updateTakeoverVerifyResponse' writes nothing then). Activation has made the link: it gets the
+--   staged verdict now, so the photo's verificationId still joins to it. A link that already has this check is
+--   left alone. The link's tallies are kept, plus the staged check. Grid's raw answers aren't staged, so
+--   gridResponse stays empty.
+recordVerdictOnLink :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DVRC.VehicleRegistrationCertificate -> StagedTakeoverVerification -> m ()
+recordVerdictOnLink rcId staged = do
+  now <- getCurrentTime
+  stored <- findStoredCheck staged.driverId rcId now
+  let storedVerificationId = case stored of
+        Just (A.Object o) -> AKM.lookup "verificationId" o
+        _ -> Nothing
+  unless (storedVerificationId == Just (A.String staged.verificationId)) $ do
+    let tallies = talliesOf stored
+        response =
+          A.object
+            [ "verificationId" A..= staged.verificationId,
+              "verifiedAt" A..= staged.verifiedAt,
+              "result" A..= Documents.VALID,
+              "reason" A..= (Nothing :: Maybe Text),
+              "inputs" A..= staged.inputs,
+              "takeoverScore" A..= staged.takeoverScore,
+              "vehicleType" A..= staged.vehicleType,
+              "scoring" A..= staged.scoring,
+              "gridResponse" A..= (Nothing :: Maybe Grid.GridDecisionResp),
+              "attemptCount" A..= (tallies.attemptCount + 1), -- the staged check: a real Grid check, counted nowhere yet
+              "limitHitCount" A..= tallies.limitHitCount
+            ]
+    DAQuery.updateTakeoverVerifyResult staged.driverId rcId now Documents.VALID response
 
 -- | Kept per driver and RC link across stored checks, to tune verifyRateLimit from real data: real Grid
 --   checks (attemptCount) and lockouts that refused a try (limitHitCount).
@@ -396,18 +495,28 @@ recordChargedFailure :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => StageCont
 recordChargedFailure StageContext {driverId, rcId} =
   void . withTryCatch "recordTakeoverChargedFailure" $ bumpTally driverId rcId "attemptCount" (.attemptCount)
 
--- | Adds one to a tally in the stored check and keeps everything else, so the last verdict stays.
+-- | Adds one to a tally in the stored check and keeps everything else, so the last verdict stays. The
+--   verdict column is written from the same JSON, so a check stored in between can't leave the two apart.
 bumpTally :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DP.Person -> Id DVRC.VehicleRegistrationCertificate -> A.Key -> (CheckTallies -> Int) -> m ()
 bumpTally driverId rcId name tally = do
   now <- getCurrentTime
   stored <- findStoredCheck driverId rcId now
   let count = tally (talliesOf stored) + 1
-  DAQuery.updateTakeoverVerifyResponse driverId rcId now $ case stored of
-    Just (A.Object o) -> A.Object (AKM.insert name (A.toJSON count) o)
-    _ -> A.object [name A..= count]
+  case stored of
+    Just (A.Object o) ->
+      let response = A.Object (AKM.insert name (A.toJSON count) o)
+       in case storedStatus response of
+            Just status -> DAQuery.updateTakeoverVerifyResult driverId rcId now status response
+            Nothing -> DAQuery.updateTakeoverVerifyResponse driverId rcId now response
+    -- no check stored yet, so no verdict to keep in step
+    _ -> DAQuery.updateTakeoverVerifyResponse driverId rcId now $ A.object [name A..= count]
+
+-- | The verdict a stored check's JSON holds, as 'storeVerifyResponse' writes it.
+storedStatus :: A.Value -> Maybe Documents.VerificationStatus
+storedStatus = AT.parseMaybe (A.withObject "takeoverVerifyResponse" (A..: "result"))
 
 -- | The photo part of the check: decode the image, ask Grid, judge the answers.
---   Grid's answer comes back with the verdict, to be stored.
+--   Grid's answer and the decoded image come back with the verdict, to be stored.
 gridVerdict ::
   (MonadFlow m, CoreMetrics m, EncFlow m r, HasRequestId r, MonadReader r m) =>
   DTC.TransporterConfig ->
@@ -415,10 +524,10 @@ gridVerdict ::
   Text ->
   (Grid.GridCfg, DTC.TakeoverScoring, Text, Text) ->
   Text ->
-  m (Maybe Grid.GridDecisionResp, Either Rejection StagedTakeoverVerification)
+  m (Maybe Grid.GridDecisionResp, Maybe Grid.GridImage, Either Rejection StagedTakeoverVerification)
 gridVerdict transporterConfig ctx logCtx (gridCfg, scoring, expected, plate) raw =
   case decodeImage transporterConfig gridCfg raw of
-    Left rejection -> pure (Nothing, Left rejection)
+    Left rejection -> pure (Nothing, Nothing, Left rejection)
     Right image -> do
       let questions = takeoverQuestions plate
       -- never the image itself
@@ -448,7 +557,7 @@ gridVerdict transporterConfig ctx logCtx (gridCfg, scoring, expected, plate) raw
             }
       logInfo $ "RC takeover Grid response: " <> logCtx <> ", response=" <> encodeToText resp
       verifiedAt <- getCurrentTime
-      pure (Just resp, judge ctx verifiedAt gridCfg scoring expected image questions resp)
+      pure (Just resp, Just image, judge ctx verifiedAt gridCfg scoring expected image questions resp)
 
 data StageContext = StageContext
   { verificationId :: Text,
@@ -855,9 +964,8 @@ rejectTakeover driverId rc message err = do
 
 -- | Called only after the takeover activation succeeded, and never fails it.
 --
---   (to build later) The audit storage: the audit row here, and the image put to S3 at verify time (the staged
---   record keeps only its hash and size). Until then, a masked log line (ids and scores; no image, no RC
---   number) is the only record, so don't enforce the gate in production.
+--   The VALID photo is stored at verify time ('storeTakeoverPhoto'). (to build later) An audit row for
+--   the takeover itself: until then a masked log line (ids and scores; no image, no RC number) is its only record.
 --
 --   holderUnlinkedEarlier: this activation found no clash, and the record is written from the staged holder
 --   snapshot (a retry after activateRC threw, or the holder lost the RC some other way within the TTL).
@@ -885,6 +993,10 @@ persistTakeoverAudit rc mbPreviousHolderId holderUnlinkedEarlier staged = do
         <> show staged.takeoverScore
         <> ", scoring="
         <> show staged.scoring
+  linkRes <- withTryCatch "persistTakeoverAudit:link" $ recordVerdictOnLink rc.id staged
+  case linkRes of
+    Left err -> logError $ "RC takeover verdict not stored on the new link: verificationId=" <> staged.verificationId <> ", error=" <> show err
+    Right () -> pure ()
   -- Single use, even when the log above failed: a leftover key could be picked up by a later activation.
   -- Its own try: the activation has already happened, so a Redis error here must not fail the request.
   delRes <- withTryCatch "persistTakeoverAudit:del" $ Redis.del (takeoverKey staged.driverId rc.id)
