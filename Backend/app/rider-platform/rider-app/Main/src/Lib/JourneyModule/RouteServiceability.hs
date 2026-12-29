@@ -2,7 +2,7 @@ module Lib.JourneyModule.RouteServiceability where
 
 import qualified API.Types.UI.MultimodalConfirm
 import qualified BecknV2.FRFS.Enums
-import Data.List (nub)
+import Data.List (nub, partition)
 import qualified Data.Map.Strict as Map
 import Data.Time (Day, utctDay)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
@@ -49,6 +49,13 @@ getFreshUpcomingBuses routeId integratedBPPConfig liveVehicleNos = do
             && not (b.vehicleNumber `elem` liveVehicleNos)
       )
       upcoming.buses
+
+-- | The trip the bus is running now. The requested route's schedule only knows trips on that route, so for a bus
+--   still on its previous trip we use the trip id gps-server wrote ("{waybillNo}-{tripNo}").
+currentTripIdOf :: CQMMB.BusData -> Maybe Text -> Maybe Text
+currentTripIdOf busData mbScheduleTripId
+  | busData.is_upcoming_trip == Just True = busData.current_trip_id <|> mbScheduleTripId
+  | otherwise = mbScheduleTripId
 
 schedulesOnDates :: [Text] -> Day -> Maybe [Day] -> NandiTypes.BusScheduleDetails -> (NandiTypes.BusScheduleDetails, [Day])
 schedulesOnDates _ _ Nothing busScheduleDetails = (busScheduleDetails, [])
@@ -290,7 +297,7 @@ buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromS
                           locationUTCTimestamp = posixSecondsToUTCTime $ fromIntegral bus.busData.timestamp,
                           serviceTierType = serviceTier,
                           serviceTierName = (.shortName) <$> frfsServiceTier,
-                          currentTripId = Map.lookup bus.vehicleNumber activeTripIdByVehicleNo',
+                          currentTripId = currentTripIdOf bus.busData (Map.lookup bus.vehicleNumber activeTripIdByVehicleNo'),
                           serviceSubTypes = mbServiceSubTypes,
                           vehicleTagNumber = mbVehicleTagNumber,
                           vehicleVariant = mbVehicleVariant,
@@ -305,12 +312,14 @@ buildRouteWithLiveVehicle routeInfo busScheduleDetails integratedBPPConfig fromS
                     return Nothing
             )
             busesData
-      -- Sort by Haversine distance to source stop (closest first) and take top 5
+      -- Sort by Haversine distance to source stop (closest first) and take the top maxLiveCount live buses.
+      -- Upcoming buses get their own limit, so one parked near the stop never pushes out a live bus.
       let sorted = case mbSourceLatLong of
             Just sourceLatLong ->
               sortOn (\v -> distanceBetweenInMeters sourceLatLong v.position) allVehicles
             Nothing -> allVehicles
-      pure $ take maxLiveCount sorted
+          (upcoming, live) = partition ((== Just True) . (.isUpcomingTrip)) sorted
+      pure $ take maxLiveCount live <> take maxLiveCount upcoming
 
 enrichBusStopETA :: DIntegratedBPPConfig.IntegratedBPPConfig -> CQMMB.BusStopETA -> Flow CQMMB.BusStopETA
 enrichBusStopETA integratedBPPConfig' eta =

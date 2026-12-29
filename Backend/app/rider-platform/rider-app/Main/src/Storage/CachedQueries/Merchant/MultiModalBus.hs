@@ -88,6 +88,7 @@ data BusData = BusData
     route_number :: Maybe Text,
     is_upcoming_trip :: Maybe Bool,
     previous_route_id :: Maybe Text,
+    current_trip_id :: Maybe Text,
     bearing :: Maybe Double
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
