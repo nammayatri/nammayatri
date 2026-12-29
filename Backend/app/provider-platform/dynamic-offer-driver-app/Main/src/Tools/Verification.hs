@@ -14,7 +14,10 @@
 
 module Tools.Verification
   ( module Reexport,
+    ProviderOutcome (..),
     verifyDL,
+    verifyDLOrMorthDown,
+    verifyDLWithMorthOnly,
     verifyBankAccountAsync,
     verifyCRCAsync,
     verifyGstAsync,
@@ -22,6 +25,8 @@ module Tools.Verification
     verifyPanAadhaarLinkAsync,
     verifyUdyamAadhaarAsync,
     verifyRC,
+    verifyRCOrMorthDown,
+    verifyRCWithMorthOnly,
     validateImage,
     extractRCImage,
     extractDLImage,
@@ -49,6 +54,7 @@ module Tools.Verification
 where
 
 import qualified Data.ByteString.Lazy as BSL
+import Data.Char (isDigit)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Domain.Types.Merchant as DM
@@ -99,6 +105,8 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.Forkable (runWithFallbackAndTimeout)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified Network.HTTP.Types.Status as HTTP
+import qualified Servant.Client as Servant
 import Storage.Beam.GovtDataRC ()
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
@@ -118,6 +126,102 @@ verifyDL _ merchantOpCityId req = do
     getOneConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
       >>= fromMaybeM (MerchantServiceUsageConfigNotFound merchantOpCityId.getId)
   Verification.verifyDL (getServiceConfig merchantOpCityId) merchantServiceUsageConfig.verificationProvidersPriorityList req
+
+-- | What asking a city's providers about a document came to.
+data ProviderOutcome a
+  = ProviderAnswered a
+  | -- | MoRTH was down and no other provider took the request, so it is worth asking again later.
+    MorthDown
+
+-- | 'verifyDL', but tells a MoRTH outage apart from other failures.
+verifyDLOrMorthDown ::
+  ( ServiceFlow m r,
+    TryException m
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  VerifyDLReq ->
+  m (ProviderOutcome DLRespWithRemPriorityList)
+verifyDLOrMorthDown merchantOpCityId req = do
+  merchantServiceUsageConfig <-
+    getOneConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
+      >>= fromMaybeM (MerchantServiceUsageConfigNotFound merchantOpCityId.getId)
+  tryProviders "DL" merchantServiceUsageConfig.verificationProvidersPriorityList $ \provider restProviders ->
+    case provider of
+      VT.MorthV2 -> do
+        serviceConfig <- getServiceConfig merchantOpCityId provider
+        resp <- Verification.verifyDLMorthV2 serviceConfig req
+        pure $ DLRespWithRemPriorityList resp restProviders
+      _ -> do
+        res <- Verification.verifyDL (getServiceConfig merchantOpCityId) [provider] req
+        pure $ DLRespWithRemPriorityList res.verifyDLResp restProviders
+
+-- | Ask only MorthV2 about a DL: for the retry of a request made while MoRTH was down. No provider is left
+--   after it, so the answer doesn't fall back to another one.
+verifyDLWithMorthOnly ::
+  ( ServiceFlow m r,
+    TryException m
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  VerifyDLReq ->
+  m (ProviderOutcome DLRespWithRemPriorityList)
+verifyDLWithMorthOnly merchantOpCityId req =
+  tryProviders "DL" [VT.MorthV2] $ \provider _ -> do
+    serviceConfig <- getServiceConfig merchantOpCityId provider
+    resp <- Verification.verifyDLMorthV2 serviceConfig req
+    pure $ DLRespWithRemPriorityList resp []
+
+-- | 'verifyDLWithMorthOnly' for an RC.
+verifyRCWithMorthOnly ::
+  ( ServiceFlow m r,
+    TryException m
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  VerifyRCReq ->
+  m (ProviderOutcome RCRespWithRemPriorityList)
+verifyRCWithMorthOnly merchantOpCityId req =
+  tryProviders "RC" [VT.MorthV2] $ \provider _ -> do
+    serviceConfig <- getServiceConfig merchantOpCityId provider
+    resp <- Verification.verifyRCMorthV2 serviceConfig req
+    pure $ RCRespWithRemPriorityList resp []
+
+-- | Ask the providers in order until one takes the request. The kernel's own fallback hides why a provider
+--   failed, so the providers are asked one at a time here.
+tryProviders ::
+  (MonadFlow m, TryException m) =>
+  Text ->
+  [VerificationService] ->
+  (VerificationService -> [VerificationService] -> m a) ->
+  m (ProviderOutcome a)
+tryProviders docName providers askProvider = go False providers
+  where
+    go True [] = pure MorthDown
+    go False [] = throwError $ InternalError $ "Not able to verify the " <> docName <> " with all the configured providers: " <> show providers
+    go morthDown (provider : restProviders) =
+      withTryCatch ("verify" <> docName) (askProvider provider restProviders) >>= \case
+        Right res -> pure $ ProviderAnswered res
+        Left err -> do
+          let providerDown = provider == VT.MorthV2 && isMorthOutage err
+          logWarning $ "verify" <> docName <> " failed with provider " <> show provider <> ", isMorthOutage: " <> show providerDown
+          go (morthDown || providerDown) restProviders
+
+-- | MoRTH itself failed (a 5xx, or it couldn't be reached), as opposed to refusing the request: a wrong number,
+--   an expired key or the daily limit won't be fixed by asking again.
+isMorthOutage :: SomeException -> Bool
+isMorthOutage err
+  | Just (ExternalAPICallError _ _ clientError) <- fromException err = case clientError of
+    Servant.FailureResponse _ response -> HTTP.statusCode (Servant.responseStatusCode response) >= 500
+    Servant.ConnectionError _ -> True
+    _ -> False
+  | Just morthError <- fromException err = case morthError of
+    MorthV2InternalServerError -> True
+    MorthV2RequestProcessingFailed -> True
+    MorthV2UnknownError status _ -> maybe False (\code -> code >= 500 && code < 600) (firstNumber status)
+    _ -> False
+  | otherwise = False
+  where
+    -- The status is the shown JSON value: a string or a number.
+    firstNumber :: Text -> Maybe Int
+    firstNumber = readMaybe . T.unpack . T.takeWhile isDigit . T.dropWhile (not . isDigit)
 
 verifyBankAccountAsync ::
   ServiceFlow m r =>
@@ -193,6 +297,47 @@ verifyRC ::
   VerifyRCReq ->
   m RCRespWithRemPriorityList
 verifyRC _ merchantOptCityId useCategoryBasedPriority mbRemPriorityList mbVehicleCategory req = do
+  (providers, reqWithToken) <- prepareRCRequest merchantOptCityId useCategoryBasedPriority mbRemPriorityList mbVehicleCategory req
+  Verification.verifyRC (getServiceConfig merchantOptCityId) providers reqWithToken
+
+-- | 'verifyRC' with the city's providers, but tells a MoRTH outage apart from other failures.
+verifyRCOrMorthDown ::
+  ( ServiceFlow m r,
+    CoreMetrics m,
+    HasField "ttenTokenCacheExpiry" r Seconds,
+    TryException m
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Bool ->
+  Maybe DVC.VehicleCategory ->
+  VerifyRCReq ->
+  m (ProviderOutcome RCRespWithRemPriorityList)
+verifyRCOrMorthDown merchantOptCityId useCategoryBasedPriority mbVehicleCategory req = do
+  (providers, reqWithToken) <- prepareRCRequest merchantOptCityId useCategoryBasedPriority Nothing mbVehicleCategory req
+  tryProviders "RC" providers $ \provider restProviders ->
+    case provider of
+      VT.MorthV2 -> do
+        serviceConfig <- getServiceConfig merchantOptCityId provider
+        resp <- Verification.verifyRCMorthV2 serviceConfig reqWithToken
+        pure $ RCRespWithRemPriorityList resp restProviders
+      _ -> do
+        res <- Verification.verifyRC (getServiceConfig merchantOptCityId) [provider] reqWithToken
+        pure $ RCRespWithRemPriorityList res.verifyRCResp restProviders
+
+-- | The providers to ask about an RC, in order, and the request with the Tten token when Tten is one of them.
+prepareRCRequest ::
+  ( ServiceFlow m r,
+    CoreMetrics m,
+    HasField "ttenTokenCacheExpiry" r Seconds,
+    TryException m
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Bool ->
+  Maybe [VerificationService] ->
+  Maybe DVC.VehicleCategory ->
+  VerifyRCReq ->
+  m ([VerificationService], VerifyRCReq)
+prepareRCRequest merchantOptCityId useCategoryBasedPriority mbRemPriorityList mbVehicleCategory req = do
   let (providerKey :: ProviderLookUpKey) = fromMaybe CAR $ getProviderKeyFromVehicleCategory mbVehicleCategory req.udinNo
   finalVerificationProviderPriorityList <-
     case mbRemPriorityList of
@@ -216,8 +361,7 @@ verifyRC _ merchantOptCityId useCategoryBasedPriority mbRemPriorityList mbVehicl
         token <- getOrCreateTtenToken merchantOptCityId
         return (Just token)
       else return Nothing
-  let reqWithToken = req {token = mbToken'}
-  Verification.verifyRC (getServiceConfig merchantOptCityId) finalVerificationProviderPriorityList reqWithToken
+  pure (finalVerificationProviderPriorityList, req {token = mbToken'})
   where
     getOrCreateTtenToken :: (ServiceFlow m r, CoreMetrics m, HasField "ttenTokenCacheExpiry" r Seconds) => Id DMOC.MerchantOperatingCity -> m Text
     getOrCreateTtenToken merchantOpCityId = do

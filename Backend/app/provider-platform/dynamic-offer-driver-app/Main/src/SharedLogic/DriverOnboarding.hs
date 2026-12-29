@@ -59,6 +59,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Merchant as DTM
 import qualified Domain.Types.MerchantMessage as DMM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.MorthVerification as DMorth
 import Domain.Types.Person
 import qualified Domain.Types.Person as Person
 import Domain.Types.TranslationKey (storedText)
@@ -793,6 +794,26 @@ makeHVVerificationReqRecord DHV.HyperVergeVerification {..} =
       verificaitonResponse = hypervergeResponse,
       ..
     }
+
+-- | The statuses of a MoRTH request that is being retried because MoRTH was down, and of one we gave up on.
+morthRetryingStatus, morthRetryFailedStatus :: Text
+morthRetryingStatus = "source_down_retrying"
+morthRetryFailedStatus = "source_down_failed"
+
+-- | Only a MoRTH row that waits for a retry, or ran out of retries, says something about a submit's progress:
+--   MoRTH answers at once, so any other row is a log of an answer that is already saved on the document.
+makeMorthVerificationReqRecord :: DMorth.MorthVerification -> Maybe VerificationReqRecord
+makeMorthVerificationReqRecord DMorth.MorthVerification {documentImageId1 = mbDocumentImageId1, imageExtractionValidation = mbImageExtractionValidation, requestId = mbRequestId, ..} = do
+  guard $ status `elem` [morthRetryingStatus, morthRetryFailedStatus]
+  documentImageId1 <- mbDocumentImageId1
+  Just $
+    VerificationReqRecord
+      { id = id.getId,
+        requestId = fromMaybe id.getId mbRequestId,
+        verificaitonResponse = morthResponse,
+        imageExtractionValidation = fromMaybe DIdfy.Skipped mbImageExtractionValidation,
+        ..
+      }
 
 -- | Dedupe key for getTask pulls, per verification requestId — every pull path shares it, so a row is
 --   pulled at most once per 'getTaskPullWindow'.
