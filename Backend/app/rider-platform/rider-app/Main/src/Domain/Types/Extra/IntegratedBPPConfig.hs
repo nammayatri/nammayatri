@@ -42,7 +42,9 @@ data DIRECTConfig = DIRECTConfig
     -- (the default) means unbounded -- fine for almost every operator. Only needed when this
     -- operator's gtfs_id has GIMS's repeater automation enabled, since that's the only case
     -- where an `upcoming` waybill can be real and far in the future.
-    checkAheadDaysSchedule :: Maybe Int
+    checkAheadDaysSchedule :: Maybe Int,
+    -- | gps-processor's address, for live route traffic. Nothing (the default) turns traffic off.
+    gpsProcessorUrl :: Maybe BaseUrl
   }
   deriving stock (Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)
@@ -127,7 +129,9 @@ data ONDCBecknConfig = ONDCBecknConfig
     busBlockExpiryTime :: Maybe Seconds,
     busBlockMaxLimit :: Maybe Int,
     checkAheadDaysSchedule :: Maybe Int,
-    qrEncoding :: Maybe QREncoding
+    qrEncoding :: Maybe QREncoding,
+    -- | gps-processor's address, for live route traffic. Nothing (the default) turns traffic off.
+    gpsProcessorUrl :: Maybe BaseUrl
   }
   deriving stock (Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)
