@@ -130,6 +130,7 @@ RiderConfig:
       derive: "Eq"
       cardEnabled: Maybe Bool
       maxRoutes: Maybe Int
+      maxFavouriteRoutes: Maybe Int
       maxWindowMins: Maybe Int
       routeBatchSize: Maybe Int
       maxShardsPerRoute: Maybe Int

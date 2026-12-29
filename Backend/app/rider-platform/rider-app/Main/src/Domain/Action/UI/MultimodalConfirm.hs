@@ -51,6 +51,7 @@ module Domain.Action.UI.MultimodalConfirm
     postMultimodalUpdateBusLocation,
     postStoreTowerInfo,
     getMultimodalTrackStopRoutes,
+    postMultimodalFavouriteBusUpcoming,
   )
 where
 
@@ -85,6 +86,7 @@ import qualified Domain.Action.UI.Feedback as DFeedback
 import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
 import qualified Domain.Action.UI.Person as Fields
+import qualified Domain.Action.UI.SavedReqLocation as DSavedReqLocation
 import qualified Domain.Types.CancellationReason as SCR
 import qualified Domain.Types.Common as DTrip
 import qualified Domain.Types.DepotManager as Fields
@@ -113,6 +115,7 @@ import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.RouteDetails as RD
 import qualified Domain.Types.RouteStopMapping as DRSM
 import Domain.Types.RouteStopTimeTable (SourceType (..))
+import qualified Domain.Types.SavedReqLocation as DSRL
 import qualified Domain.Types.Station as DStation
 import qualified Domain.Types.VehicleActionHistory
 import qualified Domain.Types.VehicleSeatLayoutMapping as Fields
@@ -136,6 +139,8 @@ import Kernel.Streaming.Kafka.Producer.Types
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Id
+import qualified Kernel.Types.TimeBound as DTB
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
 import Kernel.Utils.TH
@@ -193,6 +198,7 @@ import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSearchRequestLite
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RouteDetails as QRouteDetails
+import qualified Storage.Queries.SavedReqLocation as QSavedReqLocation
 import qualified Storage.Queries.VehicleActionHistory as QVAH
 import System.Environment (lookupEnv)
 import System.IO.Unsafe (unsafePerformIO)
@@ -3764,3 +3770,61 @@ getMultimodalTrackStopRoutes (mbPersonId, _merchantId) stopCode mbAllowClusters 
             serviceTierName = (.shortName) <$> lookup serviceTier frfsTierMap,
             eta = enrichedEta
           }
+
+postMultimodalFavouriteBusUpcoming ::
+  ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  ApiTypes.FavouriteBusUpcomingReq ->
+  Environment.Flow [ApiTypes.FavouriteBusUpcomingResp]
+postMultimodalFavouriteBusUpcoming (mbPersonId, _merchantId) req = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
+  favourites <- take (DSavedReqLocation.maxFavouriteRoutesOf riderConfig) <$> QSavedReqLocation.findAllFavouriteBusByRiderId personId
+  integratedBPPConfig <-
+    fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe
+      =<< SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  now <- getCurrentTime
+  let nowUnix = floor (utcTimeToPOSIXSeconds now) :: Integer
+      userPos = LatLong req.userLat req.userLon
+      firstEtaAt stopCode etaEntries = listToMaybe (sortOn (.arrivalTimeUnix) (filter (\etaEntry -> etaEntry.stopCode == stopCode && etaEntry.arrivalTimeUnix >= nowUnix) etaEntries))
+      awaitEta label etaFork = L.await Nothing etaFork >>= either (\err -> logError ("FAV_BUS_UPCOMING_" <> label <> "_FAILED err=" <> show err) >> pure Nothing) pure
+  flip mapConcurrently [(favRouteCode, favourite.fromStopCode) | favourite <- (favourites :: [DSRL.SavedReqLocation]), Just favRouteCode <- [favourite.routeCode]] $ \(favRouteCode, mbSavedStopCode) -> do
+    mbStop <-
+      withTryCatch "FavouriteBusUpcoming:stops" (pickFavouriteRouteStop mbSavedStopCode req.stopCode userPos now <$> OTPRest.getRouteStopMappingByRouteCode favRouteCode integratedBPPConfig)
+        >>= either (\err -> logError ("FAV_BUS_UPCOMING_STOPS_FAILED route=" <> favRouteCode <> " err=" <> show err) >> pure Nothing) pure
+    mbEta <- case mbStop of
+      Nothing -> pure Nothing
+      Just stop -> do
+        liveFork <-
+          awaitableFork "postMultimodalFavouriteBusUpcoming->live" $ do
+            busesForRoutes <- CQMMB.getBusesForRoutes [favRouteCode] integratedBPPConfig
+            pure $ firstEtaAt stop.stopCode [etaEntry | routeWithBuses <- busesForRoutes, bus <- routeWithBuses.buses, etaEntry <- fromMaybe [] bus.busData.eta_data]
+        scheduleFork <-
+          awaitableFork "postMultimodalFavouriteBusUpcoming->schedules" $
+            firstEtaAt stop.stopCode . concatMap (.eta) <$> OTPRest.getRouteBusSchedule favRouteCode Nothing integratedBPPConfig
+        mbLive <- awaitEta ("LIVE route=" <> favRouteCode) liveFork
+        mbSchedule <- awaitEta ("SCHEDULE route=" <> favRouteCode) scheduleFork
+        pure $ ((,True) <$> mbLive) <|> ((,False) <$> mbSchedule)
+    pure
+      ApiTypes.FavouriteBusUpcomingResp
+        { routeCode = favRouteCode,
+          stopCode = (.stopCode) <$> mbStop,
+          stopName = (.stopName) <$> mbStop,
+          eta = (\(etaEntry, _) -> fromInteger (etaEntry.arrivalTimeUnix - nowUnix)) <$> mbEta,
+          isLive = snd <$> mbEta
+        }
+
+pickFavouriteRouteStop :: Maybe Text -> Maybe Text -> LatLong -> UTCTime -> [DRSM.RouteStopMapping] -> Maybe DRSM.RouteStopMapping
+pickFavouriteRouteStop mbSavedStopCode mbRequestStopCode userPos now routeStops =
+  find (\stop -> Just stop.stopCode == mbSavedStopCode && stop.unserviceable /= Just True) stops
+    <|> find (\stop -> Just stop.stopCode == mbRequestStopCode) stops
+    <|> nearestStop
+  where
+    stops = DTB.findBoundedDomain routeStops now ++ filter (\stop -> stop.timeBounds == DTB.Unbounded) routeStops
+    pickable = zip [0 :: Int ..] (sortOn (.sequenceNum) (filter (\stop -> stop.unserviceable /= Just True) stops))
+    lastIdx = length pickable - 1
+    nearestStop = do
+      (nearestIdx, nearest) <- listToMaybe (sortOn (distanceBetweenInMeters userPos . (.stopPoint) . snd) pickable)
+      if nearestIdx == lastIdx && lastIdx > 0 then lookup (lastIdx - 1) pickable else Just nearest

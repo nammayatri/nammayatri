@@ -98,14 +98,14 @@ types:
     startTime: Maybe UTCTime
     endTime: Maybe UTCTime
     createdAt: UTCTime
-    merchantOperatingCityName: Maybe Text
+    merchantOperatingCityName: "Maybe !Text"
     paymentOrderShortId: Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder)
-    result: Maybe Text # for backward compatibility hardcoding to Success in response
+    result: "Maybe !Text" # for backward compatibility hardcoding to Success in response
     isSingleMode: Maybe Bool
     offer: Maybe CumulativeOfferResp
     boardingConfirmationRequired: Maybe Bool
     boardingDistanceFromBusMeters: Maybe Double
-    boardingConfirmationReason: Maybe Text
+    boardingConfirmationReason: "Maybe !Text"
     derive: "Show"
 
   TicketListScope:
@@ -116,7 +116,7 @@ types:
     live: "[JourneyInfoResp]"
     upcoming: "[JourneyInfoResp]"
     past: "[PastTicketSummary]"
-    nextCursor: Maybe Text
+    nextCursor: "Maybe !Text"
 
   PastTicketSummary:
     journeyId: Id Journey
@@ -126,8 +126,8 @@ types:
     isSingleMode: Maybe Bool
     validUntil: Maybe UTCTime
     paymentOrderShortId: Kernel.Prelude.Maybe (Kernel.Types.Id.ShortId Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder)
-    fromStopName: Maybe Text
-    toStopName: Maybe Text
+    fromStopName: "Maybe !Text"
+    toStopName: "Maybe !Text"
     farePaid: Maybe PriceAPIEntity
     passApplied: Bool
     legs: "[TicketLegSummary]"
@@ -138,7 +138,7 @@ types:
 
   BusTicketLegSummary:
     order: Int
-    routeName: Maybe Text
+    routeName: "Maybe !Text"
     serviceTierType: Maybe ServiceTierType
 
   MetroTicketLegSummary:
@@ -146,12 +146,12 @@ types:
     routes: "[MetroTicketRouteSummary]"
 
   MetroTicketRouteSummary:
-    lineColor: Maybe Text
-    lineColorCode: Maybe Text
+    lineColor: "Maybe !Text"
+    lineColorCode: "Maybe !Text"
 
   SubwayTicketLegSummary:
     order: Int
-    trainNumber: Maybe Text
+    trainNumber: "Maybe !Text"
     serviceTierType: Maybe ServiceTierType
 
   WalkTicketLegSummary:
@@ -170,7 +170,7 @@ types:
     vehiclePositions: "[VehiclePosition]"
     userPosition: Maybe LatLong
     mode: MultimodalTravelMode
-    fleetNo: Maybe Text
+    fleetNo: "Maybe !Text"
 
   JourneyStatusResp:
     journeyStatus: Domain.Types.Journey.JourneyStatus
@@ -241,7 +241,7 @@ types:
   JourneyBookingPaymentStatus:
     journeyId: Id Journey
     paymentOrder: Maybe PaymentOrder
-    gatewayReferenceId: Maybe Text
+    gatewayReferenceId: "Maybe !Text"
 
   PaymentFareUpdate:
     journeyLegOrder: Int
@@ -256,7 +256,7 @@ types:
   JourneyFeedBackForm:
     rating: Maybe Int
     rateTravelMode: [RateMultiModelTravelModes]
-    additionalFeedBack: Maybe Text
+    additionalFeedBack: "Maybe !Text"
 
   MultimodalUserPreferences:
     allowedTransitModes: [MultimodalTravelMode]
@@ -290,9 +290,9 @@ types:
     purchasedPassPaymentId: Maybe (Id PurchasedPassPayment)
 
   JourneyConfirmResp:
-    result: Text
+    result: "!Text"
     orderSdkPayload: Maybe CreateOrderResp
-    gatewayReferenceId: Maybe Text
+    gatewayReferenceId: "Maybe !Text"
     # Only set when the confirm carried skipCreateOrderCall. The gateway's own request payload,
     # built through the same mkCreateOrderReq a real session call goes through, so whoever opens
     # the order under our stored order short id sends exactly what we would have sent.
@@ -308,29 +308,29 @@ types:
     bookingStatus: FRFSTicketBookingStatus
 
   TransportRoute:
-    cd: Text
-    sN: Text
-    lN: Text
+    cd: "!Text"
+    sN: "!Text"
+    lN: "!Text"
     dTC: Maybe Int
     stC: Maybe Int
-    vt: Text
+    vt: "!Text"
     st: Maybe ServiceTierType
-    stn: Maybe Text
+    stn: "Maybe !Text"
     sst: Maybe [ServiceSubType]
-    clr: Maybe Text
-    tid: Maybe Text
+    clr: "Maybe !Text"
+    tid: "Maybe !Text"
     ibc: Id IntegratedBPPConfig
     derive': "Generic, ToSchema"
 
   TransportStation:
-    cd: Text
-    nm: Text
+    cd: "!Text"
+    nm: "!Text"
     lt: Double
     ln: Double
-    vt: Text
-    ad: Maybe Text
-    rgn: Maybe Text
-    hin: Maybe Text
+    vt: "!Text"
+    ad: "Maybe !Text"
+    rgn: "Maybe !Text"
+    hin: "Maybe !Text"
     sgstdDest: Maybe [SuggestedStations]
     gj: Maybe Value
     gi: Maybe [Gate]
@@ -338,15 +338,15 @@ types:
     # lty: GTFS location_type — "0" platform, "1" station. The app lists
     # stations and hides the platforms beneath them, and sends the station code
     # in search. psc: the station a platform belongs to, for that grouping.
-    lty: Maybe Text
-    psc: Maybe Text
+    lty: "Maybe !Text"
+    psc: "Maybe !Text"
     # pf: platform label of a boarding stop; absent for a station.
-    pf: Maybe Text
+    pf: "Maybe !Text"
     derive': "Generic, ToSchema"
 
   TransportRouteStopMapping:
-    rc: Text
-    sc: Text
+    rc: "!Text"
+    sc: "!Text"
     sn: Int
     ibc: Id IntegratedBPPConfig
     derive': "Generic, ToSchema"
@@ -355,15 +355,15 @@ types:
     rs: [TransportRoute]
     ss: [TransportStation]
     rsm: [TransportRouteStopMapping]
-    ptcv: Text
-    eligiblePassIds: Maybe [Text]
+    ptcv: "!Text"
+    eligiblePassIds: "Maybe [!Text]"
     isHistoric: Bool
     scheduleBasedActiveTrip: Bool
     waybillStatus: Maybe WaybillStatus
     derive': "Generic, ToSchema"
 
   BlockedVehiclesResp:
-    blockedVehicleNumbers: "[Text]"
+    blockedVehicleNumbers: "[!Text]"
 
   UpdatePaymentOrderReq:
     quantity: Int
@@ -409,35 +409,35 @@ types:
     lon: Double
 
   ScheduledVehicleInfo:
-    vehicleNumber: Text
-    vehicleTagNumber: Maybe Text
+    vehicleNumber: "!Text"
+    vehicleTagNumber: "Maybe !Text"
     vehicleVariant: Maybe BusVehicleVariant
-    tripId: Maybe Text
+    tripId: "Maybe !Text"
     isActiveTrip: Maybe Bool
     serviceTierType: ServiceTierType
-    serviceTierName: Maybe Text
+    serviceTierName: "Maybe !Text"
     locationUTCTimestamp: Maybe UTCTime
     eta: Maybe [BusStopETA]
     position: Maybe LatLong
     serviceSubTypes: "Maybe [ServiceSubType]"
     availableSeats: Maybe Int
     seatSelectionType: Maybe SeatSelectionType
-    vehicleTags: "[Text]" # The bus's SHOW_ vehicle tags without the prefix, upper case, e.g. ["WOMEN_SPECIAL"]; the app maps them to labels
+    vehicleTags: "[!Text]" # The bus's SHOW_ vehicle tags without the prefix, upper case, e.g. ["WOMEN_SPECIAL"]; the app maps them to labels
 
   LiveVehicleInfo:
-    number: Text
-    vehicleTagNumber: Maybe Text
+    number: "!Text"
+    vehicleTagNumber: "Maybe !Text"
     vehicleVariant: Maybe BusVehicleVariant
-    currentTripId: Maybe Text
+    currentTripId: "Maybe !Text"
     serviceTierType: ServiceTierType
-    serviceTierName: Maybe Text
+    serviceTierName: "Maybe !Text"
     locationUTCTimestamp: UTCTime
     eta: "Maybe [BusStopETA]"
     position: LatLong
     serviceSubTypes: "Maybe [ServiceSubType]"
     seatSelectionType: Maybe SeatSelectionType
     isUpcomingTrip: Maybe Bool
-    previousRouteId: Maybe Text
+    previousRouteId: "Maybe !Text"
     bearing: Maybe Int
     availableSeats: Maybe Int
     occupiedSeats: Maybe Int
@@ -448,11 +448,11 @@ types:
     isLive: Bool
 
   RouteWithLiveVehicle:
-    routeCode: Text
-    routeShortName: Text
-    routeTag: Maybe Text
-    overrideSourceStopCode: Maybe Text
-    overrideDestinationStopCode: Maybe Text
+    routeCode: "!Text"
+    routeShortName: "!Text"
+    routeTag: "Maybe !Text"
+    overrideSourceStopCode: "Maybe !Text"
+    overrideDestinationStopCode: "Maybe !Text"
     liveVehicles: [LiveVehicleInfo]
     schedules: [ScheduledVehicleInfo]
 
@@ -461,17 +461,17 @@ types:
     routeWithLiveVehicles: [RouteWithLiveVehicle]
 
   EffectiveStops:
-    requestedSourceStop: Text
-    requestedDestinationStop: Text
-    effectiveSourceStop: Text
-    effectiveDestinationStop: Text
+    requestedSourceStop: "!Text"
+    requestedDestinationStop: "!Text"
+    effectiveSourceStop: "!Text"
+    effectiveDestinationStop: "!Text"
     sourceStopNameChanged: Bool
     destStopNameChanged: Bool
 
   RouteServiceabilityResp:
     legs: [LegRouteWithLiveVehicle]
     effectiveStops: Maybe EffectiveStops
-    alternateRouteCodes: "Maybe [Text]"
+    alternateRouteCodes: "Maybe [!Text]"
     pickEnabled: Maybe Bool
     availableDates: Maybe [Day]
 
@@ -498,11 +498,11 @@ types:
   AvailableRoute:
     source: SourceType
     quoteId: Maybe (Id FRFSQuote)
-    serviceTierName: Maybe Text
+    serviceTierName: "Maybe !Text"
     serviceTierType: ServiceTierType
-    routeCode: Text
-    routeShortName: Text
-    routeLongName: Text
+    routeCode: "!Text"
+    routeShortName: "!Text"
+    routeLongName: "!Text"
     routeTimings: "[Seconds]"
 
   SwitchRouteReq:
@@ -539,17 +539,29 @@ types:
     towerInfo: [TowerInfo]
 
   PassingVehicleInfo:
-    vehicleNumber: Text
+    vehicleNumber: "!Text"
     serviceTierType: ServiceTierType
-    serviceTierName: Maybe Text
+    serviceTierName: "Maybe !Text"
     eta: BusStopETA
 
   PassingRoutes:
-    routeCode: Text
-    routeShortName: Text
+    routeCode: "!Text"
+    routeShortName: "!Text"
     liveVehicles: [PassingVehicleInfo]
     schedules: [PassingVehicleInfo]
     isLastStop: Bool
+
+  FavouriteBusUpcomingReq:
+    userLat: Double
+    userLon: Double
+    stopCode: Maybe Text
+
+  FavouriteBusUpcomingResp:
+    routeCode: "!Text"
+    stopCode: "Maybe !Text"
+    stopName: "Maybe !Text"
+    eta: Maybe Int
+    isLive: Maybe Bool
 
 apis:
   - POST:
@@ -956,3 +968,11 @@ apis:
         serviceTier: ServiceTierType
       response:
         type: "[PassingRoutes]"
+
+  - POST:
+      endpoint: /multimodal/favouriteBus/upcoming
+      auth: TokenAuth
+      request:
+        type: FavouriteBusUpcomingReq
+      response:
+        type: "[FavouriteBusUpcomingResp]"
