@@ -455,7 +455,12 @@ getFare riderId vehicleType serviceTier integratedBPPConfigId merchantId merchan
   logDebug $ "Serviceable Fare Products Debug: " <> show serviceableFareProducts
   logDebug $ "Route Code Debug: " <> routeCode <> " Debug Service Tier: " <> show serviceTier
   integratedBPPConfig <- SIBC.findIntegratedBPPConfigById integratedBPPConfigId
-  mapM (buildFRFSFare riderId vehicleType merchantId merchantOperatingCityId routeCode startStopCode endStopCode integratedBPPConfig) serviceableFareProducts
+  flip mapMaybeM serviceableFareProducts $ \fareProduct ->
+    withTryCatch "getFare:buildFRFSFare" (buildFRFSFare riderId vehicleType merchantId merchantOperatingCityId routeCode startStopCode endStopCode integratedBPPConfig fareProduct) >>= \case
+      Left err -> do
+        logError $ "Skipping fare product " <> fareProduct.id.getId <> " of route " <> routeCode <> ": " <> show err
+        pure Nothing
+      Right fare -> pure (Just fare)
 
 buildFRFSFare :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r) => Id DP.Person -> Spec.VehicleCategory -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Text -> Text -> IntegratedBPPConfig -> FRFSRouteFareProduct -> m FRFSFare
 buildFRFSFare _riderId _vehicleType _merchantId _merchantOperatingCityId routeCode startStopCode endStopCode integratedBPPConfig fareProduct = do
@@ -652,34 +657,38 @@ getFareThroughGTFS _riderId vehicleType serviceTier integratedBPPConfig _merchan
                   else pure Nothing
               let fares = selectStageFaresForRoute mbRouteTag candidateStageFares
               logStageFareRouteTagFallbacks vehicleType merchantOperatingCityId (max 0 adjustedStage) routeCode mbRouteTag candidateStageFares fares
-              forM fares $ \fare -> do
-                vehicleServiceTier <- QFRFSVehicleServiceTier.findById fare.vehicleServiceTierId >>= fromMaybeM (InternalError $ "FRFS Vehicle Service Tier Not Found " <> fare.vehicleServiceTierId.getId)
-                let price = Price {amountInt = roundToIntegral (fare.amount + fromMaybe 0 fare.cessCharge), amount = fare.amount + fromMaybe 0 fare.cessCharge, currency = fare.currency}
-                return $
-                  FRFSFare
-                    { farePolicyId = Nothing,
-                      categories =
-                        [ FRFSTicketCategory
-                            { category = ADULT,
-                              price = price,
-                              offeredPrice = price,
-                              bppItemId = getProviderName integratedBPPConfig,
-                              eligibility = True
-                            }
-                        ],
-                      fareDetails = Nothing,
-                      vehicleServiceTier =
-                        FRFSVehicleServiceTier
-                          { serviceTierType = vehicleServiceTier._type,
-                            serviceTierProviderCode = vehicleServiceTier.providerCode,
-                            serviceTierShortName = vehicleServiceTier.shortName,
-                            serviceTierDescription = vehicleServiceTier.description,
-                            serviceTierLongName = vehicleServiceTier.longName,
-                            isAirConditioned = vehicleServiceTier.isAirConditioned
-                          },
-                      fareQuoteId = Nothing,
-                      fareQuoteType = Nothing
-                    }
+              flip mapMaybeM fares $ \fare ->
+                QFRFSVehicleServiceTier.findById fare.vehicleServiceTierId >>= \case
+                  Nothing -> do
+                    logError $ "FRFS Vehicle Service Tier Not Found " <> fare.vehicleServiceTierId.getId <> ", skipping its stage fare for route " <> routeCode
+                    pure Nothing
+                  Just vehicleServiceTier -> do
+                    let price = Price {amountInt = roundToIntegral (fare.amount + fromMaybe 0 fare.cessCharge), amount = fare.amount + fromMaybe 0 fare.cessCharge, currency = fare.currency}
+                    return . Just $
+                      FRFSFare
+                        { farePolicyId = Nothing,
+                          categories =
+                            [ FRFSTicketCategory
+                                { category = ADULT,
+                                  price = price,
+                                  offeredPrice = price,
+                                  bppItemId = getProviderName integratedBPPConfig,
+                                  eligibility = True
+                                }
+                            ],
+                          fareDetails = Nothing,
+                          vehicleServiceTier =
+                            FRFSVehicleServiceTier
+                              { serviceTierType = vehicleServiceTier._type,
+                                serviceTierProviderCode = vehicleServiceTier.providerCode,
+                                serviceTierShortName = vehicleServiceTier.shortName,
+                                serviceTierDescription = vehicleServiceTier.description,
+                                serviceTierLongName = vehicleServiceTier.longName,
+                                isAirConditioned = vehicleServiceTier.isAirConditioned
+                              },
+                          fareQuoteId = Nothing,
+                          fareQuoteType = Nothing
+                        }
             _ -> return [] -- No stage information available
         _ -> return [] -- Start or end stop not found in trip
     Nothing -> return [] -- Trip details not found

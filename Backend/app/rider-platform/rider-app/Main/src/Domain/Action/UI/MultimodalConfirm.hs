@@ -94,6 +94,8 @@ import qualified Domain.Types.DeviceVehicleMapping as Fields
 import qualified Domain.Types.Estimate as DEstimate
 import qualified Domain.Types.EstimateStatus as DEst
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
+import qualified Domain.Types.FRFSQuoteCategory as DFRFSQuoteCategory
+import Domain.Types.FRFSQuoteCategoryType (FRFSQuoteCategoryType (ADULT))
 import qualified Domain.Types.FRFSRouteDetails
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingFeedback as Fields
@@ -1000,6 +1002,21 @@ getMultimodalUserPreferences ::
   )
 getMultimodalUserPreferences (mbPersonId, _merchantId) = do
   personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  withTryCatch "getMultimodalUserPreferences:cacheRead" (Redis.get (multimodalUserPreferencesCacheKey personId)) >>= \case
+    Right (Just cachedPreferences) -> pure cachedPreferences
+    _ -> do
+      preferences <- fetchMultimodalUserPreferences personId
+      void $ withTryCatch "getMultimodalUserPreferences:cacheWrite" (Redis.setExp (multimodalUserPreferencesCacheKey personId) preferences multimodalUserPreferencesCacheExpiry)
+      pure preferences
+
+multimodalUserPreferencesCacheKey :: Kernel.Types.Id.Id Domain.Types.Person.Person -> Text
+multimodalUserPreferencesCacheKey personId = "multimodal:userPreferences:" <> personId.getId
+
+multimodalUserPreferencesCacheExpiry :: Redis.ExpirationTime
+multimodalUserPreferencesCacheExpiry = 300
+
+fetchMultimodalUserPreferences :: Kernel.Types.Id.Id Domain.Types.Person.Person -> Environment.Flow API.Types.UI.MultimodalConfirm.MultimodalUserPreferences
+fetchMultimodalUserPreferences personId = do
   multimodalUserPreferences <- QMP.findByPersonId personId
   --TODO: handle case when post updates this to almost blank case
   case multimodalUserPreferences of
@@ -1067,6 +1084,7 @@ postMultimodalUserPreferences (mbPersonId, merchantId) multimodalUserPreferences
                 updatedAt = now
               }
       QMP.create newPreferences
+  Redis.del (multimodalUserPreferencesCacheKey personId)
   pure Kernel.Types.APISuccess.Success
 
 -- TODO :: To be deprecated from UI @Khuzema
@@ -1909,7 +1927,8 @@ getMultimodalOrderSimilarJourneyLegs (mbPersonId, merchantId) journeyId legOrder
   let journeyLegsWithTransits = map (\leg -> (mkStationCodesFromRouteDetails leg.routeDetails, leg)) journeyLegs
       sortedJourneyLegsWithTransits = sortBy (\a b -> compare (fst a) (fst b)) journeyLegsWithTransits
       uniqueJourneyLegsWithTransits = nubBy (\a b -> fst a == fst b) sortedJourneyLegsWithTransits
-  journeyLegsInfo <- mapMaybeM (createLegOption person . snd) uniqueJourneyLegsWithTransits
+  openedLegQuoteFare <- getQuoteAdultFare journeyLeg.legPricingId
+  journeyLegsInfo <- mapMaybeM (createLegOption person openedLegQuoteFare . snd) uniqueJourneyLegsWithTransits
   return $ API.Types.UI.MultimodalConfirm.SimilarJourneyLegsResp {journeyLegsInfo, allLegsLoaded}
   where
     mkStationCodesFromRouteDetails :: [RD.RouteDetails] -> Text
@@ -1917,7 +1936,13 @@ getMultimodalOrderSimilarJourneyLegs (mbPersonId, merchantId) journeyId legOrder
       let stationCodes = catMaybes (map (.fromStopCode) routeDetails <> maybe [] (\el -> [el.toStopCode]) (JMTypes.safeTail routeDetails))
        in T.intercalate "-" stationCodes
 
-    createLegOption person leg = do
+    getQuoteAdultFare = \case
+      Nothing -> pure Nothing
+      Just quoteId -> do
+        quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId (Id quoteId)
+        pure $ find (\quoteCategory -> quoteCategory.category == ADULT) quoteCategories <&> (.price.amount)
+
+    createLegOption person openedLegQuoteFare leg = do
       now <- getCurrentTime
       let vehicleCategory = castTravelModeToVehicleCategory leg.mode
       let mbAgencyId = leg.agency >>= (.gtfsId)
@@ -1939,7 +1964,7 @@ getMultimodalOrderSimilarJourneyLegs (mbPersonId, merchantId) journeyId legOrder
             return $ listToMaybe tiers
           _ -> return Nothing
       return $
-        leg.estimatedMinFare <&> \fare ->
+        (leg.estimatedMinFare <|> (if leg.mode == DTrip.Metro then openedLegQuoteFare else Nothing)) <&> \fare ->
           JLU.JourneyLegOption
             { viaPoints = changeOverPoints,
               routeDetails = mapMaybe mkJourneyLegRouteDetails leg.routeDetails,
