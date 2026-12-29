@@ -54,6 +54,7 @@ module SharedLogic.CorporateShuttle.Trips
     sendManualTrips,
     sendTripsByIds,
     dropSessionRuns,
+    cancelOnDemandSeatOr,
     cancelSeatOrRun,
     tellRunSeatLeft,
     seatsOnRuns,
@@ -102,7 +103,6 @@ import qualified Domain.Types.CancellationReason as SCR
 import Domain.Types.Extra.CancellationReason (CancellationReasonCode (..))
 import qualified Domain.Types.Location as DL
 import Domain.Types.LocationAddress (LocationAddress (..))
-import qualified Domain.Types.LocationMapping as DLM
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -133,7 +133,6 @@ import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Confirm as SConfirm
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
-import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SharedRoute.Seats as Seats
@@ -145,7 +144,6 @@ import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.Location as QL
-import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
@@ -612,7 +610,8 @@ newSeat Ctx {..} trip sr mbReplaced = do
             vehicleCategory = becknCategoryOf tier,
             vehicleIconUrl = Nothing,
             area = Nothing,
-            navigationInstruction = Nothing
+            navigationInstruction = Nothing,
+            sharedRideFareRange = Nothing
           }
   quote <- OnSearch.buildQuote sr.id provider now sr deploymentVersion quoteInfo
   exophone <- SConfirm.findRandomExophone trip.merchantOperatingCityId
@@ -699,7 +698,7 @@ newLocation trip now point = do
       { id = locationId,
         lat = fromMaybe 0 (point >>= (.pointLat)),
         lon = fromMaybe 0 (point >>= (.pointLon)),
-        address = pointAddress ((.pointCode) <$> point) (point >>= (.pointName)),
+        address = Seats.pointAddress ((.pointCode) <$> point) (point >>= (.pointName)),
         createdAt = now,
         updatedAt = now,
         merchantId = Just trip.merchantId,
@@ -713,7 +712,7 @@ refreshLocation now location = \case
   Just point -> do
     let targetLat = fromMaybe 0 point.pointLat
         targetLon = fromMaybe 0 point.pointLon
-        targetAddress = pointAddress (Just point.pointCode) point.pointName
+        targetAddress = Seats.pointAddress (Just point.pointCode) point.pointName
     unless (location.lat == targetLat && location.lon == targetLon && location.address == targetAddress) $
       -- built whole rather than updated: Domain.Types.Location has another record with these field names
       QL.updateByPrimaryKey
@@ -727,10 +726,6 @@ refreshLocation now location = \case
             merchantId = location.merchantId,
             merchantOperatingCityId = location.merchantOperatingCityId
           }
-
--- | A stop's address: its name, and its code in the extras (where a seat is matched to the run's stops, Seats.stopCodeOf).
-pointAddress :: Maybe Text -> Maybe Text -> LocationAddress
-pointAddress code name = LocationAddress {street = Nothing, door = Nothing, city = Nothing, state = Nothing, country = Nothing, building = Nothing, areaCode = Nothing, area = name, ward = Nothing, placeId = Nothing, instructions = Nothing, title = name, extras = code}
 
 -- The runs on the driver platform -------------------------------------------------------------------------------------
 
@@ -881,7 +876,7 @@ sendRuns cityId date session driverOf rows = do
       let key = sharedRunKey spec.routeCode spec.tripId spec.serviceDate
           seats = [seat.booking | row <- riders, Just seat <- [row.seat], not (Seats.seatEnded seat.booking.status)]
       -- under "run:" + the run key: the run key alone is the driver platform's booking id, with its own stops under it
-      when (all (isNothing . (.bppBookingId)) seats) $ saveRunStops moc ("run:" <> key) spec
+      when (all (isNothing . (.bppBookingId)) seats) $ Seats.saveRunStops moc ("run:" <> key) spec.stops
       let joining = [b | b <- seats, isNothing b.bppBookingId]
       forM_ joining $ \booking -> sendSeatInit moc merchant booking spec
       -- a rider joined the run at a stop it did not have (or no longer had): the driver platform took this list of stops
@@ -889,7 +884,7 @@ sendRuns cityId date session driverOf rows = do
       whenJust (listToMaybe joining) $ \booking -> do
         codes <- mapMaybe Seats.stopCodeOf <$> Seats.runStops booking
         unless (all ((`elem` codes) . (.code)) spec.stops) $ do
-          saveRunStops moc ("run:" <> key) spec
+          Seats.saveRunStops moc ("run:" <> key) spec.stops
           tellRunChanged [b | b <- seats, isJust b.bppBookingId]
       pure (all (isNothing . (.bppBookingId)) seats)
 
@@ -935,36 +930,6 @@ riderStop trip = do
   minutes <- trip.stopTime >>= hhmmMinutes
   pure PlannedStop {code = fromMaybe (show lat <> "," <> show lon) trip.stopCode, name = trip.stopName, lat, lon, minutes}
 
--- | The run's stops, kept once under the run's key for its seats' booking status (the seats' one-way details read them):
--- location rows with the stop's code in the extras, mapped at orders 1..n. Left as they are when they say these stops.
-saveRunStops :: DMOC.MerchantOperatingCity -> Text -> SharedRunSpec -> Flow ()
-saveRunStops moc key spec = do
-  current <- QLM.getLatestStopsByEntityId' key
-  currentStops <- catMaybes <$> forM current (QL.findById . (.locationId))
-  -- numbered from 1 with no gaps (the last one aside), as the driver platform numbers a run it makes
-  let same = and (zipWith (==) (map DLM.order (take (length current - 1) current)) [1 ..]) && length currentStops == length spec.stops && and (zipWith sameStop currentStops spec.stops)
-  unless same $ do
-    now <- getCurrentTime
-    locations <- forM spec.stops $ \stop -> do
-      locationId <- generateGUID
-      pure
-        DL.Location
-          { id = locationId,
-            lat = stop.lat,
-            lon = stop.lon,
-            address = pointAddress (Just stop.code) stop.name,
-            createdAt = now,
-            updatedAt = now,
-            merchantId = Just moc.merchantId,
-            merchantOperatingCityId = Just moc.id
-          }
-    mapM_ QL.create locations
-    case reverse (map (.id) locations) of
-      lastId : restReversed -> SLM.syncStopMappings' key DLM.BOOKING (Just moc.merchantId) (Just moc.id) (reverse restReversed) lastId
-      [] -> pure ()
-  where
-    sameStop location stop = Seats.stopCodeOf location == Just stop.code && location.lat == stop.lat && location.lon == stop.lon
-
 -- | The seat's init to the driver platform, as a rider's confirm sends it (API.UI.Confirm), carrying the run: the first
 -- seat's init makes the run there, every seat's binds it to the run. The driver platform answers with on_init and the
 -- flow goes on as any booking's (on_init sends the confirm, on_confirm confirms the seat, the driver's assignment and
@@ -993,6 +958,19 @@ sendSeatInit moc merchant booking spec = do
     quoteExpired err = case fromException err of
       Just (BecknAPICallError _ e) -> e.code == toErrorCode (QuoteExpired "")
       _ -> False
+
+cancelOnDemandSeatOr :: DRB.Booking -> DCancel.CancelReq -> SBCR.CancellationSource -> Flow () -> Flow ()
+cancelOnDemandSeatOr booking req source cancelOther = do
+  onDemand <- Seats.isOnDemandSeat booking
+  if onDemand
+    then do
+      mbRide <- QRide.findActiveByRBId booking.id
+      when (isJust booking.bppBookingId) $ do
+        cancelRes <- DCancel.cancel booking mbRide req source
+        void . withShortRetry $ CallBPP.cancelV2 booking.merchantId cancelRes.bppUrl =<< ACLCancel.buildCancelReqV2 cancelRes (Just False)
+        SharedCancel.releaseCancellationLock booking.transactionId
+      Seats.cancelSeat booking mbRide source
+    else cancelOther
 
 -- | The rider leaves their seat: a seat the driver platform holds leaves its run there ('tellRunSeatLeft'), and the seat
 -- is cancelled here unless it was the run's last (the run's on_cancel cancels it then). A seat the driver platform has

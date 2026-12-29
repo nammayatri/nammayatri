@@ -159,6 +159,7 @@ transformToSearchReq req subscriptionId =
             quotesUnifiedFlow = details.quotesUnifiedFlow,
             driverIdentifier = details.driverIdentifier,
             isMeterRideSearch = details.isMeterRideSearch,
+            sharedRideRequested = Nothing,
             platformType = details.platformType,
             sessionToken = details.sessionToken,
             recentLocationId = details.recentLocationId,

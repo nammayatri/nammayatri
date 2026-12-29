@@ -85,11 +85,9 @@ startRideTransaction driverId ride bookingId firstPoint merchantId odometer tran
   QRide.updateStatus ride.id SRide.INPROGRESS
   QBE.logRideCommencedEvent (cast driverId) bookingId ride.id ride.distanceUnit
 
--- | What the location service tracks the ride as, by its trip category: a shared-route run as a bus on its route, any
--- other ride as a car from its start.
 ltsRideInfo :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, HasField "minDistanceBetweenTwoPoints" r Int) => SRide.Ride -> LatLong -> Maybe Bool -> m LT.RideInfo
 ltsRideInfo ride startPoint isManualArrival = case ride.tripCategory of
-  DTC.SharedRoute _ -> mkSharedRunLtsInfo ride
+  DTC.SharedRoute _ | isJust ride.routeCode -> mkSharedRunLtsInfo ride
   _ -> mkInProgressRideLtsInfo ride startPoint isManualArrival
 
 -- | A shared-route run is a bus to the location service: pings carry the route and the plate, and the bus pipeline writes

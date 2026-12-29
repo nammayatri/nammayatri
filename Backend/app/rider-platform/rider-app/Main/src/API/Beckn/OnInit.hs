@@ -24,6 +24,7 @@ import qualified BecknV2.OnDemand.Utils.Common as Common
 import qualified Domain.Action.Beckn.OnInit as DOnInit
 import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Types.BookingCancellationReason as SBCR
+import qualified Domain.Types.BookingStatus as DRB
 import Domain.Types.CancellationReason (CancellationReasonCode (..), CancellationStage (..))
 import Environment
 import Kernel.Prelude
@@ -33,6 +34,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError
 import Kernel.Utils.Servant.SignatureAuth
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.CorporateShuttle.Trips as Trips
 import qualified SharedLogic.DummySignatureAuth as DummySig
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import Storage.Beam.SystemConfigs ()
@@ -69,11 +71,13 @@ onInit authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscrib
             -- requiresPaymentBeforeConfirm (set by SharedLogic.Confirm) means Charges wait for money. Try
             -- to fund them again now; held, the confirm goes; otherwise the top-up that lands resumes it
             -- (SharedLogic.RiderPayment.BeforeConfirm, SharedLogic.RiderPayment.WithheldConfirm).
-            let sendConfirm =
-                  handle (errHandler booking) . void . withShortRetry $ do
-                    confirmBecknReq <- ACL.buildConfirmReqV2 onInitRes
-                    Metrics.startMetricsBap Metrics.CONFIRM onInitRes.merchant.name transactionId booking.merchantOperatingCityId.getId
-                    CallBPP.confirmV2 onInitRes.bppUrl confirmBecknReq onInitRes.merchant.id
+            let sendConfirm
+                  | booking.status == DRB.CANCELLED = logInfo $ "Booking " <> booking.id.getId <> " was cancelled before its on_init arrived; not confirming it"
+                  | otherwise =
+                    handle (errHandler booking) . void . withShortRetry $ do
+                      confirmBecknReq <- ACL.buildConfirmReqV2 onInitRes
+                      Metrics.startMetricsBap Metrics.CONFIRM onInitRes.merchant.name transactionId booking.merchantOperatingCityId.getId
+                      CallBPP.confirmV2 onInitRes.bppUrl confirmBecknReq onInitRes.merchant.id
             if not booking.requiresPaymentBeforeConfirm
               then sendConfirm
               else do
@@ -99,9 +103,10 @@ onInit authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscrib
         errHandlerAction booking cancelReq
       | otherwise = throwM exc
 
-    errHandlerAction booking cancelReq = do
-      dCancelRes <- DCancel.cancel booking Nothing cancelReq SBCR.ByApplication
-      void . withShortRetry $ CallBPP.cancelV2 booking.merchantId dCancelRes.bppUrl =<< CancelACL.buildCancelReqV2 dCancelRes Nothing
+    errHandlerAction booking cancelReq =
+      Trips.cancelOnDemandSeatOr booking cancelReq SBCR.ByApplication $ do
+        dCancelRes <- DCancel.cancel booking Nothing cancelReq SBCR.ByApplication
+        void . withShortRetry $ CallBPP.cancelV2 booking.merchantId dCancelRes.bppUrl =<< CancelACL.buildCancelReqV2 dCancelRes Nothing
 
     buildCancelReq cancellationReason reasonStage =
       DCancel.CancelReq

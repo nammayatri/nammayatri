@@ -67,6 +67,7 @@ buildOnConfirmReqV2 req isValueAddNP = do
             fulf >>= (.fulfillmentStops) >>= Utils.getStartLocation >>= (.stopAuthorization)
               >>= \auth -> if auth.authorizationType == Just (show Enums.OTP) then auth.authorizationToken else Nothing
           orderTagGroups = order.orderTags
+          sharedRideMatchingClosesAt :: Maybe UTCTime = readMaybe . T.unpack =<< BecknV2Utils.getTag Tag.SHARED_RIDE_WINDOW_CLOSES_AT orderTagGroups
           bppInvoiceProviderInfo =
             DOnConfirm.BPPInvoiceProviderInfo
               { issuedById = BecknV2Utils.getTag Tag.ISSUED_BY_ID orderTagGroups,

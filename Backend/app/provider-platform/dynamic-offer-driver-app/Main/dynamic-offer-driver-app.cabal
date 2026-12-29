@@ -931,6 +931,7 @@ library
       SharedLogic.SearchTry
       SharedLogic.SearchTryLocker
       SharedLogic.Settlement
+      SharedLogic.SharedRoute.Plan
       SharedLogic.SharedRoute.Run
       SharedLogic.SocialLogin
       SharedLogic.SpecialLocationUpsert
@@ -2813,6 +2814,7 @@ test-suite driver-app-test
       OnlineHoursTests
       RideEditChargeTests
       ServedTiersLockTests
+      SharedRunPlanTests
       StopChangeTests
       UniqueFieldsTests
       WalletLedgerGroupingTests

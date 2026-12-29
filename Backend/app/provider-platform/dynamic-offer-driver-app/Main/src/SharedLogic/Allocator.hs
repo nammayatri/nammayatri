@@ -135,6 +135,7 @@ data AllocatorJobType
   | JudgeBehaviour
   | CancelUnassignedScheduledBooking
   | CompleteStaleNudgeRide
+  | DispatchSharedRun
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)
 
 -- | Environment constraints required to enqueue any SchedulerJob via 'createJobIn'.
@@ -228,6 +229,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
   restoreAnyJobInfo SCancelUnassignedScheduledBooking jobData = AnyJobInfo <$> restoreJobInfo SCancelUnassignedScheduledBooking jobData
   restoreAnyJobInfo SCompleteStaleNudgeRide jobData = AnyJobInfo <$> restoreJobInfo SCompleteStaleNudgeRide jobData
+  restoreAnyJobInfo SDispatchSharedRun jobData = AnyJobInfo <$> restoreJobInfo SDispatchSharedRun jobData
 
 instance JobInfoProcessor 'Daily
 
@@ -1114,3 +1116,13 @@ data CompleteStaleNudgeRideJobData = CompleteStaleNudgeRideJobData
 instance JobInfoProcessor 'CompleteStaleNudgeRide
 
 type instance JobContent 'CompleteStaleNudgeRide = CompleteStaleNudgeRideJobData
+
+data DispatchSharedRunJobData = DispatchSharedRunJobData
+  { runId :: Id DB.Booking,
+    attemptCount :: Maybe Int
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'DispatchSharedRun
+
+type instance JobContent 'DispatchSharedRun = DispatchSharedRunJobData

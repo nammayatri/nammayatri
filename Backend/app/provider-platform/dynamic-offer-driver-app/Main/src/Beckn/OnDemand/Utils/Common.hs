@@ -1481,6 +1481,17 @@ mkBetterDriverAbortRadiusTagGroupV2 mbAbortRadius =
       [ Tags.BETTER_DRIVER_ABORT_RADIUS_METERS ~= show radius.getMeters
       ]
 
+mkSharedRideSeatsTagGroupV2 :: Maybe (Int, HighPrecMoney) -> Maybe [Spec.TagGroup]
+mkSharedRideSeatsTagGroupV2 mbSeats =
+  mbSeats >>= \(seatsSold, seatFare) ->
+    Tags.buildTagGroups
+      [ Tags.SHARED_RIDE_SEATS_SOLD ~= show seatsSold,
+        Tags.SHARED_RIDE_SEAT_FARE ~= highPrecMoneyToText seatFare
+      ]
+
+mkSharedRideWindowTagGroupV2 :: Maybe UTCTime -> Maybe [Spec.TagGroup]
+mkSharedRideWindowTagGroupV2 = Tags.mkSingleTagGroup Tags.SHARED_RIDE_WINDOW_CLOSES_AT
+
 mkForwardBatchTagGroupV2 :: Maybe Maps.LatLong -> Maybe [Spec.TagGroup]
 mkForwardBatchTagGroupV2 previousRideDropLocation' =
   previousRideDropLocation' >>= \previousRideDropLocation ->

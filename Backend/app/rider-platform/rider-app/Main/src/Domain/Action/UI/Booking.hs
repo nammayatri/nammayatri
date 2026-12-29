@@ -29,6 +29,7 @@ import qualified Data.Sequence as Seq
 import qualified Data.Time as DT
 import qualified Domain.Action.Beckn.OnUpdate as DOnUpdate
 import qualified Domain.Action.UI.Cancel as DCancel
+import qualified Domain.Action.UI.Confirm as DConfirm
 import qualified Domain.Action.UI.Pass as DPass
 import qualified Domain.Action.UI.Ride as DRide
 import Domain.Action.UI.Serviceability
@@ -83,6 +84,7 @@ import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import SharedLogic.CorporateShuttle.Planning (stopWaitSeconds)
 import qualified SharedLogic.CorporateShuttle.Sessions as Sessions
+import qualified SharedLogic.CorporateShuttle.Trips as Trips
 import qualified SharedLogic.EditLocationThrottle as EditLocationThrottle
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Ride
@@ -197,14 +199,16 @@ withSharedRun booking entity
     Sessions.tripOfSeat person booking >>= \case
       Nothing -> pure entity
       Just trip -> do
-        tripView <- Sessions.riderTripView person trip.serviceDate trip.session
+        onDemand <- Seats.isOnDemandSeat booking
+        mbRide <- QR.findActiveByRBId booking.id
+        tripView <- if onDemand then onDemandView mbRide else Sessions.riderTripView person trip.serviceDate trip.session
         options <- if tripView.viewCanReschedule then Sessions.rescheduleOptions person trip.serviceDate trip.session else pure []
         -- only a seat with its ride (the run has a driver) looks up its run
         passengers <-
-          QR.findActiveByRBId booking.id >>= \case
-            Just ride -> Just . filter (\(p :: SharedCabAPI.SharedRunPassenger) -> p.ticketBookingId /= booking.id.getId) <$> Passengers.runPassengers ride.bppRideId
+          case mbRide of
+            Just ride -> Just . filter (\(p :: SharedCabAPI.SharedRunPassenger) -> p.ticketBookingId /= booking.id.getId) . map (withoutNumberIf onDemand) <$> Passengers.runPassengers ride.bppRideId
             Nothing -> pure Nothing
-        stopWaitSec <- fmap stopWaitSeconds <$> SShuttleConfig.findShuttleConfig booking.merchantOperatingCityId
+        stopWaitSec <- if onDemand then pure Nothing else fmap stopWaitSeconds <$> SShuttleConfig.findShuttleConfig booking.merchantOperatingCityId
         let shown :: DShuttleTrip.ShuttleTrip = fromMaybe trip tripView.viewTrip
         pure
           entity
@@ -240,6 +244,24 @@ withSharedRun booking entity
                       stopWaitSec
                     }
             }
+  where
+    onDemandView mbRide = do
+      canCancel <- DCancel.isBookingCancellable booking mbRide
+      pure
+        Sessions.RiderTripView
+          { viewTrip = Nothing,
+            viewFinalised = False,
+            viewLeg = Nothing,
+            viewTimes = Nothing,
+            viewCanCancel = canCancel,
+            viewCanReschedule = False,
+            viewDriverRide = mbRide,
+            viewFare = Nothing
+          }
+    withoutNumberIf :: Bool -> SharedCabAPI.SharedRunPassenger -> SharedCabAPI.SharedRunPassenger
+    withoutNumberIf hide passenger
+      | hide = passenger {SharedCabAPI.mobileNumber = Nothing, SharedCabAPI.mobileCountryCode = Nothing}
+      | otherwise = passenger
 
 bookingStatusPolling :: Id SRB.Booking -> (Id Person.Person, Id Merchant.Merchant) -> Flow SRB.BookingStatusAPIEntity
 bookingStatusPolling bookingId _ = runInMultiCloud $ do
@@ -262,10 +284,15 @@ handleConfirmTtlExpiry booking = do
       ttlUtcTime = addDurationToUTCTime booking.createdAt ttlToNominalDiffTime
   -- a booking waiting for its before-confirm payment is ended by its own expiry job, not the TTL; a shuttle seat the
   -- driver platform has not acknowledged is its session's to send again or cancel (SharedLogic.CorporateShuttle.Trips)
-  let unsentSeat = Seats.isSeat booking && isNothing booking.bppBookingId
+  unsentSeat <- if Seats.isSeat booking && isNothing booking.bppBookingId then not <$> Seats.isOnDemandSeat booking else pure False
   when (booking.status == SRB.NEW && (ttlUtcTime < now) && not booking.requiresPaymentBeforeConfirm && not unsentSeat) do
-    dCancelRes <- DCancel.cancel booking Nothing cancelReq SBCR.ByApplication
-    void . withShortRetry $ CallBPP.cancelV2 booking.merchantId dCancelRes.bppUrl =<< CancelACL.buildCancelReqV2 dCancelRes Nothing
+    isValueAddNP <- CQVAN.isValueAddNP booking.providerId
+    Trips.cancelOnDemandSeatOr booking cancelReq SBCR.ByApplication $
+      if isValueAddNP && isNothing booking.bppBookingId
+        then DConfirm.cancelBooking booking
+        else do
+          dCancelRes <- DCancel.cancel booking Nothing cancelReq SBCR.ByApplication
+          void . withShortRetry $ CallBPP.cancelV2 booking.merchantId dCancelRes.bppUrl =<< CancelACL.buildCancelReqV2 dCancelRes Nothing
     throwError $ RideInvalidStatus "Booking Invalid"
   where
     cancelReq =
@@ -916,6 +943,7 @@ editLocationForBooking (personId, merchantId) bookingId req = do
   person <- B.runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   merchant <- CQMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   booking <- B.runInReplica $ QRB.findById bookingId >>= fromMaybeM (BookingNotFound bookingId.getId)
+  whenM (Seats.isOnDemandSeat booking) $ throwError (InvalidRequest "Edit location is not supported for a shared ride")
   mbRide <- B.runInReplica $ QR.findActiveByRBId booking.id
   when (isNothing mbRide) $ do
     riderConfig <-

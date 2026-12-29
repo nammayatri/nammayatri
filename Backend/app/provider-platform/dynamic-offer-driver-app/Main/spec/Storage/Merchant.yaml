@@ -1133,6 +1133,25 @@ TransporterConfig:
       completedRideWindowHours: Maybe Int # defaults to 72 when absent
       linkExpirySeconds: Maybe Int # defaults to 300 when absent
       derive': Generic, Show, ToJSON, FromJSON, Read, Eq
+    SharedRideConfig:
+      enabled: Maybe Bool
+      enabledTiers: Maybe [ServiceTierType]
+      windowSec: Maybe Int
+      maxSeats: Maybe Int
+      detourFactor: Maybe Double
+      maxWaitSec: Maybe Int
+      firstPickupEtaSec: Maybe Int
+      stopWaitSec: Maybe Int
+      joinRadiusMeters: Maybe Double
+      minWindowLeftSec: Maybe Int
+      extraTimeWeight: Maybe Double
+      ownDetourWeight: Maybe Double
+      joinCostShare: Maybe Double
+      maxCandidates: Maybe Int
+      poolSampleMeters: Maybe Double
+      runLifetimeSec: Maybe Int
+      reservationSec: Maybe Int
+      derive': Generic, Show, ToJSON, FromJSON, Read, Eq
     PayoutFeeType:
       enum: "PERCENTAGE, FIXED"
     # FLEET_ACCOUNT: the fleet owner's account, filtered to this driver's rides.
@@ -1664,6 +1683,7 @@ TransporterConfig:
     # switch that turns it on, folding what used to be a separate enabled-trip-categories check.
     manualTollChargeConfig: Maybe ManualTollChargeConfig
     rideEvidenceConfig: Maybe RideEvidenceConfig
+    sharedRideConfig: Maybe SharedRideConfig
     driverCoolOffPeriod: Maybe Seconds # Post-ride window excluding a driver from silent auto-assignment; broadcast unaffected.
     tdsFromEmail: Maybe Text
     # SES configuration set for TDS certificate emails; its event destination publishes delivery events to emailEventSnsTopicArn
@@ -1753,6 +1773,7 @@ TransporterConfig:
     demandHotspotsConfig: Maybe Value
     manualTollChargeConfig: Maybe Value
     rideEvidenceConfig: Maybe Value
+    sharedRideConfig: Maybe Value
     scheduledRideSearchRepeatLimit: Maybe Int
     driverDrivenSearchReqExpiry: Maybe Seconds
     disableListScheduledBookingAPI: Maybe Bool
@@ -1865,6 +1886,7 @@ TransporterConfig:
     demandHotspotsConfig: Kernel.Prelude.toJSON <$> demandHotspotsConfig|E
     manualTollChargeConfig: Kernel.Prelude.toJSON <$> manualTollChargeConfig|E
     rideEvidenceConfig: Kernel.Prelude.toJSON <$> rideEvidenceConfig|E
+    sharedRideConfig: Kernel.Prelude.toJSON <$> sharedRideConfig|E
     scheduledRideSearchRepeatLimit: Just scheduledRideSearchRepeatLimit|E
     scheduledRideConfig: Just . Data.Aeson.toJSON|I
     driverDrivenSearchReqExpiry:
@@ -1991,6 +2013,8 @@ TransporterConfig:
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< manualTollChargeConfig|E
     rideEvidenceConfig: |-
       (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< rideEvidenceConfig|E
+    sharedRideConfig: |-
+      (\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< sharedRideConfig|E
     scheduledRideSearchRepeatLimit: fromMaybe 10 scheduledRideSearchRepeatLimit|E
     scheduledRideConfig:
       Storage.Queries.Transformers.TransporterConfig.parseScheduledRideConfig
@@ -2143,6 +2167,7 @@ TransporterConfig:
     fareRecomputePolicy: json
     manualTollChargeConfig: json
     rideEvidenceConfig: json
+    sharedRideConfig: json
     customerPayableFareBreakupSubItemsConfig: json
     customerPayableFareBreakupSubItemsDashboardConfig: json
     walletItemGroupsConfig: json
@@ -2439,6 +2464,7 @@ TransporterConfig:
         - enableBppReallocation
         - manualTollChargeConfig
         - rideEvidenceConfig
+        - sharedRideConfig
         - showRoutePerRequest
     updateCustomerPayableFareBreakupSubItemsConfig:
       kvFunction: updateOneWithKV

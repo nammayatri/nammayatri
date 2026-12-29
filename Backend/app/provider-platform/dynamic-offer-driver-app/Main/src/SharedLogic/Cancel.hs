@@ -68,6 +68,7 @@ import SharedLogic.MerchantPaymentMethod
 import SharedLogic.Ride (multipleRouteKey, searchRequestKey)
 import SharedLogic.SearchTry
 import qualified SharedLogic.SearchTryLocker as CS
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.Type as SLT
 import Storage.Beam.IncentiveJourney ()
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as QMPM
@@ -157,8 +158,6 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
     DTC.InterCity DTC.OneWayOnDemandStaticOffer _ -> reallocateStaticOffer
     DTC.Delivery DTC.OneWayOnDemandDynamicOffer -> reallocateDynamicOffer
     DTC.OneWay DTC.OneWayOnDemandStaticOffer -> reallocateStaticOffer
-    -- a dropped run is not re-offered through the on-demand path; the shared-run fallback job
-    -- re-assigns it from the owned fleet or the curated board (module A)
     -- a shared-route run its driver dropped before it left (or whose activation failed) is searched again on its one
     -- booking (the single-booking static reallocation: the rider platform keeps every seat's booking and marks them
     -- awaiting a driver); a cancel by ops or by the rider platform, or one after the run has left, ends the run
@@ -190,10 +189,15 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
       mbSearchTry <- QST.findLastByRequestId quote.searchRequestId
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
-      -- another driver is looked for only while there is time to find one (the city's scheduled-ride buffer before the
-      -- run leaves); closer to departure the run ends and its riders are told at once
       let timeToReoffer = transporterConfig.scheduleRideBufferTime `addUTCTime` now < booking.startTime
       case mbSearchTry of
+        Just searchTry
+          | SPlan.isOnDemandRun booking -> do
+            isRepeatSearch <- checkIfRepeatSearch searchTry ride.driverArrivalTime searchReq.isReallocationEnabled now searchReq.isScheduled transporterConfig
+            let underRepeatCap = searchTry.searchRepeatCounter < transporterConfig.searchRepeatLimit
+            if isRepeatSearch || (isForceReallocation && underRepeatCap)
+              then performStaticOfferReallocation' True quote searchReq (Just searchTry) transporterConfig now
+              else cancelRideTransactionForNonReallocation Nothing Nothing
         Just searchTry | timeToReoffer -> performStaticOfferReallocation' True quote searchReq (Just searchTry) transporterConfig now
         -- no search to repeat (the run was handed to its driver: a vehicle bound to the route, ops' driver), and the run
         -- has not left: its driver dropping it is not a cancel. It is offered to the pool as a run still needing a driver,

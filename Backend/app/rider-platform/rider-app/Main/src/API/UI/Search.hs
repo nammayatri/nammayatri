@@ -114,9 +114,11 @@ import Servant hiding (throwError)
 import qualified SharedLogic.BetterRoutePointCache as BRPC
 import qualified SharedLogic.BetterRoutePointSearch as BRPS
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.CorporateShuttle.Trips as Trips
 import qualified SharedLogic.GatewayLookup as GatewayLookup
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.Search as DSearch
+import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SyncSearchDispatch as SSD
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -624,9 +626,10 @@ handleBookingCancellation merchantId _personId stuckRideAutoCancellationBuffer s
       mRide <- QR.findActiveByRBId booking.id
       whenJust mRide $ \ride -> do
         isCancellingAllowed <- checkIfCancellingAllowed ride
-        when (ride.status `elem` [DRide.NEW, DRide.UPCOMING] && isCancellingAllowed) $ do
-          dCancelRes <- DCancel.cancel booking mRide cancelReq SBCR.ByUser
-          void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes cancelReq.reallocate
+        when (ride.status `elem` [DRide.NEW, DRide.UPCOMING] && isCancellingAllowed) $
+          Trips.cancelOnDemandSeatOr booking cancelReq SBCR.ByUser $ do
+            dCancelRes <- DCancel.cancel booking mRide cancelReq SBCR.ByUser
+            void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes cancelReq.reallocate
     _ -> pure ()
   where
     checkIfCancellingAllowed ride =
@@ -1404,7 +1407,7 @@ handleBookingCancellation' ::
 handleBookingCancellation' merchantId _personId stuckRideAutoCancellationBuffer sReqId req = do
   mbBooking <- QBooking.findByTransactionIdAndStatus sReqId.getId Booking.activeBookingStatus
   case mbBooking of
-    Just booking -> do
+    Just booking -> unlessM (Seats.isOnDemandSeat booking) $ do
       let reasonCode = SCR.CancellationReasonCode "multiple search request issue"
           reasonStage = SCR.OnSearch
       let cancelReq =

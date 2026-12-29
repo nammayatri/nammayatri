@@ -293,7 +293,7 @@ import qualified SharedLogic.BehaviourManagement.CancellationRate as SCR
 import qualified SharedLogic.BehaviourManagement.ConsequenceDispatcher as BehaviorDispatch
 import qualified SharedLogic.BetterDriverSwap as BetterDriverSwap
 import SharedLogic.Booking
-import SharedLogic.CallBAP (sendRideAssignedUpdateToBAP)
+import SharedLogic.CallBAP (sendRideAssignedUpdateToBAP, sendRunStopsToBAP)
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.ClientFeatures as SClientFeatures
 import qualified SharedLogic.DeleteDriver as DeleteDriverOnCheck
@@ -341,6 +341,8 @@ import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import SharedLogic.ScheduledRideVisibility (BookingVisibilityFacts (..), DriverVisibilityFacts (..), VisibilityFactNeeds (..), factsNeededBy, isVisibleUnderRules, resolveVisibilityStage)
 import qualified SharedLogic.SearchTryLocker as CS
 import SharedLogic.Settlement (driverTaxRates, netTotalTaxInclusive)
+import qualified SharedLogic.SharedRoute.Plan as SPlan
+import qualified SharedLogic.SharedRoute.Run as SRun
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import SharedLogic.Subscription.BillingModel (isPrepaidDriverWithCatalogueFallback)
 import qualified SharedLogic.Type as SLT
@@ -2695,7 +2697,7 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
         -- gate write stays under the lock so concurrent accepts/releases cannot lose the min
         SBOC.updateLatestScheduledAsMin driver.id booking
         pure res
-      else initializeRide merchant driver booking Nothing Nothing clientId Nothing mFleetOwnerId False False mbForcedAcceptanceMode
+      else initializeRide merchant driver booking Nothing Nothing clientId Nothing mFleetOwnerId (SPlan.isOnDemandRun booking) False mbForcedAcceptanceMode
   (ride, rideDetails, vehicle) <- case assignResult of
     Right res -> pure res
     Left exc -> do
@@ -2716,6 +2718,11 @@ acceptStaticOfferDriverRequest mbSearchTry mbDriverSReqFD driver quoteId reqOffe
       Nothing -> pure []
   uBooking <- QBooking.findById booking.id >>= fromMaybeM (BookingNotFound booking.id.getId)
   handle (errHandler uBooking) $ sendRideAssignedUpdateToBAP uBooking ride driver vehicle
+  when (SPlan.isOnDemandRun uBooking) $
+    fork "shared ride: send the run's stops to BAP" $
+      SPlan.getPlan uBooking.id.getId >>= \case
+        Just plan | length plan.stops /= length ride.stops + 2 -> SRun.replanRun uBooking plan
+        mbPlan -> sendRunStopsToBAP uBooking ride (maybe 1 (.version) mbPlan)
   CS.markBookingCancellationCompleted uBooking.id
   when uBooking.isScheduled $ do
     now <- getCurrentTime

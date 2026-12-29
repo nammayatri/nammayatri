@@ -6,12 +6,15 @@ import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import Control.Applicative
 import Data.OpenApi (ToSchema (..), genericDeclareNamedSchema)
+import qualified Data.Text as T
 import qualified Domain.Action.UI.DriverOffer as UDriverOffer
+import qualified Domain.Action.UI.Estimate as UEstimate
 import qualified Domain.Action.UI.InterCityDetails as DInterCityDetails
 import qualified Domain.Action.UI.RentalDetails as DRentalDetails
 import qualified Domain.Action.UI.SpecialZoneQuote as USpecialZoneQuote
 import Domain.Types.BppDetails as DBppDetails
 import qualified Domain.Types.DriverOffer as DDriverOffer
+import qualified Domain.Types.Estimate as DEstimate
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Quote
 import Domain.Types.QuoteBreakup
@@ -22,9 +25,10 @@ import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import qualified Domain.Types.Trip as DTC
 import Kernel.External.Types (Language)
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Id
-import Kernel.Utils.Common (CacheFlow)
+import Kernel.Utils.Common (CacheFlow, diffUTCTime)
 import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.Offer as SOffer
 import qualified SharedLogic.Settlement as Settlement
@@ -66,7 +70,8 @@ data QuoteAPIEntity = QuoteAPIEntity
     vehicleIconUrl :: Maybe Text,
     area :: Maybe Text,
     navigationInstruction :: Maybe Text,
-    componentGrossMultipliers :: Maybe (FB.RideTaxRates PaymentCharge.GrossMultiplier)
+    componentGrossMultipliers :: Maybe (FB.RideTaxRates PaymentCharge.GrossMultiplier),
+    totalFareRange :: Maybe UEstimate.FareRangeAPIEntity
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
@@ -76,8 +81,8 @@ data QuoteBreakupAPIEntity = QuoteBreakupAPIEntity
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-makeQuoteAPIEntity :: Maybe PaymentCharge.PaymentChargeDetails -> Quote -> DBppDetails.BppDetails -> Bool -> QuoteAPIEntity
-makeQuoteAPIEntity mbPaymentCharge (Quote {..}) bppDetails isValueAddNP =
+makeQuoteAPIEntity :: Maybe PaymentCharge.PaymentChargeDetails -> Maybe HighPrecMoney -> Quote -> DBppDetails.BppDetails -> Bool -> QuoteAPIEntity
+makeQuoteAPIEntity mbPaymentCharge mbSeatMinFare (Quote {..}) bppDetails isValueAddNP =
   roundPriceByCurrency estimatedFare.currency $
     let agencyCompletedRidesCount = Just 0
         providerNum = fromMaybe "+91" bppDetails.supportNumber
@@ -102,6 +107,10 @@ makeQuoteAPIEntity mbPaymentCharge (Quote {..}) bppDetails isValueAddNP =
             quoteFareBreakup = mkQuoteBreakupAPIEntity <$> FB.withoutHiddenLines (.title) quoteBreakupList,
             vehicleIconUrl = showBaseUrl <$> vehicleIconUrl,
             componentGrossMultipliers = PaymentCharge.grossMultipliers mbPaymentCharge <$> riderTaxRates,
+            totalFareRange =
+              mbSeatMinFare
+                & mfilter (< estimatedTotalFare.amount)
+                <&> \seatMinFare -> UEstimate.mkFareRangeAPIEntity DEstimate.FareRange {minFare = gross (mkPrice (Just estimatedTotalFare.currency) seatMinFare), maxFare = gross estimatedTotalFare},
             ..
           }
 
@@ -150,7 +159,22 @@ mkQuoteAPIDetails grossRate tollCharges = \case
   EasyBookingDetails details -> EasyBookingAPIDetails $ DRentalDetails.mkRentalDetailsAPIEntity grossRate details tollCharges
 
 mkQAPIEntityList :: Applicative m => Maybe PaymentCharge.PaymentChargeDetails -> [Quote] -> [DBppDetails.BppDetails] -> [Bool] -> m [QuoteAPIEntity]
-mkQAPIEntityList mbPaymentCharge quotes bppDetailList isValueAddNPList = pure (zipWith3 (makeQuoteAPIEntity mbPaymentCharge) quotes bppDetailList isValueAddNPList)
+mkQAPIEntityList mbPaymentCharge quotes bppDetailList isValueAddNPList = pure (zipWith3 (makeQuoteAPIEntity mbPaymentCharge Nothing) quotes bppDetailList isValueAddNPList)
+
+sharedServiceTierName :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> Text -> m Text
+sharedServiceTierName cityId language name = maybe name (T.replace "{name}" name) . storedText <$> CQTranslations.findTextByKey cityId (Just language) ServiceTier_SharedName
+
+sharedRideMinFareKey :: Id Quote -> Text
+sharedRideMinFareKey quoteId = "SharedRide:QuoteMinFare:" <> quoteId.getId
+
+keepSharedRideMinFare :: (MonadFlow m, CacheFlow m r) => Id Quote -> UTCTime -> HighPrecMoney -> m ()
+keepSharedRideMinFare quoteId validTill minFare = do
+  now <- getCurrentTime
+  let ttl = ceiling (diffUTCTime validTill now) :: Int
+  when (ttl > 0) $ Redis.setExp (sharedRideMinFareKey quoteId) minFare ttl
+
+sharedRideMinFare :: CacheFlow m r => Id Quote -> m (Maybe HighPrecMoney)
+sharedRideMinFare quoteId = Redis.safeGet (sharedRideMinFareKey quoteId)
 
 -- | The text of a service tier (its name or short description). Ops may have translated it under
 -- the English text itself, so the order is:

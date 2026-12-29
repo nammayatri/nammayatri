@@ -73,6 +73,7 @@ buildSearchReqRaw messageId bapSubscriberId bapSubscriberUrl req context actualB
       isSilentReallocationEnabled_ = Beckn.OnDemand.Utils.Search.getIsSilentReallocationEnabled req
       silentReallocationWindowSeconds_ = Beckn.OnDemand.Utils.Search.getSilentReallocationWindowSeconds req
       isMeterRideSearch = Beckn.OnDemand.Utils.Search.getIsMeterRideSearch req
+      sharedRideRequested = Beckn.OnDemand.Utils.Search.getSharedRideRequested req
       numberOfLuggages = Beckn.OnDemand.Utils.Search.getNumberOfLuggages req
       messageId_ = messageId
       routeDistance_ = Beckn.OnDemand.Utils.Search.getDistance req

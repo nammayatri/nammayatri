@@ -58,6 +58,7 @@ module Domain.Action.Beckn.OnUpdate
     ValidatedPhoneCallCompletedEventReq (..),
     ValidatedStopArrivedReq (..),
     ValidatedStopsUpdatedReq (..),
+    ValidatedRunStopsUpdatedReq (..),
     ValidatedEditDestSoftUpdateReq (..),
     ValidatedEditDestConfirmUpdateReq (..),
     ValidatedTollCrossedEventReq (..),
@@ -80,7 +81,7 @@ import Data.Time hiding (getCurrentTime)
 import qualified Domain.Action.Beckn.Common as Common
 import qualified Domain.SharedLogic.Cancel as SharedCancel
 import qualified Domain.Types.Booking as DRB
-import Domain.Types.Booking.API (RentalStop (..), getRentalStops, getRentalStopsVersion, setRentalStopsVersion)
+import Domain.Types.Booking.API (RentalStop (..), getRentalStops, rentalStopsVersionKey)
 import qualified Domain.Types.BookingCancellationReason as DBCR
 import qualified Domain.Types.BookingPartiesLink as DBookingPartiesLink
 import qualified Domain.Types.BookingStatus as DRB
@@ -102,11 +103,13 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.SearchRequest as DSR
 import qualified Domain.Types.ServiceTierType
+import qualified Domain.Types.SharedRoute as SharedRoute
 import qualified Domain.Types.StopInformation as DSI
 import Domain.Types.TranslationKeys (RiderPushKey (..))
+import qualified Domain.Types.Trip as Trip
 import Domain.Types.VehicleVariant
 import Environment
-import EulerHS.Prelude (whenNothingM_)
+import EulerHS.Prelude (whenNothingM_, (<|>))
 import Kernel.Beam.Functions
 import Kernel.External.Maps.Google.MapsClient.Types as Maps
 import Kernel.External.Types as DLanguage
@@ -132,9 +135,11 @@ import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.PickupEtaNotification as PickupEta
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import qualified SharedLogic.RiderPayment.Charge as Charge
+import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc
 import qualified Storage.CachedQueries.Merchant as QCM
+import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -208,6 +213,7 @@ data ValidatedOnUpdateReq
   | OUValidatedSafetyAlertReq ValidatedSafetyAlertReq
   | OUValidatedStopArrivedReq ValidatedStopArrivedReq
   | OUValidatedStopsUpdatedReq ValidatedStopsUpdatedReq
+  | OUValidatedRunStopsUpdatedReq ValidatedRunStopsUpdatedReq
   | OUValidatedEditDestSoftUpdateReq ValidatedEditDestSoftUpdateReq
   | OUValidatedEditDestConfirmUpdateReq ValidatedEditDestConfirmUpdateReq
   | OUValidatedTollCrossedEventReq ValidatedTollCrossedEventReq
@@ -381,6 +387,7 @@ data ValidatedStopArrivedReq = ValidatedStopArrivedReq
 
 data StopsUpdatedReq = StopsUpdatedReq
   { bppRideId :: Id DRide.BPPRide,
+    bppBookingId :: Maybe (Id DRB.BPPBooking),
     stopsVersion :: Int,
     stops :: [UpdatedStop]
   }
@@ -388,6 +395,13 @@ data StopsUpdatedReq = StopsUpdatedReq
 data ValidatedStopsUpdatedReq = ValidatedStopsUpdatedReq
   { booking :: DRB.Booking,
     ride :: DRide.Ride,
+    stopsVersion :: Int,
+    stops :: [UpdatedStop]
+  }
+
+data ValidatedRunStopsUpdatedReq = ValidatedRunStopsUpdatedReq
+  { booking :: DRB.Booking,
+    bppBookingId :: Id DRB.BPPBooking,
     stopsVersion :: Int,
     stops :: [UpdatedStop]
   }
@@ -602,6 +616,7 @@ onUpdate ::
   ) =>
   ValidatedOnUpdateReq ->
   m ()
+onUpdate validated@(OUValidatedRunStopsUpdatedReq _) = onUpdate' validated
 onUpdate validated
   | not (Seats.isSeat booking) = do
     onUpdate' validated
@@ -781,6 +796,7 @@ onUpdate' = \case
     Notify.notifyOnStopReached booking ride
   OUValidatedStopsUpdatedReq ValidatedStopsUpdatedReq {..} ->
     applyStopsUpdated booking ride stopsVersion stops
+  OUValidatedRunStopsUpdatedReq req -> applyRunStopsUpdated req
   OUValidatedEditDestSoftUpdateReq ValidatedEditDestSoftUpdateReq {..} -> do
     let currentPointLat = (.lat) <$> currentPoint
         currentPointLon = (.lon) <$> currentPoint
@@ -911,7 +927,7 @@ onUpdate' = \case
     mbNewQuote <- case mbCurrentQuote of
       Just currentQuote -> do
         allQuotes <- runInReplica $ SQQ.findAllBySRId currentQuote.requestId
-        pure $ find (\q -> q.vehicleServiceTierType == newVehicleServiceTier) allQuotes
+        pure $ find (\q -> q.vehicleServiceTierType == newVehicleServiceTier && not (Trip.hasSharedRouteTrip q.tripCategory)) allQuotes
       Nothing -> pure Nothing
     let mbServiceTierName = mbNewQuote >>= (.serviceTierName)
         mbServiceTierShortDesc = mbNewQuote >>= (.serviceTierShortDesc)
@@ -952,6 +968,7 @@ validatedBooking = \case
   OUValidatedSafetyAlertReq req -> req.booking
   OUValidatedStopArrivedReq req -> req.booking
   OUValidatedStopsUpdatedReq req -> req.booking
+  OUValidatedRunStopsUpdatedReq req -> req.booking
   OUValidatedEditDestSoftUpdateReq req -> req.booking
   OUValidatedEditDestConfirmUpdateReq req -> req.booking
   OUValidatedTollCrossedEventReq req -> req.booking
@@ -1140,11 +1157,19 @@ validateRequest = \case
         unless (isJust stopLocation) $ throwError (InvalidRequest $ "Can't find stop to be reached for bpp ride " <> bppRideId.getId)
         return $ OUValidatedStopArrivedReq ValidatedStopArrivedReq {..}
   OUStopsUpdatedReq StopsUpdatedReq {..} -> do
-    ride <- QRide.findByBPPRideId bppRideId >>= fromMaybeM (RideDoesNotExist $ "BppRideId" <> bppRideId.getId)
-    booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-    unless (ride.status `elem` [DRide.INPROGRESS, DRide.COMPLETED]) $
-      throwError $ RideInvalidStatus ("Stops can't be updated for ride " <> ride.id.getId <> " in status " <> show ride.status)
-    return $ OUValidatedStopsUpdatedReq ValidatedStopsUpdatedReq {..}
+    mbRide <- QRide.findByBPPRideId bppRideId
+    mbBooking <- forM mbRide $ \ride -> QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
+    mbSeat <- case mbBooking of
+      Just booking -> pure (if Seats.isSeat booking then Just booking else Nothing)
+      Nothing -> find (\seat -> Seats.isSeat seat && not (Seats.seatEnded seat.status)) <$> maybe (pure []) QRB.findAllByBPPBookingId bppBookingId
+    onDemandRun <- maybe (pure False) Seats.isOnDemandSeat mbSeat
+    case (mbSeat, mbRide, mbBooking) of
+      (Just seat, _, _) | onDemandRun -> return $ OUValidatedRunStopsUpdatedReq ValidatedRunStopsUpdatedReq {booking = seat, bppBookingId = fromMaybe (Seats.runBookingId seat) bppBookingId, stopsVersion, stops}
+      (_, Just ride, Just booking) -> do
+        unless (ride.status `elem` [DRide.INPROGRESS, DRide.COMPLETED]) $
+          throwError $ RideInvalidStatus ("Stops can't be updated for ride " <> ride.id.getId <> " in status " <> show ride.status)
+        return $ OUValidatedStopsUpdatedReq ValidatedStopsUpdatedReq {..}
+      _ -> throwError $ RideDoesNotExist ("BppRideId" <> bppRideId.getId)
   OUEditDestSoftUpdateReq EditDestSoftUpdateReq {..} -> do
     bookingUpdateRequest <- runInReplica $ QBUR.findById bookingUpdateRequestId >>= fromMaybeM (InternalError $ "BookingUpdateRequest not found with Id:-" <> bookingUpdateRequestId.getId)
     booking <- QRB.findById bookingUpdateRequest.bookingId >>= fromMaybeM (BookingDoesNotExist bookingUpdateRequest.bookingId.getId)
@@ -1299,37 +1324,66 @@ bppStatusFromEditDestError = \case
 
 applyStopsUpdated :: DRB.Booking -> DRide.Ride -> Int -> [UpdatedStop] -> Flow ()
 applyStopsUpdated booking ride stopsVersion updatedStops =
-  Hedis.withWaitAndLockMasterCloudCrossAppRedis "rentalStops" "waitForStopsUpdatedLock" ("RentalStops:StopsUpdated:BookingId-" <> booking.id.getId) 10 100000 $ do
+  withNewerStopsVersion "rentalStops" ("RentalStops:StopsUpdated:BookingId-" <> booking.id.getId) (rentalStopsVersionKey booking.id) ("booking " <> booking.id.getId) stopsVersion $ do
     currentBooking <- QRB.findById booking.id >>= fromMaybeM (BookingDoesNotExist booking.id.getId)
-    mbCurrentVersion <- getRentalStopsVersion booking.id
+    currentStops <- getRentalStops ride.id
+    requestedLocations <- map snd <$> Hedis.runInMasterCloudRedisCellWithCrossAppRedis (Hedis.hGetAll (requestedStopsKey booking.id))
+    stops <- resolveStops currentBooking currentStops requestedLocations updatedStops
+    syncStopMappings currentBooking ride stops
+    stopsInfo <- QSI.findAllByRideIdFromKVAndDB ride.id
+    let newlyReachedStops = [(stop, reachedAt) | stop <- stops, Just reachedAt <- [stop.reachedAt], stop.order `notElem` map (.stopOrder) stopsInfo]
+    forM_ newlyReachedStops $ \(stop, reachedAt) -> do
+      stopInfoId <- generateGUID
+      now <- getCurrentTime
+      QSI.create
+        DSI.StopInformation
+          { id = stopInfoId,
+            rideId = ride.id,
+            stopId = stop.location.id,
+            stopOrder = stop.order,
+            waitingTimeStart = reachedAt,
+            waitingTimeEnd = Just reachedAt,
+            createdAt = now,
+            updatedAt = now,
+            merchantId = ride.merchantId,
+            merchantOperatingCityId = ride.merchantOperatingCityId
+          }
+    QRB.updateRentalStops booking.id ((.location.id) <$> find (isNothing . (.reachedAt)) stops)
+    pure $ unless (null newlyReachedStops) $ Notify.notifyOnStopReached currentBooking ride
+
+applyRunStopsUpdated :: ValidatedRunStopsUpdatedReq -> Flow ()
+applyRunStopsUpdated ValidatedRunStopsUpdatedReq {..} =
+  withNewerStopsVersion "sharedRunStops" ("SharedRunStops:StopsUpdated:BppBookingId-" <> bppBookingId.getId) (runStopsVersionKey bppBookingId) ("shared-route run " <> bppBookingId.getId) stopsVersion $ do
+    moc <- CQMOC.findById booking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound booking.merchantOperatingCityId.getId)
+    now <- getCurrentTime
+    seats <- filter Seats.isSeat <$> Seats.activeSeats bppBookingId
+    let runStops = map (toRunStop now) (sortOn (.order) stops)
+    forM_ (nub (map Seats.runKey seats)) $ \key -> Seats.saveRunStops moc ("run:" <> key) runStops
+    pure (pure ())
+  where
+    toRunStop :: UTCTime -> UpdatedStop -> SharedRoute.SharedRunStop
+    toRunStop now stop =
+      SharedRoute.SharedRunStop
+        { code = Passengers.placeCode stop.gps,
+          name = stop.address.area <|> stop.address.title,
+          lat = stop.gps.lat,
+          lon = stop.gps.lon,
+          time = now
+        }
+
+runStopsVersionKey :: Id DRB.BPPBooking -> Text
+runStopsVersionKey runBookingId = "SharedRunStops:Version:BppBookingId-" <> runBookingId.getId
+
+withNewerStopsVersion :: Text -> Text -> Text -> Text -> Int -> Flow (Flow ()) -> Flow ()
+withNewerStopsVersion lockName lockKey versionKey subject stopsVersion apply =
+  Hedis.withWaitAndLockMasterCloudCrossAppRedis lockName "waitForStopsUpdatedLock" lockKey 10 100000 $ do
+    mbCurrentVersion <- Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.get versionKey
     if maybe False (>= stopsVersion) mbCurrentVersion
-      then logInfo $ "Skipping stops version " <> show stopsVersion <> " of booking " <> booking.id.getId <> ", already at " <> show mbCurrentVersion
+      then logInfo $ "Skipping stops version " <> show stopsVersion <> " of " <> subject <> ", already at " <> show mbCurrentVersion
       else do
-        currentStops <- getRentalStops ride.id
-        requestedLocations <- map snd <$> Hedis.runInMasterCloudRedisCellWithCrossAppRedis (Hedis.hGetAll (requestedStopsKey booking.id))
-        stops <- resolveStops currentBooking currentStops requestedLocations updatedStops
-        syncStopMappings currentBooking ride stops
-        stopsInfo <- QSI.findAllByRideIdFromKVAndDB ride.id
-        let newlyReachedStops = [(stop, reachedAt) | stop <- stops, Just reachedAt <- [stop.reachedAt], stop.order `notElem` map (.stopOrder) stopsInfo]
-        forM_ newlyReachedStops $ \(stop, reachedAt) -> do
-          stopInfoId <- generateGUID
-          now <- getCurrentTime
-          QSI.create
-            DSI.StopInformation
-              { id = stopInfoId,
-                rideId = ride.id,
-                stopId = stop.location.id,
-                stopOrder = stop.order,
-                waitingTimeStart = reachedAt,
-                waitingTimeEnd = Just reachedAt,
-                createdAt = now,
-                updatedAt = now,
-                merchantId = ride.merchantId,
-                merchantOperatingCityId = ride.merchantOperatingCityId
-              }
-        QRB.updateRentalStops booking.id ((.location.id) <$> find (isNothing . (.reachedAt)) stops)
-        setRentalStopsVersion booking.id stopsVersion
-        unless (null newlyReachedStops) $ Notify.notifyOnStopReached currentBooking ride
+        afterwards <- apply
+        Hedis.runInMasterCloudRedisCellWithCrossAppRedis $ Hedis.setExp versionKey stopsVersion (2 * 24 * 60 * 60)
+        afterwards
 
 resolveStops :: DRB.Booking -> [RentalStop] -> [DL.Location] -> [UpdatedStop] -> Flow [RentalStop]
 resolveStops booking currentStops = go []

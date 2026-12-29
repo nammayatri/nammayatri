@@ -47,10 +47,10 @@ import Kernel.Utils.Servant.SignatureAuth
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Types.SpecialLocation as SL
 import Servant hiding (throwError)
-import qualified SharedLogic.Booking as SBooking
 import qualified SharedLogic.CallBAP as BP
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.Ride as SRide
+import qualified SharedLogic.SharedRoute.Run as Run
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -118,7 +118,7 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
           case dConfirmRes.rideInfo of
             Just rideInfo' -> do
               fork "on_confirm with rideInfo" $ do
-                handle (errHandler dConfirmRes transporter (Just rideInfo'.driver)) $ do
+                handle (errHandler transactionId dConfirmRes transporter (Just rideInfo'.driver)) $ do
                   void $ BP.sendOnConfirmToBAP dConfirmRes.booking rideInfo'.ride rideInfo'.driver rideInfo'.vehicle transporter context transporterConfig
                   when (isMeterRide dConfirmRes.booking.tripCategory) $ do
                     let startRideReq =
@@ -130,7 +130,7 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
                     void $ RAPI.startRide' (rideInfo'.driver.id, transporter.id, dConfirmRes.booking.merchantOperatingCityId) rideInfo'.ride.id Nothing startRideReq
             Nothing -> do
               fork "on_confirm on-us" $ do
-                handle (errHandler dConfirmRes transporter Nothing) $ do
+                handle (errHandler transactionId dConfirmRes transporter Nothing) $ do
                   callOnConfirm dConfirmRes msgId txnId bapId mbRequestBapUri bppId bppUri city country isValueAddNP transporterConfig
                   -- Rider reschedule: the BAP has the new booking, so the one it replaces is retired now. Its
                   -- failure must not reach errHandler, which would cancel the new booking.
@@ -144,9 +144,9 @@ confirm transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandler
       DTC.OneWay DTC.MeterRide -> True
       _ -> False
 
-    errHandler dConfirmRes transporter mbDriver exc
-      | Just BecknAPICallError {} <- fromException @BecknAPICallError exc = SBooking.cancelBooking dConfirmRes.booking mbDriver transporter
-      | Just ExternalAPICallError {} <- fromException @ExternalAPICallError exc = SBooking.cancelBooking dConfirmRes.booking mbDriver transporter
+    errHandler seatKey dConfirmRes transporter mbDriver exc
+      | Just BecknAPICallError {} <- fromException @BecknAPICallError exc = Run.cancelSeat (Just seatKey) dConfirmRes.booking mbDriver transporter
+      | Just ExternalAPICallError {} <- fromException @ExternalAPICallError exc = Run.cancelSeat (Just seatKey) dConfirmRes.booking mbDriver transporter
       | otherwise = throwM exc
 
     callOnConfirm dConfirmRes msgId txnId bapId mbRequestBapUri bppId bppUri city country isValueAddNP transporterConfig = do

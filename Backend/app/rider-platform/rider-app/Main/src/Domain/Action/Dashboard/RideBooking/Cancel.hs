@@ -14,6 +14,7 @@ import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.CorporateShuttle.Trips as Trips
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified SharedLogic.RiderPayment.TopUp as TopUp
 import qualified Storage.Queries.Booking as QRB
@@ -31,8 +32,9 @@ postCancelBooking merchantShortId _opCity bookingId personId req = withPersonIdL
   m <- findMerchantByShortId merchantShortId
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
   mRide <- B.runInReplica $ QR.findActiveByRBId booking.id
-  dCancelRes <- Domain.Action.UI.Cancel.cancel booking mRide req SBCR.ByMerchant
-  void $ withShortRetry $ CallBPP.cancelV2 m.id dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes Nothing
+  Trips.cancelOnDemandSeatOr booking req SBCR.ByMerchant $ do
+    dCancelRes <- Domain.Action.UI.Cancel.cancel booking mRide req SBCR.ByMerchant
+    void $ withShortRetry $ CallBPP.cancelV2 m.id dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes Nothing
   -- Abort the in-flight Paytm EDC transaction only when explicitly requested
   -- (frontend sends abortPaytmEdc=true only from the EDC payment confirmation popup, not from the regular Cancel Ride button)
   when (fromMaybe False req.abortPaytmEdc) $

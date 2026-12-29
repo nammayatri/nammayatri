@@ -244,6 +244,7 @@ parseStopsUpdatedEvent order = do
     DOnUpdate.OUStopsUpdatedReq $
       DOnUpdate.StopsUpdatedReq
         { bppRideId = Id bppRideId,
+          bppBookingId = Id <$> order.orderId,
           stopsVersion,
           stops
         }

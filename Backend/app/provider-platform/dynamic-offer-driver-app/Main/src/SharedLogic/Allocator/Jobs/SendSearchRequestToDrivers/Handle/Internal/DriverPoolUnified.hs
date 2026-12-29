@@ -19,6 +19,7 @@ import qualified Domain.Types.Location as Fields
 import qualified Domain.Types.Merchant as DM
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Driver)
+import qualified Domain.Types.Person as Fields
 import qualified Domain.Types.RiderDetails as DRD
 import qualified Domain.Types.RiderDriverCorrelation as Fields
 import qualified Domain.Types.SearchRequest as DSR
@@ -45,11 +46,13 @@ import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.AirportEntryFee as AirportEntryFee
 import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.Internal.DriverPool as SDP
 import qualified SharedLogic.Beckn.Common as DTS
+import SharedLogic.ClientFeatures (ClientFeature (SHARED_RIDES), supportsClientFeature)
 import SharedLogic.DriverPool
 import qualified SharedLogic.DriverPool.Types as DriverPoolResult (DriverPoolResult (..))
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.ScheduledRideTopDrivers as SRTD
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import Storage.Beam.SpecialZone ()
 import Storage.Beam.Yudhishthira ()
 import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
@@ -57,6 +60,8 @@ import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.BookingExtra as QBE
+import qualified Storage.Queries.PersonExtra as QPersonExtra
 import qualified Storage.Queries.RiderDriverCorrelation as QFavDrivers
 import Tools.Maps as Maps
 
@@ -207,7 +212,8 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
             SpecialZoneQueuePool -> DL.sortOn (\dp -> Map.lookup dp.driverPoolResult.driverId queueRank) pool
             _ -> pool
       when (dispatchMode == ScheduledTopDriversDispatch) $ reportTopDriversBatch transporterConfig allDriversNotOnRideBeforeTollFilter
-      (allDriversNotOnRide', allOnRideDriverPoolResults) <- filterTollRouteBlockedDrivers searchReq searchTry.id batchNum allDriversNotOnRideBeforeTollFilter allOnRidePoolResultsBeforeTollFilter
+      (tollEligibleNotOnRide, tollEligibleOnRide) <- filterTollRouteBlockedDrivers searchReq searchTry.id batchNum allDriversNotOnRideBeforeTollFilter allOnRidePoolResultsBeforeTollFilter
+      (allDriversNotOnRide', allOnRideDriverPoolResults) <- filterSharedRideDrivers searchTry tollEligibleNotOnRide tollEligibleOnRide
       let newFilteredDriversWithFavourites = assignTagsToDrivers favDriverIds FavouriteDriver allDriversNotOnRide'
       (driverPoolNotOnRide, driverPoolOnRide) <- do
         case batchNum of
@@ -488,6 +494,23 @@ prepareDriverPoolBatch cityServiceTiers merchant driverPoolCfg searchReq searchT
 
         batchSize = getBatchSize driverPoolCfg.dynamicBatchSize batchNum driverPoolCfg.driverBatchSize
         batchSizeOnRide = driverPoolCfg.batchSizeOnRide
+
+filterSharedRideDrivers ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  DST.SearchTry ->
+  [DriverPoolWithActualDistResult] ->
+  [DriverPoolResult] ->
+  m ([DriverPoolWithActualDistResult], [DriverPoolResult])
+filterSharedRideDrivers searchTry notOnRidePool onRidePool
+  | not (DVST.isSharedRouteTrip searchTry.tripCategory) || (null notOnRidePool && null onRidePool) = pure (notOnRidePool, onRidePool)
+  | otherwise = do
+    onDemandRun <- maybe False SPlan.isOnDemandRun <$> QBE.findByQuoteId searchTry.estimateId
+    if not onDemandRun
+      then pure (notOnRidePool, onRidePool)
+      else do
+        persons <- QPersonExtra.getDriversByIdInBatch (map (.driverPoolResult.driverId) notOnRidePool <> map (.driverId) onRidePool)
+        let able = map (.id.getId) (filter (supportsClientFeature SHARED_RIDES) persons)
+        pure (filter ((`elem` able) . (.driverPoolResult.driverId.getId)) notOnRidePool, filter ((`elem` able) . (.driverId.getId)) onRidePool)
 
 filterTollRouteBlockedDrivers ::
   (MonadFlow m) =>

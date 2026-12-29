@@ -238,7 +238,8 @@ data RideAssignedReq = RideAssignedReq
     driverTrackingUrl :: Maybe BaseUrl,
     isSafetyPlus :: Bool,
     isScheduledRideActivated :: Bool,
-    bppInvoiceProviderFields :: QRBE.BPPInvoiceProviderFields
+    bppInvoiceProviderFields :: QRBE.BPPInvoiceProviderFields,
+    sharedRideSeatFare :: Maybe HighPrecMoney
   }
 
 data OnlinePaymentParameters = OnlinePaymentParameters
@@ -271,7 +272,8 @@ data ValidatedRideAssignedReq = ValidatedRideAssignedReq
     -- corresponding writes here must be skipped. False on every Beckn path.
     bookingPrePersisted :: Bool,
     -- | The BPP activated this scheduled ride (its ride is NEW), so it is no longer upcoming.
-    isScheduledRideActivated :: Bool
+    isScheduledRideActivated :: Bool,
+    sharedRideSeatFare :: Maybe HighPrecMoney
   }
   deriving stock (Generic)
 
@@ -544,6 +546,10 @@ rideAssignedReqHandler req = do
   let BookingDetails {..} = req.bookingDetails
   unless req.bookingPrePersisted $
     void $ QRBE.updateBPPBookingIdAndProviderUrl req.booking.id bppBookingId req.bppUri req.bppInvoiceProviderFields
+  let seatFare = case req.sharedRideSeatFare of
+        Just fare | Trip.hasSharedRouteTrip req.booking.tripCategory && req.booking.status /= DRB.AWAITING_REASSIGNMENT && fare < req.booking.estimatedFare.amount -> Just fare
+        _ -> Nothing
+  whenJust seatFare $ QRB.updateEstimatedFare req.booking.id
   let bppInfo = req.bppInvoiceProviderFields
       booking =
         req.booking
@@ -559,7 +565,9 @@ rideAssignedReqHandler req = do
             DRB.supplierId = bppInfo.supplierId <|> req.booking.supplierId,
             DRB.issuedByGstin = bppInfo.issuedByGstin <|> req.booking.issuedByGstin,
             DRB.issuedByTaxNo = bppInfo.issuedByTaxNo <|> req.booking.issuedByTaxNo,
-            DRB.issuedByLogoUrl = bppInfo.issuedByLogoUrl <|> req.booking.issuedByLogoUrl
+            DRB.issuedByLogoUrl = bppInfo.issuedByLogoUrl <|> req.booking.issuedByLogoUrl,
+            DRB.estimatedFare = maybe req.booking.estimatedFare (mkPrice (Just req.booking.estimatedFare.currency)) seatFare,
+            DRB.estimatedTotalFare = maybe req.booking.estimatedTotalFare (mkPrice (Just req.booking.estimatedTotalFare.currency)) seatFare
           }
   mbMerchant <- CQM.findById booking.merchantId
   now <- getCurrentTime
@@ -1615,7 +1623,7 @@ validateRideStartedReq ::
   m ValidatedRideStartedReq
 validateRideStartedReq RideStartedReq {..} = do
   let BookingDetails {..} = bookingDetails
-  (ride, booking) <- getRideAndBooking bppBookingId transactionId
+  (ride, booking) <- getRideAndBookingFor (\seat seatRide -> seat.status == DRB.TRIP_ASSIGNED && (seatRide.status == DRide.NEW || seatRide.status == DRide.UPCOMING)) bppBookingId transactionId
   unless (booking.status == DRB.TRIP_ASSIGNED) $ throwError (BookingInvalidStatus $ show booking.status)
   unless (ride.status == DRide.NEW || ride.status == DRide.UPCOMING) $ throwError (RideInvalidStatus $ show ride.status)
   let estimatedEndTimeRange = mkEstimatedEndTimeRange <$> estimatedEndTimeRangeStart <*> estimatedEndTimeRangeEnd
@@ -1635,7 +1643,7 @@ validateDriverArrivedReq ::
   m ValidatedDriverArrivedReq
 validateDriverArrivedReq DriverArrivedReq {..} = do
   let BookingDetails {..} = bookingDetails
-  (ride, booking) <- getRideAndBooking bppBookingId transactionId
+  (ride, booking) <- getRideAndBookingFor (\_ seatRide -> seatRide.status == DRide.NEW) bppBookingId transactionId
   unless (isValidRideStatus ride.status) $ throwError $ RideInvalidStatus ("The ride has already started." <> Text.pack (show ride.status))
   return $ ValidatedDriverArrivedReq {..}
   where
@@ -1653,7 +1661,7 @@ validateRideCompletedReq ::
   m (Either ValidatedRideCompletedReq ValidatedFarePaidReq)
 validateRideCompletedReq RideCompletedReq {..} = do
   let BookingDetails {..} = bookingDetails
-  (ride, booking) <- getRideAndBooking bppBookingId transactionId
+  (ride, booking) <- getRideAndBookingFor (\seat seatRide -> seat.status == DRB.TRIP_ASSIGNED && seatRide.status == DRide.INPROGRESS) bppBookingId transactionId
   let bookingCanBeCompleted = booking.status == DRB.TRIP_ASSIGNED
       rideIsNew = ride.status == DRide.NEW
       rideCanBeCompleted = ride.status == DRide.INPROGRESS
@@ -2136,7 +2144,10 @@ createRecentLocationForTaxi booking = do
         SQRL.create recentLocation
 
 getRideAndBooking :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, CoreMetrics m) => Id DRB.BPPBooking -> Text -> m (DRide.Ride, DRB.Booking)
-getRideAndBooking bppBookingId transactionId = do
+getRideAndBooking = getRideAndBookingFor (\_ _ -> True)
+
+getRideAndBookingFor :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, CoreMetrics m) => (DRB.Booking -> DRide.Ride -> Bool) -> Id DRB.BPPBooking -> Text -> m (DRide.Ride, DRB.Booking)
+getRideAndBookingFor fits bppBookingId transactionId = do
   mBooking <- QRB.findByBPPBookingId bppBookingId
   booking <- case mBooking of
     Nothing -> do
@@ -2144,5 +2155,16 @@ getRideAndBooking bppBookingId transactionId = do
       QRB.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "TransactionId: " <> transactionId)
     Just booking -> return booking
   -- findOneByBookingId (createdAt DESC, limit 1) not findByRBId (unordered): a BPP single-booking reallocation reuses one booking across multiple rides, and the unordered pick was nondeterministic between the cancelled old ride and the live new one.
-  ride <- QRide.findOneByBookingId booking.id >>= fromMaybeM (RideDoesNotExist $ "bookingId: " <> bppBookingId.getId)
-  return (ride, booking)
+  mbRide <- QRide.findOneByBookingId booking.id
+  lookForSeat <- if maybe False (fits booking) mbRide then pure False else Passengers.isOnDemandSeat booking
+  mbFitting <- if lookForSeat then liveSeatFitting else pure Nothing
+  case mbFitting of
+    Just rideAndSeat -> return rideAndSeat
+    Nothing -> do
+      ride <- mbRide & fromMaybeM (RideDoesNotExist $ "bookingId: " <> bppBookingId.getId)
+      return (ride, booking)
+  where
+    liveSeatFitting = do
+      liveSeats <- filter (\seat -> Trip.hasSharedRouteTrip seat.tripCategory && not (Passengers.seatEnded seat.status)) <$> QRB.findAllByBPPBookingId bppBookingId
+      seatRides <- forM liveSeats $ \seat -> fmap (,seat) <$> QRide.findOneByBookingId seat.id
+      pure $ find (\(seatRide, seat) -> fits seat seatRide) (catMaybes seatRides)

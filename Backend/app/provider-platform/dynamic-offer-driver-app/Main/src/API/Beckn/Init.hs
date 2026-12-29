@@ -27,9 +27,13 @@ import qualified BecknV2.OnDemand.Types as Spec
 import qualified BecknV2.OnDemand.Utils.Common as Utils
 import qualified BecknV2.OnDemand.Utils.Context as ContextV2
 import qualified Domain.Action.Beckn.Init as DInit
-import qualified Domain.Types.Booking as Fields
+import qualified Domain.Types as DTrip
+import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Merchant as DM
+import qualified Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.Quote as Fields
 import qualified Domain.Types.SearchRequest as Fields
+import qualified Domain.Types.TransporterConfig as DTMT
 import Environment
 import qualified EulerHS.Language as L
 import Kernel.Beam.Types (TxnIdKey (..))
@@ -45,9 +49,9 @@ import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError
 import Kernel.Utils.Servant.SignatureAuth
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Servant hiding (throwError)
-import qualified SharedLogic.Booking as SBooking
 import SharedLogic.Cancel
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.SharedRoute.Run as Run
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBC
@@ -55,6 +59,8 @@ import qualified Storage.CachedQueries.Merchant as QM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Quote as QQuote
+import qualified Storage.Queries.SearchRequest as QSR
 import qualified Tools.ActorInfo as ActorInfo
 import qualified Tools.Fields as Fields
 import TransactionLogs.PushLogs
@@ -105,11 +111,12 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
         then OSRInit.buildOndcScheduledRideInitReq transactionId reqV2 dInitReq
         else pure dInitReq
 
+    mbOnDemandRun <- joinOnDemandRun transporterId transporterConfig moc dInitReq' transactionId
     -- a seat on a shared-route run names the run it is on (its fulfillment is the run's key); the run (its search request,
     -- quote and booking, with an id of their own) is made on the first seat's init, and every seat's init is validated
     -- against the live run's quote
     dInitReq'' <- case dInitReq'.sharedRun of
-      Nothing -> pure dInitReq'
+      Nothing -> pure $ maybe dInitReq' (\run -> dInitReq' {DInit.fulfillmentId = DInit.QuoteId (Id run.quoteId)}) mbOnDemandRun
       Just runSpec -> do
         transporter <- QM.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
         runMoc <- CQMOC.findByMerchantIdAndCity transporterId dInitReq'.bapCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantId: " <> transporterId.getId <> " city: " <> show dInitReq'.bapCity)
@@ -118,7 +125,7 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
     let txnId = Just transactionId
         -- a run's seat is told apart by its message (the seat's booking id): a rider who left the run and joins it again
         -- has the same transaction, and their new seat's init is not the old one's repeated
-        initFulfillmentId = DInit.initLockScope dInitReq'' (if isJust dInitReq''.sharedRun then msgId else transactionId)
+        initFulfillmentId = DInit.initLockScope (if isJust mbOnDemandRun then dInitReq' else dInitReq'') (if isJust dInitReq''.sharedRun then msgId else transactionId)
     Redis.whenWithLockRedis (initLockKey initFulfillmentId) 60 $ do
       mbProcessed :: Maybe Text <- Redis.withMasterRedis $ Redis.get (initProcessedKey initFulfillmentId)
       unless (isJust mbProcessed) $ do
@@ -137,7 +144,7 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
             ttl <- bppConfig.onInitTTLSec & fromMaybeM (InternalError "Invalid ttl") <&> Utils.computeTtlISO8601
             bapUri <- Utils.getBookingBapUri mbRequestBapUri dInitRes.booking
             context <- ContextV2.buildContextV2 Context.ON_INIT Context.MOBILITY msgId txnId bapId bapUri bppId bppUri city country (Just ttl)
-            void . handle (errHandler dInitRes.booking dInitRes.transporter) $
+            void . handle (errHandler (transactionId <$ mbOnDemandRun) dInitRes.booking dInitRes.transporter) $
               Callback.withCallback dInitRes.transporter "on_init" OnInit.onInitAPIV2 bapUri internalEndPointHashMap (errHandlerV2 context) $ do
                 mbFarePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback dInitRes.booking.quoteId
                 let onInitMessage' = ACL.mkOnInitMessageV2 isValueAddNP dInitRes bppConfig mbFarePolicy
@@ -156,9 +163,9 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
 
     pure Ack
   where
-    errHandler booking transporter exc
-      | Just BecknAPICallError {} <- fromException @BecknAPICallError exc = SBooking.cancelBooking booking Nothing transporter >> pure Ack
-      | Just ExternalAPICallError {} <- fromException @ExternalAPICallError exc = SBooking.cancelBooking booking Nothing transporter >> pure Ack
+    errHandler mbSeatKey booking transporter exc
+      | Just BecknAPICallError {} <- fromException @BecknAPICallError exc = Run.cancelSeat mbSeatKey booking Nothing transporter >> pure Ack
+      | Just ExternalAPICallError {} <- fromException @ExternalAPICallError exc = Run.cancelSeat mbSeatKey booking Nothing transporter >> pure Ack
       | otherwise = throwM exc
 
     callWithErrorHandling transactionId action = do
@@ -178,6 +185,24 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
       | Just (BaseException err) <- fromException exc =
         throwError . InternalError . fromMaybe (show err) $ toMessage err
       | otherwise = throwError . InternalError $ show exc
+
+joinOnDemandRun :: Id DM.Merchant -> DTMT.TransporterConfig -> DMOC.MerchantOperatingCity -> DInit.InitReq -> Text -> Flow (Maybe DRB.Booking)
+joinOnDemandRun transporterId transporterConfig moc req transactionId = case (req.sharedRun, req.fulfillmentId) of
+  (Nothing, DInit.QuoteId quoteId) | SPlan.sharedRideEnabled transporterConfig.sharedRideConfig -> do
+    mbQuote <- QQuote.findById quoteId
+    case mbQuote of
+      Just quote | DTrip.isSharedRouteTrip quote.tripCategory -> do
+        riderSearch <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
+        mbProcessed :: Maybe Text <- Redis.withMasterRedis $ Redis.get (initProcessedKey (DInit.initLockScope req transactionId))
+        if riderSearch.transactionId /= transactionId || isJust mbProcessed
+          then pure Nothing
+          else do
+            now <- getCurrentTime
+            when (quote.validTill < now) $ throwError (QuoteExpired quote.id.getId)
+            transporter <- QM.findById transporterId >>= fromMaybeM (MerchantNotFound transporterId.getId)
+            Just <$> Run.joinFromInit (SPlan.settingsOf transporterConfig.sharedRideConfig) transporter moc (Run.RunOrigin {bapId = req.bapId, bapUri = req.bapUri}) quote riderSearch transactionId
+      _ -> pure Nothing
+  _ -> pure Nothing
 
 initLockKey :: Text -> Text
 initLockKey id = "Driver:Init:DriverQuoteId-" <> id

@@ -90,7 +90,7 @@ import SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideAssignedOnUpdate (
 import SharedLogic.Allocator.Jobs.ScheduledRides.ScheduledRideNotificationsToDriver (sendScheduledRideNotificationsToDriver, sendTagActionNotification)
 import SharedLogic.Allocator.Jobs.SendFeedbackPN (sendFeedbackPN)
 import SharedLogic.Allocator.Jobs.SendLegalPolicyNotification (handleSendLegalPolicyNotification)
-import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (cancelUnassignedScheduledBooking, sendScheduledSearchRequestToDrivers, sendScheduledSearchRequestToTopDrivers, sendSearchRequestToDrivers)
+import SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers (cancelUnassignedScheduledBooking, dispatchSharedRun, sendScheduledSearchRequestToDrivers, sendScheduledSearchRequestToTopDrivers, sendSearchRequestToDrivers)
 import SharedLogic.Allocator.Jobs.Settlement.SAPReportDispatch (runSAPJournalDispatchJob)
 import SharedLogic.Allocator.Jobs.Settlement.SettlementReportIngestion (runPgSettlementIngestionJob, runSettlementReportIngestionJob)
 import SharedLogic.Allocator.Jobs.SpecialZoneQueue.CheckPickupZoneArrival (checkPickupZoneArrival)
@@ -147,6 +147,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env sendScheduledSearchRequestToDrivers
           & putJobHandlerInListWrapper flowRt env sendScheduledSearchRequestToTopDrivers
           & putJobHandlerInListWrapper flowRt env cancelUnassignedScheduledBooking
+          & putJobHandlerInListWrapper flowRt env dispatchSharedRun
           & putJobHandlerInListWrapper flowRt env unblockDriver
           & putJobHandlerInListWrapper flowRt env unblockAirportDriver
           & putJobHandlerInListWrapper flowRt env softBlockNotifyDriver

@@ -109,6 +109,7 @@ update (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.enableBppReallocation enableBppReallocation,
       Se.Set Beam.manualTollChargeConfig (Kernel.Prelude.toJSON <$> manualTollChargeConfig),
       Se.Set Beam.rideEvidenceConfig (Kernel.Prelude.toJSON <$> rideEvidenceConfig),
+      Se.Set Beam.sharedRideConfig (Kernel.Prelude.toJSON <$> sharedRideConfig),
       Se.Set Beam.showRoutePerRequest showRoutePerRequest,
       Se.Set Beam.updatedAt _now
     ]
@@ -504,6 +505,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.sendMembershipIdInProfile sendMembershipIdInProfile,
       Se.Set Beam.sendSmsOnEnablement sendSmsOnEnablement,
       Se.Set Beam.separateDriverVehicleEnablement separateDriverVehicleEnablement,
+      Se.Set Beam.sharedRideConfig (Kernel.Prelude.toJSON <$> sharedRideConfig),
       Se.Set Beam.showGrossFares showGrossFares,
       Se.Set Beam.showRoutePerRequest showRoutePerRequest,
       Se.Set Beam.smsOtpAllowedCountryCodes smsOtpAllowedCountryCodes,

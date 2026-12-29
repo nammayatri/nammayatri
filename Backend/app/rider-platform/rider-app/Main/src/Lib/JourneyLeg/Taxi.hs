@@ -105,6 +105,7 @@ instance JT.JourneyLeg TaxiLegRequest m where
                 stops = Just stops',
                 destination = Just destination,
                 isMeterRideSearch = Just False,
+                sharedRideRequested = Nothing,
                 recentLocationId = Nothing,
                 platformType = Nothing,
                 isReserveRide = Just False,

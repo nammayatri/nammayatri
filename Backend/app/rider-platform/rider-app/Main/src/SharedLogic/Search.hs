@@ -117,6 +117,7 @@ data OneWaySearchReq = OneWaySearchReq
     placeNameSource :: Maybe Text,
     driverIdentifier :: Maybe DRL.DriverIdentifier,
     isMeterRideSearch :: Maybe Bool,
+    sharedRideRequested :: Maybe Bool,
     recentLocationId :: Maybe (Id DTRL.RecentLocation),
     platformType :: Maybe DIBPC.PlatformType,
     isReserveRide :: Maybe Bool,

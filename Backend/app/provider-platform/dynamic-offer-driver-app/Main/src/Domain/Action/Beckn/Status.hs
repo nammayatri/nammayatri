@@ -35,6 +35,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import SharedLogic.Beckn.Common as Common
 import qualified SharedLogic.Finance.InvoiceDocument as InvoiceDocument
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.SyncRide as SyncRide
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QRB
@@ -127,4 +128,5 @@ handler transporterId req = withDynamicLogLevel "bpp-status-domain" $ do
           assignedServiceTierType = Nothing
           assignedServiceTierName = Nothing
           betterDriverAbortRadiusMeters = Nothing
+          sharedRideSeats = SPlan.onDemandSeats booking
       pure $ RideAssignedReq DRideAssignedReq {vehicleAge = rideDetails.vehicleAge, ..}

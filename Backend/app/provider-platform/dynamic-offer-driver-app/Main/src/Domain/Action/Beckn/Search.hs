@@ -128,6 +128,7 @@ import qualified SharedLogic.MetricsLabels as SML
 import SharedLogic.Ride
 import qualified SharedLogic.RiderDetails as SRD
 import qualified SharedLogic.ScheduledBooking.WindowValidation as SWV
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.Type as SLT
 import qualified SharedLogic.VehicleServiceTierAreaRestriction as VSTAR
 import Storage.Beam.SpecialZone ()
@@ -181,6 +182,7 @@ data DSearchReq = DSearchReq
     isSilentReallocationEnabled :: Maybe Bool,
     silentReallocationWindowSeconds :: Maybe Seconds,
     isMeterRideSearch :: Maybe Bool,
+    sharedRideRequested :: Maybe Bool,
     disabilityTag :: Maybe Text,
     dropLocation :: Maybe LatLong,
     dropAddrress :: Maybe BA.Address,
@@ -391,7 +393,8 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
   let resolvedArea = fromMaybe allFarePoliciesProduct.area allFarePoliciesProduct.mbPickupDropArea
   -- Spot ride: tiers with isSpotRideEnabled get an extra OneWayRideOtp quote, identical in
   -- fare to their normal one-way estimate -- see 'addSpotRidePolicies'.
-  let farePoliciesWithSpotRide = addSpotRidePolicies allFarePoliciesProduct.vehicleServiceTierMap possibleTripOption.isScheduled farePolicies
+  let farePoliciesWithSharedRide = addSharedRidePolicies (not possibleTripOption.isScheduled && sharedRideAsked transporterConfig sReq) (\tier -> maybe False (`SPlan.sharedRideTierEnabled` tier) transporterConfig.sharedRideConfig) farePolicies
+      farePoliciesWithSpotRide = addSpotRidePolicies allFarePoliciesProduct.vehicleServiceTierMap possibleTripOption.isScheduled farePoliciesWithSharedRide
   (canQueueUp, mbDefaultDriverExtra, mbPickupGateId) <- withTimeAPI "search" "getSpecialZoneQueueInfo" $ getSpecialZoneQueueInfo resolvedArea fromLocation
   let mbSpecialZoneGateId = if canQueueUp then mbPickupGateId else Nothing
   logDebug $ "Pickingup Gate info result : " <> show (mbPickupGateId, mbSpecialZoneGateId, mbDefaultDriverExtra)
@@ -996,6 +999,9 @@ buildQuote merchantOpCityId searchRequest transporterId pickupTime isScheduled r
         ..
       }
 
+sharedRideAsked :: DTMT.TransporterConfig -> DSearchReq -> Bool
+sharedRideAsked tConf dsReq = dsReq.sharedRideRequested == Just True && null dsReq.stops && not dsReq.roundTrip && SPlan.sharedRideEnabled tConf.sharedRideConfig
+
 buildEstimate ::
   (EsqDBFlow m r, CacheFlow m r, EsqDBReplicaFlow m r) =>
   Id DM.Merchant ->
@@ -1315,7 +1321,7 @@ getTripCategories tConf dsReq isScheduled isInterCity isCrossCity destinationTra
       oneWayBundle =
         if isScheduled
           then [OneWay OneWayRideOtp, OneWay OneWayOnDemandStaticOffer]
-          else [OneWay OneWayRideOtp, OneWay OneWayOnDemandDynamicOffer]
+          else [OneWay OneWayRideOtp, OneWay OneWayOnDemandDynamicOffer] <> [OneWay OneWayOnDemandStaticOffer | sharedRideAsked tConf dsReq]
       -- Local (non-intercity) bundle, scoped to what the rider actually asked for.
       -- Cuts wasted DB/ML work for categories the rider didn't pick.
       localBundleForPreference = case dsReq.riderPreferredOption of

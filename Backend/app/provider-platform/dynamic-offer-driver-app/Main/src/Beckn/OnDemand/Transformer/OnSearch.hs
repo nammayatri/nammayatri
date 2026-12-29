@@ -9,6 +9,7 @@ import qualified BecknV2.Utils as BUtils
 import qualified Data.List
 import qualified Data.Text
 import qualified Domain.Action.Beckn.Search
+import qualified Domain.Types
 import Domain.Types.BecknConfig as DBC
 import qualified Domain.Types.FarePolicy as Fields
 import EulerHS.Prelude hiding (id)
@@ -18,6 +19,7 @@ import qualified Kernel.Types.App
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Price
 import qualified SharedLogic.Settlement
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified Tools.Fields as Fields
 
 buildOnSearchMessage :: Domain.Action.Beckn.Search.DSearchRes -> DBC.BecknConfig -> Bool -> Maybe BecknV2.OnDemand.Types.OnSearchReqMessage
@@ -59,7 +61,11 @@ tfCatalogProviders res bppConfig isValueAddNP = do
       providerLocations_ = Just $ Beckn.OnDemand.Utils.OnSearch.mkProviderLocations ((map (\(_, _, c, _) -> c) res.estimates) <> (map (\(_, _, c, _) -> c) res.quotes))
       providerPayments_ = Just $ mkPayment res.provider bppConfig Nothing (Beckn.OnDemand.Utils.Common.pickAdvertisedPaymentInstrument (show bppConfig.collectedBy) res.paymentMethodsInfo)
       providerDescriptor_ = Just $ Beckn.OnDemand.Utils.Common.mkProviderDescriptor res.provider
-      pricings = (map (Beckn.OnDemand.Utils.Common.convertEstimateToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.estimates) <> (map (Beckn.OnDemand.Utils.Common.convertQuoteToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.quotes)
+      pricings = (map (Beckn.OnDemand.Utils.Common.convertEstimateToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.estimates) <> (map (withSharedRideRange . Beckn.OnDemand.Utils.Common.convertQuoteToPricing res.specialLocationName res.specialLocationSupportNumber res.fareSettlementType) res.quotes)
+      sharedRideSettings = SPlan.settingsOf res.transporterConfig.sharedRideConfig
+      withSharedRideRange pricing
+        | Domain.Types.isSharedRouteTrip pricing.tripCategory = pricing {Beckn.OnDemand.Utils.Common.pricingMinFare = SPlan.seatShare pricing.pricingMaxFare (SPlan.runCapacity sharedRideSettings pricing.vehicleServiceTierSeatingCapacity)}
+        | otherwise = pricing
       providerFulfillments_ = map (tfProviderFulfillments res isValueAddNP) pricings & Just
       providerItems_ = Just $ map (tfProviderItems res isValueAddNP) pricings
       allTripCategories = Data.List.nubBy (\a b -> BecknV2.OnDemand.Utils.Common.tripCategoryToCategoryCode a == BecknV2.OnDemand.Utils.Common.tripCategoryToCategoryCode b) $ map (.tripCategory) pricings
@@ -69,11 +75,12 @@ tfCatalogProviders res bppConfig isValueAddNP = do
 tfItemPrice :: Beckn.OnDemand.Utils.Common.Pricing -> Maybe BecknV2.OnDemand.Types.Price
 tfItemPrice pricing = do
   let priceComputedValue_ = Nothing
+      quotedFare = if Domain.Types.isSharedRouteTrip pricing.tripCategory then pricing.pricingMaxFare else pricing.pricingMinFare
       priceCurrency_ = Just $ show pricing.currency
       priceMaximumValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText pricing.pricingMaxFare
       priceMinimumValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText pricing.pricingMinFare
-      priceOfferedValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText pricing.pricingMinFare
-      priceValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText pricing.pricingMinFare
+      priceOfferedValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText quotedFare
+      priceValue_ = Just $ Kernel.Types.Price.highPrecMoneyToText quotedFare
       returnData = BecknV2.OnDemand.Types.Price {priceComputedValue = priceComputedValue_, priceCurrency = priceCurrency_, priceMaximumValue = priceMaximumValue_, priceMinimumValue = priceMinimumValue_, priceOfferedValue = priceOfferedValue_, priceValue = priceValue_}
       allNothing = BecknV2.OnDemand.Utils.Common.allNothing returnData
   if allNothing

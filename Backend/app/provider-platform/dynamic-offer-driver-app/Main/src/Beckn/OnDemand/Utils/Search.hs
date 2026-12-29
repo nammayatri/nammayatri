@@ -147,6 +147,12 @@ getIsMeterRideSearch req = do
   let tagValue = Utils.getTag Tag.IS_METER_RIDE_SEARCH tagGroups
   readMaybe . T.unpack =<< tagValue
 
+getSharedRideRequested :: Spec.SearchReqMessage -> Maybe Bool
+getSharedRideRequested req = do
+  let tagGroups = req.searchReqMessageIntent >>= (.intentFulfillment) >>= (.fulfillmentTags)
+  let tagValue = Utils.getTag Tag.SHARED_RIDE_REQUESTED tagGroups
+  readMaybe . T.unpack =<< tagValue
+
 getNumberOfLuggages :: Spec.SearchReqMessage -> Maybe Int
 getNumberOfLuggages req = do
   let tagGroups = req.searchReqMessageIntent >>= (.intentFulfillment) >>= (.fulfillmentTags)

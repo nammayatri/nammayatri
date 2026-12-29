@@ -98,7 +98,7 @@ import SharedLogic.DriverNumber (getDriverMobileNumber)
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareUpdateReason as FareUpdate
 import qualified SharedLogic.Offer as SOffer
-import SharedLogic.Quote (findServiceTierText)
+import SharedLogic.Quote (findServiceTierText, sharedServiceTierName)
 import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
 import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SharedRoute.Passengers as Passengers
@@ -349,6 +349,12 @@ mkSpecialZoneGateInfo mbPickupArea = do
     then Nothing
     else Just SpecialZoneGateInfo {specialLocationId, gateId}
 
+data SharedRideMatchingAPIEntity = SharedRideMatchingAPIEntity
+  { closesAt :: UTCTime,
+    joinedRiders :: Int
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
 data BookingStatusAPIEntity = BookingStatusAPIEntity
   { id :: Id Booking,
     isBookingUpdated :: Bool,
@@ -380,7 +386,8 @@ data BookingStatusAPIEntity = BookingStatusAPIEntity
     supersededByBookingId :: Maybe (Id Booking),
     betterDriverAbortRadiusMeters :: Maybe Int,
     stopsVersion :: Maybe Int,
-    isRescheduled :: Bool
+    isRescheduled :: Bool,
+    sharedRideMatching :: Maybe SharedRideMatchingAPIEntity
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -523,7 +530,9 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
     let language = fromMaybe Lang.ENGLISH person.language
     -- a shuttle seat is made here, with no provider name for its tier: its tier's own name, else its type
     serviceTierName <- case booking.serviceTierName of
-      Just text -> Just . fromMaybe text . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) text
+      Just text -> do
+        name <- fromMaybe text . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) text
+        Just <$> if hasSharedRouteTrip booking.tripCategory then sharedServiceTierName booking.merchantOperatingCityId language name else pure name
       Nothing
         | hasSharedRouteTrip booking.tripCategory ->
           Just . fromMaybe (show booking.vehicleServiceTierType) . storedText <$> findServiceTierText booking.merchantOperatingCityId language (ServiceTier_Name booking.vehicleServiceTierType) (show booking.vehicleServiceTierType)
@@ -893,9 +902,6 @@ bookingStopsVersion booking = case booking.bookingDetails of
 getRentalStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Id Booking -> m (Maybe Int)
 getRentalStopsVersion bookingId = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.get (rentalStopsVersionKey bookingId)
 
-setRentalStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Id Booking -> Int -> m ()
-setRentalStopsVersion bookingId version = Redis.runInMasterCloudRedisCellWithCrossAppRedis $ Redis.setExp (rentalStopsVersionKey bookingId) version (2 * 24 * 60 * 60)
-
 rentalStopsVersionKey :: Id Booking -> Text
 rentalStopsVersionKey bookingId = "RentalStops:Version:BookingId-" <> bookingId.getId
 
@@ -960,11 +966,12 @@ getOrderCardInfo mbOrder = runMaybeT $ do
 buildBookingStatusAPIEntity :: Booking -> Flow BookingStatusAPIEntity
 buildBookingStatusAPIEntity booking = do
   mbActiveRide <- runInReplica $ QRideLite.findActiveByRBIdLite booking.id
+  let mbRunId = if hasSharedRouteTrip booking.tripCategory then booking.bppBookingId else Nothing
   -- A better-driver stand-by search runs while the ride is active and writes its schedule under
   -- the same key, so the app can tell when that search runs out.
   batchConfig <-
     if isNothing mbActiveRide || (booking.eligibleForBetterDriverSearch == Just True && booking.status == TRIP_ASSIGNED)
-      then SharedRedisKeys.getBatchConfig booking.transactionId
+      then SharedRedisKeys.getBatchConfig (maybe booking.transactionId (.getId) mbRunId)
       else pure Nothing
   -- a seat on a shared-route run reads the run's stop progress, kept once under the run's BPP booking id (while it rides)
   stopsInfo <-
@@ -1000,7 +1007,10 @@ buildBookingStatusAPIEntity booking = do
       pure mbPending
     _ -> pure Nothing
   mbStopsVersion <- bookingStopsVersion booking
-  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated (apiBookingStatus booking.status) rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion (booking.status == RESCHEDULED)
+  sharedRideMatching <- case mbRunId of
+    Just runId | isNothing mbActiveRide -> Passengers.matchingClosesAt runId >>= traverse (\closesAt -> SharedRideMatchingAPIEntity closesAt <$> Passengers.countCoRiders booking.id runId)
+    _ -> pure Nothing
+  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated (apiBookingStatus booking.status) rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion (booking.status == RESCHEDULED) sharedRideMatching
 
 favouritebuildBookingAPIEntity :: DRide.Ride -> FavouriteBookingAPIEntity
 favouritebuildBookingAPIEntity ride = makeFavouriteBookingAPIEntity ride

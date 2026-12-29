@@ -186,6 +186,7 @@ parseRideAssignedEvent order msgId txnId bppUri = do
             issuedByTaxNo = Utils.getTag Tag.ISSUED_BY_TAX_NO orderTagGroups,
             issuedByLogoUrl = Utils.getTag Tag.ISSUED_BY_LOGO_URL orderTagGroups
           }
+      sharedRideSeatFare = highPrecMoneyFromText =<< Utils.getTag Tag.SHARED_RIDE_SEAT_FARE tagGroupsFullfillment
   let mbFareBreakupsQuotationBreakup = order.orderQuote >>= (.quotationBreakup)
   let fareBreakups = mbFareBreakupsQuotationBreakup <&> (mapMaybe mkDFareBreakup)
   -- Dynamic BPP reallocation re-prices per driver; carry the new quote fare so the BAP can re-bill on reassignment.

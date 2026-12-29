@@ -63,6 +63,7 @@ import qualified Kernel.Types.Price as Fields
 import Kernel.Utils.Common (Seconds (..), fromMaybeM, getCurrentTime, logError, throwError, withShortRetry)
 import qualified Safety.Domain.Types.Sos as SafetySos
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.CorporateShuttle.Trips as Trips
 import qualified SharedLogic.Search as SLS
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Booking as QRB
@@ -315,6 +316,7 @@ mkBackendHandle merchantId mocId ctx =
           placeNameSource = Just "API_MCP",
           driverIdentifier = Nothing,
           isMeterRideSearch = Nothing,
+          sharedRideRequested = Nothing,
           recentLocationId = Nothing,
           platformType = Just DIBPC.APPLICATION,
           isReserveRide = Nothing,
@@ -429,8 +431,9 @@ cancelRideImpl merchantId pid bookingId = do
             blockOnCancellationRate = Nothing,
             abortPaytmEdc = Nothing
           }
-  dCancelRes <- DCancel.cancel booking mRide cancelReq SBCR.ByUser
-  void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes Nothing
+  Trips.cancelOnDemandSeatOr booking cancelReq SBCR.ByUser $ do
+    dCancelRes <- DCancel.cancel booking mRide cancelReq SBCR.ByUser
+    void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes Nothing
 
 --------------------------------------------------------------------------------
 -- helpers

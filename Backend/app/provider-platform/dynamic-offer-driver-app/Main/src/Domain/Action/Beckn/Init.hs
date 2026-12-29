@@ -69,6 +69,7 @@ import qualified SharedLogic.MetricsLabels as SML
 import qualified SharedLogic.PassengerLuggage as SPL
 import qualified SharedLogic.RiderDetails as SRD
 import SharedLogic.Settlement (driverTaxRates)
+import qualified SharedLogic.SharedRoute.Plan as SPlan
 import qualified SharedLogic.SpecialZoneDriverDemand as SpecialZoneDriverDemand
 import qualified SharedLogic.Type as SLT
 import qualified Storage.CachedQueries.Exophone as CQExophone
@@ -224,6 +225,11 @@ handler merchantId req validatedReq = do
         QST.updateStatus DST.COMPLETED (searchTry.id)
         QST.markReallocationOutcome searchTry
         return (booking, Just driverQuote.driverName, Just driverQuote.driverId.getId)
+      ValidatedSharedRun _ runBooking
+        | SPlan.isOnDemandRun runBooking -> do
+          seatQuote <- QQuote.findById (Id req.estimateId) >>= fromMaybeM (QuoteNotFound req.estimateId)
+          unless (DTrip.isSharedRouteTrip seatQuote.tripCategory) $ throwError (InvalidRequest $ "quote " <> req.estimateId <> " is not a shared ride quote")
+          return (runBooking {DRB.estimatedFare = seatQuote.estimatedFare, DRB.fareParams = seatQuote.fareParams}, Nothing, Nothing)
       ValidatedSharedRun _ runBooking -> do
         -- the run's booking stands for the seat; the fare the rider platform is told is the seat's own: the run's fare
         -- policy priced for one seat (SharingParams SeatFare), the rider's stop to their drop, at the run's occupancy

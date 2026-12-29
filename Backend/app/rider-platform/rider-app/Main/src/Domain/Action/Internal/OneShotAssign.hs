@@ -345,5 +345,6 @@ processAssignment req = do
           isSynchronousOnUpdateProcessing = True,
           bppInvoiceProviderFields = QRideB.BPPInvoiceProviderFields Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing,
           bookingPrePersisted = True,
-          isScheduledRideActivated = False
+          isScheduledRideActivated = False,
+          sharedRideSeatFare = Nothing
         }
