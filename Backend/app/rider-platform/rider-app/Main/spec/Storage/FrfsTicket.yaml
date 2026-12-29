@@ -582,39 +582,39 @@ FRFSTicketBooking:
           - rideId
           - in: [status]
     updateStatusById:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [status, updatedAt]
       where: id
     updateValidTillById:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [validTill, updatedAt]
       where: id
     updateStatusValidTillAndPaymentTxnByIdAndTicketBookingPaymentId:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [status, validTill, paymentTxnId, frfsTicketBookingPaymentIdForTicketGeneration, updatedAt]
       where: id
     updateBPPOrderIdAndStatusById:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [bppOrderId, status, updatedAt]
       where: id
     updateBPPOrderIdById:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [bppOrderId, updatedAt]
       where: id
     updateBPPPaymentIdById:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [bppPaymentId, updatedAt]
       where: id
     updateIsFareChangedById:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [isFareChanged, updatedAt]
       where: id
     updatePassOverrideById:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [overrideType, overriddenAmount, overrideAppliedEntityId, settleableAmount, updatedAt]
       where: id
     updateBppBankDetailsById:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [bppBankAccountNumber, bppBankCode, updatedAt]
       where: id
     updateRefundCancellationChargesAndIsCancellableByBookingId:

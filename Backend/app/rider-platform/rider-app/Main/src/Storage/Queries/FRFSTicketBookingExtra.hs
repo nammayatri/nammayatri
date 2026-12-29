@@ -43,7 +43,7 @@ updateFRFSTicketBookingVehicleDataById
   driverMobileNumber
   bookingId = do
     now <- getCurrentTime
-    updateWithKV
+    updateOneWithKV
       [ Se.Set Beam.finalBoardedVehicleNumber finalBoardedVehicleNumber,
         Se.Set Beam.finalBoardedVehicleNumberSource finalBoardedVehicleNumberSource,
         Se.Set Beam.finalBoardedWaybillId finalBoardedWaybillId,
@@ -61,7 +61,7 @@ updateFRFSTicketBookingVehicleDataById
 updateFRFSTicketBookingVehicleNumberById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe Text -> Id FRFSTicketBooking -> m ()
 updateFRFSTicketBookingVehicleNumberById vehicleNumber bookingId = do
   now <- getCurrentTime
-  updateWithKV
+  updateOneWithKV
     [ Se.Set Beam.vehicleNumber vehicleNumber,
       Se.Set Beam.updatedAt now
     ]
