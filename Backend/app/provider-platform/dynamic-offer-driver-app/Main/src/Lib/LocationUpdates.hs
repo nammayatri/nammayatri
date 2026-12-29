@@ -17,6 +17,7 @@ module Lib.LocationUpdates
     LocationUpdateFlow,
     whenWithLocationUpdatesLock,
     buildRideInterpolationHandler,
+    LoadedRide (..),
     buildRidePickupInterpolationHandler,
     pickupSnapEntityIdSuffix,
     editDestinationSnapEntityIdSuffix,
@@ -148,14 +149,14 @@ checkForDeviation routeDeviationThreshold estimatedRoute (pt : batchWaypoints) d
       then checkForDeviation routeDeviationThreshold estimatedRoute batchWaypoints 0
       else checkForDeviation routeDeviationThreshold estimatedRoute batchWaypoints (deviationCount + 1)
 
-updateDeviation :: LocationUpdateFlow m r c => TransporterConfig -> Bool -> Maybe Ride -> [LatLong] -> m Bool
-updateDeviation _ _ Nothing _ = do
+updateDeviation :: LocationUpdateFlow m r c => TransporterConfig -> Bool -> Maybe Booking -> Maybe Ride -> [LatLong] -> m Bool
+updateDeviation _ _ _ Nothing _ = do
   logInfo "No ride found to check deviation"
   return False
-updateDeviation transportConfig safetyCheckEnabled (Just ride) batchWaypoints = do
+updateDeviation transportConfig safetyCheckEnabled mbLoadedBooking (Just ride) batchWaypoints = do
   let rideId = ride.id
   logDebug $ "Safety check : " <> show safetyCheckEnabled
-  booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  booking <- maybe (QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)) pure mbLoadedBooking
   (alreadyDeviated, safetyAlertAlreadyTriggered) <- getDeviationAndSafetyDetails ride
   if safetyAlertAlreadyTriggered && alreadyDeviated
     then do
@@ -293,14 +294,16 @@ withoutPreviousBatchSegment (Just (LineSegment segStart segEnd)) (p1 : rest@(p2 
   | p1 == segStart && p2 == segEnd = rest
 withoutPreviousBatchSegment _ waypoints = waypoints
 
-getTravelledDistanceAndTollInfo :: LocationUpdateFlow m r c => Id DMOC.MerchantOperatingCity -> Maybe Ride -> Meters -> Maybe TollsDetector.TollInfo -> m (Meters, Maybe TollsDetector.TollInfo)
-getTravelledDistanceAndTollInfo _ Nothing _ estimatedTollInfo = do
+getTravelledDistanceAndTollInfo :: LocationUpdateFlow m r c => Id DMOC.MerchantOperatingCity -> Maybe Booking -> Maybe Ride -> Meters -> Maybe TollsDetector.TollInfo -> m (Meters, Maybe TollsDetector.TollInfo)
+getTravelledDistanceAndTollInfo _ _ Nothing _ estimatedTollInfo = do
   logInfo "No ride found to get travelled distance"
   return (0, estimatedTollInfo)
-getTravelledDistanceAndTollInfo merchantOperatingCityId (Just ride) estimatedDistance estimatedTollInfo = do
+getTravelledDistanceAndTollInfo merchantOperatingCityId mbLoadedBooking (Just ride) estimatedDistance estimatedTollInfo = do
   let rideId = ride.id
-  booking <- QBookingLite.findByIdLite (cast ride.bookingId) >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
-  let key = multipleRouteKey booking.transactionId
+  transactionId <- case mbLoadedBooking of
+    Just booking -> pure booking.transactionId
+    Nothing -> (.transactionId) <$> (QBookingLite.findByIdLite (cast ride.bookingId) >>= fromMaybeM (BookingNotFound ride.bookingId.getId))
+  let key = multipleRouteKey transactionId
   multipleRoutes :: Maybe [RI.RouteAndDeviationInfo] <- Redis.runInMultiCloudRedisMaybeResult $ Redis.withMasterRedis $ Redis.get key
   case multipleRoutes of
     Just routes -> do
@@ -318,8 +321,16 @@ getTravelledDistanceAndTollInfo merchantOperatingCityId (Just ride) estimatedDis
       logInfo $ "MultipleRoutes not found for ride" <> show rideId
       return (estimatedDistance, estimatedTollInfo)
 
-buildRideInterpolationHandler :: LocationUpdateFlow m r c => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe (Id Ride) -> Bool -> Maybe Integer -> m (RideInterpolationHandler Person m)
-buildRideInterpolationHandler merchantId merchantOpCityId rideId isEndRide mbBatchSize = do
+-- | The ride and booking a ride end has loaded already, so that its distance calculation does not load them again.
+data LoadedRide m = LoadedRide
+  { loadedRide :: Ride,
+    loadedBooking :: Booking,
+    -- | The ride as it is now, for its deviation flags: 'bulkLocUpdate' changes them too, without the ride end's lock.
+    rereadRide :: m (Maybe Ride)
+  }
+
+buildRideInterpolationHandler :: LocationUpdateFlow m r c => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe (Id Ride) -> Bool -> Maybe Integer -> Maybe (LoadedRide m) -> m (RideInterpolationHandler Person m)
+buildRideInterpolationHandler merchantId merchantOpCityId rideId isEndRide mbBatchSize mbLoaded = do
   transportConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   let snapToRoad' shouldRectifyDistantPointsFailure =
         if transportConfig.useWithSnapToRoadFallback
@@ -337,12 +348,12 @@ buildRideInterpolationHandler merchantId merchantOpCityId rideId isEndRide mbBat
       (\driverId dist googleSnapCalls osrmSnapCalls numberOfSelfTuned isDistCalcFailed -> QRide.updateDistance driverId dist googleSnapCalls osrmSnapCalls numberOfSelfTuned isDistCalcFailed)
       (\driverId tollCharges tollNames tollIds -> void (QRide.updateTollChargesAndNamesAndIds driverId tollCharges tollNames tollIds))
       ( \driverId accurateWaypoints allWaypoints mbPreviousRouteSegment -> do
-          ride <- maybe (QRide.getCurrentActiveByDriverId driverId) QRide.findById rideId
+          ride <- maybe (findRide driverId) (.rereadRide) mbLoaded
           let isSafetyCheckEnabledForTripCategory = maybe True (enableSafetyCheckWrtTripCategory . (.tripCategory)) ride
           routeDeviation <-
             if null accurateWaypoints
               then pure False
-              else updateDeviation transportConfig (enableNightSafety && isSafetyCheckEnabledForTripCategory) ride accurateWaypoints
+              else updateDeviation transportConfig (enableNightSafety && isSafetyCheckEnabledForTripCategory) ((.loadedBooking) <$> mbLoaded) ride accurateWaypoints
           (tollRouteDeviation, isTollPresentOnCurrentRoute) <- updateTollRouteDeviation merchantOpCityId driverId ride allWaypoints mbPreviousRouteSegment
           return (routeDeviation, tollRouteDeviation, isTollPresentOnCurrentRoute)
       )
@@ -353,12 +364,12 @@ buildRideInterpolationHandler merchantId merchantOpCityId rideId isEndRide mbBat
             mbPreviousRouteSegment
       )
       ( \driverId estimatedDistance estimatedTollInfo -> do
-          ride <- maybe (QRide.getCurrentActiveByDriverId driverId) QRide.findById rideId
-          getTravelledDistanceAndTollInfo merchantOpCityId ride estimatedDistance estimatedTollInfo
+          ride <- maybe (findRide driverId) (pure . Just . (.loadedRide)) mbLoaded
+          getTravelledDistanceAndTollInfo merchantOpCityId ((.loadedBooking) <$> mbLoaded) ride estimatedDistance estimatedTollInfo
       )
       transportConfig.routeMismatchThresholdAtRideEnd
       ( \driverId -> do
-          ride <- maybe (QRide.getCurrentActiveByDriverId driverId) QRide.findById rideId
+          ride <- maybe (findRide driverId) (pure . Just . (.loadedRide)) mbLoaded
           whenJust ride $ \ride' -> QRide.updateRouteDeviatedAtRideEnd ride'.id True
       )
       (RD.mkRecomputeConfig transportConfig).cfgRecomputeIfPickupDropNotOutsideOfThreshold
@@ -373,12 +384,14 @@ buildRideInterpolationHandler merchantId merchantOpCityId rideId isEndRide mbBat
       ( \driverId -> do
           driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
           driverStats <- QDriverStats.findById driver.id >>= fromMaybeM DriverInfoNotFound
-          mbRide <- maybe (QRide.getCurrentActiveByDriverId driverId) QRide.findById rideId
+          mbRide <- findRide driverId
           mbBooking <- maybe (return Nothing) (QBooking.findById . bookingId) mbRide
           vehicle <- QVeh.findById driver.id >>= fromMaybeM (DriverWithoutVehicle driver.id.getId)
           BP.sendTollCrossedUpdateToBAP mbBooking mbRide driver driverStats vehicle
       )
   where
+    findRide driverId = maybe (QRide.getCurrentActiveByDriverId driverId) QRide.findById rideId
+
     snapToRoadWithService rideId' req = do
       resp <- TMaps.snapToRoad merchantId merchantOpCityId rideId' req
       return ([Google], Right resp)

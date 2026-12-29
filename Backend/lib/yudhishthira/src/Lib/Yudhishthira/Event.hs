@@ -26,21 +26,39 @@ yudhishthiraDecide ::
   ) =>
   YudhishthiraDecideReq ->
   m YudhishthiraDecideResp
-yudhishthiraDecide req = do
-  let merchantOpCityId = req.merchantOperatingCityId
-  nammaTags <-
-    case req.source of
-      Application event -> do
-        nammaTagsTrigger <- SQNTTV2.findAllByMerchantOperatingCityIdAndEvent merchantOpCityId event
-        let tagNames = nammaTagsTrigger <&> (.tagName)
-        when (null tagNames) $
-          logWarning $ "No triggers found for event: " <> show event
-        nammaTags <- SQNTV2.findAllByMerchantOperatingCityIdAndNames merchantOpCityId tagNames
-        let missedTags = filter (`notElem` (nammaTags <&> (.name))) tagNames
-        unless (null missedTags) $
-          logError $ "Some tags missing for event: " <> show event <> "; tags: " <> show missedTags
-        pure nammaTags
-      KaalChakra chakra -> SQNTV2.findAllByChakra merchantOpCityId chakra
+yudhishthiraDecide req = findNammaTags req.merchantOperatingCityId req.source >>= yudhishthiraDecideWithTags req
+
+-- | The tags configured for the source, before any of them is evaluated.
+findNammaTags ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    HasYudhishthiraTablesSchema
+  ) =>
+  Id Lib.Yudhishthira.Types.MerchantOperatingCity ->
+  Source ->
+  m [DNTv2.NammaTagV2]
+findNammaTags merchantOpCityId source =
+  case source of
+    Application event -> do
+      nammaTagsTrigger <- SQNTTV2.findAllByMerchantOperatingCityIdAndEvent merchantOpCityId event
+      let tagNames = nammaTagsTrigger <&> (.tagName)
+      when (null tagNames) $
+        logWarning $ "No triggers found for event: " <> show event
+      nammaTags <- SQNTV2.findAllByMerchantOperatingCityIdAndNames merchantOpCityId tagNames
+      let missedTags = filter (`notElem` (nammaTags <&> (.name))) tagNames
+      unless (null missedTags) $
+        logError $ "Some tags missing for event: " <> show event <> "; tags: " <> show missedTags
+      pure nammaTags
+    KaalChakra chakra -> SQNTV2.findAllByChakra merchantOpCityId chakra
+
+-- | 'yudhishthiraDecide' for a caller that has already read the source's tags.
+yudhishthiraDecideWithTags ::
+  (MonadFlow m) =>
+  YudhishthiraDecideReq ->
+  [DNTv2.NammaTagV2] ->
+  m YudhishthiraDecideResp
+yudhishthiraDecideWithTags req nammaTags = do
   logDebug $ "NammaTags for source <> " <> show req.source <> ": " <> show nammaTags
   logDebug $ "SourceData: " <> show req.sourceData
   tags <- convertToTagResponses nammaTags

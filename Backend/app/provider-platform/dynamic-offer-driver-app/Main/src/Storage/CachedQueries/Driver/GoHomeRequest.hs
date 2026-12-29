@@ -64,11 +64,19 @@ getDriversGoHomeRequestInfoBatch driverIds merchantOpCityId goHomeCfg = do
     case Map.lookup (makeGoHomeReqKey driverId) cached of
       Just ghrData | isUsableAsIs currTime ghrData -> pure (driverId, ghrData)
       _ -> (\ghrData -> (driverId, ghrData)) <$> getDriverGoHomeRequestInfo driverId merchantOpCityId (Just goHomeCfg)
-  where
-    isUsableAsIs :: UTCTime -> CachedGoHomeRequest -> Bool
-    isUsableAsIs currTime ghrData =
-      maybe False (\validTill -> validTill > currTime || ghrData.isOnRide) ghrData.validTill
-        || (isNothing ghrData.validTill && ghrData.goHomeReferenceTime > currTime)
+
+-- | The cached go-home info if 'getDriverGoHomeRequestInfo' would return it without writing anything, for a caller that
+-- reads it before it may write.
+findUsableGoHomeRequestInfo :: (CacheFlow m r, MonadFlow m, EsqDBFlow m r) => Id DP.Driver -> Id DMOC.MerchantOperatingCity -> m (Maybe CachedGoHomeRequest)
+findUsableGoHomeRequestInfo driverId merchantOpCityId = do
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (InternalError "Transporter config for timezone not found")
+  currTime <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
+  mfilter (isUsableAsIs currTime) <$> withCrossAppRedis (Hedis.safeGet $ makeGoHomeReqKey driverId)
+
+isUsableAsIs :: UTCTime -> CachedGoHomeRequest -> Bool
+isUsableAsIs currTime ghrData =
+  maybe False (\validTill -> validTill > currTime || ghrData.isOnRide) ghrData.validTill
+    || (isNothing ghrData.validTill && ghrData.goHomeReferenceTime > currTime)
 
 checkInvalidReqData :: (CacheFlow m r, MonadFlow m, EsqDBFlow m r, Hedis.HedisFlow m r, Hedis.HedisLTSFlowEnv r) => CachedGoHomeRequest -> UTCTime -> Text -> Id DP.Driver -> Id DMOC.MerchantOperatingCity -> GoHomeConfig -> Int -> m CachedGoHomeRequest
 checkInvalidReqData ghrData currTime ghkey driverId merchantOpCityId goHomeCfg expTime = do
