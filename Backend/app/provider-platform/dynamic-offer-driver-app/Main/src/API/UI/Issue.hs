@@ -10,7 +10,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
 import qualified Domain.Types.Ride as DR
-import Domain.Types.TransporterConfig (KaptureCallbackConfig (..))
+import Domain.Types.TransporterConfig (KaptureCallbackConfig (..), KaptureQueueOverrides (..))
 import Environment
 import EulerHS.Prelude hiding (elem, id)
 import qualified IssueManagement.API.UI.Issue as IA
@@ -385,6 +385,8 @@ buildMerchantConfig :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> 
 buildMerchantConfig _merchantId merchantOpCityId _mbPersonId = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   appBackendBapInternal <- asks (.appBackendBapInternal)
+  let kaptureQueueForIgm = T.pack . show <$> (transporterConfig.kaptureQueueOverrides >>= (.igm))
+      kaptureQueueForSos = T.pack . show <$> (transporterConfig.kaptureQueueOverrides >>= (.sos))
   return
     Common.MerchantConfig
       { mediaFileSizeUpperLimit = transporterConfig.mediaFileSizeUpperLimit,
@@ -392,6 +394,8 @@ buildMerchantConfig _merchantId merchantOpCityId _mbPersonId = do
         dashboardMediaFileUrlPattern = Nothing,
         kaptureDisposition = transporterConfig.kaptureDisposition,
         kaptureQueue = transporterConfig.kaptureQueue,
+        kaptureQueueForIgm,
+        kaptureQueueForSos,
         counterPartyUrl = appBackendBapInternal.url,
         counterPartyApiKey = appBackendBapInternal.apiKey,
         sensitiveWords = Nothing,
