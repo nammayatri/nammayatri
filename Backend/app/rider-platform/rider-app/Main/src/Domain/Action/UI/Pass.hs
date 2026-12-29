@@ -1234,31 +1234,23 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
   (deviceMismatch, deviceSwitchAllowed) <- deviceStatusFor mbDeviceId purchasedPass -- mbDeviceId is Nothing only for dashboard
   passType <- B.runInReplica $ QPassType.findById purchasedPass.passTypeId >>= fromMaybeM (PassTypeNotFound purchasedPass.passTypeId.getId)
   passCategory <- getOneConfig (PassCategoryDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, configId = Just passType.passCategoryId.getId}) (Just (maybeToList <$> B.runInReplica (QPassCategory.findById passType.passCategoryId))) >>= fromMaybeM (PassCategoryNotFound passType.passCategoryId.getId)
-  futureRenewals <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatusStartDateGreaterThan Nothing Nothing purchasedPass.id DPurchasedPass.PreBooked purchasedPass.endDate
-  mbActivePayment <-
-    if purchasedPass.status == DPurchasedPass.Active
-      then listToMaybe <$> QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus (Just 1) (Just 0) purchasedPass.id [DPurchasedPass.Active] today
-      else pure Nothing
+  -- One read of the pass's payments: a purse gains a payment on every top-up, and each list below is a view of it.
+  allPayments <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+  let paymentsByStartDate = sortOn (.startDate) allPayments
+      futureRenewals = filter (\p -> p.status == DPurchasedPass.PreBooked && p.startDate >= purchasedPass.endDate) paymentsByStartDate
+      mbActivePayment
+        | purchasedPass.status == DPurchasedPass.Active = find (\p -> p.status == DPurchasedPass.Active && p.endDate >= today) paymentsByStartDate
+        | otherwise = Nothing
   let mbReUploadWindow = if purchasedPass.status == DPurchasedPass.Active then passType.photoReUploadTimeLimit else Nothing
   let tripsLeft = case purchasedPass.maxValidTrips of
         Just maxTrips -> Just $ max 0 (maxTrips - fromMaybe 0 purchasedPass.usedTripCount)
         Nothing -> Nothing
 
-  liveTerms <-
-    sortOn (\p -> (p.startDate, Down (fromMaybe maxBound p.availableTripCount)))
-      <$> QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus
-        Nothing
-        Nothing
-        purchasedPass.id
-        [DPurchasedPass.Active, DPurchasedPass.PreBooked]
-        today
-  let mbLivePayment = listToMaybe liveTerms
-  mbPayment <-
-    case mbLivePayment of
-      Just live -> pure (Just live)
-      Nothing ->
-        listToMaybe . sortOn (Down . (.endDate)) . filter ((== DPurchasedPass.Expired) . (.status))
-          <$> QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+  let liveTerms =
+        sortOn (\p -> (p.startDate, Down (fromMaybe maxBound p.availableTripCount))) $
+          filter (\p -> p.status `elem` [DPurchasedPass.Active, DPurchasedPass.PreBooked] && p.endDate >= today) paymentsByStartDate
+      mbLivePayment = listToMaybe liveTerms
+      mbPayment = mbLivePayment <|> (listToMaybe . sortOn (Down . (.endDate)) . filter ((== DPurchasedPass.Expired) . (.status))) allPayments
   mbOverridePass <- maybe (pure Nothing) CQPass.findById (mbPayment >>= (.passId))
   mbBenefit <- case (mbPayment, mbOverridePass) of
     (Just payment, Just overridePass) -> FRFSPassOverride.benefitForPayment payment overridePass
@@ -1298,7 +1290,7 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
           Just primary ->
             filter (\t -> hasDateOverlap (t.startDate, t.endDate) (primary.startDate, primary.endDate)) (drop 1 liveTerms)
   overlappingPassEntities <- buildPurchasedPassPaymentAPIEntities overlappingTerms
-  mbOnePass <- buildOnePassAPIEntity purchasedPass
+  mbOnePass <- buildOnePassAPIEntity purchasedPass allPayments
   return $
     PassAPI.PurchasedPassAPIEntity
       { id = purchasedPass.id,
@@ -2614,18 +2606,18 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
 buildOnePassAPIEntity ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r) =>
   DPurchasedPass.PurchasedPass ->
+  -- | Every payment of this pass, which the caller has already read.
+  [DPurchasedPassPayment.PurchasedPassPayment] ->
   m (Maybe PassAPI.OnePassAPIEntity)
-buildOnePassAPIEntity purchasedPass = do
-  mbConfig <- onePassConfigForPass purchasedPass
+buildOnePassAPIEntity purchasedPass allTerms = do
+  mbConfig <- onePassConfigFromPayments allTerms
   case mbConfig of
     Nothing -> pure Nothing
     Just config -> do
       availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable purchasedPass.merchantId.getId purchasedPass.personId purchasedPass.merchantOperatingCityId purchasedPass.id
-      allTerms <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
       -- Off the ledger's own posted grants, not recomputed from today's bonus config: a term's
       -- config can change after it was granted (a backfill, an edited bonus, ...), and only the
-      -- ledger still knows what actually landed. Bounded by the term count, unlike the purse's
-      -- unbounded redemption history.
+      -- ledger still knows what actually landed.
       -- Only unpaid terms are skipped: a term that left Active (refund pending or failed) still has
       -- its points in the purse until the grant is reversed.
       let neverGrantedStatuses = [DPurchasedPass.Pending, DPurchasedPass.Failed]
@@ -2648,15 +2640,7 @@ buildOnePassAPIEntity purchasedPass = do
 -- Shared
 -- ---------------------------------------------------------------------------
 
--- | The One Pass config of a pass, if it is one.
-onePassConfigForPass ::
-  (CacheFlow m r, EsqDBFlow m r) =>
-  DPurchasedPass.PurchasedPass ->
-  m (Maybe FRFSPassOverride.PointsBenefitConfig)
-onePassConfigForPass purchasedPass =
-  QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id >>= onePassConfigFromPayments
-
--- | 'onePassConfigForPass' for a caller that already holds the pass's payments.
+-- | The One Pass config of a pass, given its payments, if it is one.
 onePassConfigFromPayments ::
   (CacheFlow m r, EsqDBFlow m r) =>
   [DPurchasedPassPayment.PurchasedPassPayment] ->
