@@ -144,6 +144,7 @@ reviveRouteTick route chainId = do
             createdAt = now,
             updatedAt = now,
             currErrors = 0,
+            revivalCount = 0,
             status = Pending,
             merchantId = route.merchantId,
             merchantOperatingCityId = Just route.cityId
