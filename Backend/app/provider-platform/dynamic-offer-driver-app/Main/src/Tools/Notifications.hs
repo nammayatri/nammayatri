@@ -15,6 +15,7 @@
 module Tools.Notifications
   ( EditPickupLocationReq (..),
     CancellationRateBaseNudgeData (..),
+    OverlayAudioEntityData (..),
     DrunkAndDriveViolationWarningData (..),
     UpdateLocationNotificationReq (..),
     FCMReq (..),
@@ -70,6 +71,7 @@ module Tools.Notifications
     notifyPaymentModeManualOnPause,
     notifyPaymentModeManualOnSuspend,
     sendOverlay,
+    sendOverlayWithAudio,
     sendUpdateLocOverlay,
     trimStopChangeLocations,
     notifyStopsChangeAccepted,
@@ -83,6 +85,7 @@ module Tools.Notifications
     vehicleUnsafeWarningNotify,
     driverStopDetectionAlert,
     mkOverlayReq,
+    mkOverlayAudioEntityData,
     findSearchRequestPushTemplate,
     buildSendSearchRequestNotificationData,
     sendSearchRequestToDriverNotification,
@@ -228,6 +231,18 @@ data CancellationRateBaseNudgeData = CancellationRateBaseNudgeData
     driverCancellationRate :: Int
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema, Show)
+
+-- | The audio the app plays while an overlay is open. 'audioText' is the line spoken in 'audioUrl', for the
+-- app to read out itself when the audio can't be played. An app without this feature ignores both.
+data OverlayAudioEntityData = OverlayAudioEntityData
+  { audioUrl :: Text,
+    audioText :: Maybe Text
+  }
+  deriving (Generic, FromJSON, ToSchema, Show, Eq)
+
+-- | Leaves a missing line out of the push: Android's @optString@ reads a JSON null as the text "null".
+instance ToJSON OverlayAudioEntityData where
+  toJSON = genericToJSON defaultOptions {omitNothingFields = True}
 
 data DrunkAndDriveViolationWarningData = DrunkAndDriveViolationWarningData
   { driverId :: Text,
@@ -1177,7 +1192,20 @@ sendOverlay ::
   Person ->
   FCM.FCMOverlayReq ->
   m ()
-sendOverlay merchantOpCityId person req@FCM.FCMOverlayReq {..} = do
+sendOverlay merchantOpCityId person = sendOverlayWithAudio merchantOpCityId person Nothing
+
+-- | 'sendOverlay' for an overlay that may have audio to play while it is open.
+sendOverlayWithAudio ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Person ->
+  Maybe OverlayAudioEntityData ->
+  FCM.FCMOverlayReq ->
+  m ()
+sendOverlayWithAudio merchantOpCityId person mbOverlayAudio req@FCM.FCMOverlayReq {..} = do
   let newCityId = cityFallback person.clientBundleVersion merchantOpCityId -- TODO: Remove this fallback once YATRI_PARTNER_APP is updated To Newer Version
   fcmConfig <- findFCMConfigWithFallback newCityId person.id
   FCM.notifyPersonWithPriority fcmConfig (Just FCM.HIGH) (clearDeviceToken person.id) notificationData (FCMNotificationRecipient person.id.getId person.deviceToken) EulerHS.Prelude.id
@@ -1189,7 +1217,7 @@ sendOverlay merchantOpCityId person req@FCM.FCMOverlayReq {..} = do
           fcmShowNotification = if isJust req.title then FCM.SHOW else FCM.DO_NOT_SHOW,
           fcmEntityType = FCM.Person,
           fcmEntityIds = person.id.getId,
-          fcmEntityData = (),
+          fcmEntityData = maybe (toJSON ()) toJSON mbOverlayAudio,
           fcmNotificationJSON = FCM.createAndroidNotification notifTitle body notifType Nothing,
           fcmOverlayNotificationJSON = Just $ FCM.createAndroidOverlayNotification req,
           fcmNotificationId = Nothing
@@ -1514,6 +1542,12 @@ mkOverlayReq _overlay@DTMO.Overlay {..} =
   FCM.FCMOverlayReq
     { ..
     }
+
+-- | The overlay's audio, or nothing when none was generated for it (a spoken line alone isn't played).
+mkOverlayAudioEntityData :: DTMO.Overlay -> Maybe OverlayAudioEntityData
+mkOverlayAudioEntityData overlay = do
+  generatedAudioUrl <- overlay.audioUrl
+  pure OverlayAudioEntityData {audioUrl = generatedAudioUrl, audioText = overlay.audioText}
 
 -- new function
 
