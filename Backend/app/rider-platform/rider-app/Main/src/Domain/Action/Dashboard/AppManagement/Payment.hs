@@ -12,6 +12,7 @@ import qualified API.Types.Dashboard.AppManagement.Payment as Common
 import qualified API.Types.UI.RidePayment
 import Control.Applicative ((<|>))
 import qualified Dashboard.Common as Common
+import Data.List (sort)
 import qualified Domain.Action.UI.RidePayment as DRidePayment
 import qualified "this" Domain.Types.Booking as DBooking
 import qualified Domain.Types.Extra.RiderCharge as RC
@@ -34,6 +35,7 @@ import qualified "payment" Lib.Payment.Domain.Types.PaymentOrder as DPaymentOrde
 import qualified Lib.Payment.Domain.Types.Refunds as Fields
 import Lib.Payment.Domain.Types.SupportReferences (SupportReferences)
 import qualified Lib.Payment.Storage.HistoryQueries.Refunds as HQRefunds
+import qualified SharedLogic.Finance.RidePayment as RidePaymentFinance
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import qualified SharedLogic.RiderPayment.Policy as ChargePolicy
@@ -193,6 +195,12 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
             deductFromDriver = req.deductFromDriver <|> refundRequest.deductFromDriver
         comps <- (approvedComps <|> refundRequest.approvedRefundedComponents <|> refundRequest.requestedRefundComponents) & fromMaybeM (InvalidRequest "No refund components to approve")
         when (null comps) $ throwError (InvalidRequest "No refund components to approve")
+        -- A retry sends the credits its failed attempt left in the rider's wallet, so it must be for the same amounts.
+        let terms deduct cs = (deduct, sort [(c.component, roundAmountByCurrency refundRequest.currency c.amount) | c <- cs])
+        when (refundRequest.status == DRefundRequest.FAILED && Just (terms deductFromDriver comps) /= (terms refundRequest.deductFromDriver <$> refundRequest.approvedRefundedComponents)) $ do
+          liveCredits <- RidePaymentFinance.liveRefundCreditLegs refundRequest.id
+          unless (null liveCredits) $
+            throwError (InvalidRequest "This refund was already credited to the rider's wallet; retry it with the same components and deductFromDriver")
         rideId <- SPayment.getRideIdForOrder orderId >>= fromMaybeM (InternalError $ "No ride mapping found for order: " <> orderId.getId)
         ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
         booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
@@ -202,7 +210,7 @@ postPaymentRefundRequestRespond merchantShortId opCity refundRequestId _mbReques
         unless refundsEnabled $
           throwError (InvalidRequest "Payment refunds are not enabled for this city")
         -- Component-wise ledger cap — same basis as customer create / admin initiate.
-        DRidePayment.validateRefundComponents rideId booking (map (\c -> API.Types.UI.RidePayment.RefundComponentReq {component = c.component, amount = PriceAPIEntity c.amount refundRequest.currency}) comps)
+        DRidePayment.validateRefundComponents rideId booking (Just refundRequest.id) (map (\c -> API.Types.UI.RidePayment.RefundComponentReq {component = c.component, amount = PriceAPIEntity c.amount refundRequest.currency}) comps)
         existingRequests <- QRefundRequest.findAllByOrderId (Just orderId)
         when (any (\r -> r.status == DRefundRequest.APPROVED && r.id /= refundRequest.id) existingRequests) $
           throwError (InvalidRequest $ "Another refund request is in flight for order: " <> orderId.getId)
@@ -245,6 +253,7 @@ sendRefund booking ride refundRequest retry = do
       QRefundRequest.updateRefundStatus DRefundRequest.FAILED refundRequest.id
       QRide.updateRefundRequestStatus (Just DRefundRequest.FAILED) ride.id
       let failed = refundRequest {DRefundRequest.status = DRefundRequest.FAILED}
+      Refund.tellBppFailed failed ride
       Notify.notifyRefunds failed
       pure Common.RefundRequestRespondResp {status = DRefundRequest.FAILED, refundStatus = Nothing, errorCode = Nothing}
     Right _ -> respondWith refundRequest
@@ -277,7 +286,7 @@ postPaymentRefundRequestInitiate merchantShortId opCity rideId mbAutoApprove _mb
               -- autoApprove the row is born OPEN like a customer-created request, awaiting /respond.
               when (null req.refundComponents) $ throwError (InvalidRequest "refundComponents required")
               let uiComps = map (\c -> API.Types.UI.RidePayment.RefundComponentReq {component = c.component, amount = c.amount}) req.refundComponents
-              DRidePayment.validateRefundComponents rideId ctx.booking uiComps
+              DRidePayment.validateRefundComponents rideId ctx.booking Nothing uiComps
               evidenceS3Path <- DRidePayment.uploadRefundEvidence req.evidence req.fileType req.reqContentType ctx rideId
               let total = sum (map (\c -> c.amount.amount) req.refundComponents)
                   requestedAmount = Just total

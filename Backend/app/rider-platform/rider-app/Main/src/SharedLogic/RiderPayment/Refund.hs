@@ -56,6 +56,7 @@ module SharedLogic.RiderPayment.Refund
 
     -- * The BPP
     tellBppRaised,
+    tellBppFailed,
     mkRefundLedgerComponents,
   )
 where
@@ -279,7 +280,9 @@ afterOutcome effects req before after = do
   let newStatus = requestStatusOf after.status
       refundsId = (Id <$> after.railOrderId) <|> req.refundsId
       transitioned = before.status /= after.status
-  when (req.status /= newStatus || refundsId /= req.refundsId) $
+      -- a repeated answer for an earlier attempt says nothing about the one in flight
+      isLatestAttempt = after.referenceId == attemptReference req
+  when ((transitioned || isLatestAttempt) && (req.status /= newStatus || refundsId /= req.refundsId)) $
     QRefundRequest.updateRefundIdAndStatus refundsId newStatus req.id
   when (isChargeRefund after && transitioned) $ do
     let req' = req {DRefundRequest.status = newStatus, DRefundRequest.refundsId = refundsId}
@@ -313,6 +316,10 @@ onGatewayRefundStatus _order refund = landAttempt quietAfterEffects refund.id re
 -- | Ops approved a charge refund: the BPP mirrors it on its side (the driver's share, the commission).
 tellBppRaised :: (LandFlow m r) => DRefundRequest.RefundRequest -> DRide.Ride -> [RidePayment.RefundComponentSplit] -> m ()
 tellBppRaised req ride splits = tellBpp req ride.id CallBPPInternal.APPROVED (Just (mkRefundLedgerComponents splits))
+
+-- | An approved charge refund never started: the BPP lets go of what it held for it.
+tellBppFailed :: (LandFlow m r) => DRefundRequest.RefundRequest -> DRide.Ride -> m ()
+tellBppFailed req ride = tellBpp req ride.id CallBPPInternal.FAILED Nothing
 
 tellBpp :: (LandFlow m r) => DRefundRequest.RefundRequest -> Id DRide.Ride -> CallBPPInternal.RefundLedgerStatus -> Maybe [CallBPPInternal.RefundLedgerComponent] -> m ()
 tellBpp req rideId status components = do

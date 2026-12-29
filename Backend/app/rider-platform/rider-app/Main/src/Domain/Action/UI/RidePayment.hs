@@ -324,7 +324,7 @@ postPaymentRefundRequestCreate (mbPersonId, _) rideId req = do
             mkRefundRequestRow = \ctx -> do
               -- Component-wise only — refundComponents required, no whole-amount fallback.
               when (null req.refundComponents) $ throwError (InvalidRequest "refundComponents required")
-              validateRefundComponents rideId ctx.booking req.refundComponents
+              validateRefundComponents rideId ctx.booking Nothing req.refundComponents
               -- ownership (booking.riderId == caller) is enforced by validateRefundRequester above,
               -- so the path's personId is safely ctx.booking.riderId inside the shared helper
               evidenceS3Path <- uploadRefundEvidence req.evidence req.fileType req.reqContentType ctx rideId
@@ -652,7 +652,8 @@ fetchPaymentRefundRequestInfo h refreshRefunds refundRequest = do
           Just result -> do
             -- the gateway's answer lands through the kernel; the request follows the transfer
             let refundId = Kernel.Types.Id.Id result.refundId
-            Refund.landAttempt Refund.fullAfterEffects refundId result.status False
+            mbAttempt <- HQRefunds.findById refundId
+            Refund.landAttempt Refund.fullAfterEffects refundId result.status (maybe False Refund.unknownRefundOutcome mbAttempt)
             updRefundRequest <- fromMaybe refundRequest <$> QRefundRequest.findById refundRequest.id
             mbRefunds <- h.fetchRefunds refundId
             pure $ h.mkRefundRequestInfoResp updRefundRequest evidence (Just result.status) result.errorCode (refundSupportReferences <$> mbRefunds)
@@ -737,9 +738,10 @@ createPaymentRefundRequest h rideId = do
 validateRefundComponents ::
   Kernel.Types.Id.Id Domain.Types.Ride.Ride ->
   Domain.Types.Booking.Booking ->
+  Maybe (Kernel.Types.Id.Id DRefundRequest.RefundRequest) -> -- the request being approved or retried: its own credits don't count against the cap
   [API.Types.UI.RidePayment.RefundComponentReq] ->
   Environment.Flow ()
-validateRefundComponents rideId booking comps = do
+validateRefundComponents rideId booking mbRefundRequestId comps = do
   let ctx =
         RidePaymentFinance.buildRiderFinanceCtx
           booking.merchantId.getId
@@ -752,7 +754,7 @@ validateRefundComponents rideId booking comps = do
           Nothing
           (listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city])
   componentAmounts <- refundableAmounts rideId ctx
-  refundEntries <- RidePaymentFinance.getRefundLegEntries rideId.getId
+  refundEntries <- filter (\e -> maybe True (\reqId -> e.entityReferenceId /= Just reqId.getId) mbRefundRequestId) <$> RidePaymentFinance.getRefundLegEntries rideId.getId
   forM_ comps $ \c -> do
     let cap = uncurry (+) (componentAmounts c.component)
         requested = c.amount.amount

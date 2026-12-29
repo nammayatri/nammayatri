@@ -718,12 +718,13 @@ refundPaymentService req refundCall = do
       case mbExistingForThisAttempt of
         Nothing -> initiateNewRefund order
         Just thisRefunds ->
-          -- Skip retry when Stripe accepted the prior attempt: the FAILED status is then a DB-side
-          -- anomaly (lost race with Stripe's response) and a fresh call would double-charge. Webhook
-          -- will reconcile.
+          -- Skip retry when Stripe accepted the prior attempt but its call is not recorded as a success: the
+          -- FAILED status is then a DB-side anomaly (lost race with Stripe's response) and a fresh call would
+          -- double-refund. Webhook will reconcile. With the call recorded as a success, FAILED is Stripe's own
+          -- later answer: that refund is over.
           if req.retryIfFailed
             && thisRefunds.status == PInterface.REFUND_FAILURE
-            && isNothing thisRefunds.idAssignedByServiceProvider
+            && (isNothing thisRefunds.idAssignedByServiceProvider || thisRefunds.isApiCallSuccess == Just True)
             then initiateNewRefund order
             else pure Nothing
     initiateNewRefund :: DOrder.PaymentOrder -> m (Maybe PInterface.RefundPaymentResp)
