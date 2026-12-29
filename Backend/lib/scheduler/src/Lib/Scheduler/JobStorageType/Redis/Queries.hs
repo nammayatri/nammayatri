@@ -61,6 +61,27 @@ createJobIn ::
 createJobIn merchantId merchantOperatingCityId uuid inTime maxShards jobData = do
   void $ ScheduleJob.createJobIn @t @e merchantId merchantOperatingCityId uuid createJobFunc inTime maxShards $ JobEntry {jobData = jobData, maxErrors = 5}
 
+-- | 'createJobIn' that throws when Redis did not take the job, instead of only logging it.
+createJobInOrThrow ::
+  forall t (e :: t) m r.
+  (JobFlow t e, JobCreator r m) =>
+  Maybe (Id (MerchantType t)) ->
+  Maybe (Id (MerchantOperatingCityType t)) ->
+  Text ->
+  NominalDiffTime ->
+  Int ->
+  JobContent e ->
+  m ()
+createJobInOrThrow merchantId merchantOperatingCityId uuid inTime maxShards jobData = do
+  void $ ScheduleJob.createJobIn @t @e merchantId merchantOperatingCityId uuid createJobFuncOrThrow inTime maxShards $ JobEntry {jobData = jobData, maxErrors = 5}
+
+-- | 'createJobFunc' with the raw write: 'Hedis.zAdd' logs a Redis error and returns as if it had worked.
+createJobFuncOrThrow :: (HedisFlow m r, HasField "schedulerSetName" r Text, HasField "maxShards" r Int) => AnyJob t -> m ()
+createJobFuncOrThrow (AnyJob job) = do
+  key <- getShardKey
+  Hedis.withNonCriticalCrossAppRedis . Hedis.dualWriteOnKey "zAdd" key $
+    Hedis.runWithPrefix_ key $ \prefKey -> R.zadd prefKey [(utcToMilliseconds job.scheduledAt, BL.toStrict . A.encode $ AnyJob job)]
+
 createJobFunc :: (HedisFlow m r, HasField "schedulerSetName" r Text, HasField "maxShards" r Int) => AnyJob t -> m ()
 createJobFunc (AnyJob job) = do
   key <- getShardKey

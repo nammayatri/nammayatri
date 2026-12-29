@@ -27,6 +27,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common (logError, logInfo)
 import qualified Lib.Finance.Core.Types as Finance
 
+-- | False if a configured sink did not take the event. The failure is logged and counted here, never thrown.
 publishRideEnded ::
   ( HedisFlow m r,
     HasKafkaProducer r,
@@ -39,22 +40,25 @@ publishRideEnded ::
   Maybe (Id RD.RiderDetails) ->
   Bool ->
   HighPrecMoney ->
-  m ()
+  m Bool
 publishRideEnded booking ride mbRiderDetailsId isValid fareBeforePaymentCharge = do
   actorInfo <- asks (.actorInfo)
   mbCfg <- asks (.rideEventsPublisherCfg)
-  whenJust mbCfg $ \cfg -> do
-    now <- getCurrentTime
-    let event = buildEvent now booking ride mbRiderDetailsId isValid actorInfo fareBeforePaymentCharge
-    whenJust cfg.redisConfig $ publishToRedis ride.id.getId event
-    whenJust cfg.kafkaConfig $ publishToKafka ride.id.getId event
+  case mbCfg of
+    Nothing -> pure True
+    Just cfg -> do
+      now <- getCurrentTime
+      let event = buildEvent now booking ride mbRiderDetailsId isValid actorInfo fareBeforePaymentCharge
+      redisTookIt <- maybe (pure True) (publishToRedis ride.id.getId event) cfg.redisConfig
+      kafkaTookIt <- maybe (pure True) (publishToKafka ride.id.getId event) cfg.kafkaConfig
+      pure $ redisTookIt && kafkaTookIt
 
 publishToRedis ::
   (HedisFlow m r, Metrics.CoreMetrics m) =>
   Text ->
   RideEndedEvent ->
   RideEventsRedisCfg ->
-  m ()
+  m Bool
 publishToRedis rideIdT event cfg = do
   result <- try @_ @SomeException $ do
     let shardId = hash rideIdT `mod` cfg.shardCount
@@ -62,26 +66,32 @@ publishToRedis rideIdT event cfg = do
     void $ Hedis.xAdd streamName "*" [("payload", BSL.toStrict (A.encode event))]
     logInfo $ "ride-events.published rideId=" <> rideIdT <> " stream=" <> streamName
   case result of
-    Right () -> Metrics.incrementGenericMetrics "ride_events_published"
+    Right () -> do
+      Metrics.incrementGenericMetrics "ride_events_published"
+      pure True
     Left e -> do
       logError $ "ride-events.publish-failed rideId=" <> rideIdT <> " err=" <> show e
       Metrics.incrementGenericMetrics "ride_events_publish_failed"
+      pure False
 
 publishToKafka ::
   (HedisFlow m r, HasKafkaProducer r, Metrics.CoreMetrics m) =>
   Text ->
   RideEndedEvent ->
   RideEventsKafkaCfg ->
-  m ()
+  m Bool
 publishToKafka rideIdT event cfg = do
   result <- try @_ @SomeException $ do
     produceMessage (cfg.kafkaTopic, Just (TE.encodeUtf8 rideIdT)) event
     logInfo $ "ride-events.kafka-published rideId=" <> rideIdT <> " topic=" <> cfg.kafkaTopic
   case result of
-    Right () -> Metrics.incrementGenericMetrics "ride_events_kafka_published"
+    Right () -> do
+      Metrics.incrementGenericMetrics "ride_events_kafka_published"
+      pure True
     Left e -> do
       logError $ "ride-events.kafka-publish-failed rideId=" <> rideIdT <> " err=" <> show e
       Metrics.incrementGenericMetrics "ride_events_kafka_publish_failed"
+      pure False
 
 buildEvent ::
   UTCTime ->

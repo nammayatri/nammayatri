@@ -138,22 +138,26 @@ findAllByDriverIdListFromDb driverIds =
     then pure []
     else findAllWithDb [Se.Is BeamDS.driverId $ Se.In (getId <$> driverIds)]
 
-incrementTotalRidesAndTotalDistAndIdleTime :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r) => Id Driver -> Meters -> m Int
-incrementTotalRidesAndTotalDistAndIdleTime (Id driverId') rideDist = do
+-- | The driver is idle from now on, or from the given time when this runs later than the ride's end; a later
+-- idle time that is stored already (of the driver's next ride) is then kept.
+incrementTotalRidesAndTotalDistAndIdleTime :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r) => Id Driver -> Meters -> Maybe UTCTime -> m Int
+incrementTotalRidesAndTotalDistAndIdleTime (Id driverId') rideDist mbIdleFrom = do
   now <- getCurrentTime
-  findTotalRides (Id driverId') >>= \(rides, distance) -> do
-    updateOneWithKV
-      [ Se.Set (\BeamDS.DriverStatsT {..} -> totalRides) (rides + 1),
-        Se.Set BeamDS.totalDistance $ (\(Meters m) -> int2Double m) (rideDist + distance),
-        Se.Set BeamDS.idleSince now,
-        Se.Set BeamDS.updatedAt now
-      ]
-      [Se.Is BeamDS.driverId (Se.Eq driverId')]
-    totalRideKey :: (Maybe Int) <- Redis.safeGet $ mkCachedKeyTotalRidesByDriverId (Id driverId')
-    case totalRideKey of
-      Nothing -> Redis.setExp (mkCachedKeyTotalRidesByDriverId (Id driverId')) (rides + 1) 86400
-      Just _ -> void $ Redis.incr Redis.ApproxCounter (mkCachedKeyTotalRidesByDriverId (Id driverId'))
-    pure (rides + 1)
+  mbDriverStats <- findOneWithKV [Se.Is BeamDS.driverId (Se.Eq driverId')]
+  let (rides, distance) = maybe (0, 0) (Domain.totalRides &&& Domain.totalDistance) mbDriverStats
+      newIdleSince = maybe now (\idleFrom -> maybe idleFrom (max idleFrom . Domain.idleSince) mbDriverStats) mbIdleFrom
+  updateOneWithKV
+    [ Se.Set (\BeamDS.DriverStatsT {..} -> totalRides) (rides + 1),
+      Se.Set BeamDS.totalDistance $ (\(Meters m) -> int2Double m) (rideDist + distance),
+      Se.Set BeamDS.idleSince newIdleSince,
+      Se.Set BeamDS.updatedAt now
+    ]
+    [Se.Is BeamDS.driverId (Se.Eq driverId')]
+  totalRideKey :: (Maybe Int) <- Redis.safeGet $ mkCachedKeyTotalRidesByDriverId (Id driverId')
+  case totalRideKey of
+    Nothing -> Redis.setExp (mkCachedKeyTotalRidesByDriverId (Id driverId')) (rides + 1) 86400
+    Just _ -> void $ Redis.incr Redis.ApproxCounter (mkCachedKeyTotalRidesByDriverId (Id driverId'))
+  pure (rides + 1)
 
 findTotalRides :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Driver -> m (Int, Meters)
 findTotalRides (Id driverId) = maybe (pure (0, 0)) (pure . (Domain.totalRides &&& Domain.totalDistance)) =<< findOneWithKV [Se.Is BeamDS.driverId (Se.Eq driverId)]

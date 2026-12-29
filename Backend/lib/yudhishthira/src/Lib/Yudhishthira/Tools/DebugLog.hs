@@ -1,6 +1,7 @@
 module Lib.Yudhishthira.Tools.DebugLog
   ( runLogicsWithDebugLog,
     computeNammaTagsWithDebugLog,
+    computeNammaTagsWithDebugLogFrom,
     computeNammaTagsWithExpiryAndDebugLog,
     setJsonLogicDebugFlags,
     checkDebugLogFlags,
@@ -31,6 +32,7 @@ import Lib.Yudhishthira.Storage.Beam.BeamFlow
 import Lib.Yudhishthira.Tools.Utils (mkTagNameValue, mkTagNameValueExpiry, runLogics)
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified Lib.Yudhishthira.Types.Application as YA
+import qualified Lib.Yudhishthira.Types.NammaTagV2 as DNTv2
 
 -- | Validated identifier: either a dynamic-logic domain or a NammaTag application event.
 data DebugLogIdentifier
@@ -210,10 +212,27 @@ computeNammaTagsWithDebugLog ::
   Maybe Text -> -- optional entityTransactionId
   a ->
   m [LYT.TagNameValue]
-computeNammaTagsWithDebugLog callerApp merchantOpCityId event mbEntityTransactionId sourceData_ = do
+computeNammaTagsWithDebugLog callerApp merchantOpCityId event =
+  computeNammaTagsWithDebugLogFrom (Event.findNammaTags merchantOpCityId $ LYT.Application event) callerApp merchantOpCityId event
+
+-- | 'computeNammaTagsWithDebugLog' with the read of the event's tags given by the caller, which may have done it already.
+computeNammaTagsWithDebugLogFrom ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    ToJSON a,
+    CHConfig.ClickhouseFlow m r
+  ) =>
+  m [DNTv2.NammaTagV2] ->
+  CallerApp ->
+  Id LYT.MerchantOperatingCity ->
+  YA.ApplicationEvent ->
+  Maybe Text -> -- optional entityTransactionId
+  a ->
+  m [LYT.TagNameValue]
+computeNammaTagsWithDebugLogFrom readNammaTags callerApp merchantOpCityId event mbEntityTransactionId sourceData_ = do
   let sourceData = A.toJSON sourceData_
   let req = LYT.YudhishthiraDecideReq {merchantOperatingCityId = merchantOpCityId, source = LYT.Application event, sourceData}
-  resp <- Event.yudhishthiraDecide req
+  resp <- readNammaTags >>= Event.yudhishthiraDecideWithTags req
   let tags = resp.tags <&> (\tag -> mkTagNameValue (LYT.TagName tag.tagName) tag.tagValue)
   -- Debug log in forked thread
   let eventStr = T.pack $ show event

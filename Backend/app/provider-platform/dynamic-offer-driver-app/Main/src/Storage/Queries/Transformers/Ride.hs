@@ -61,6 +61,22 @@ getFromLocationFromBooking id bookingId merchantId merchantOperatingCityId = do
   QLM.create fromLocationRideMapping
   return fromLocationRideMapping
 
+-- | The ride's pickup and drop from one read of its location mappings.
+getFromAndToLocation :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> Text -> Maybe Text -> Maybe Text -> m (Location, Maybe Location)
+getFromAndToLocation id bookingId merchantId merchantOperatingCityId = do
+  mappings <- QLM.findByEntityId id
+  if null mappings
+    then do
+      -- The pickup lookup creates the ride's start mapping, which the drop lookup must then see: one after the other.
+      fromLocation <- getFromLocation id bookingId merchantId merchantOperatingCityId
+      toLocation <- getToLocation id bookingId merchantId merchantOperatingCityId
+      pure (fromLocation, toLocation)
+    else do
+      fromLocationMapping <- QLM.latestStartFromMappings id mappings >>= maybe (getFromLocationFromBooking id bookingId merchantId merchantOperatingCityId) pure
+      fromLocation <- QL.findById fromLocationMapping.locationId >>= fromMaybeM (FromLocationNotFound fromLocationMapping.locationId.getId)
+      toLocation <- QLM.latestEndFromMappings id mappings >>= maybe (pure Nothing) (QL.findById . (.locationId))
+      pure (fromLocation, toLocation)
+
 getStops :: (CacheFlow m r, EsqDBFlow m r, MonadFlow m) => Text -> Maybe Bool -> m [Location]
 getStops id hasStops = do
   if hasStops == Just True

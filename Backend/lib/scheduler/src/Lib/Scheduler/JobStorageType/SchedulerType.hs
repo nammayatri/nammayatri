@@ -85,6 +85,27 @@ createJobIn merchantId merchantOperatingCityId inTime jobData = do
       logDebug $ "CREATE JOB IN DB_BASED_SCHEDULER" <> show (jobType)
       DBQ.createJobIn @t @e merchantId merchantOperatingCityId uuid inTime maxShards jobData
 
+-- | 'createJobIn' for a caller that has to know whether the job is stored: it throws when the write failed.
+-- A long-running job is written to the DB first, so after a throw that copy may exist and run later.
+createJobInOrThrow ::
+  forall t (e :: t) m r.
+  (JobFlow t e, JobCreator r m) =>
+  Maybe (Id (MerchantType t)) ->
+  Maybe (Id (MerchantOperatingCityType t)) ->
+  NominalDiffTime ->
+  JobContent e ->
+  m ()
+createJobInOrThrow merchantId merchantOperatingCityId inTime jobData = do
+  maxShards <- asks (.maxShards)
+  schedulerType <- asks (.schedulerType)
+  uuid <- generateGUIDText
+  let createInDb = DBQ.createJobIn @t @e merchantId merchantOperatingCityId uuid inTime maxShards jobData
+  case schedulerType of
+    RedisBased -> do
+      whenM (isLongRunning . show $ fromSing (sing :: Sing e)) createInDb
+      RQ.createJobInOrThrow @t @e merchantId merchantOperatingCityId uuid inTime maxShards jobData
+    DbBased -> createInDb
+
 createJobInWithCheck ::
   forall t (e :: t) m r.
   (JobFlow t e, JobCreator r m, FromTType'' BeamST.SchedulerJob (AnyJob t), ToJSON (JobContent e)) =>

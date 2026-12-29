@@ -267,9 +267,13 @@ Ride:
       estimatedEndTimeRangeStart: Maybe UTCTime
       estimatedEndTimeRangeEnd: Maybe UTCTime
 
+  intermediateTransformers:
+    fromTType:
+      - fromAndToLocation': Storage.Queries.Transformers.Ride.getFromAndToLocation id bookingId merchantId merchantOperatingCityId|EM
+
   fromTType:
-    toLocation: Storage.Queries.Transformers.Ride.getToLocation id bookingId merchantId merchantOperatingCityId|IM
-    fromLocation: Storage.Queries.Transformers.Ride.getFromLocation id bookingId merchantId merchantOperatingCityId|IM
+    toLocation: snd fromAndToLocation'|E
+    fromLocation: fst fromAndToLocation'|E
     stops: Storage.Queries.Transformers.Ride.getStops id hasStops|EM
     trackingUrl: Kernel.Prelude.parseBaseUrl|IM
     merchantOperatingCityId: Storage.Queries.Transformers.Ride.getMerchantOperatingCityId bookingId merchantId|IM

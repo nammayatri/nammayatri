@@ -52,6 +52,7 @@ import qualified Domain.Action.UI.Ride.Common as DUIRideCommon
 import qualified Domain.Action.UI.Ride.EndRide.DrivenSoFar as DrivenSoFar
 import qualified Domain.Action.UI.Ride.EndRide.FareChangeReason as FareChangeReason
 import qualified Domain.Action.UI.Ride.EndRide.Internal as RideEndInt
+import qualified Domain.Action.UI.Ride.EndRide.Reads as Reads
 import qualified Domain.Action.UI.Ride.EndRide.RecomputeDecision as RD
 import qualified Domain.Action.UI.Ride.EndRide.TollDecision as TD
 import Domain.Action.UI.Route as DMaps
@@ -60,6 +61,8 @@ import qualified Domain.Types as DVST
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.ConditionalCharges as Fields
 import qualified Domain.Types.DriverGoHomeRequest as DDGR
+import qualified Domain.Types.DriverInformation as DI
+import Domain.Types.Extra.RideEndFastPath (RideEndLevel (..))
 import Domain.Types.FareParameters as Fare
 import qualified Domain.Types.FarePolicy as DFP
 import qualified Domain.Types.FarePolicy as DFullFarePolicy (FullFarePolicyD (..))
@@ -131,6 +134,7 @@ import qualified Storage.CachedQueries.Driver.GoHomeRequest as CQDGR
 import qualified Storage.CachedQueries.Merchant as MerchantS
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import qualified Storage.CachedQueries.Merchant.Overlay as CMP
+import Storage.CachedQueries.SystemConfigs.RideEndFastPath (findRideEndLevel)
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import Storage.ConfigPilot.Config.GoHomeConfig (GoHomeConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -140,9 +144,7 @@ import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.Ride as QRide
-import qualified Storage.Queries.RideDetails as QRD
 import qualified Storage.Queries.RiderDetails as QRiderDetails
-import qualified Storage.Queries.RiderDriverCorrelation as QRiderDriverCorrelation
 import qualified Storage.Queries.StopInformation as QSI
 import qualified Toll.SharedLogic.TollsDetector as TollsDetector
 import Tools.Error
@@ -195,17 +197,18 @@ newtype CallBasedEndRideReq = CallBasedEndRideReq
   }
 
 data ServiceHandle m = ServiceHandle
-  { findBookingById :: Id SRB.Booking -> m (Maybe SRB.Booking),
-    findRideById :: Id DRide.Ride -> m (Maybe DRide.Ride),
+  { rideReads :: Reads.RideEndReads m,
     getMerchant :: Id DM.Merchant -> m (Maybe DM.Merchant),
-    endRideTransaction :: Id DP.Driver -> SRB.Booking -> DRide.Ride -> Maybe FareParameters -> Maybe (Id RD.RiderDetails) -> FareParameters -> DTConf.TransporterConfig -> HighPrecMoney -> m (),
+    endRideTransaction :: RideEndLevel -> Id DP.Driver -> SRB.Booking -> DRide.Ride -> Maybe FareParameters -> Maybe (Id RD.RiderDetails) -> FareParameters -> DTConf.TransporterConfig -> HighPrecMoney -> m DI.DriverInformation,
+    processEndRideFollowUps :: Bool -> m () -> SRB.Booking -> DRide.Ride -> Maybe (Id RD.RiderDetails) -> HighPrecMoney -> FareParameters -> DI.DriverInformation -> DTConf.TransporterConfig -> m (),
     notifyCompleteToBAP :: SRB.Booking -> DRide.Ride -> Fare.FareParameters -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe LatLong -> m (),
     getFarePolicyByEstOrQuoteId :: Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m DFP.FullFarePolicy,
     getFarePolicyOnEndRide :: Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> LatLong -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m DFP.FullFarePolicy,
     calculateFareParameters :: Fare.CalculateFareParametersParams -> m Fare.FareParameters,
     putDiffMetric :: Id DM.Merchant -> HighPrecMoney -> Meters -> m (),
     isDistanceCalculationFailed :: Id DP.Person -> m Bool,
-    finalDistanceCalculation :: Maybe MapsServiceConfig -> Bool -> Bool -> Id DRide.Ride -> Id DP.Person -> [(LatLong, Int64)] -> NonEmpty (LatLong, Int64) -> Meters -> Maybe HighPrecMoney -> Maybe [Text] -> Maybe [Text] -> Bool -> Bool -> Bool -> m (),
+    -- | With what the ride end has loaded already, if anything.
+    finalDistanceCalculation :: Maybe (LocUpd.LoadedRide m) -> Maybe MapsServiceConfig -> Bool -> Bool -> Id DRide.Ride -> Id DP.Person -> [(LatLong, Int64)] -> NonEmpty (LatLong, Int64) -> Meters -> Maybe HighPrecMoney -> Maybe [Text] -> Maybe [Text] -> Bool -> Bool -> Bool -> m (),
     getInterpolatedPoints :: Id DP.Person -> m [LatLong],
     clearInterpolatedPoints :: Id DP.Person -> m (),
     findConfig :: m (Maybe DTConf.TransporterConfig),
@@ -233,21 +236,24 @@ buildEndRideHandle ::
   Bool ->
   m (ServiceHandle m)
 buildEndRideHandle merchantId merchantOpCityId rideId allowSnapshotVehicleFallback = do
-  defaultRideInterpolationHandler <- LocUpd.buildRideInterpolationHandler merchantId merchantOpCityId rideId True Nothing
+  let buildInterpolationHandler = LocUpd.buildRideInterpolationHandler merchantId merchantOpCityId rideId True Nothing
+  defaultRideInterpolationHandler <- buildInterpolationHandler Nothing
   droppedPointsThreshold <- asks (.droppedPointsThreshold)
   return $
     ServiceHandle
-      { findBookingById = QRB.findById,
-        findRideById = QRide.findById,
+      { rideReads = Reads.readInPlace,
         getMerchant = MerchantS.findById,
         notifyCompleteToBAP = \b r fp pm pu loc -> CallBAP.sendRideCompletedUpdateToBAP b r fp pm pu loc allowSnapshotVehicleFallback,
         endRideTransaction = RideEndInt.endRideTransaction,
+        processEndRideFollowUps = RideEndInt.processEndRideFollowUps,
         getFarePolicyByEstOrQuoteId = FarePolicy.getFarePolicyByEstOrQuoteId,
         getFarePolicyOnEndRide = FarePolicy.getFarePolicyOnEndRide,
         calculateFareParameters = Fare.calculateFareParameters,
         putDiffMetric = RideEndInt.putDiffMetric,
         isDistanceCalculationFailed = LocUpd.isDistanceCalculationFailed defaultRideInterpolationHandler,
-        finalDistanceCalculation = LocUpd.finalDistanceCalculation defaultRideInterpolationHandler,
+        finalDistanceCalculation = \mbLoadedRide rectificationMapsConfig isTollApplicable enableTollCrossedNotifications rideId' driverId accurateEndPoints allEndPoints estDist estTollCharges estTollNames estTollIds pickupDropOutsideThreshold passedThroughDrop isMeterRide -> do
+          interpolationHandler <- maybe (pure defaultRideInterpolationHandler) (buildInterpolationHandler . Just) mbLoadedRide
+          LocUpd.finalDistanceCalculation interpolationHandler rectificationMapsConfig isTollApplicable enableTollCrossedNotifications rideId' driverId accurateEndPoints allEndPoints estDist estTollCharges estTollNames estTollIds pickupDropOutsideThreshold passedThroughDrop isMeterRide,
         getInterpolatedPoints = LocUpd.getInterpolatedPoints defaultRideInterpolationHandler,
         clearInterpolatedPoints = LocUpd.clearInterpolatedPoints defaultRideInterpolationHandler,
         findConfig = getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing,
@@ -272,14 +278,14 @@ getDriverNumberFromPerson person = do
   return $ person.mobileCountryCode <> decMobileNumber
 
 -- Helper function to get driver number either from request or by fetching Person record
-getDriverNumberFromRequest :: (EsqDBFlow m r, CacheFlow m r, EncFlow m r) => EndRideReq -> Id DP.Person -> m (Maybe Text)
-getDriverNumberFromRequest req driverId =
+getDriverNumberFromRequest :: (EsqDBFlow m r, CacheFlow m r, EncFlow m r) => Reads.RideEndReads m -> EndRideReq -> Id DP.Person -> m (Maybe Text)
+getDriverNumberFromRequest rideReads req driverId =
   case req of
     DriverReq driverReq -> getDriverNumberFromPerson driverReq.requestor
     CallBasedReq callBasedReq -> getDriverNumberFromPerson callBasedReq.requestor
     _ -> do
       -- For dashboard and cron job requests, we need to fetch the driver's Person record
-      driver <- QP.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+      driver <- rideReads.findDriver driverId >>= fromMaybeM (PersonNotFound driverId.getId)
       getDriverNumberFromPerson driver
 
 type EndRideFlow m r =
@@ -385,10 +391,31 @@ endRideHandler ::
   Id DRide.Ride ->
   EndRideReq ->
   m EndRideResp
-endRideHandler handle@ServiceHandle {..} rideId req = do
-  rideOld <- runInMasterDbAndRedis $ findRideById (cast rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
+endRideHandler handle rideId req = do
+  rideRow <- runInMasterDbAndRedis $ QRide.findRowById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
+  -- The level of the ride's own city: a cron job ends rides of many cities with one handle.
+  case QRide.rowMerchantOperatingCityId rideRow of
+    Just rideMerchantOpCityId -> do
+      level <- findRideEndLevel rideMerchantOpCityId
+      if level >= LoadOnce
+        then Reads.withRideLoadedOnce handle.findConfig rideMerchantOpCityId rideRow $ \loadedReads -> endRideOfRow level handle {rideReads = loadedReads} rideRow req
+        else endRideOfRow level handle rideRow req
+    Nothing -> endRideOfRow ReadInPlace handle rideRow req
+
+endRideOfRow ::
+  (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, Redis.HedisLTSFlowEnv r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
+  RideEndLevel ->
+  ServiceHandle m ->
+  QRide.RideRow ->
+  EndRideReq ->
+  m EndRideResp
+endRideOfRow level handle@ServiceHandle {..} rideRow req = do
+  let rideId = QRide.rowId rideRow
+      -- What the driver does not need in the reply is done beside the save or after it.
+      withAllChanges = level >= AllChanges
+  rideOld <- rideReads.findRide rideRow >>= fromMaybeM (RideDoesNotExist rideId.getId)
   let driverId = rideOld.driverId
-  booking0 <- findBookingById rideOld.bookingId >>= fromMaybeM (BookingNotFound rideOld.bookingId.getId)
+  booking0 <- rideReads.findBooking rideOld.bookingId >>= fromMaybeM (BookingNotFound rideOld.bookingId.getId)
   L.setOptionLocal TxnIdKey booking0.transactionId
   case req of
     DriverReq driverReq -> do
@@ -456,7 +483,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
       pure (getCoordinates toLocation, Nothing, DRide.CallBased)
 
   goHomeConfig <- getConfig (GoHomeConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (InvalidRequest $ "GoHome Config not found for MerchantOperatingCity: " <> booking.merchantOperatingCityId.getId)
-  ghInfo <- CQDGR.getDriverGoHomeRequestInfo driverId booking.merchantOperatingCityId (Just goHomeConfig)
+  ghInfo <- rideReads.findGoHomeInfo driverId booking.merchantOperatingCityId goHomeConfig
 
   homeLocationReached' <-
     if ghInfo.status == Just DDGR.ACTIVE && goHomeConfig.enableGoHome && DTC.isGoHomeAvailable booking.tripCategory
@@ -470,10 +497,17 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
             case mbDriverGoHomeReq of
               Just driverGoHomeReq -> do
                 let driverHomeLocation = Maps.LatLong {lat = driverGoHomeReq.lat, lon = driverGoHomeReq.lon}
-                routesResp <- DMaps.getTripRoutes (driverId, booking.providerId, booking.merchantOperatingCityId) (Just rideId.getId) (buildRoutesReq tripEndPoint driverHomeLocation)
-                logDebug $ "Routes resp for EndRide API :" <> show routesResp <> "(source, dest) :" <> show (tripEndPoint, driverHomeLocation)
-                let driverHomeDists = mapMaybe (.distance) routesResp
-                if any ((<= goHomeConfig.destRadiusMeters) . getMeters) driverHomeDists
+                    -- A road route is never shorter than the straight line, so a drop outside the radius as the
+                    -- crow flies is outside it by road too, and the route call is not needed to say "not reached".
+                    outsideRadiusAsCrowFlies = withAllChanges && distanceBetweenInMeters tripEndPoint driverHomeLocation > fromIntegral goHomeConfig.destRadiusMeters
+                reachedHome <-
+                  if outsideRadiusAsCrowFlies
+                    then pure False
+                    else do
+                      routesResp <- DMaps.getTripRoutes (driverId, booking.providerId, booking.merchantOperatingCityId) (Just rideId.getId) (buildRoutesReq tripEndPoint driverHomeLocation)
+                      logDebug $ "Routes resp for EndRide API :" <> show routesResp <> "(source, dest) :" <> show (tripEndPoint, driverHomeLocation)
+                      pure $ any ((<= goHomeConfig.destRadiusMeters) . getMeters) (mapMaybe (.distance) routesResp)
+                if reachedHome
                   then do
                     CQDGR.deactivateDriverGoHomeRequest booking.merchantOperatingCityId driverId DDGR.SUCCESS ghInfo (Just True)
                     return $ Just True
@@ -483,7 +517,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
               Nothing -> return Nothing
       else return Nothing
 
-  finalUpdatedRide <- whenWithLocationUpdatesLock driverId $ do
+  getDriverRideRes <- whenWithLocationUpdatesLock driverId $ do
     now <- getCurrentTime
     thresholdConfig <- findConfig >>= fromMaybeM (InternalError "TransportConfigNotFound")
     let estimatedDistance = fromMaybe 0 booking.estimatedDistance -- TODO: Fix later with rentals
@@ -491,7 +525,7 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
         estimatedTollNames = rideOld.estimatedTollNames
         estimatedTollIds = rideOld.estimatedTollIds
         shouldRectifyDistantPointsSnapToRoadFailure = DTC.shouldRectifyDistantPointsSnapToRoadFailure booking.tripCategory
-    advanceRide <- runInMasterDbAndRedis $ QRide.getActiveAdvancedRideByDriverId driverId
+    advanceRide <- rideReads.findAdvanceRide driverId
     (allTripEndPoints, accTripEndPoints) <- do
       let mbAdvanceRideId = (.id) <$> advanceRide
       res <- withTimeAPI "endRide" "locationServiceRideEnd" $ LF.rideEnd rideId tripEndPoint.lat tripEndPoint.lon booking.providerId driverId mbAdvanceRideId Nothing (Just $ floor $ utcTimeToPOSIXSeconds now)
@@ -532,9 +566,10 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                       else pure Nothing
                   let passedThroughDrop = any (isDropInsideThreshold booking thresholdConfig . fst) accTripEndPoints
                   logDebug $ "Did we passed through drop yet in endRide" <> show passedThroughDrop <> " " <> show accTripEndPoints
-                  withTimeAPI "endRide" "finalDistanceCalculation" $ finalDistanceCalculation rectificationMapsConfig (DTC.isTollApplicableForTrip booking.vehicleServiceTier booking.tripCategory) thresholdConfig.enableTollCrossedNotifications rideOld.id driverId accTripEndPoints allTripEndPoints' estimatedDistance estimatedTollCharges estimatedTollNames estimatedTollIds pickupDropOutsideOfThreshold passedThroughDrop (booking.tripCategory == DTC.OneWay DTC.MeterRide)
+                  mbLoadedRide <- rideReads.rideForTracking
+                  withTimeAPI "endRide" "finalDistanceCalculation" $ finalDistanceCalculation mbLoadedRide rectificationMapsConfig (DTC.isTollApplicableForTrip booking.vehicleServiceTier booking.tripCategory) thresholdConfig.enableTollCrossedNotifications rideOld.id driverId accTripEndPoints allTripEndPoints' estimatedDistance estimatedTollCharges estimatedTollNames estimatedTollIds pickupDropOutsideOfThreshold passedThroughDrop (booking.tripCategory == DTC.OneWay DTC.MeterRide)
 
-                updRide <- runInMasterDbAndRedis $ findRideById (cast rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
+                updRide <- rideReads.findRideAfterTracking rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
                 -- Toll reconciliation + distance-branch selection, shared with the collect-payment preview.
                 -- End ride resolves the driver-declared manual toll (which throws while the rider's
                 -- approval is pending/rejected), so it never reports a pending confirmation.
@@ -544,12 +579,22 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                 fst <$> withTimeAPI "endRide" "computeFare" (computeTrackedDistanceFare EndRideMode handle booking updRide tripEndPoint thresholdConfig pickupDropOutsideOfThreshold resolveManualToll)
     -- Discount, commission and payment charge on top of the computed fare (shared with the collect-payment preview).
     FinalisedRideFare {baseFareParams, discountAmount, offerDiscountResp, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
-      withTimeAPI "endRide" "finaliseRideFare" $ finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
+      withTimeAPI "endRide" "finaliseRideFare" $ finaliseRideFare rideReads booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
     let finalCancellationDuesCommission = Fare.calculateCancellationDuesCommission booking.cancellationDuesCommission baseFareParams
     -- SHADOW MODE: the legacy ladder above did the billing; this evaluates the
     -- unified decision core on the same inputs, persists its reason on the
     -- ride, and logs/counts divergence. See RecomputeDecision module header.
-    mbRecomputeDecision <- shadowRecomputeDecision req booking ride mbOdometer pickupDropOutsideOfThreshold distanceCalculationFailed mbShadowApprox chargeableDistance tripEndPoint thresholdConfig mbFarePolicy now
+    let shadowRecomputeReason findPassedThroughDrop =
+          fmap (\d -> RD.mkShadowRecordText d chargeableDistance)
+            <$> shadowRecomputeDecision req booking ride mbOdometer pickupDropOutsideOfThreshold distanceCalculationFailed mbShadowApprox chargeableDistance tripEndPoint thresholdConfig mbFarePolicy now findPassedThroughDrop
+    (mbRecomputeReason, recomputeReasonAfterSave) <-
+      if withAllChanges
+        then do
+          -- Evaluated after the ride is saved, so the driver does not wait for it. Only this flag is read
+          -- now, because ending the ride clears it.
+          passedThroughDrop <- either (const False) identity <$> withTryCatch "shadowPassedThroughDrop" (LocUpd.isPassedThroughDrop ride.driverId)
+          pure (ride.recomputeReason, shadowRecomputeReason (pure passedThroughDrop))
+        else (,pure Nothing) <$> shadowRecomputeReason (LocUpd.isPassedThroughDrop ride.driverId)
     let finalFareWithPaymentCharge = chargeRes.adjustedFare
         mbPaymentCharge = chargeRes.paymentCharge
         mbPaymentChargeBearer = chargeRes.paymentChargeBearer
@@ -578,41 +623,57 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
                DRide.paymentChargeBearer = mbPaymentChargeBearer,
                DRide.discountAmount = discountAmount,
                DRide.offerDriverMessages = mbOfferDriverMessages,
-               DRide.recomputeReason = (\d -> RD.mkShadowRecordText d chargeableDistance) <$> mbRecomputeDecision
+               DRide.recomputeReason = mbRecomputeReason
               }
     let mbDriverFromReq = case req of
           DriverReq driverReq -> Just driverReq.requestor
           CallBasedReq callBasedReq -> Just callBasedReq.requestor
           _ -> Nothing
-    mbDriver <- maybe (QP.findById driverId) (pure . Just) mbDriverFromReq
-    mbRiderDetails <- join <$> (QRiderDetails.findById `mapM` booking.riderId)
-    riderBlockedForCoins <- QRiderDetails.isRiderFlaggedForCoinZero booking.riderId
+    mbDriver <- maybe (rideReads.findDriver driverId) (pure . Just) mbDriverFromReq
+    mbRiderDetails <- join <$> (rideReads.findRiderDetails `mapM` booking.riderId)
+    riderBlockedForCoins <- rideReads.isRiderFlaggedForCoinZero booking.riderId
     let mbDriverMobileHash = (.hash) <$> (mbDriver >>= (.mobileNumber))
         mbRiderMobileHash = (.hash) . (.mobileNumber) <$> mbRiderDetails
         isDriverSameAsCustomer = isJust mbDriverMobileHash && isJust mbRiderMobileHash && mbDriverMobileHash == mbRiderMobileHash
         merchantLocalDay = utctDay $ addUTCTime (secondsToNominalDiffTime thresholdConfig.timeDiffFromUtc) now
         rideDurationSeconds = maybe 0 (\tStart -> max 0 $ roundToIntegral (diffUTCTime now tStart)) updRide'.tripStartTime
-    priorRidesSameCustomer <- QRide.countPriorCompletedRidesWithSameCustomer (cast driverId) booking.riderId updRide'.id merchantLocalDay thresholdConfig.sameRiderDriverRideCountLookbackDays
-    isFavouritePair <- isFavouriteDriverRiderPair (cast driverId) booking.riderId
+    priorRidesSameCustomer <- rideReads.countRecentRidesOfPair (cast driverId) booking.riderId updRide'.id merchantLocalDay thresholdConfig.sameRiderDriverRideCountLookbackDays
+    isFavouritePair <- rideReads.isFavouritePair (cast driverId) booking.riderId
     (shouldBlockCoinsForSameRiderFlow, shouldFlagRiderForRepeatCustomerFraud) <-
       if isFavouritePair
         then do
-          priorRidesSameCustomerToday <- QRide.countPriorCompletedRidesWithSameCustomer (cast driverId) booking.riderId updRide'.id merchantLocalDay 1
+          priorRidesSameCustomerToday <- rideReads.countTodaysRidesOfPair (cast driverId) booking.riderId updRide'.id merchantLocalDay
           let exceededFavouriteDailyCap = priorRidesSameCustomerToday >= thresholdConfig.favouriteDriverDailyCoinRideThreshold
           pure (exceededFavouriteDailyCap, False)
         else do
           let exceededLookback = riderBlockedForCoins || priorRidesSameCustomer > thresholdConfig.sameRiderDriverRideCountThreshold
           pure (exceededLookback, exceededLookback)
     when shouldFlagRiderForRepeatCustomerFraud $ QRiderDetails.flagRiderForCoinZero booking.riderId
-    newRideTags <- withTimeAPI "endRide" "computeRideEndTags" $ withTryCatch "computeNammaTags:RideEnd" (LYDL.computeNammaTagsWithDebugLog LYDL.Driver (cast booking.merchantOperatingCityId) LYT.RideEnd (Just booking.transactionId) (Y.EndRideTagData updRide' booking isDriverSameAsCustomer shouldBlockCoinsForSameRiderFlow rideDurationSeconds))
+    newRideTags <- withTimeAPI "endRide" "computeRideEndTags" $ withTryCatch "computeNammaTags:RideEnd" (LYDL.computeNammaTagsWithDebugLogFrom (rideReads.findRideEndTags booking.merchantOperatingCityId) LYDL.Driver (cast booking.merchantOperatingCityId) LYT.RideEnd (Just booking.transactionId) (Y.EndRideTagData updRide' booking isDriverSameAsCustomer shouldBlockCoinsForSameRiderFlow rideDurationSeconds))
     let updRide = updRide' {DRide.rideTags = ride.rideTags <> eitherToMaybe newRideTags}
-    QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
+    -- Before endRideTransaction publishes the ride-ended event, whose consumer reads this count.
+    unless withAllChanges $ QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
     fork "updating time and latlong in advance ride if any" $ do
       whenJust advanceRide $ \advanceRide' -> do
         QRide.updatePreviousRideTripEndPosAndTime (Just tripEndPoint) (Just now) advanceRide'.id
 
+    getDriverRideRes <-
+      if withAllChanges
+        then do
+          -- The reply is built while the ride is saved, so it must not read what endRideTransaction writes:
+          -- the fare params come from memory, and no fare policy is passed because the save clears its cache.
+          let storedFareParams = Just $ fromMaybe baseFareParams mbFareParamsToPersist
+          driverRideResFork <- awaitableFork "endRide->buildDriverRideRes" $ buildDriverRideRes (DUIRideCommon.mkDriverRideResWith storedFareParams Nothing) booking updRide
+          pure $ L.await Nothing driverRideResFork >>= either (throwError . InternalError . ("Building the end ride response failed: " <>) . show) pure
+        else pure $ buildDriverRideRes DUIRideCommon.mkDriverRideRes booking updRide
+
+    -- Before the save, so that a crash at any later point leaves the job to finish the ride's follow-ups. The
+    -- lock keeps the job away until the server is done with them.
+    followUpsLock <- if withAllChanges then RideEndInt.lockEndRideFollowUps rideOld.id else pure RideEndInt.HeldByOther
+    followUpsJobCreated <- if withAllChanges then RideEndInt.createEndRideFollowUpsJob booking updRide rideFareParams finalFare else pure False
+
     -- we need to store fareParams only when they changed
-    endRideTransactionFork <- awaitableFork "endRide->endRideTransaction" $ withTimeAPI "endRide" "endRideTransaction" $ endRideTransaction (cast @DP.Person @DP.Driver driverId) booking updRide mbFareParamsToPersist booking.riderId rideFareParams thresholdConfig finalFare
+    endRideTransactionFork <- awaitableFork "endRide->endRideTransaction" $ withTimeAPI "endRide" "endRideTransaction" $ endRideTransaction level (cast @DP.Person @DP.Driver driverId) booking updRide mbFareParamsToPersist booking.riderId rideFareParams thresholdConfig finalFare
     clearInterpolatedPointsFork <- awaitableFork "endRide->clearInterpolatedPoints" $ withTimeAPI "endRide" "clearInterpolatedPoints" $ clearInterpolatedPoints driverId
 
     -- Driver coins / incentive-journey evaluation moved to kafka-consumers
@@ -622,8 +683,37 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
       findPaymentMethodByIdAndMerchantId paymentMethodId booking.merchantOperatingCityId
         >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
     let mbPaymentMethodInfo = DMPM.mkPaymentMethodInfo <$> mbPaymentMethod
-    fork "endRide->notifyCompleteToBAP" $ withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
-    awaitAll [clearEditDestinationWayAndSnappedPointsFork, endRideTransactionFork, clearInterpolatedPointsFork, clearReachedStopLocationsFork]
+    let notifyCompletion = withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
+    unless withAllChanges $ fork "endRide->notifyCompleteToBAP" notifyCompletion
+    awaitAll [clearEditDestinationWayAndSnappedPointsFork, clearInterpolatedPointsFork, clearReachedStopLocationsFork]
+    savedDriverInfo <- L.await Nothing endRideTransactionFork
+
+    when withAllChanges $ do
+      let runFollowUps driverInfo = processEndRideFollowUps True notifyCompletion booking updRide booking.riderId finalFare rideFareParams driverInfo thresholdConfig
+          followUps = case savedDriverInfo of
+            Right driverInfo -> do
+              -- The shadow result and the finance both write the ride row, and a KV update rewrites the whole
+              -- row, so they run one after the other, after endRideTransaction.
+              void . withTryCatch "endRide->shadowRecompute" $
+                recomputeReasonAfterSave >>= flip whenJust (QRide.updateRecomputeReason rideOld.id)
+              -- When Redis did not say who holds the lock they run too: every step is guarded on its own.
+              if followUpsLock == RideEndInt.HeldByOther && followUpsJobCreated
+                then logWarning $ "End-ride follow-ups of ride " <> rideOld.id.getId <> " are left to the job: the lock was not free"
+                else runFollowUps driverInfo
+            Left err
+              | followUpsJobCreated -> logError $ "Saving the end of ride " <> rideOld.id.getId <> " failed; the job does the follow-ups if the ride is completed: " <> show err
+              | otherwise -> do
+                mbSavedRide <- QRide.findById rideOld.id
+                if maybe False (\savedRide -> savedRide.status == DRide.COMPLETED && RideEndInt.isSameRideEnd updRide.tripEndTime savedRide) mbSavedRide
+                  then QDI.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound >>= runFollowUps
+                  else logError $ "Saving the end of ride " <> rideOld.id.getId <> " failed; no follow-ups are done: " <> show err
+          afterSave = do
+            result <- withTryCatch "endRide->followUps" followUps
+            when (followUpsLock == RideEndInt.Claimed) $ RideEndInt.unlockEndRideFollowUps rideOld.id
+            whenLeft result $ \err ->
+              logError $ "End-ride follow-ups of ride " <> rideOld.id.getId <> " not finished, " <> (if followUpsJobCreated then "the job repeats them: " else "and there is no job to repeat them, needs a manual check: ") <> show err
+      -- Without the job nothing would repeat them after a crash, so then the driver waits for them.
+      if followUpsJobCreated then fork "endRide->followUps" afterSave else afterSave
 
     whenJust (booking.area >>= SL.dropSpecialZoneIdFromArea) $ \slIdText ->
       fork "endRide -> airport drop queue priority" $ do
@@ -633,34 +723,8 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
 
     fork "Push End Ride Metric" $ incrementRideEndCounter "endRide"
 
-    return updRide
-  driverRideRes <- withTimeAPI "endRide" "buildDriverRideRes" $ do
-    mbRideDetail <- QRD.findById finalUpdatedRide.id
-    case mbRideDetail of
-      Nothing -> return Nothing
-      Just rideDetail -> do
-        driverNumber <- getDriverNumberFromRequest req finalUpdatedRide.driverId
-        let rideRating = Nothing
-            mbExophone = Nothing
-            bapMetadata = Nothing
-        isValueAddNP <- CQVAN.isValueAddNP booking.bapId
-        stopsInfo <- if fromMaybe False finalUpdatedRide.hasStops then QSI.findAllByRideId finalUpdatedRide.id else return []
-        let goHomeReqId = finalUpdatedRide.driverGoHomeRequestId
-        mbDriverPerson <- QP.findById finalUpdatedRide.driverId
-        let endRideLanguage = fromMaybe KET.ENGLISH (mbDriverPerson >>= (.language))
-        endRideLabels <- DUIRideCommon.fetchEarningsLabels finalUpdatedRide.merchantOperatingCityId endRideLanguage
-        mbEndRideTransporterConfig <- findConfig
-        let endRideCalling =
-              DUIRideCommon.ResolvedCalling
-                { riderMobileNumber = Nothing,
-                  callingNumber =
-                    DUIRideCommon.CallingNumberAPIEntity
-                      { number = DUIRideCommon.mkExoPhone mbExophone booking,
-                        countryCode = Nothing,
-                        numberType = DUIRideCommon.ANONYMOUS
-                      }
-                }
-        Just <$> DUIRideCommon.mkDriverRideRes endRideLanguage (Just endRideLabels) rideDetail driverNumber rideRating mbExophone (finalUpdatedRide, booking) bapMetadata goHomeReqId Nothing isValueAddNP stopsInfo endRideCalling (mbEndRideTransporterConfig >>= (.showRoutePerRequest)) (mbEndRideTransporterConfig >>= (.enableManualArrival)) Nothing
+    return getDriverRideRes
+  driverRideRes <- getDriverRideRes
 
   return $
     EndRideResp
@@ -669,10 +733,33 @@ endRideHandler handle@ServiceHandle {..} rideId req = do
         driverRideRes = driverRideRes
       }
   where
-    isFavouriteDriverRiderPair driverId' mbRiderDetailsId = case mbRiderDetailsId of
-      Nothing -> pure False
-      Just riderDetailsId -> isJust <$> QRiderDriverCorrelation.checkRiderFavDriver riderDetailsId driverId' True
-
+    buildDriverRideRes mkDriverRideRes (booking :: SRB.Booking) (finalUpdatedRide :: DRide.Ride) = withTimeAPI "endRide" "buildDriverRideRes" $ do
+      mbRideDetail <- rideReads.findRideDetails finalUpdatedRide.id
+      case mbRideDetail of
+        Nothing -> return Nothing
+        Just rideDetail -> do
+          driverNumber <- getDriverNumberFromRequest rideReads req finalUpdatedRide.driverId
+          let rideRating = Nothing
+              mbExophone = Nothing
+              bapMetadata = Nothing
+          isValueAddNP <- CQVAN.isValueAddNP booking.bapId
+          stopsInfo <- if fromMaybe False finalUpdatedRide.hasStops then QSI.findAllByRideId finalUpdatedRide.id else return []
+          let goHomeReqId = finalUpdatedRide.driverGoHomeRequestId
+          mbDriverPerson <- rideReads.findDriver finalUpdatedRide.driverId
+          let endRideLanguage = fromMaybe KET.ENGLISH (mbDriverPerson >>= (.language))
+          endRideLabels <- DUIRideCommon.fetchEarningsLabels finalUpdatedRide.merchantOperatingCityId endRideLanguage
+          mbEndRideTransporterConfig <- findConfig
+          let endRideCalling =
+                DUIRideCommon.ResolvedCalling
+                  { riderMobileNumber = Nothing,
+                    callingNumber =
+                      DUIRideCommon.CallingNumberAPIEntity
+                        { number = DUIRideCommon.mkExoPhone mbExophone booking,
+                          countryCode = Nothing,
+                          numberType = DUIRideCommon.ANONYMOUS
+                        }
+                  }
+          Just <$> mkDriverRideRes endRideLanguage (Just endRideLabels) rideDetail driverNumber rideRating mbExophone (finalUpdatedRide, booking) bapMetadata goHomeReqId Nothing isValueAddNP stopsInfo endRideCalling (mbEndRideTransporterConfig >>= (.showRoutePerRequest)) (mbEndRideTransporterConfig >>= (.enableManualArrival)) Nothing
     clearEditDestinationWayAndSnappedPoints driverId = LocUpdInternal.deleteEditDestinationSnappedWaypoints driverId >> LocUpdInternal.deleteEditDestinationWaypoints driverId
     clearReachedStopLocations existingRideId = do
       Redis.del (VID.mkReachedStopsKey existingRideId)
@@ -906,6 +993,7 @@ data FinalisedRideFare = FinalisedRideFare
 -- | Moved verbatim out of 'endRideHandler'. Read-only (the offer discount refresh is a read on the BAP).
 finaliseRideFare ::
   (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r) =>
+  Reads.RideEndReads m ->
   SRB.Booking ->
   HighPrecMoney ->
   Maybe FareParameters ->
@@ -914,12 +1002,13 @@ finaliseRideFare ::
   -- | Where the ride ended.
   LatLong ->
   m FinalisedRideFare
-finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint = do
+finaliseRideFare rideReads booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint = do
   let baseFareParams = fromMaybe booking.fareParams mbUpdatedFareParams
   offerDiscountResp <- CallBAPInternal.refreshOfferDiscountWithTerms (Just tripEndPoint) booking booking.discountAmount Nothing booking.fareParams baseFareParams
   let discountAmount = Fare.clampDiscountToDiscountable booking.fixedPriceIncludedCharges baseFareParams offerDiscountResp.discountAmount
   -- Airport/parking charge is already in fareParams and finalFare from estimate/quote.
-  mbFarePolicy <- maybe (FarePolicy.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId) (pure . Just) mbRecalcFarePolicy
+  let findFarePolicy = rideReads.loadedFarePolicy >>= maybe (FarePolicy.getFarePolicyByEstOrQuoteIdWithoutFallback booking.quoteId) (pure . Just)
+  mbFarePolicy <- maybe findFarePolicy (pure . Just) mbRecalcFarePolicy
   commission <- Fare.calculateCommission baseFareParams mbFarePolicy
   let appliedCharge = case mbUpdatedFareParams of
         Just recalculatedParams -> fromMaybe 0 recalculatedParams.paymentProcessingFee + fromMaybe 0 recalculatedParams.paymentProcessingFeeTax
@@ -1016,7 +1105,7 @@ previewRideFare handle@ServiceHandle {..} booking ride tripEndPoint mbOdometer =
             thresholdConfig
             pickupDropOutsideOfThreshold
             (ManualTollCharge.resolveManualTollChargeForPreview thresholdConfig ride booking.tripCategory booking.vehicleServiceTier)
-  FinalisedRideFare {chargeRes, discountAmount} <- finaliseRideFare booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
+  FinalisedRideFare {chargeRes, discountAmount} <- finaliseRideFare rideReads booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
   let rcfg = RD.mkRecomputeConfig thresholdConfig
       fareChangeReasons =
         FareChangeReason.fareChangeReasons
@@ -1056,8 +1145,10 @@ shadowRecomputeDecision ::
   DTConf.TransporterConfig ->
   Maybe DFP.FullFarePolicy ->
   UTCTime ->
+  -- | Whether the driver passed through the drop; ending the ride clears the Redis key it is read from.
+  m Bool ->
   m (Maybe RD.RecomputeDecision)
-shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistanceCalcFailed mbApproxUsed billedDistance tripEndPoint thresholdConfig mbFarePolicy now = do
+shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistanceCalcFailed mbApproxUsed billedDistance tripEndPoint thresholdConfig mbFarePolicy now findPassedThroughDrop = do
   res <- withTryCatch "recomputeDecisionShadow" $ do
     let requestSource = case req of
           DriverReq _ -> RD.DriverSource
@@ -1068,7 +1159,7 @@ shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistan
     if requestSource /= RD.CronJobSource && not isOdometerBilled && isNothing mbPickupDropOutside
       then pure Nothing
       else do
-        passedThroughDrop <- LocUpd.isPassedThroughDrop ride.driverId
+        passedThroughDrop <- findPassedThroughDrop
         dropOutside <- isDropOutsideOfThreshold booking tripEndPoint thresholdConfig
         -- Post-increment budget values, matching what the legacy
         -- checkExtraKmsThreshold compared against; absent daily key means the
@@ -1180,7 +1271,7 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
   vehicleAge <-
     if DTC.isAmbulanceTrip booking.tripCategory
       then do
-        rideDetail <- QRD.findById ride.id -- replica?
+        rideDetail <- rideReads.findRideDetails ride.id -- replica?
         pure $ (.vehicleAge) =<< rideDetail
       else pure Nothing
   -- A scheduled booking prices against its requested pickup, not when it was created, so the fare product timeBounds window matches the estimate
@@ -1188,7 +1279,7 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
   farePolicy <-
     if recomputeWithLatestPricing
       then getFarePolicyOnEndRide pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration (getCoordinates tripEndPoint) booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
-      else getFarePolicyByEstOrQuoteId pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName
+      else maybe (getFarePolicyByEstOrQuoteId pricingTime (Just $ getCoordinates booking.fromLocation) (Just . getCoordinates =<< booking.toLocation) booking.fromLocGeohash booking.toLocGeohash (Just recalcDistance) finalDuration booking.merchantOperatingCityId booking.tripCategory booking.vehicleServiceTier booking.area booking.quoteId (Just booking.startTime) (Just booking.isDashboardRequest) booking.dynamicPricingLogicVersion (Just booking.transactionId) booking.configInExperimentVersions booking.specialLocationName) pure =<< rideReads.loadedFarePolicy
   -- The fare policy the ride was finally billed with is recorded only when it is actually billed (end ride).
   -- Preview only reads the drop flag; both are stamped once, at end ride, in a single write.
   whenEndRideMode mode $ QRide.updatePassedThroughDestinationAndFinalFarePolicyId ride.id passedThroughDrop farePolicy.id
@@ -1284,7 +1375,7 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
       rcParkingFeeExempt <-
         if fromMaybe False farePolicy'.parkingFeeExemptionEnabled
           then do
-            mbRideDetails <- QRD.findById ride.id
+            mbRideDetails <- rideReads.findRideDetails ride.id
             SPFE.isParkingFeeExemptByVehicleNumber ((.vehicleNumber) <$> mbRideDetails)
           else pure False
       mbExcessLuggageHalfUnits <- SPL.findExcessLuggageHalfUnits booking.merchantOperatingCityId booking.vehicleServiceTier booking.numberOfCheckInBags booking.numberOfCabinBags
@@ -1482,16 +1573,14 @@ calculateFinalValuesForCorrectDistanceCalculations mode handle booking ride mbMa
     maxUpwardBuffer = case (booking.estimatedDistance, rcfg.cfgUpwardsRecomputeBufferPercentage) of
       (Just estDistance, Just percentage) -> HighPrecMeters (max (fromRational $ (toRational estDistance.getMeters) * (toRational percentage / 100)) rcfg.cfgUpwardsRecomputeBuffer.getHighPrecMeters)
       _ -> rcfg.cfgUpwardsRecomputeBuffer
-    makeDailyAndWeeklyExtraKmsKey personId = ("DailyExtraKms:PersonId-" <> personId, "WeeklyExtraKms:PersonId-" <> personId)
 
     checkExtraKmsThreshold (Just dailyExtraKms) (Just weeklyExtraKms) = rcfg.cfgFareRecomputeDailyExtraKmsThreshold >= dailyExtraKms && rcfg.cfgFareRecomputeWeeklyExtraKmsThreshold >= weeklyExtraKms
     checkExtraKmsThreshold _ _ = True
 
     handleExtraKmsRecomputation distanceDiff = do
       expirationPeriodForDay <- DC.getExpirationSeconds thresholdConfig.timeDiffFromUtc
-      let (dailyExtraKmsKey, weeklyExtraKmsKey) = makeDailyAndWeeklyExtraKmsKey ride.driverId.getId
-      prevDailyExtraKms <- Redis.get dailyExtraKmsKey
-      prevWeeklyExtraKms <- fromIntegral <$> SWC.getCurrentWindowCount weeklyExtraKmsKey SlidingWindowOptions {period = 7, periodType = Days}
+      prevDailyExtraKms <- handle.rideReads.previousDailyExtraKms ride.driverId
+      prevWeeklyExtraKms <- fromIntegral <$> handle.rideReads.previousWeeklyExtraKms ride.driverId
       let dailyExtraKms = fromMaybe 0 prevDailyExtraKms + distanceDiff
           weeklyExtraKms = (prevWeeklyExtraKms :: HighPrecMeters) + distanceDiff
       -- Preview evaluates the budget with this ride's extra km included (the same
@@ -1499,8 +1588,8 @@ calculateFinalValuesForCorrectDistanceCalculations mode handle booking ride mbMa
       -- otherwise every collect-payment call, and then end ride, would each add the
       -- same extra km to the driver's daily/weekly budget.
       whenEndRideMode mode $ do
-        Redis.setExp dailyExtraKmsKey dailyExtraKms expirationPeriodForDay
-        SWC.incrementByValue (round distanceDiff) weeklyExtraKmsKey SlidingWindowOptions {period = 7, periodType = Days}
+        Redis.setExp (Reads.dailyExtraKmsKey ride.driverId) dailyExtraKms expirationPeriodForDay
+        SWC.incrementByValue (round distanceDiff) (Reads.weeklyExtraKmsKey ride.driverId) SlidingWindowOptions {period = 7, periodType = Days}
         QDI.updateDailyAndWeeklyExtraKms (Just dailyExtraKms) (Just weeklyExtraKms) ride.driverId
       pure (Just dailyExtraKms, Just weeklyExtraKms)
 

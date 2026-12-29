@@ -130,6 +130,84 @@ createRide ride = do
 findById :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> m (Maybe Ride)
 findById (Id rideId) = findOneWithKV [Se.Is BeamR.id $ Se.Eq rideId]
 
+-- | A ride as its row is stored, without the other tables that building a 'Ride' reads (location mappings, locations).
+newtype RideRow = RideRow BeamR.Ride
+
+-- | 'FromTType'' lets a table have one domain type only, and that is 'Ride'; the scheduler's class does not.
+instance FromTType'' BeamR.Ride RideRow where
+  fromTType'' = pure . Just . RideRow
+
+findRowById :: (MonadFlow m, EsqDBFlow m r) => Id Ride -> m (Maybe RideRow)
+findRowById (Id rideId) = findOneWithKVScheduler [Se.Is BeamR.id $ Se.Eq rideId]
+
+-- | What 'findById' gives for this row.
+rideFromRow :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => RideRow -> m (Maybe Ride)
+rideFromRow (RideRow row) = fromTType' row
+
+rowId :: RideRow -> Id Ride
+rowId (RideRow row) = Id $ BeamR.id row
+
+rowBookingId :: RideRow -> Id Booking
+rowBookingId (RideRow row) = Id $ BeamR.bookingId row
+
+rowDriverId :: RideRow -> Id Person
+rowDriverId (RideRow row) = Id $ BeamR.driverId row
+
+rowMerchantOperatingCityId :: RideRow -> Maybe (Id MerchantOperatingCity)
+rowMerchantOperatingCityId (RideRow row) = Id <$> BeamR.merchantOperatingCityId row
+
+-- | The ride 'rideFromRow' would build from the latest row, apart from its locations, given the ride built from the
+-- loaded row. Nothing if any column has changed other than the ones a location update or a ride end writes: those are
+-- copied from row to ride as they are, so the two lists below must name the same fields.
+applyTrackingChanges :: RideRow -> RideRow -> Ride -> Maybe Ride
+applyTrackingChanges (RideRow loaded) (RideRow latest) ride
+  | toJSON loadedWithChanges == toJSON latest = Just rideWithChanges
+  | otherwise = Nothing
+  where
+    loadedWithChanges :: BeamR.Ride
+    loadedWithChanges =
+      loaded
+        { BeamR.distanceCalculationFailed = BeamR.distanceCalculationFailed latest,
+          BeamR.driverDeviatedFromRoute = BeamR.driverDeviatedFromRoute latest,
+          BeamR.driverDeviatedToTollRoute = BeamR.driverDeviatedToTollRoute latest,
+          BeamR.driverGpsTurnedOff = BeamR.driverGpsTurnedOff latest,
+          BeamR.numberOfDeviation = BeamR.numberOfDeviation latest,
+          BeamR.numberOfOsrmSnapToRoadCalls = BeamR.numberOfOsrmSnapToRoadCalls latest,
+          BeamR.numberOfSelfTuned = BeamR.numberOfSelfTuned latest,
+          BeamR.numberOfSnapToRoadCalls = BeamR.numberOfSnapToRoadCalls latest,
+          BeamR.passedThroughDestination = BeamR.passedThroughDestination latest,
+          BeamR.routeDeviatedAtRideEnd = BeamR.routeDeviatedAtRideEnd latest,
+          BeamR.safetyAlertTriggered = BeamR.safetyAlertTriggered latest,
+          BeamR.tollCharges = BeamR.tollCharges latest,
+          BeamR.tollIds = BeamR.tollIds latest,
+          BeamR.tollNames = BeamR.tollNames latest,
+          BeamR.traveledDistance = BeamR.traveledDistance latest,
+          BeamR.uiDistanceCalculationWithAccuracy = BeamR.uiDistanceCalculationWithAccuracy latest,
+          BeamR.uiDistanceCalculationWithoutAccuracy = BeamR.uiDistanceCalculationWithoutAccuracy latest,
+          BeamR.updatedAt = BeamR.updatedAt latest
+        }
+    rideWithChanges =
+      ride
+        { DRide.distanceCalculationFailed = BeamR.distanceCalculationFailed latest,
+          DRide.driverDeviatedFromRoute = BeamR.driverDeviatedFromRoute latest,
+          DRide.driverDeviatedToTollRoute = BeamR.driverDeviatedToTollRoute latest,
+          DRide.driverGpsTurnedOff = BeamR.driverGpsTurnedOff latest,
+          DRide.numberOfDeviation = BeamR.numberOfDeviation latest,
+          DRide.numberOfOsrmSnapToRoadCalls = BeamR.numberOfOsrmSnapToRoadCalls latest,
+          DRide.numberOfSelfTuned = BeamR.numberOfSelfTuned latest,
+          DRide.numberOfSnapToRoadCalls = BeamR.numberOfSnapToRoadCalls latest,
+          DRide.passedThroughDestination = BeamR.passedThroughDestination latest,
+          DRide.routeDeviatedAtRideEnd = BeamR.routeDeviatedAtRideEnd latest,
+          DRide.safetyAlertTriggered = BeamR.safetyAlertTriggered latest,
+          DRide.tollCharges = BeamR.tollCharges latest,
+          DRide.tollIds = BeamR.tollIds latest,
+          DRide.tollNames = BeamR.tollNames latest,
+          DRide.traveledDistance = BeamR.traveledDistance latest,
+          DRide.uiDistanceCalculationWithAccuracy = BeamR.uiDistanceCalculationWithAccuracy latest,
+          DRide.uiDistanceCalculationWithoutAccuracy = BeamR.uiDistanceCalculationWithoutAccuracy latest,
+          DRide.updatedAt = BeamR.updatedAt latest
+        }
+
 findAllRidesByDriverId ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Id Person ->
@@ -345,6 +423,15 @@ updateUiDistanceCalculation rideId dist1 dist2 = do
   updateOneWithKV
     [ Se.Set BeamR.uiDistanceCalculationWithAccuracy dist1,
       Se.Set BeamR.uiDistanceCalculationWithoutAccuracy dist2,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
+updateRecomputeReason :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Text -> m ()
+updateRecomputeReason rideId reason = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.recomputeReason (Just reason),
       Se.Set BeamR.updatedAt now
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]

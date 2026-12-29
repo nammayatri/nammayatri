@@ -26,6 +26,7 @@ import Data.Singletons.TH
 import qualified Domain.Action.WebhookHandler as AWebhook
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.DailyStats as DS
+import qualified Domain.Types.FareParameters as DFareParams
 import qualified Domain.Types.FarePolicy as DFP
 import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
 import qualified Domain.Types.Merchant as DM
@@ -41,6 +42,7 @@ import qualified Domain.Types.Reminder as DR
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.Ride as SRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
+import qualified Domain.Types.RiderDetails as RD
 import qualified Domain.Types.ScheduledPayout as DSPayout
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.SubscriptionPurchase as DSP
@@ -53,6 +55,7 @@ import Kernel.Prelude
 import Kernel.Types.Common (HighPrecMoney, Meters, Seconds)
 import Kernel.Types.Id
 import Kernel.Utils.Dhall (FromDhall)
+import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Reconciliation.Job
 import qualified Lib.Finance.Reconciliation.Types
 import qualified Lib.Payment.Domain.Types.Common as DPayment
@@ -130,6 +133,7 @@ data AllocatorJobType
   | SendLegalPolicyNotification
   | MigratePendingDuesToWallet
   | ProcessEndRideFinance
+  | ProcessEndRideFollowUps
   | WalletIntegrityCheck
   | ChargeWalletPenalty
   | JudgeBehaviour
@@ -223,6 +227,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SSendLegalPolicyNotification jobData = AnyJobInfo <$> restoreJobInfo SSendLegalPolicyNotification jobData
   restoreAnyJobInfo SMigratePendingDuesToWallet jobData = AnyJobInfo <$> restoreJobInfo SMigratePendingDuesToWallet jobData
   restoreAnyJobInfo SProcessEndRideFinance jobData = AnyJobInfo <$> restoreJobInfo SProcessEndRideFinance jobData
+  restoreAnyJobInfo SProcessEndRideFollowUps jobData = AnyJobInfo <$> restoreJobInfo SProcessEndRideFollowUps jobData
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
@@ -1054,6 +1059,31 @@ data ProcessEndRideFinanceJobData = ProcessEndRideFinanceJobData
 instance JobInfoProcessor 'ProcessEndRideFinance
 
 type instance JobContent 'ProcessEndRideFinance = ProcessEndRideFinanceJobData
+
+-- | What the end-ride reply does not wait for: the ride's cache clears, the driver's and rider's totals,
+--   the ride-ended event and the driver score update. Run as a retried job so a restart right after
+--   the reply can't lose them.
+data ProcessEndRideFollowUpsJobData = ProcessEndRideFollowUpsJobData
+  { rideId :: Id DRide.Ride,
+    bookingId :: Id DB.Booking,
+    riderDetailsId :: Maybe (Id RD.RiderDetails),
+    fareBeforePaymentCharge :: HighPrecMoney,
+    -- | The fare params the ride ended with. Nothing in a job queued by an older build.
+    endedFareParams :: Maybe DFareParams.FareParameters,
+    -- | The trip end time of the ride end that created this job. A ride end whose save failed is done again
+    -- later, maybe with another fare and with a job of its own. Nothing in a job queued by an older build.
+    endedAt :: Maybe UTCTime,
+    -- | Who ended the ride. Nothing in a job queued by an older build.
+    endedBy :: Maybe Finance.ActorInfo,
+    -- | Whether the pair counter, the BAP message and the finance belong to this job too. Nothing in a job
+    -- queued by an older build: the server did those itself, and doing them again would post twice.
+    coversAllSteps :: Maybe Bool
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'ProcessEndRideFollowUps
+
+type instance JobContent 'ProcessEndRideFollowUps = ProcessEndRideFollowUpsJobData
 
 -- | Daily wallet integrity check of a wallet-subscription city for the fee window just closed.
 data WalletIntegrityCheckJobData = WalletIntegrityCheckJobData

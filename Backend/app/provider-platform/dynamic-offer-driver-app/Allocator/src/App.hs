@@ -56,6 +56,7 @@ import SharedLogic.Allocator.Jobs.CongestionCharge.CongestionChargeAvg
 import SharedLogic.Allocator.Jobs.Document.VerificationRetry
 import SharedLogic.Allocator.Jobs.DriverFeeUpdates.BadDebtCalculationScheduler
 import SharedLogic.Allocator.Jobs.DriverFeeUpdates.DriverFee
+import SharedLogic.Allocator.Jobs.EndRide.ProcessEndRideFollowUps (processEndRideFollowUpsJob)
 import SharedLogic.Allocator.Jobs.FCM.RunScheduledFCMS (runScheduledFCMS)
 import SharedLogic.Allocator.Jobs.FCM.SoftBlockNotification
 import SharedLogic.Allocator.Jobs.FarePolicy.DeleteUnreferencedFarePolicies (deleteUnreferencedFarePolicies)
@@ -211,6 +212,7 @@ allocatorHandle flowRt env =
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
           & putJobHandlerInListWrapper flowRt env migratePendingDuesToWallet
           & putJobHandlerInListWrapper flowRt env processEndRideFinanceJob
+          & putJobHandlerInListWrapper flowRt env processEndRideFollowUpsJob
           & putJobHandlerInListWrapper flowRt env walletIntegrityCheck
           & putJobHandlerInListWrapper flowRt env chargeWalletPenaltyJob
           & putJobHandlerInListWrapper flowRt env judgeBehaviour

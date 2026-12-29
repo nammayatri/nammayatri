@@ -147,7 +147,7 @@ data ServiceHandle m = ServiceHandle
 
 buildStartRideHandle :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe (Id DRide.Ride) -> Flow (ServiceHandle Flow)
 buildStartRideHandle merchantId merchantOpCityId rideId = do
-  defaultRideInterpolationHandler <- LocUpd.buildRideInterpolationHandler merchantId merchantOpCityId rideId False Nothing
+  defaultRideInterpolationHandler <- LocUpd.buildRideInterpolationHandler merchantId merchantOpCityId rideId False Nothing Nothing
   pure
     ServiceHandle
       { findRideById = QRide.findById,

@@ -340,9 +340,12 @@ endRideChargeApproval (requestorId, merchantId, merchantOpCityId) rideId req =
 endRide :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Id Ride.Ride -> EndRideReq -> FlowHandler RideEnd.EndRideResp
 endRide (requestorId, merchantId, merchantOpCityId) rideId EndRideReq {..} = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ do
   requestor <- findPerson requestorId
-  mbRide <- QRide.findById rideId
   -- using ride's merchantOperatingCityId instead of the token's cityId for consistency
-  let rideMerchantOpCityId = maybe merchantOpCityId (.merchantOperatingCityId) mbRide
+  mbRideRow <- QRide.findRowById rideId
+  rideMerchantOpCityId <- case mbRideRow of
+    Nothing -> pure merchantOpCityId
+    -- an old row may have no city: building the ride works it out from the merchant
+    Just rideRow -> maybe (maybe merchantOpCityId (.merchantOperatingCityId) <$> QRide.rideFromRow rideRow) pure (QRide.rowMerchantOperatingCityId rideRow)
   let driverReq = RideEnd.DriverEndRideReq {..}
   shandle <- withTimeAPI "endRide" "buildEndRideHandle" $ RideEnd.buildEndRideHandle merchantId rideMerchantOpCityId (Just rideId) False
   withTimeAPI "endRide" "driverEndRide" $ RideEnd.driverEndRide shandle rideId driverReq

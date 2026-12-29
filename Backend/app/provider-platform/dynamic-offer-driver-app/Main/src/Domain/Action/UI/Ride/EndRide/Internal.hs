@@ -15,6 +15,12 @@
 module Domain.Action.UI.Ride.EndRide.Internal
   ( endRideTransaction,
     processEndRideFinance,
+    processEndRideFollowUps,
+    createEndRideFollowUpsJob,
+    KeyClaim (..),
+    lockEndRideFollowUps,
+    unlockEndRideFollowUps,
+    isSameRideEnd,
     putDiffMetric,
     getRouteAndDistanceBetweenPoints,
     safeMod,
@@ -56,6 +62,7 @@ import qualified Domain.Types.DriverFee as DF
 import qualified Domain.Types.DriverInformation as DI
 import Domain.Types.DriverPlan
 import Domain.Types.Extra.MerchantPaymentMethod
+import Domain.Types.Extra.RideEndFastPath (RideEndLevel (..))
 import qualified Domain.Types.FareParameters as DFare
 import qualified Domain.Types.FarePolicy as DFP
 import Domain.Types.FinancialYear (financialYearOf)
@@ -80,7 +87,8 @@ import qualified Domain.Types.VehicleVariant as Variant
 import qualified Domain.Types.VendorFee as DVF
 import qualified Domain.Types.VendorSplitDetails as Fields
 import qualified Environment
-import EulerHS.Prelude hiding (elem, foldr, id, length, map, mapM_, null, readMaybe)
+import qualified EulerHS.Language as L
+import EulerHS.Prelude hiding (any, elem, foldr, id, length, map, mapM_, null, readMaybe)
 import GHC.Float (double2Int)
 import Kernel.External.Maps
 import qualified Kernel.External.Notification.FCM.Types as FCM
@@ -107,8 +115,8 @@ import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
-import Lib.Scheduler.Environment (JobCreatorEnv)
-import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
+import Lib.Scheduler.Environment (JobCreator, JobCreatorEnv)
+import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn, createJobInOrThrow)
 import Lib.Scheduler.Types (SchedulerType)
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import Lib.Types.SpecialLocation hiding (Merchant, MerchantOperatingCity)
@@ -208,6 +216,7 @@ endRideTransaction ::
     BeamFlow m r,
     IJBeamFlow.BeamFlow m r
   ) =>
+  RideEndLevel ->
   Id DP.Driver ->
   SRB.Booking ->
   Ride.Ride ->
@@ -216,8 +225,11 @@ endRideTransaction ::
   DFare.FareParameters ->
   TransporterConfig ->
   HighPrecMoney ->
-  m ()
-endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFareParams thresholdConfig fareBeforePaymentCharge = do
+  -- | The driver info with the flow status the ride's end gave it.
+  m DI.DriverInformation
+endRideTransaction rideEndLevel driverId booking ride mbFareParams mbRiderDetailsId newFareParams thresholdConfig fareBeforePaymentCharge = do
+  -- Whether what the reply does not need is left to processEndRideFollowUps, which runs after this.
+  let followUpsAfterSave = rideEndLevel >= AllChanges
   (merchantLabel, cityLabel) <- SML.getMetricsLabels booking.providerId booking.merchantOperatingCityId
   DSC.recordOnRideChange booking.merchantOperatingCityId False
   let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
@@ -239,8 +251,9 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   let newFlowStatus = DDriverMode.getDriverFlowStatus oldDriverInfo.mode oldDriverInfo.active
   DDriverMode.updateDriverModeAndFlowStatus driverId thresholdConfig oldDriverInfo.active Nothing newFlowStatus oldDriverInfo (Just False) Nothing
   let driverInfo = oldDriverInfo {DI.driverFlowStatus = Just newFlowStatus}
-  whenJust mbRiderDetailsId $ \riderDetailsId -> do
-    QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
+  unless followUpsAfterSave $
+    whenJust mbRiderDetailsId $ \riderDetailsId -> do
+      QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
   whenJust mbFareParams QFare.create
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
@@ -249,14 +262,14 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
     markPrepaidSettlementPending settlementOwnerId ride.id.getId
   QRB.updateStatus booking.id SRB.COMPLETED
   QRide.updateAll ride.id ride
-  let safetyPlusCharges = maybe Nothing (\a -> find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) a) $ (mbFareParams <&> (.conditionalCharges)) <|> (Just newFareParams.conditionalCharges)
-  -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
-  -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
-  void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance)
-  when (isJust safetyPlusCharges) $ QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) (fromMaybe 0.0 $ safetyPlusCharges <&> (.charge))
-  Hedis.del $ multipleRouteKey booking.transactionId
-  Hedis.del $ searchRequestKey booking.transactionId
-  clearCachedFarePolicyByEstOrQuoteId booking.quoteId
+  unless followUpsAfterSave $ do
+    let safetyPlusCharges = find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) (fromMaybe newFareParams mbFareParams).conditionalCharges
+    -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
+    -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
+    void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance) Nothing
+    whenJust safetyPlusCharges $ \safetyPlus -> QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) safetyPlus.charge
+    clearEndedRideCaches booking
+  -- Keyed by the driver, so it stays here: a late clear would wipe the next ride's toll state.
   clearTollStartGateBatchCache ride.driverId.getId
   mbRiderDetails <- join <$> QRD.findById `mapM` mbRiderDetailsId
   let currency = booking.currency
@@ -296,11 +309,12 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   -- A wallet-subscription city runs the end-ride finance (fee accrual, wallet postings incl. GST) as a
   -- retried job, so a crash after the ride is COMPLETED can't lose it. Every other city keeps the fork.
   walletSubscriptionCity <- isDriverWalletSubscriptionCity thresholdConfig
-  if walletSubscriptionCity
-    then
-      createJobIn @_ @'ProcessEndRideFinance (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
-        ProcessEndRideFinanceJobData {rideId = ride.id, bookingId = booking.id}
-    else fork "processEndRideFinance" $ processEndRideFinance merchant ride booking newFareParams driverId driverInfo thresholdConfig
+  unless followUpsAfterSave $
+    if walletSubscriptionCity
+      then
+        createJobIn @_ @'ProcessEndRideFinance (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+          ProcessEndRideFinanceJobData {rideId = ride.id, bookingId = booking.id}
+      else fork "processEndRideFinance" $ processEndRideFinance merchant ride booking newFareParams driverId driverInfo thresholdConfig
   -- The daily wallet integrity check (pool balance drift): a wallet-subscription city schedules it after
   -- the nightly fee run, any other city with the wallet on from here.
   when (thresholdConfig.driverWalletConfig.enableDriverWallet && not walletSubscriptionCity) $ do
@@ -312,18 +326,237 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
 
   -- Driver operating-city migration on relocation is handled by kafka-consumers'
   -- RIDE_EVENTS_CONSUMER (Processor.RideEvents.Handlers.handleDriverCityMigration), off the
-  -- RideEndedEvent published below -- not here. See that module for the full design.
+  -- RideEndedEvent published below (from AllChanges on: by processEndRideFollowUps) -- not here. See that
+  -- module for the full design.
 
-  let validRide = isValidRide ride
-  -- Publish RideEndedEvent to the configured sinks (Redis Stream and/or Kafka topic). kafka-consumers
-  -- RIDE_EVENTS_CONSUMER fans this out to: analytics Kafka events, ride-interpolation,
-  -- namma tags, fleet/operator stats, GPS-toll-behavior, RC stats reminders, ride-end
-  -- notifications, and leaderboard updates. Best-effort publish; failures
-  -- here never affect ride completion.
-  -- Referral FCM and driver-to-driver referral reward moved to kafka-consumers
-  -- RIDE_EVENTS_CONSUMER (handleReferral). See SharedLogic.RideEvents.Handlers.
-  RideEventsPublisher.publishRideEnded booking ride mbRiderDetailsId validRide fareBeforePaymentCharge
-  DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnRideCompletion {merchantId = booking.providerId, driverId = cast driverId, ride = ride, fareParameter = Just newFareParams, ..}
+  unless followUpsAfterSave $ do
+    -- Best-effort publish; failures here never affect ride completion. For what the consumer does with
+    -- the event see processEndRideFollowUps.
+    void $ RideEventsPublisher.publishRideEnded booking ride mbRiderDetailsId (isValidRide ride) fareBeforePaymentCharge
+    DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnRideCompletion {merchantId = booking.providerId, driverId = cast driverId, ride = ride, fareParameter = Just newFareParams, ..}
+  pure driverInfo
+
+-- | Keyed by the ended ride's search transaction and quote: nothing reads them once the ride is completed.
+clearEndedRideCaches :: (CacheFlow m r, EsqDBFlow m r, Esq.EsqDBReplicaFlow m r) => SRB.Booking -> m ()
+clearEndedRideCaches booking = do
+  Hedis.del $ multipleRouteKey booking.transactionId
+  Hedis.del $ searchRequestKey booking.transactionId
+  clearCachedFarePolicyByEstOrQuoteId booking.quoteId
+
+-- | The safety net of 'processEndRideFollowUps': created before the ride is saved and due after the server is
+--   normally done, so a restart at any point after the save can't lose the work. False if it could not be stored.
+createEndRideFollowUpsJob ::
+  (JobCreator r m, Finance.HasActorInfo m r) =>
+  SRB.Booking ->
+  Ride.Ride ->
+  DFare.FareParameters ->
+  HighPrecMoney ->
+  m Bool
+createEndRideFollowUpsJob booking ride newFareParams fareBeforePaymentCharge = do
+  requestActor <- asks (.actorInfo)
+  created <-
+    withTryCatch "createEndRideFollowUpsJob" $
+      createJobInOrThrow @_ @'ProcessEndRideFollowUps (Just booking.providerId) (Just booking.merchantOperatingCityId) 30 $
+        ProcessEndRideFollowUpsJobData
+          { rideId = ride.id,
+            bookingId = booking.id,
+            riderDetailsId = booking.riderId,
+            fareBeforePaymentCharge,
+            endedFareParams = Just newFareParams,
+            endedAt = ride.tripEndTime,
+            endedBy = Just requestActor,
+            coversAllSteps = Just True
+          }
+  pure $ isRight created
+
+-- | Stops the server and the job from running 'processEndRideFollowUps' for one ride at the same time. The
+--   server takes it before the ride is saved, so the job can't start while the save is still writing.
+--   It expires, so the job gets it after a crash.
+lockEndRideFollowUps :: (Redis.HedisFlow m r, MonadFlow m) => Id Ride.Ride -> m KeyClaim
+lockEndRideFollowUps rideId = claimKey (endRideFollowUpsLockKey rideId) 120
+
+unlockEndRideFollowUps :: (Redis.HedisFlow m r, MonadFlow m) => Id Ride.Ride -> m ()
+unlockEndRideFollowUps rideId =
+  void . withTryCatch "unlockEndRideFollowUps" $ Redis.del (endRideFollowUpsLockKey rideId)
+
+data KeyClaim
+  = Claimed
+  | HeldByOther
+  | -- | Redis did not answer, so the key may or may not be ours.
+    ClaimUnknown
+  deriving (Eq, Show)
+
+-- | Takes a key that only one caller can have. 'Redis.setNxExpire' says False both for a key that is taken and
+--   for a reply that got lost, so after a False the key is read back: it holds the id of the attempt that got it.
+claimKey :: (Redis.HedisFlow m r, MonadFlow m) => Text -> Redis.ExpirationTime -> m KeyClaim
+claimKey key expiresIn = do
+  attemptId :: Text <- generateGUID
+  answer <- withTryCatch "claimKey:set" $ Redis.setNxExpire key expiresIn attemptId
+  case answer of
+    Right True -> pure Claimed
+    _ -> do
+      holder <- withTryCatch "claimKey:readBack" $ Redis.withMasterRedis $ Redis.get key
+      pure $ case holder of
+        Right (Just holderId) | holderId == attemptId -> Claimed
+        Right (Just _) -> HeldByOther
+        _ -> ClaimUnknown
+
+-- | Whether the stored ride was completed by the ride end with this trip end time, and not by another attempt.
+--   Compared to the millisecond, because the DB keeps fewer digits than the job data.
+isSameRideEnd :: Maybe UTCTime -> Ride.Ride -> Bool
+isSameRideEnd endedAt savedRide = case (endedAt, savedRide.tripEndTime) of
+  (Just endTime, Just savedEndTime) -> abs (diffUTCTime endTime savedEndTime) < 0.001
+  _ -> False
+
+endRideFollowUpsLockKey :: Id Ride.Ride -> Text
+endRideFollowUpsLockKey rideId = "EndRideFollowUps:Lock:" <> rideId.getId
+
+-- | The end-ride work the reply does not wait for. The server runs it right after the ride is saved, and the
+--   ProcessEndRideFollowUps job runs it again later to finish what is missing, so every step is guarded:
+--
+--   * A count is claimed before it is made: after a crash in between it is lost, but it is never made twice.
+--   * The ride event and the BAP message are marked done after they succeeded, so they can be sent twice and
+--     are never lost. Both receivers handle a repeat: the event consumer claims each of its handlers once per
+--     ride, and the BAP acknowledges a ride it has completed already.
+--   * The driver score adds the ride's earnings to the driver's totals, so it is claimed like a count.
+--
+--   Keep the counts before the event and the score, which read them. The BAP message runs beside them. Throws
+--   when a step is still to be done, after trying the others, so that the job is retried.
+processEndRideFollowUps ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EncFlow m r,
+    Finance.HasActorInfo m r,
+    Esq.EsqDBReplicaFlow m r,
+    HasField "maxShards" r Int,
+    EventStreamFlow m r,
+    HasField "schedulerSetName" r Text,
+    HasField "schedulerType" r SchedulerType,
+    HasField "jobInfoMap" r (M.Map Text Bool),
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    LT.HasLocationService m r,
+    HasShortDurationRetryCfg r c,
+    ClickhouseFlow m r,
+    HasField "blackListedJobs" r [Text],
+    HasField "activeDriversListKeyShards" r Int,
+    HasField "enableDriverFeeShardedFanOut" r Bool,
+    HasField "rideEventsPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    HasKafkaProducer r,
+    PostActionsEnv r,
+    Redis.HedisFlow m r,
+    Redis.HedisLTSFlowEnv r,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m
+  ) =>
+  -- | Whether the pair counter, the BAP message and the finance are to be done here too.
+  Bool ->
+  -- | Tells the BAP that the ride is completed.
+  m () ->
+  SRB.Booking ->
+  Ride.Ride ->
+  Maybe (Id RD.RiderDetails) ->
+  HighPrecMoney ->
+  DFare.FareParameters ->
+  DI.DriverInformation ->
+  TransporterConfig ->
+  m ()
+processEndRideFollowUps coversAllSteps notifyCompleteToBAP booking ride mbRiderDetailsId fareBeforePaymentCharge newFareParams driverInfo thresholdConfig = do
+  mbNotifyFork <-
+    if coversAllSteps
+      then Just <$> awaitableFork "endRideFollowUps->notifyCompleteToBAP" (untilDone "notifyBAP" notifyUnlessCompletedOnBAP)
+      else pure Nothing
+  countsResult <- withTryCatch "endRideFollowUps:countsAndEvent" countsAndEvent
+  financeResult <- withTryCatch "endRideFollowUps:finance" $ when coversAllSteps finance
+  mbNotifyResult <- mapM (L.await Nothing) mbNotifyFork
+  let failedSteps =
+        ["counts and event" | isLeft countsResult]
+          <> ["finance" | isLeft financeResult]
+          <> ["BAP message" | maybe False isLeft mbNotifyResult]
+  unless (null failedSteps) $
+    throwError . InternalError $ "End-ride follow-ups not finished for ride " <> ride.id.getId <> ": " <> T.intercalate ", " failedSteps
+  where
+    countsAndEvent = do
+      -- Safe to repeat. The response is built without the cached fare policy.
+      clearEndedRideCaches booking
+      when coversAllSteps $
+        countOnce "pairRideCount" $ QRide.incrementDriverRiderRideCountForDay ride.driverId mbRiderDetailsId
+      whenJust mbRiderDetailsId $ \riderDetailsId ->
+        countOnce "riderRideCount" $ QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
+      -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
+      -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
+      countOnce "driverTotals" $
+        void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance) ride.tripEndTime
+      whenJust (find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) newFareParams.conditionalCharges) $ \safetyPlus ->
+        countOnce "safetyPlus" $ QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) safetyPlus.charge
+      -- Publish RideEndedEvent to the configured sinks (Redis Stream and/or Kafka topic). kafka-consumers
+      -- RIDE_EVENTS_CONSUMER fans this out to: analytics Kafka events, ride-interpolation,
+      -- namma tags, fleet/operator stats, GPS-toll-behavior, RC stats reminders, ride-end
+      -- notifications, and leaderboard updates.
+      -- Referral FCM and driver-to-driver referral reward moved to kafka-consumers
+      -- RIDE_EVENTS_CONSUMER (handleReferral). See SharedLogic.RideEvents.Handlers.
+      eventResult <-
+        withTryCatch "endRideFollowUps:rideEndedEvent" . untilDone "rideEndedEvent" $ do
+          published <- RideEventsPublisher.publishRideEnded booking ride mbRiderDetailsId (isValidRide ride) fareBeforePaymentCharge
+          unless published . throwError . InternalError $ "The ride-ended event of ride " <> ride.id.getId <> " was not published"
+      countOnce "driverScore" $
+        DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnRideCompletion {merchantId = booking.providerId, driverId = ride.driverId, ride = ride, fareParameter = Just newFareParams, ..}
+      either throwM pure eventResult
+
+    -- A wallet-subscription city runs the finance as its own retried job, whose steps are idempotent per ride,
+    -- so creating that job twice is harmless. In any other city the finance is not safe to repeat: it is
+    -- claimed first, and a run that did not finish is only reported.
+    finance = do
+      financeDone <- isMarked "financeDone"
+      unless financeDone $ do
+        startedBefore <- isMarked "financeStarted"
+        walletSubscriptionCity <- isDriverWalletSubscriptionCity thresholdConfig
+        if
+            | startedBefore -> reportUnfinishedFinance
+            | walletSubscriptionCity -> do
+              createJobInOrThrow @_ @'ProcessEndRideFinance (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+                ProcessEndRideFinanceJobData {rideId = ride.id, bookingId = booking.id}
+              mark "financeDone"
+            | otherwise -> do
+              merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+              claimed <- claim "financeStarted"
+              if claimed
+                then do
+                  result <- withTryCatch "processEndRideFinance" $ processEndRideFinance merchant ride booking newFareParams (cast ride.driverId) driverInfo thresholdConfig
+                  either (const reportUnfinishedFinance) (const $ mark "financeDone") result
+                else reportUnfinishedFinance
+    reportUnfinishedFinance = logError $ "End-ride finance of ride " <> ride.id.getId <> " was started but did not finish; it is not repeated, needs a manual check"
+
+    notifyUnlessCompletedOnBAP =
+      withTryCatch "notifyCompleteToBAP" notifyCompleteToBAP >>= \case
+        Right () -> pure ()
+        Left err
+          | any (`T.isInfixOf` show err) ["already completed", "already PAID for bookingId"] ->
+            logInfo $ "The BAP has completed ride " <> ride.id.getId <> " already"
+          | otherwise -> throwM err
+
+    countOnce step action = do
+      claimed <- claim step
+      when claimed $
+        withTryCatch ("endRideFollowUps:" <> step) action >>= \case
+          Right () -> pure ()
+          Left err -> logError $ "End-ride step " <> step <> " of ride " <> ride.id.getId <> " failed and is not repeated: " <> show err
+    untilDone step action = do
+      alreadyDone <- isMarked step
+      unless alreadyDone $ action >> mark step
+
+    claim step =
+      claimKey (stepKey step) stepKeyTtl >>= \case
+        Claimed -> pure True
+        HeldByOther -> pure False
+        ClaimUnknown -> throwError . InternalError $ "Could not claim end-ride step " <> step <> " of ride " <> ride.id.getId
+    -- Text, as 'claimKey' stores: a value that does not decode is deleted by 'Redis.get'.
+    isMarked step = do
+      marker :: Maybe Text <- Redis.withMasterRedis $ Redis.get (stepKey step)
+      pure $ isJust marker
+    mark step = Redis.setExp (stepKey step) ("done" :: Text) stepKeyTtl
+    stepKey step = "EndRideFollowUp:" <> step <> ":" <> ride.id.getId
+    stepKeyTtl = 7 * 24 * 3600
 
 processEndRideFinance ::
   ( CacheFlow m r,

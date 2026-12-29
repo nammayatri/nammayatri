@@ -76,7 +76,7 @@ addRideLocations req ride = do
   booking <- withTimeAPI "bulkLocUpdate" "findBooking" $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
   merchantId <- fromMaybeM (InternalError "Ride does not have a merchantId") $ ride.merchantId
   let minUpdatesToTriggerSnapToRoad = getMinLocUpdateCountForDistanceCalculation transportConfig ride.tripCategory
-  defaultRideInterpolationHandler <- timedInterpolationHandler <$> withTimeAPI "bulkLocUpdate" "buildInterpolationHandler" (LocUpd.buildRideInterpolationHandler merchantId ride.merchantOperatingCityId (Just rideId) False (Just minUpdatesToTriggerSnapToRoad))
+  defaultRideInterpolationHandler <- timedInterpolationHandler <$> withTimeAPI "bulkLocUpdate" "buildInterpolationHandler" (LocUpd.buildRideInterpolationHandler merchantId ride.merchantOperatingCityId (Just rideId) False (Just minUpdatesToTriggerSnapToRoad) Nothing)
   rectificationServiceConfig <-
     if DC.shouldRectifyDistantPointsSnapToRoadFailure booking.tripCategory
       then Just <$> withTimeAPI "bulkLocUpdate" "getRectificationServiceConfig" (TM.getServiceConfigForRectifyingSnapToRoadDistantPointsFailure booking.providerId booking.merchantOperatingCityId)
