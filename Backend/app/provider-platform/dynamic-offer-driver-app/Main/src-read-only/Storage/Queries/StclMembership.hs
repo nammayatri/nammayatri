@@ -17,43 +17,51 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.StclMembership as Beam
 import Storage.Queries.StclMembershipExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.StclMembership.StclMembership -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.StclMembership.StclMembership -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.StclMembership.StclMembership] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.StclMembership.StclMembership] -> m ()
 createMany = traverse_ create
 
-findByApplicationId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m (Maybe Domain.Types.StclMembership.StclMembership))
+existsByDriverIdAndStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> Domain.Types.StclMembership.ApplicationStatus -> m Bool
+existsByDriverIdAndStatus driverId status = do atLeastOneExist [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId), Se.Is Beam.status $ Se.Eq status]]
+
+findByApplicationId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m (Maybe Domain.Types.StclMembership.StclMembership)
 findByApplicationId applicationId = do findOneWithKV [Se.Is Beam.applicationId $ Se.Eq applicationId]
 
-findByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.StclMembership.StclMembership])
+findByDriverId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> m [Domain.Types.StclMembership.StclMembership]
 findByDriverId driverId = do findAllWithKV [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId)]
 
 findByDriverIdAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Person.Person -> Domain.Types.StclMembership.ApplicationStatus -> m [Domain.Types.StclMembership.StclMembership])
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Domain.Types.StclMembership.ApplicationStatus ->
+  m [Domain.Types.StclMembership.StclMembership]
 findByDriverIdAndStatus driverId status = do findAllWithKV [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId), Se.Is Beam.status $ Se.Eq status]]
 
-findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m (Maybe Domain.Types.StclMembership.StclMembership))
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m (Maybe Domain.Types.StclMembership.StclMembership)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByShortId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Domain.Types.StclMembership.StclMembership))
+findByShortId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m (Maybe Domain.Types.StclMembership.StclMembership)
 findByShortId shortId = do findOneWithKV [Se.Is Beam.shortId $ Se.Eq shortId]
 
-updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.StclMembership.ApplicationStatus -> Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m ())
+updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.StclMembership.ApplicationStatus -> Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m ()
 updateStatus status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateStatusAndPaymentStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Domain.Types.StclMembership.ApplicationStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m ())
+  Domain.Types.StclMembership.ApplicationStatus ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership ->
+  m ()
 updateStatusAndPaymentStatus status paymentStatus id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.paymentStatus paymentStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m (Maybe Domain.Types.StclMembership.StclMembership))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.StclMembership.StclMembership -> m (Maybe Domain.Types.StclMembership.StclMembership)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.StclMembership.StclMembership -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.StclMembership.StclMembership -> m ()
 updateByPrimaryKey (Domain.Types.StclMembership.StclMembership {..}) = do
   _now <- getCurrentTime
   updateWithKV

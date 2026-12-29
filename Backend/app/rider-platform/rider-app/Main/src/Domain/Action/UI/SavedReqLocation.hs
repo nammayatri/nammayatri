@@ -87,11 +87,11 @@ createSavedReqLocation riderId sreq = case fromMaybe PLACE sreq.kind of
     placeTag <- fromMaybeM (InvalidRequest "Location tag is required") sreq.tag
     placeLat <- fromMaybeM (InvalidRequest "lat is required") sreq.lat
     placeLon <- fromMaybeM (InvalidRequest "lon is required") sreq.lon
-    savedLocations <- QSavedReqLocation.findAllByRiderIdAndTag riderId placeTag
+    tagAlreadyUsed <- QSavedReqLocation.existsByRiderIdAndTag riderId placeTag
     when (placeTag == pack "") $ throwError $ InvalidRequest "Location tag cannot be empty"
     when (pack "BUS_" `isPrefixOf` placeTag) $ throwError $ InvalidRequest "Location tag cannot start with BUS_"
     when (pack "FAV_" `isPrefixOf` placeTag) $ throwError $ InvalidRequest "Location tag cannot start with FAV_"
-    unless (null savedLocations) $ throwError $ InvalidRequest "Location with this tag already exists"
+    when tagAlreadyUsed $ throwError $ InvalidRequest "Location with this tag already exists"
     now <- getCurrentTime
     location <- buildSavedReqLocation sreq placeLat placeLon placeTag PLACE Nothing Nothing now riderId
     _ <- QSavedReqLocation.create location

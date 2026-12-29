@@ -16,24 +16,37 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.FleetOperatorAssociation as Beam
 import Storage.Queries.FleetOperatorAssociationExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation] -> m ()
 createMany = traverse_ create
 
-deleteByFleetOwnerId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m ())
+deleteByFleetOwnerId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m ()
 deleteByFleetOwnerId fleetOwnerId = do deleteWithKV [Se.Is Beam.fleetOwnerId $ Se.Eq fleetOwnerId]
 
-deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation -> m ())
+deleteById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation -> m ()
 deleteById id = do deleteWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findAllFleetAssociations :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m [Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation])
+existsActiveByFleetOwnerId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m Bool
+existsActiveByFleetOwnerId fleetOwnerId = do
+  _now <- getCurrentTime
+  atLeastOneExist [Se.And [Se.Is Beam.fleetOwnerId $ Se.Eq fleetOwnerId, Se.Is Beam.isActive $ Se.Eq True, Se.Is Beam.associatedTill $ Se.GreaterThan (Just _now)]]
+
+existsActiveByOperatorId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m Bool
+existsActiveByOperatorId operatorId = do
+  _now <- getCurrentTime
+  atLeastOneExist [Se.And [Se.Is Beam.operatorId $ Se.Eq operatorId, Se.Is Beam.isActive $ Se.Eq True, Se.Is Beam.associatedTill $ Se.GreaterThan (Just _now)]]
+
+findAllFleetAssociations :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m [Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation]
 findAllFleetAssociations fleetOwnerId = do findAllWithKV [Se.Is Beam.fleetOwnerId $ Se.Eq fleetOwnerId]
 
 findByFleetIdAndOperatorId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Text -> Kernel.Prelude.Text -> Kernel.Prelude.Bool -> m (Maybe Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation))
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Bool ->
+  m (Maybe Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation)
 findByFleetIdAndOperatorId fleetOwnerId operatorId isActive = do
   findOneWithKV
     [ Se.And
@@ -45,10 +58,11 @@ findByFleetIdAndOperatorId fleetOwnerId operatorId isActive = do
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation -> m (Maybe Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation))
+  Kernel.Types.Id.Id Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation ->
+  m (Maybe Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation -> m ()
 updateByPrimaryKey (Domain.Types.FleetOperatorAssociation.FleetOperatorAssociation {..}) = do
   _now <- getCurrentTime
   updateWithKV
