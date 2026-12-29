@@ -27,7 +27,7 @@ createMany = traverse_ create
 deleteDraftById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m ()
 deleteDraftById id = do deleteWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findAllByStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe Int -> (Maybe Int -> (Domain.Types.DraftTicketChange.DraftStatus -> m [Domain.Types.DraftTicketChange.DraftTicketChange]))
+findAllByStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Maybe Int -> Maybe Int -> Domain.Types.DraftTicketChange.DraftStatus -> m [Domain.Types.DraftTicketChange.DraftTicketChange]
 findAllByStatus limit offset status = do findAllWithOptionsKV [Se.Is Beam.status $ Se.Eq status] (Se.Desc Beam.createdAt) limit offset
 
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m (Maybe Domain.Types.DraftTicketChange.DraftTicketChange)
@@ -36,7 +36,9 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 updateDraftById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Domain.Types.EventManagement.TicketPlaceDef ->
-  (Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m ()))
+  Kernel.Prelude.Bool ->
+  Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
+  m ()
 updateDraftById draftPayload isApprovalRequired id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -46,10 +48,10 @@ updateDraftById draftPayload isApprovalRequired id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateMessage :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m ())
+updateMessage :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m ()
 updateMessage message id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.message message, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DraftTicketChange.DraftStatus -> (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m ())
+updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DraftTicketChange.DraftStatus -> Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m ()
 updateStatus status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m (Maybe Domain.Types.DraftTicketChange.DraftTicketChange)

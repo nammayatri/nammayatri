@@ -26,13 +26,18 @@ createMany = traverse_ create
 findByTicketPlaceId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m [Domain.Types.DraftTicketChangeHistory.DraftTicketChangeHistory]))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
+  m [Domain.Types.DraftTicketChangeHistory.DraftTicketChangeHistory]
 findByTicketPlaceId limit offset ticketPlaceId = do findAllWithOptionsKV [Se.Is Beam.ticketPlaceId $ Se.Eq (Kernel.Types.Id.getId ticketPlaceId)] (Se.Desc Beam.createdAt) limit offset
 
 findByTicketPlaceIdAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> (Domain.Types.DraftTicketChange.DraftStatus -> m [Domain.Types.DraftTicketChangeHistory.DraftTicketChangeHistory])))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
+  Domain.Types.DraftTicketChange.DraftStatus ->
+  m [Domain.Types.DraftTicketChangeHistory.DraftTicketChangeHistory]
 findByTicketPlaceIdAndStatus limit offset ticketPlaceId status = do
   findAllWithOptionsKV
     [ Se.And

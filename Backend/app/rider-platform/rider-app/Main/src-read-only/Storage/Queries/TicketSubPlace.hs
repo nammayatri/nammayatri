@@ -26,7 +26,8 @@ createMany = traverse_ create
 findActiveByTicketPlaceId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
-  (Kernel.Prelude.Bool -> m [Domain.Types.TicketSubPlace.TicketSubPlace])
+  Kernel.Prelude.Bool ->
+  m [Domain.Types.TicketSubPlace.TicketSubPlace]
 findActiveByTicketPlaceId ticketPlaceId isActive = do findAllWithKV [Se.And [Se.Is Beam.ticketPlaceId $ Se.Eq (Kernel.Types.Id.getId ticketPlaceId), Se.Is Beam.isActive $ Se.Eq isActive]]
 
 findAllByTicketPlaceId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace -> m [Domain.Types.TicketSubPlace.TicketSubPlace]
