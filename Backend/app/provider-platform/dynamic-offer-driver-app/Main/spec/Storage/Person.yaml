@@ -90,6 +90,7 @@ Person:
     nyClubConsent: Maybe Bool
     operatorBadgeToken: Maybe Text
     acceptedPolicies: Maybe AcceptedPolicies
+    callPushToken: Maybe Text # Push token Twilio registered for the driver's phone (Android FCM, iOS VoIP). When a new phone registers for calls, the old one is returned so the app can remove it from Twilio
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <Role>
@@ -205,6 +206,11 @@ Person:
     updateClientFeatures:
       kvFunction: updateOneWithKV
       params: [clientFeatures, updatedAt]
+      where: id
+
+    updateCallPushToken:
+      kvFunction: updateOneWithKV
+      params: [callPushToken, updatedAt]
       where: id
 
     findAllByMerchantId:
