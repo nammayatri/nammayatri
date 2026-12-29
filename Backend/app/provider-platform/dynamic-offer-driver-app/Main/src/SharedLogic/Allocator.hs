@@ -41,6 +41,7 @@ import qualified Domain.Types.Reminder as DR
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.Ride as SRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
+import qualified Domain.Types.RiderDetails as RD
 import qualified Domain.Types.ScheduledPayout as DSPayout
 import qualified Domain.Types.SearchTry as DST
 import qualified Domain.Types.SubscriptionPurchase as DSP
@@ -130,6 +131,7 @@ data AllocatorJobType
   | SendLegalPolicyNotification
   | MigratePendingDuesToWallet
   | ProcessEndRideFinance
+  | ProcessEndRideFollowUps
   | WalletIntegrityCheck
   | ChargeWalletPenalty
   | JudgeBehaviour
@@ -223,6 +225,7 @@ instance JobProcessor AllocatorJobType where
   restoreAnyJobInfo SSendLegalPolicyNotification jobData = AnyJobInfo <$> restoreJobInfo SSendLegalPolicyNotification jobData
   restoreAnyJobInfo SMigratePendingDuesToWallet jobData = AnyJobInfo <$> restoreJobInfo SMigratePendingDuesToWallet jobData
   restoreAnyJobInfo SProcessEndRideFinance jobData = AnyJobInfo <$> restoreJobInfo SProcessEndRideFinance jobData
+  restoreAnyJobInfo SProcessEndRideFollowUps jobData = AnyJobInfo <$> restoreJobInfo SProcessEndRideFollowUps jobData
   restoreAnyJobInfo SWalletIntegrityCheck jobData = AnyJobInfo <$> restoreJobInfo SWalletIntegrityCheck jobData
   restoreAnyJobInfo SChargeWalletPenalty jobData = AnyJobInfo <$> restoreJobInfo SChargeWalletPenalty jobData
   restoreAnyJobInfo SJudgeBehaviour jobData = AnyJobInfo <$> restoreJobInfo SJudgeBehaviour jobData
@@ -1054,6 +1057,21 @@ data ProcessEndRideFinanceJobData = ProcessEndRideFinanceJobData
 instance JobInfoProcessor 'ProcessEndRideFinance
 
 type instance JobContent 'ProcessEndRideFinance = ProcessEndRideFinanceJobData
+
+-- | What the end-ride reply does not wait for: the ride's cache clears, the driver's and rider's totals,
+--   the ride-ended event and the driver score update. Run as a retried job so a restart right after
+--   the reply can't lose them.
+data ProcessEndRideFollowUpsJobData = ProcessEndRideFollowUpsJobData
+  { rideId :: Id DRide.Ride,
+    bookingId :: Id DB.Booking,
+    riderDetailsId :: Maybe (Id RD.RiderDetails),
+    fareBeforePaymentCharge :: HighPrecMoney
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+instance JobInfoProcessor 'ProcessEndRideFollowUps
+
+type instance JobContent 'ProcessEndRideFollowUps = ProcessEndRideFollowUpsJobData
 
 -- | Daily wallet integrity check of a wallet-subscription city for the fee window just closed.
 data WalletIntegrityCheckJobData = WalletIntegrityCheckJobData

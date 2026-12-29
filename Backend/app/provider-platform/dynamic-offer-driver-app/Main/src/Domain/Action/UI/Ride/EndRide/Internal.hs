@@ -15,6 +15,7 @@
 module Domain.Action.UI.Ride.EndRide.Internal
   ( endRideTransaction,
     processEndRideFinance,
+    processEndRideFollowUps,
     putDiffMetric,
     getRouteAndDistanceBetweenPoints,
     safeMod,
@@ -239,8 +240,6 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   let newFlowStatus = DDriverMode.getDriverFlowStatus oldDriverInfo.mode oldDriverInfo.active
   DDriverMode.updateDriverModeAndFlowStatus driverId thresholdConfig oldDriverInfo.active Nothing newFlowStatus oldDriverInfo (Just False) Nothing
   let driverInfo = oldDriverInfo {DI.driverFlowStatus = Just newFlowStatus}
-  whenJust mbRiderDetailsId $ \riderDetailsId -> do
-    QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
   whenJust mbFareParams QFare.create
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
@@ -249,14 +248,7 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
     markPrepaidSettlementPending settlementOwnerId ride.id.getId
   QRB.updateStatus booking.id SRB.COMPLETED
   QRide.updateAll ride.id ride
-  let safetyPlusCharges = maybe Nothing (\a -> find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) a) $ (mbFareParams <&> (.conditionalCharges)) <|> (Just newFareParams.conditionalCharges)
-  -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
-  -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
-  void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance)
-  when (isJust safetyPlusCharges) $ QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) (fromMaybe 0.0 $ safetyPlusCharges <&> (.charge))
-  Hedis.del $ multipleRouteKey booking.transactionId
-  Hedis.del $ searchRequestKey booking.transactionId
-  clearCachedFarePolicyByEstOrQuoteId booking.quoteId
+  -- Keyed by the driver, so it stays here: a late clear would wipe the next ride's toll state.
   clearTollStartGateBatchCache ride.driverId.getId
   mbRiderDetails <- join <$> QRD.findById `mapM` mbRiderDetailsId
   let currency = booking.currency
@@ -312,18 +304,87 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
 
   -- Driver operating-city migration on relocation is handled by kafka-consumers'
   -- RIDE_EVENTS_CONSUMER (Processor.RideEvents.Handlers.handleDriverCityMigration), off the
-  -- RideEndedEvent published below -- not here. See that module for the full design.
+  -- RideEndedEvent published by processEndRideFollowUps -- not here. See that module for the full design.
 
-  let validRide = isValidRide ride
+  -- The end-ride response reads neither the driver's totals nor the rider's ride count, so the driver does
+  -- not wait for them. They, the ride's cache clears, the ride-ended event and the driver score update run in
+  -- one retried job (processEndRideFollowUps), enqueued after the cancellation dues above, which update the
+  -- same rider_details row (a KV update rewrites the whole row).
+  createJobIn @_ @'ProcessEndRideFollowUps (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+    ProcessEndRideFollowUpsJobData {rideId = ride.id, bookingId = booking.id, riderDetailsId = mbRiderDetailsId, fareBeforePaymentCharge}
+
+-- | The end-ride work the reply does not wait for, run by the ProcessEndRideFollowUps job.
+--   A retry (the job failed part-way) must not count the ride twice or publish its event twice, so every
+--   step that is not safe to repeat is marked done for the ride once it has finished, and skipped on a retry.
+--   Keep the steps in this order: the event consumer and driverScoreEventHandler read the driver's totals.
+processEndRideFollowUps ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EncFlow m r,
+    Finance.HasActorInfo m r,
+    Esq.EsqDBReplicaFlow m r,
+    HasField "maxShards" r Int,
+    EventStreamFlow m r,
+    HasField "schedulerSetName" r Text,
+    HasField "schedulerType" r SchedulerType,
+    HasField "jobInfoMap" r (M.Map Text Bool),
+    HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    LT.HasLocationService m r,
+    HasShortDurationRetryCfg r c,
+    ClickhouseFlow m r,
+    HasField "blackListedJobs" r [Text],
+    HasField "activeDriversListKeyShards" r Int,
+    HasField "enableDriverFeeShardedFanOut" r Bool,
+    HasField "rideEventsPublisherCfg" r (Maybe Environment.RideEventsPublisherCfg),
+    HasKafkaProducer r,
+    Redis.HedisFlow m r,
+    Redis.HedisLTSFlowEnv r,
+    BeamFlow m r,
+    IJBeamFlow.BeamFlow m r,
+    CoreMetrics m
+  ) =>
+  SRB.Booking ->
+  Ride.Ride ->
+  Maybe (Id RD.RiderDetails) ->
+  HighPrecMoney ->
+  DFare.FareParameters ->
+  DI.DriverInformation ->
+  m ()
+processEndRideFollowUps booking ride mbRiderDetailsId fareBeforePaymentCharge newFareParams driverInfo = do
+  let safetyPlusCharges = find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) newFareParams.conditionalCharges
+  -- Keyed by this ride's search transaction and quote, nothing reads them once the ride is completed
+  -- (the response is built without the cached fare policy). Safe to repeat.
+  Hedis.del $ multipleRouteKey booking.transactionId
+  Hedis.del $ searchRequestKey booking.transactionId
+  clearCachedFarePolicyByEstOrQuoteId booking.quoteId
+  once "riderRideCount" $
+    whenJust mbRiderDetailsId $ \riderDetailsId ->
+      QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
+  -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
+  -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
+  once "driverTotals" $ do
+    void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance)
+    whenJust safetyPlusCharges $ \safetyPlus ->
+      QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) safetyPlus.charge
   -- Publish RideEndedEvent to the configured sinks (Redis Stream and/or Kafka topic). kafka-consumers
   -- RIDE_EVENTS_CONSUMER fans this out to: analytics Kafka events, ride-interpolation,
   -- namma tags, fleet/operator stats, GPS-toll-behavior, RC stats reminders, ride-end
-  -- notifications, and leaderboard updates. Best-effort publish; failures
-  -- here never affect ride completion.
+  -- notifications, and leaderboard updates.
   -- Referral FCM and driver-to-driver referral reward moved to kafka-consumers
   -- RIDE_EVENTS_CONSUMER (handleReferral). See SharedLogic.RideEvents.Handlers.
-  RideEventsPublisher.publishRideEnded booking ride mbRiderDetailsId validRide fareBeforePaymentCharge
-  DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnRideCompletion {merchantId = booking.providerId, driverId = cast driverId, ride = ride, fareParameter = Just newFareParams, ..}
+  -- The event carries the actor of the request that ended the ride, which is the driver.
+  once "rideEndedEvent" $
+    Finance.withActorInfo Finance.PERSON (Just ride.driverId.getId) $
+      RideEventsPublisher.publishRideEnded booking ride mbRiderDetailsId (isValidRide ride) fareBeforePaymentCharge
+  once "driverScore" $
+    DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnRideCompletion {merchantId = booking.providerId, driverId = ride.driverId, ride = ride, fareParameter = Just newFareParams, ..}
+  where
+    once step action = do
+      let doneKey = "EndRideFollowUp:" <> step <> ":" <> ride.id.getId
+      alreadyDone :: Maybe Bool <- Redis.get doneKey
+      unless (isJust alreadyDone) $ do
+        action
+        Redis.setExp doneKey True (7 * 24 * 3600)
 
 processEndRideFinance ::
   ( CacheFlow m r,

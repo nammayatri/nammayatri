@@ -358,6 +358,7 @@ let AllocatorJobType =
       | CheckBetterDriverSearchProximity
       | MigratePendingDuesToWallet
       | ProcessEndRideFinance
+      | ProcessEndRideFollowUps
       | WalletIntegrityCheck
       | ChargeWalletPenalty
       | JudgeBehaviour
@@ -372,6 +373,7 @@ let jobRetryOnExceptionMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.ProcessEndRideFinance, mapValue = True }
+      , { mapKey = AllocatorJobType.ProcessEndRideFollowUps, mapValue = True }
       , { mapKey = AllocatorJobType.WalletIntegrityCheck, mapValue = True }
       , { mapKey = AllocatorJobType.ChargeWalletPenalty, mapValue = True }
       ]
@@ -382,6 +384,7 @@ let jobInfoMapx =
         , mapValue = True
         }
       , { mapKey = AllocatorJobType.ProcessEndRideFinance, mapValue = True }
+      , { mapKey = AllocatorJobType.ProcessEndRideFollowUps, mapValue = True }
       , { mapKey = AllocatorJobType.WalletIntegrityCheck, mapValue = True }
       , { mapKey = AllocatorJobType.ChargeWalletPenalty, mapValue = True }
       , { mapKey = AllocatorJobType.SendScheduledSearchRequestToDriver
