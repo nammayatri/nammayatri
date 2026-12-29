@@ -387,6 +387,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.generateReferralCodeForOperator generateReferralCodeForOperator,
       Se.Set Beam.gpsTollBehaviorWindowDays gpsTollBehaviorWindowDays,
       Se.Set Beam.graceTimeForScheduledRidePickup (Kernel.Prelude.Just $ Kernel.Utils.Common.nominalDiffTimeToSeconds graceTimeForScheduledRidePickup),
+      Se.Set Beam.incentiveUiConfig ((Just . Data.Aeson.toJSON) incentiveUiConfig),
       Se.Set Beam.includeDriverCurrentlyOnRide includeDriverCurrentlyOnRide,
       Se.Set Beam.individualPANCheck individualPANCheck,
       Se.Set Beam.interCityDropLocThreshold interCityDropLocThreshold,

@@ -1,16 +1,19 @@
 module Domain.Action.UI.IncentiveJourney
-  ( getIncentiveJourneyList,
+  ( DriverIncentiveJourneyListRes (..),
+    getIncentiveJourneyList,
     getIncentiveJourneyHistory,
     postIncentiveJourneyOptIn,
   )
 where
 
+import Data.OpenApi (ToSchema)
 import qualified Domain.Action.UI.DriverAreaPreference as DAreaPref
 import qualified Domain.Types.CancellationConsequenceMatrix as DCCM
 import qualified Domain.Types.Extra.CancellationConsequenceMatrix as DExtra
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as SP
+import Domain.Types.TransporterConfig (IncentiveUiConfig)
 import Environment
 import EulerHS.Prelude hiding (id)
 import Kernel.Types.APISuccess (APISuccess)
@@ -38,7 +41,16 @@ import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.SpecialZone ()
 import qualified Storage.CachedQueries.CancellationConsequenceMatrix as CQCCM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.Transformers.TransporterConfig as TransporterConfigT
 import qualified Tools.Fields as Fields
+
+-- | Driver list plus the city's incentive UI config. Dashboard list stays `{ journeys }`.
+data DriverIncentiveJourneyListRes = DriverIncentiveJourneyListRes
+  { journeys :: [LibUI.IncentiveJourneyListItem],
+    uiConfig :: IncentiveUiConfig
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 mkHandle :: ServiceHandle Flow
 mkHandle =
@@ -126,23 +138,28 @@ getIncentiveJourneyList ::
   ) ->
   Maybe Int ->
   Maybe Int ->
-  Flow LibUI.IncentiveJourneyListRes
+  Flow DriverIncentiveJourneyListRes
 getIncentiveJourneyList (mbPersonId, merchantId, merchantOpCityId) mbLimit mbOffset = do
+  transporterConfig <-
+    getOneConfig
+      (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
+      Nothing
   -- Non-blocking: attempt closed-period settle without delaying the list response.
   whenJust mbPersonId $ \personId -> do
-    transporterConfig <-
-      getOneConfig
-        (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId})
-        Nothing
     whenJust transporterConfig $ \tc ->
       SLJourney.forkSettleClosedPeriodsForList personId merchantId merchantOpCityId tc
     -- Non-blocking Assigned tag ensure (OptIn tags only on opt-in; never on assign/bulk).
     SLJourney.forkEnsureAssignedCampaignTags personId
-  LibUIAction.getIncentiveJourneyList
-    mkHandle
-    (cast <$> mbPersonId, cast merchantId, cast merchantOpCityId)
-    mbLimit
-    mbOffset
+  listRes <-
+    LibUIAction.getIncentiveJourneyList
+      mkHandle
+      (cast <$> mbPersonId, cast merchantId, cast merchantOpCityId)
+      mbLimit
+      mbOffset
+  uiConfig <- case transporterConfig of
+    Just tc -> pure tc.incentiveUiConfig
+    Nothing -> TransporterConfigT.parseIncentiveUiConfig merchantOpCityId.getId Nothing
+  pure DriverIncentiveJourneyListRes {journeys = listRes.journeys, uiConfig}
 
 getIncentiveJourneyHistory ::
   ( Maybe (Id SP.Person),

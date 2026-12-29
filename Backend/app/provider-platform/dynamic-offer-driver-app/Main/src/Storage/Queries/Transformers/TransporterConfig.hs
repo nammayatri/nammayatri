@@ -5,6 +5,7 @@ module Storage.Queries.Transformers.TransporterConfig
     parseAnalyticsConfig,
     parseScheduledRideConfig,
     parseDriverWalletConfig,
+    parseIncentiveUiConfig,
     parseSubscriptionConfig,
     parseTaxConfig,
     parseKnowledgeCenterSopTypesConfig,
@@ -106,6 +107,30 @@ parseDriverWalletConfig merchantOperatingCityId mbVal = do
             showWithdrawOption = Nothing
           }
   parseFieldWithDefaultM "transporterConfig" "driverWalletConfig" merchantOperatingCityId def parseDriverWalletConfigWithDefault mbVal
+
+$(mkFieldParserWithDefault ''IncentiveUiConfig)
+
+-- | Defaults match the provider app's bundled incentiveConfig, so a city with no JSON keeps the current screens.
+parseIncentiveUiConfig :: (Monad m, Log m) => Text -> Maybe A.Value -> m IncentiveUiConfig
+parseIncentiveUiConfig merchantOperatingCityId mbVal = do
+  let def =
+        IncentiveUiConfig
+          { incentiveRewardDisplay = Just "coins",
+            incentivesFooterStaticKey = Nothing,
+            incentivesHeadlineKey = Nothing,
+            journeyRewardDisplay = Just "coins",
+            learnMoreVideoLink = Nothing,
+            mgCampaignVideoUrl = Just "https://www.youtube.com/shorts/NUTNKPzslpw",
+            onlineTimeRefreshInterval = Just 30,
+            progressBannerAchievedFooterKey = Just "free_rides_unlocked_points_added",
+            progressBannerInProgressFooterKey = Just "more_rides_to_earn_points",
+            progressBannerZeroRidesFooterKey = Just "complete_rides_and_earn_points",
+            showIncentiveMilestoneBanner = Just False,
+            showIncentiveOnBenefits = Just False,
+            showOnlineHoursRefreshButton = Just False,
+            upiPayout = Just False
+          }
+  parseFieldWithDefaultM "transporterConfig" "incentiveUiConfig" merchantOperatingCityId def parseIncentiveUiConfigWithDefault mbVal
 
 $(mkFieldParserWithDefault ''TaxConfig)
 

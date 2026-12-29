@@ -235,6 +235,7 @@ data TransporterConfigT f = TransporterConfigT
     generateReferralCodeForOperator :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     gpsTollBehaviorWindowDays :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     graceTimeForScheduledRidePickup :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Seconds),
+    incentiveUiConfig :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     includeDriverCurrentlyOnRide :: B.C f Kernel.Prelude.Bool,
     individualPANCheck :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     interCityDropLocThreshold :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Meters),

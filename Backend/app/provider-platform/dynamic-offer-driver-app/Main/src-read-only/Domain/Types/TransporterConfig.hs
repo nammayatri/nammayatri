@@ -242,6 +242,7 @@ data TransporterConfig = TransporterConfig
     generateReferralCodeForOperator :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     gpsTollBehaviorWindowDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     graceTimeForScheduledRidePickup :: Kernel.Prelude.NominalDiffTime,
+    incentiveUiConfig :: Domain.Types.TransporterConfig.IncentiveUiConfig,
     includeDriverCurrentlyOnRide :: Kernel.Prelude.Bool,
     individualPANCheck :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     interCityDropLocThreshold :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters,
@@ -571,6 +572,24 @@ data GstBreakup = GstBreakup
     sgstPercentage :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
   }
   deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
+
+data IncentiveUiConfig = IncentiveUiConfig
+  { incentiveRewardDisplay :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    incentivesFooterStaticKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    incentivesHeadlineKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    journeyRewardDisplay :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    learnMoreVideoLink :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    mgCampaignVideoUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    onlineTimeRefreshInterval :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    progressBannerAchievedFooterKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    progressBannerInProgressFooterKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    progressBannerZeroRidesFooterKey :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    showIncentiveMilestoneBanner :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    showIncentiveOnBenefits :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    showOnlineHoursRefreshButton :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    upiPayout :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
+  }
+  deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 
 data InterCityConfig = InterCityConfig {minDistance :: Kernel.Prelude.Maybe Kernel.Types.Common.Meters} deriving (Generic, Show, ToJSON, FromJSON, Read, Eq)
 

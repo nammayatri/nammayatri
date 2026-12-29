@@ -1420,3 +1420,8 @@ ALTER TABLE atlas_driver_offer_bpp.transporter_config ALTER COLUMN analytics_con
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN show_gross_fares boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.transporter_config ADD COLUMN incentive_ui_config json  default '{"incentiveRewardDisplay": "coins", "journeyRewardDisplay": "coins", "mgCampaignVideoUrl": "https://www.youtube.com/shorts/NUTNKPzslpw", "onlineTimeRefreshInterval": 30, "progressBannerAchievedFooterKey": "free_rides_unlocked_points_added", "progressBannerInProgressFooterKey": "more_rides_to_earn_points", "progressBannerZeroRidesFooterKey": "complete_rides_and_earn_points", "showIncentiveMilestoneBanner": false, "showIncentiveOnBenefits": false, "showOnlineHoursRefreshButton": false, "upiPayout": false}' :: json;
