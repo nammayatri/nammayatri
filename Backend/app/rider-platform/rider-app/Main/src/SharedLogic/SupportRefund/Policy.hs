@@ -12,6 +12,7 @@ module SharedLogic.SupportRefund.Policy
     ticketRefundsEnabled,
     ticketIssued,
     isWholeRupees,
+    isValidVpa,
     poolCapabilities,
     capRaise,
     capRead,
@@ -28,7 +29,9 @@ module SharedLogic.SupportRefund.Policy
   )
 where
 
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.List (nub)
+import qualified Data.Text as T
 import qualified Domain.Types.FRFSTicketBookingStatus as FRFSStatus
 import Domain.Types.SupportRefund (SupportRefundBand (..), SupportRefundCostBearer (..), SupportRefundMode (..), SupportRefundPool (..), SupportRefundReason (..), SupportRefundStatus (..))
 import Domain.Types.SupportRefundConfig (SupportRefundBandRule (..), SupportRefundConfig (..))
@@ -76,6 +79,19 @@ ticketRefundsEnabled = False
 -- | The booking got as far as a ticket, whatever happened to it after.
 ticketIssued :: FRFSStatus.FRFSTicketBookingStatus -> Bool
 ticketIssued = (`elem` [FRFSStatus.CONFIRMED, FRFSStatus.CANCEL_INITIATED, FRFSStatus.TECHNICAL_CANCEL_REJECTED, FRFSStatus.CANCELLED, FRFSStatus.COUNTER_CANCELLED])
+
+-- | A UPI id as NPCI writes them, name\@handle. Only its shape: whether it exists is known when it is paid.
+isValidVpa :: Text -> Bool
+isValidVpa vpa = case T.splitOn "@" vpa of
+  [name, psp] ->
+    T.length name >= 2 && T.length vpa <= 255 && T.all (\c -> isAlphaNumAscii c || c == '.' || c == '-' || c == '_') name
+      && T.length psp >= 2
+      && isAsciiAlpha (T.head psp)
+      && T.all isAlphaNumAscii psp
+  _ -> False
+  where
+    isAsciiAlpha c = isAsciiLower c || isAsciiUpper c
+    isAlphaNumAscii c = isAsciiAlpha c || isDigit c
 
 isWholeRupees :: HighPrecMoney -> Bool
 isWholeRupees (HighPrecMoney r) = r == fromInteger (round r)

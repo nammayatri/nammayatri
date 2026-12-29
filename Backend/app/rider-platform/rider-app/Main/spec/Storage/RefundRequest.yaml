@@ -107,6 +107,7 @@ RefundRequest:
       noTicketReason: Maybe Text
       notes: Maybe Text
       customerMessage: Maybe Text
+      payoutVpa: Maybe Text # the customer's UPI id, for whoever pays the refund; personal data, shown masked
       paidSameReasonNote: Maybe Text # why a second refund for a reason already paid
       raisedByName: Text
       idempotencyKey: Maybe Text

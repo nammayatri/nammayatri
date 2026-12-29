@@ -35,7 +35,7 @@ types:
     - derive: "Read, HttpInstance"
   # Why a form can't be submitted as it is.
   SupportRefundCheck:
-    - enum: "OVER_CAP, NEEDS_OPS_MANAGER, DUPLICATE_OPEN, CUSTOMER_REQUEST_OPEN, TICKET_AMOUNT_EXCEEDED, RIDE_FARE_EXCEEDED, NOT_WHOLE_RUPEES, TICKET_OR_REASON_REQUIRED, PROOF_REQUIRED, PAID_SAME_REASON_NOTE_REQUIRED, REASON_NOT_ALLOWED_FOR_MODE, SOURCE_REQUIRED, ISSUE_TYPE_REQUIRED, COST_BEARER_REQUIRED"
+    - enum: "OVER_CAP, NEEDS_OPS_MANAGER, DUPLICATE_OPEN, CUSTOMER_REQUEST_OPEN, TICKET_AMOUNT_EXCEEDED, RIDE_FARE_EXCEEDED, NOT_WHOLE_RUPEES, TICKET_OR_REASON_REQUIRED, PROOF_REQUIRED, PAID_SAME_REASON_NOTE_REQUIRED, REASON_NOT_ALLOWED_FOR_MODE, SOURCE_REQUIRED, ISSUE_TYPE_REQUIRED, COST_BEARER_REQUIRED, PAYOUT_VPA_INVALID"
   RefundForm:
     - mode: SupportRefundMode
     - subjectId: Text # ride id (RIDE_REFUND) or ticket booking id (TICKET_REFUND)
@@ -48,17 +48,17 @@ types:
     - noTicketReason: Maybe Text # required when there is no ticket
     - notes: Maybe Text
     - customerMessage: Maybe Text
-    - derive: "'HideSecrets"
+    # The customer's UPI id to pay to. Reads show it masked, so a form that leaves it out keeps the one
+    # saved; a blank one removes it.
+    - payoutVpa: Maybe Text
   SaveDraftReq:
     - draftId: Maybe Text # null = new draft
     - form: RefundForm
-    - derive: "'HideSecrets"
   SubmitReq:
     - draftId: Maybe Text # the draft the proof was uploaded to; it becomes the request
     - form: RefundForm
     - idempotencyKey: Text # a retried submit with the same key returns the request it made
     - paidSameReasonNote: Maybe Text # required when a refund in the same reason was already paid
-    - derive: "'HideSecrets"
   # A band with the cumulative amounts it covers, so a screen can say what the band means
   # (for example B2: ₹301 to ₹1,000) without knowing the policy.
   SupportRefundBandRange:
@@ -156,6 +156,7 @@ types:
     - notes: Maybe TranslatedText
     - customerMessage: Maybe TranslatedText
     - paidSameReasonNote: Maybe TranslatedText
+    - payoutVpaMasked: "Maybe !Text" # in full from reveal
     - paidUtr: "Maybe !Text"
     - paidOn: Maybe UTCTime
     - paidByName: "Maybe !Text"
@@ -211,6 +212,7 @@ types:
   RevealRes:
     - customerPhone: "Maybe !Text"
     - driverPhone: "Maybe !Text"
+    - payoutVpa: "Maybe !Text"
 
 apis:
   # ----- Raise -----

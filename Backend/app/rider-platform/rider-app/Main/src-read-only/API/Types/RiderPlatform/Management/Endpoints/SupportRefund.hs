@@ -81,24 +81,19 @@ data RefundForm = RefundForm
     xyneTicketId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     noTicketReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     notes :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    customerMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+    customerMessage :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    payoutVpa :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets RefundForm where
-  hideSecrets = Kernel.Prelude.identity
-
-data RevealRes = RevealRes {customerPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text, driverPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+data RevealRes = RevealRes {customerPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text, driverPhone :: Kernel.Prelude.Maybe Kernel.Prelude.Text, payoutVpa :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data SaveDraftReq = SaveDraftReq {draftId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, form :: RefundForm}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets SaveDraftReq where
-  hideSecrets = Kernel.Prelude.identity
 
 data StatusRes = StatusRes {requestId :: Kernel.Prelude.Text, status :: Domain.Types.SupportRefund.SupportRefundStatus}
   deriving stock (Generic)
@@ -107,9 +102,6 @@ data StatusRes = StatusRes {requestId :: Kernel.Prelude.Text, status :: Domain.T
 data SubmitReq = SubmitReq {draftId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, form :: RefundForm, idempotencyKey :: Kernel.Prelude.Text, paidSameReasonNote :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets SubmitReq where
-  hideSecrets = Kernel.Prelude.identity
 
 data SubmitRes = SubmitRes
   { requestId :: Kernel.Prelude.Text,
@@ -144,6 +136,7 @@ data SupportRefundCheck
   | SOURCE_REQUIRED
   | ISSUE_TYPE_REQUIRED
   | COST_BEARER_REQUIRED
+  | PAYOUT_VPA_INVALID
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -165,6 +158,7 @@ data SupportRefundDetailRes = SupportRefundDetailRes
     notes :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     customerMessage :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
     paidSameReasonNote :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    payoutVpaMasked :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     paidUtr :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     paidOn :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     paidByName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
