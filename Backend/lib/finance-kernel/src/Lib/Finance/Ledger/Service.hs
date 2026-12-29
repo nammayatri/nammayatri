@@ -32,6 +32,7 @@ module Lib.Finance.Ledger.Service
     -- * Query by ID/reference
     getEntry,
     getEntriesByReference,
+    getEntriesByReferenceTypes,
     getEntriesByReferenceId,
     getEntriesByEntityReference,
     getEntriesByReferenceAndToAccount,
@@ -764,6 +765,17 @@ getEntriesByReference ::
   Text -> -- Reference ID
   m [LedgerEntry]
 getEntriesByReference refType refId = filter entryMovedMoney <$> withMasterReads (QLedger.findByReference refType refId)
+
+-- | 'getEntriesByReference' for several reference types at once, in a single query. The entries come back
+--   grouped in the order of the given types.
+getEntriesByReferenceTypes ::
+  (BeamFlow.BeamFlow m r) =>
+  [Text] -> -- Reference types
+  Text -> -- Reference ID
+  m [LedgerEntry]
+getEntriesByReferenceTypes refTypes refId = do
+  entries <- filter entryMovedMoney <$> withMasterReads (QLedgerExtra.findByReferenceIn refTypes refId)
+  pure $ concatMap (\refType -> filter (\e -> e.referenceType == refType) entries) refTypes
 
 -- | Every entry under one reference id (e.g. rideId), across all reference types
 getEntriesByReferenceId ::
