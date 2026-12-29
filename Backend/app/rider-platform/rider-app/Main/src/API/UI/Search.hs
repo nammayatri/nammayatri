@@ -325,7 +325,7 @@ search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfi
       riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = dSearchRes.searchRequest.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigNotFound dSearchRes.searchRequest.merchantOperatingCityId.getId)
       let mbDoMultimodalSearch = getDoMultimodalSearch req
       if riderConfig.makeMultiModalSearch && (isNothing mbDoMultimodalSearch || fromMaybe False mbDoMultimodalSearch)
-        then void (multiModalSearch dSearchRes.searchRequest riderConfig riderConfig.initiateFirstMultimodalJourney req personId Nothing mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass Nothing (pure ()))
+        then void (multiModalSearch dSearchRes.searchRequest riderConfig riderConfig.initiateFirstMultimodalJourney True req personId Nothing mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass Nothing (pure ()))
         else QSearchRequest.updateAllJourneysLoaded (Just True) dSearchRes.searchRequest.id
     return $
       SearchResp
@@ -721,7 +721,7 @@ multimodalSearchHandler (personId, _merchantId) req mbInitiateJourney mbBundleVe
       mbTransitRoutesPrefetch <- L.runIO $ MVar.tryReadMVar transitRoutesPrefetchVar
       riderConfig <- withTimeAPI "multimodalSearch" "getRiderConfig" $ getConfig (RiderConfigDimensions {merchantOperatingCityId = dSearchRes.searchRequest.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigNotFound dSearchRes.searchRequest.merchantOperatingCityId.getId)
       let initiateJourney = fromMaybe False mbInitiateJourney
-      searchResp <- withTimeAPI "multimodalSearch" "multiModalSearch" $ JMU.measureLatency (multiModalSearch dSearchRes.searchRequest riderConfig initiateJourney req personId mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass mbTransitRoutesPrefetch awaitImeiUpdate) "multiModalSearch"
+      searchResp <- withTimeAPI "multimodalSearch" "multiModalSearch" $ JMU.measureLatency (multiModalSearch dSearchRes.searchRequest riderConfig initiateJourney False req personId mbDepartureTime mbFilterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass mbTransitRoutesPrefetch awaitImeiUpdate) "multiModalSearch"
       finishImeiUpdate
       pure searchResp
 
@@ -741,8 +741,8 @@ resolveStopCodes _ Nothing = pure Nothing
 resolveStopCodes Nothing (Just stopCode) = pure (Just [stopCode])
 resolveStopCodes (Just integratedBPPConfig) (Just stopCode) = Just <$> OTPRest.getEquivalentStopCodes stopCode integratedBPPConfig
 
-multiModalSearch :: SearchRequest.SearchRequest -> DRC.RiderConfig -> Bool -> DSearch.SearchReq -> Id Person.Person -> Maybe UTCTime -> Maybe Bool -> Maybe [Spec.ServiceTierType] -> Maybe Bool -> Maybe Bool -> Maybe (Awaitable (Either Text (Maybe (MultiModalTypes.MultiModalServiceConfig, MultiModalTypes.GetTransitRoutesReq, Maybe MultiModalTypes.MultiModalResponse)))) -> Flow () -> Flow MultimodalSearchResp
-multiModalSearch searchRequest riderConfig initiateJourney req' personId mbDepartureTime filterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass mbTransitRoutesPrefetch awaitImeiUpdate = withLogTag ("multimodalSearch" <> searchRequest.id.getId) $ do
+multiModalSearch :: SearchRequest.SearchRequest -> DRC.RiderConfig -> Bool -> Bool -> DSearch.SearchReq -> Id Person.Person -> Maybe UTCTime -> Maybe Bool -> Maybe [Spec.ServiceTierType] -> Maybe Bool -> Maybe Bool -> Maybe (Awaitable (Either Text (Maybe (MultiModalTypes.MultiModalServiceConfig, MultiModalTypes.GetTransitRoutesReq, Maybe MultiModalTypes.MultiModalResponse)))) -> Flow () -> Flow MultimodalSearchResp
+multiModalSearch searchRequest riderConfig initiateJourney fareAtSearch req' personId mbDepartureTime filterServiceAndJrnyType mbNewServiceTiers mbHasPasses mbEnforceFRFSPass mbTransitRoutesPrefetch awaitImeiUpdate = withLogTag ("multimodalSearch" <> searchRequest.id.getId) $ do
   now <- getCurrentTime
   userPreferences <- DMC.getMultimodalUserPreferences (Just searchRequest.riderId, searchRequest.merchantId)
   let req = DSearch.extractSearchDetails now req'
@@ -921,16 +921,27 @@ multiModalSearch searchRequest riderConfig initiateJourney req' personId mbDepar
           L.await Nothing routeInfoAwaitable >>= \case
             Right routeInfo -> pure routeInfo
             Left err -> throwError $ InternalError ("firstJourneyRouteInfo failed: " <> show err)
-      case mbFirstJourneyWithLegs of
-        Nothing -> markAllRoutesProcessed (length viaRouteDetails < 2)
+      mbFirstJourneyInfo <- case mbFirstJourneyWithLegs of
+        Nothing -> do
+          markAllRoutesProcessed (length viaRouteDetails < 2)
+          pure Nothing
         Just (firstJourney, _) -> do
-          when initiateJourney $
-            fork "Initiate first the route" $ do
-              awaitImeiUpdate
-              void $ DMC.postMultimodalInitiate (Just searchRequest.riderId, searchRequest.merchantId) firstJourney.id mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers
           fork "Process remaining routes" $ do
             mapM_ (L.await Nothing) otherRouteAwaitables
             markAllRoutesProcessed (length viaRouteDetails < 2)
+          let initiateFirstJourney = do
+                awaitImeiUpdate
+                DMC.postMultimodalInitiate (Just searchRequest.riderId, searchRequest.merchantId) firstJourney.id mbEnforceFRFSPass filterServiceAndJrnyType mbHasPasses mbNewServiceTiers
+          if initiateJourney && isSingleMode && fromMaybe BecknV2.OnDemand.Enums.BUS searchRequest.vehicleCategory == BecknV2.OnDemand.Enums.SUBWAY
+            then
+              withTryCatch "initiateFirstSingleModeSubwayJourney" initiateFirstJourney >>= \case
+                Right journeyInfo -> pure (Just journeyInfo)
+                Left err -> do
+                  logError $ "single mode subway first journey initiate failed: " <> show err
+                  pure Nothing
+            else do
+              when initiateJourney $ fork "Initiate first the route" (void initiateFirstJourney)
+              pure Nothing
       let mbFirstJourney = uncurry (DQuote.mkJourneyData mbFirstJourneyRouteInfo []) <$> mbFirstJourneyWithLegs
       return $
         MultimodalSearchResp
@@ -939,7 +950,7 @@ multiModalSearch searchRequest riderConfig initiateJourney req' personId mbDepar
             searchExpiry = searchRequest.validTill,
             journeys = maybeToList mbFirstJourney,
             firstJourney = mbFirstJourney,
-            firstJourneyInfo = Nothing,
+            firstJourneyInfo = mbFirstJourneyInfo,
             showMultimodalWarning = isJust singleModeWarningType || showMultimodalWarningForFirstJourney,
             viaRoutes = viaRouteDetails,
             multimodalWarning =
@@ -998,6 +1009,7 @@ multiModalSearch searchRequest riderConfig initiateJourney req' personId mbDepar
       cacheAllRoutesLoadedKey searchRequest.id.getId True
     searchFareTiming :: Bool -> JMTypes.SearchFareTiming
     searchFareTiming singleMode
+      | fareAtSearch = JMTypes.FareAtSearch
       | singleMode && fromMaybe BecknV2.OnDemand.Enums.BUS searchRequest.vehicleCategory == BecknV2.OnDemand.Enums.SUBWAY = JMTypes.FareAtSearch
       | otherwise = JMTypes.FareAtInitiate
 
