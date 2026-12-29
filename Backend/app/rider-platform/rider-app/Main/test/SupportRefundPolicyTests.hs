@@ -6,7 +6,10 @@ module SupportRefundPolicyTests (tests) where
 
 import qualified "rider-app" API.Types.RiderPlatform.Management.SupportRefund as API
 import Control.Monad (forM_)
-import Data.Aeson (decode, encode)
+import "rider-app" Dashboard.RiderPlatform.Management.SupportRefund ()
+import Data.Aeson (Value (Object), decode, encode, toJSON)
+import qualified Data.Aeson.KeyMap as KM
+import Data.Text (Text)
 import Data.Time (UTCTime (..), addDays, fromGregorian)
 import qualified "beckn-spec" Domain.Types.FRFSTicketBookingStatus as FRFSStatus
 import qualified "rider-app" Domain.Types.RefundRequest as DRR
@@ -14,7 +17,9 @@ import "rider-app" Domain.Types.SupportRefund
 import "rider-app" Domain.Types.SupportRefundConfig
 import qualified "rider-app" Domain.Types.SupportRefundEvent as DEvent
 import "mobility-core" Kernel.Types.Common (Currency (INR), HighPrecMoney)
+import "mobility-core" Kernel.Types.HideSecrets (hideSecrets)
 import "mobility-core" Kernel.Types.Id (Id (..))
+import "rider-app" SharedLogic.SupportRefund.Evaluate (payoutVpaFor)
 import "rider-app" SharedLogic.SupportRefund.Policy
 import "rider-app" SharedLogic.SupportRefund.View (stepsOf)
 import Test.Tasty (TestTree, testGroup)
@@ -89,6 +94,7 @@ ridePayment =
             noTicketReason = Nothing,
             notes = Just "note",
             customerMessage = Nothing,
+            payoutVpa = Just "asha.rao@okbank",
             paidSameReasonNote = Nothing,
             raisedByName = "Agent",
             idempotencyKey = Just "key",
@@ -101,6 +107,23 @@ ridePayment =
       merchantOperatingCityId = Id "city",
       createdAt = epoch,
       updatedAt = epoch
+    }
+
+formWithVpa :: Maybe Text -> API.RefundForm
+formWithVpa payoutVpa =
+  API.RefundForm
+    { mode = RIDE_REFUND,
+      subjectId = "ride",
+      reason = TOLL,
+      source = Nothing,
+      issueType = Nothing,
+      amount = 100,
+      costBearer = Nothing,
+      xyneTicketId = Nothing,
+      noTicketReason = Nothing,
+      notes = Nothing,
+      customerMessage = Nothing,
+      payoutVpa
     }
 
 withStatus :: SupportRefundStatus -> SupportRefund
@@ -173,6 +196,14 @@ tests =
         map (bandRange defaults) [B1, B2, B3, B4] @?= [Just (1, 300), Just (301, 1000), Just (1001, 2500), Just (2501, 10000)]
         forM_ [B1, B2, B3, B4] $ \b ->
           fmap (\(lo, hi) -> (bandFor lo, bandFor hi)) (bandRange defaults b) @?= Just (Just b, Just b),
+      testCase "a UPI id is name@handle" $ do
+        map isValidVpa ["asha.rao@okbank", "9876500011@ybl", "a-b_c@s2b"] @?= [True, True, True]
+        map isValidVpa ["", "asha", "asha@", "@ybl", "a@ybl", "asha@ybl@ybl", "asha rao@ybl", "asha@bank.com", "asha@1bank"] @?= replicate 9 False,
+      testCase "a form that leaves the UPI id out keeps the saved one, a blank one removes it" $ do
+        payoutVpaFor (formWithVpa Nothing) (Just "asha@ybl") @?= Just "asha@ybl"
+        payoutVpaFor (formWithVpa (Just " new@ybl ")) (Just "asha@ybl") @?= Just "new@ybl"
+        payoutVpaFor (formWithVpa (Just " ")) (Just "asha@ybl") @?= Nothing
+        payoutVpaFor (formWithVpa Nothing) Nothing @?= Nothing,
       testCase "the cap is the highest band's limit" $ formCap defaults @?= 10000,
       testCase "a driver-caused refund above the threshold is held, one at it is paid" $ do
         holdAppliesFor defaults DRIVER 301 @?= True
@@ -222,5 +253,20 @@ tests =
         fromRefundRequest DRR.RefundRequest {requestType = Nothing, ..} @?= Nothing
         fromRefundRequest DRR.RefundRequest {requestType = Just DRR.STANDARD, ..} @?= Nothing,
       testCase "the stored details survive JSON" $
-        let SupportRefund {..} = ridePayment in decode (encode details) @?= Just details
+        let SupportRefund {..} = ridePayment in decode (encode details) @?= Just details,
+      testCase "details stored before the UPI id existed still load" $ do
+        let SupportRefund {details} = ridePayment
+            withoutVpa = case toJSON details of
+              Object o -> Object (KM.delete "payoutVpa" o)
+              v -> v
+        decode (encode withoutVpa) @?= Just details {DRR.payoutVpa = Nothing},
+      testCase "the request log never keeps the UPI id" $ do
+        let form = formWithVpa (Just "asha@ybl")
+            masked = toJSON (formWithVpa (Just "***"))
+            formOf v = case v of
+              Object o -> KM.lookup "form" o
+              _ -> Nothing
+        toJSON (hideSecrets form) @?= masked
+        formOf (toJSON $ hideSecrets API.SaveDraftReq {draftId = Nothing, form}) @?= Just masked
+        formOf (toJSON $ hideSecrets API.SubmitReq {draftId = Nothing, form, idempotencyKey = "key", paidSameReasonNote = Nothing}) @?= Just masked
     ]
