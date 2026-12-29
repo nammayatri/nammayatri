@@ -85,7 +85,7 @@ upsertVehicleSeatLayoutMapping merchantShortId opCity req = do
                         updatedAt = now
                       }
               Queries.create mapping
-              CQVehicleSeatLayoutMapping.invalidateCache entry.vehicleNo entry.gtfsId
+              CQVehicleSeatLayoutMapping.cacheMapping mapping
               pure $ Map.insert key mapping mappingMap
       )
       initialMap
