@@ -411,6 +411,7 @@ buildDriverChargeCtx counterpartyType ownerId merchantId merchantOperatingCityId
       emitLedgerEntries = True,
       fromLocationAddress = Nothing,
       issuedToName = Nothing,
+      invoiceIssuedById = Nothing,
       enableWalletGatedTierCheck = walletGateEnabled,
       initialSettlementStatus = Nothing,
       buyerCounterpartyId = Nothing

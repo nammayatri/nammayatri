@@ -61,7 +61,7 @@ statusResponse booking fee = do
       refundInProgress = DRefundRequest.APPROVED `elem` refundStates
       refundFailed = DRefundRequest.FAILED `elem` refundStates
       refunded = DRefundRequest.REFUNDED `elem` refundStates
-  available <- Wallet.availableBalance booking.merchantOperatingCityId booking.riderId
+  available <- Wallet.availableBalance booking.merchantId booking.merchantOperatingCityId booking.riderId
   if holdState.settled || booking.status `elem` DRB.terminalBookingStatus || refundInProgress || refundFailed
     then do
       let st

@@ -598,7 +598,7 @@ fundShortfall input shortfall = forM input.funding $ \terms -> do
     Right Nothing -> pure TopUpNotNeeded
     Right (Just resp)
       | terms.captureNow -> do
-        captured <- withTryCatch "charge:captureNow" $ TopUp.captureIntoWallet (Wallet.withRiderWalletLock input.booking.riderId) input.booking terms.rider resp terms.rideId
+        captured <- withTryCatch "charge:captureNow" $ TopUp.captureIntoWallet (Wallet.withRiderWalletLock input.booking.merchantId input.booking.riderId) input.booking terms.rider resp terms.rideId
         pure $ case captured of
           Right True -> TopUpCaptured
           Right False -> TopUpDeclined
@@ -648,10 +648,13 @@ scheduleDeadline charge booking deadline fireIn = do
 -- | The money leaves the wallet. Returns what the wallet was debited for, now and before. A ride-keyed
 --   Charge also settles the ride's lines posted outside it (a tip added while the ride ran, lines a
 --   ride carried from before its Charge existed): the ride is paid as one.
+--   The row is read again first: 'authorize' records the entries it posted on the stored row, not on
+--   the caller's Charge, and a cash fare's lines are found only through that list.
 settle :: (ChargeFlow m r) => Charge -> DRB.Booking -> Text -> m HighPrecMoney
 settle charge booking reason = do
   account <- walletAccount booking charge.currency
-  settled <- Kernel.settle account charge.row
+  row <- fromMaybe charge.row <$> QT.findByPrimaryKey charge.row.id
+  settled <- Kernel.settle account row
   stray <- settleStrayRideLines charge booking reason
   logInfo $ "settled charge " <> charge.id.getId <> " (" <> show charge.purpose <> "): " <> show settled <> " (+" <> show stray <> " outside the charge), reason " <> reason
   pure (settled + stray)
@@ -721,7 +724,7 @@ onTopUpCharged ::
   DOrder.PaymentOrder ->
   m (Either DRB.Booking AuthorizeOutcome)
 onTopUpCharged charge booking policy holdSpec order = do
-  Wallet.withRiderWalletLock booking.riderId $
+  Wallet.withRiderWalletLock booking.merchantId booking.riderId $
     TopUp.creditCharged booking.riderId booking.merchantId booking.merchantOperatingCityId order
   if booking.status `elem` DRB.terminalBookingStatus
     then pure (Left booking)

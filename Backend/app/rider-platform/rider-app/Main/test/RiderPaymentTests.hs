@@ -14,7 +14,7 @@ import Kernel.Types.Common (Currency (INR), HighPrecMoney)
 import Kernel.Types.Id (Id (..))
 import Lib.Finance.Balance (exceedsAvailable)
 import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
-import SharedLogic.RiderPayment.Policy (ChargePolicy (..), applyRow, capturesNow, defaultPolicy, riderChargePolicyErrors)
+import SharedLogic.RiderPayment.Policy (ChargePolicy (..), applyRow, capturesNow, defaultPolicy, riderChargePolicyErrors, withFundingMode)
 import SharedLogic.RiderPayment.TopUp (payWindowMinutes)
 import SharedLogic.RiderPayment.Wallet (DuesBreakdown (..), duesBreakdownFrom, duesOf)
 import Test.Tasty
@@ -158,7 +158,13 @@ policyDefaults =
         applied.topUpShape @?= base.topUpShape
         applied.orderExpiryMinutes @?= base.orderExpiryMinutes
         applied.settleDelay @?= 60
-        applied.driverCancelShortfall @?= applied.shortfall
+        applied.driverCancelShortfall @?= applied.shortfall,
+      testCase "a cash fare settles at ride end whatever the row's delay, an online one keeps it" $ do
+        let p = applyRow (defaultPolicy RC.RideFare False Nothing Nothing) fareRow {DT.settleDelaySec = Just 3600}
+        (withFundingMode RC.Cash p).settleDelay @?= 0
+        (withFundingMode RC.Cash p).fundingMode @?= RC.Cash
+        (withFundingMode RC.ViaWallet p).settleDelay @?= 3600
+        (withFundingMode RC.ViaWallet p).fundingMode @?= RC.ViaWallet
     ]
 
 debit :: Text -> Text -> HighPrecMoney -> Int -> LE.LedgerEntry

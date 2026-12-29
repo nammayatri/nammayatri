@@ -304,7 +304,7 @@ data TopUpResult
 topUp :: DRB.Booking -> Charge -> Bool -> Flow (TopUpResult, HighPrecMoney)
 topUp booking charge isMockPayment = do
   policy <- policyFor booking charge.purpose
-  available <- Wallet.availableBalance booking.merchantOperatingCityId booking.riderId
+  available <- Wallet.availableBalance booking.merchantId booking.merchantOperatingCityId booking.riderId
   held <- reserve booking policy charge
   if held
     then do
