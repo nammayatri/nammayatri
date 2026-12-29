@@ -12,6 +12,8 @@ module SharedLogic.CorporateShuttle.Sessions
     finaliseSessionNow,
     cancelSeat,
     cancelTripsInPause,
+    discontinueTrip,
+    finishDiscontinues,
     resetOpenTrips,
     companyGimsStops,
     companyGimsMappings,
@@ -73,6 +75,7 @@ import qualified Domain.Types.PassType as DPassType
 import qualified "this" Domain.Types.Person as DPerson
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
+import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.RecurringTrip as DRT
 import qualified Domain.Types.RecurringTripLeg as DRTL
 import qualified Domain.Types.Ride as DRide
@@ -90,7 +93,7 @@ import Kernel.Types.APISuccess (APISuccess (Success))
 import qualified Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Id as Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
-import Kernel.Utils.Common (Price, Seconds (..), decodeFromText, encodeToText, fork, fromMaybeM, generateGUID, getCurrentTime, logError, logInfo, threadDelayMilliSec, throwError, withTryCatch)
+import Kernel.Utils.Common (Price, Seconds (..), addUTCTime, decodeFromText, encodeToText, fork, fromMaybeM, generateGUID, getCurrentTime, logError, logInfo, threadDelayMilliSec, throwError, withTryCatch)
 import Lib.ShuttleRoutePlanner.RoutePlanner (ReplanPlan (..), SessionReplanConfig, bufferMaxOf, bufferWarnOf, dynamicLimits, maxPickupShiftOf, minRidersToRunOf, parsePlan, planText, selectedPlanOf, testModeOf)
 import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
@@ -164,7 +167,7 @@ publishedRoutesOf merchantShortId opCity mbDay mbSubscribedOnly mbServiceDate mb
       then pure []
       else do
         rows <- Store.cityRows merchantOperatingCity.id Nothing Nothing
-        concatMap snd <$> Riders.ridersByCompanyWithTrial merchantOperatingCity (Set.fromList [t.riderId.getId | t <- rows, t.status == DRT.REQUESTED])
+        concatMap snd <$> Riders.ridersByCompanyWithTrial merchantOperatingCity (Set.fromList [t.riderId.getId | t <- rows, Store.awaitsOps t])
   let nearTo :: PlannedRoute -> PlannedStop -> [(Riders.ShuttleRider, Maps.LatLong)]
       nearTo r st = [(c, h) | not st.isOffice, c <- candidates, c.companyId == r.passOrganizationId, let session = if r.routeKind == "TO_OFFICE" then DShuttleTrip.MORNING else DShuttleTrip.EVENING, Riders.ridesWay session c, Just h <- [Riders.homeOn session c], RP.metersBetween h (stopPlace st) <= 3 * planner.walkMeters]
   walkOf <- walksTo merchantOperatingCity ([(h, st) | (r, _) <- shown, st <- r.stops, not st.isOffice, rider <- st.stopRiders, Just h <- [Map.lookup rider (homesFor r)]] <> [(h, st) | (r, _) <- shown, st <- r.stops, (_, h) <- nearTo r st])
@@ -1340,7 +1343,8 @@ cancelSeat person asked = do
     unless (cancellable trip) $ throwError (InvalidRequest "This shuttle ride is not booked")
     now <- getCurrentTime
     mbRide <- QRide.findActiveByRBId booking.id
-    open <- cancelOpen now (cancelTimes timeDiff trip (Just (booking.startTime, booking.startTime))) mbRide (Just booking.id)
+    let boardAt = Trips.boardingTime timeDiff trip booking
+    open <- cancelOpen now (cancelTimes timeDiff trip (Just (boardAt, boardAt))) mbRide (Just booking.id)
     unless open $
       throwError (InvalidRequest "The shuttle is at your stop or on its way with you: this ride can no longer be cancelled")
     Trips.cancelSeatOrRun merchantOperatingCity booking mbRide
@@ -1573,12 +1577,13 @@ data RiderTripView = RiderTripView
   }
 
 -- | The rider's boarding and alighting times by their row's HH:MM times: their stop then the office in the morning, the
--- office then their stop in the evening. A time earlier on the clock than the boarding is the next day.
+-- office then their stop in the evening. A time earlier on the clock than the boarding is the next day, as is an evening
+-- boarding past midnight.
 rowTimes :: Seconds -> DShuttleTrip.ShuttleTrip -> Maybe (UTCTime, UTCTime)
 rowTimes timeDiff t = do
   stopAt <- t.stopTime >>= parseHHMM
   officeAt <- t.officeTime >>= parseHHMM
-  let (board, alight) = if t.session == DShuttleTrip.MORNING then (stopAt, officeAt) else (officeAt, stopAt)
+  let (board, alight) = if t.session == DShuttleTrip.MORNING then (stopAt, officeAt) else (TripRules.eveningMinutes officeAt, stopAt)
       clockAt m = TripRules.departureAt timeDiff t.serviceDate (m * 60)
   pure (clockAt board, clockAt (if alight < board then alight + 1440 else alight))
 
@@ -1632,17 +1637,55 @@ riderTripView person date session = do
 -- | The rider paused the shuttle from fromDate (through mbUntil, or on): their seats on finalised sessions in those dates
 -- are cancelled (a session not finalised yet just leaves them out). Gives (cancelled, kept: seats that could no longer be).
 cancelTripsInPause :: DPerson.Person -> Day -> Maybe Day -> Environment.Flow (Int, Int)
-cancelTripsInPause person fromDate mbUntil = do
+cancelTripsInPause person fromDate mbUntil = cancelSeatsFrom person fromDate mbUntil (\_ _ -> pure True)
+
+-- | cancelTripsInPause, for the seats that are concerned; the others are not counted.
+cancelSeatsFrom :: DPerson.Person -> Day -> Maybe Day -> (DShuttleTrip.ShuttleTrip -> Trips.Seat -> Environment.Flow Bool) -> Environment.Flow (Int, Int)
+cancelSeatsFrom person fromDate mbUntil concerned = do
   now <- getCurrentTime
-  trips <- filter (\t -> t.status == DShuttleTrip.CONFIRMED && fromDate <= t.serviceDate && maybe True (t.serviceDate <=) mbUntil) <$> Trips.findAllOpenByPersonId person.id now
-  results <- forM trips $ \trip ->
-    Trips.seatBookingIdOf trip >>= \case
-      Nothing -> pure False
-      Just bookingId ->
-        QRB.findById bookingId >>= \case
-          Nothing -> pure False
-          Just booking -> either (const False) (const True) <$> withTryCatch "shuttlePause:cancel" (cancelSeat person booking)
+  rows <- Trips.findAllSeatsAhead person.id now
+  let concernedRows = [row | row <- rows, row.trip.status == DShuttleTrip.CONFIRMED, fromDate <= row.trip.serviceDate, maybe True (row.trip.serviceDate <=) mbUntil]
+  results <- fmap catMaybes . forM concernedRows $ \row -> case row.seat of
+    Just seat | not (Seats.seatEnded seat.booking.status) -> do
+      cancels <- concerned row.trip seat
+      if cancels then Just . either (const False) (const True) <$> withTryCatch "shuttlePause:cancel" (cancelSeat person seat.booking) else pure Nothing
+    _ -> pure (Just False)
   pure (length (filter (== True) results), length (filter not results))
+
+-- | The rider discontinues their trip, saying why: it ends (Store.discontinue) and its seats still to board go, not one of a
+-- trip asked for since (TripRules.seatOfEndedTrip). Gives (cancelled, kept) as cancelTripsInPause does. Safe to run again:
+-- it then does what is left.
+discontinueTrip :: DPerson.Person -> Maybe (Id.Id DRT.RecurringTrip) -> Text -> Environment.Flow (Int, Int)
+discontinueTrip person mbTripId reason = do
+  plan <- Store.discontinue person.id mbTripId reason
+  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
+  now <- getCurrentTime
+  let ofTheTrip trip seat = do
+        added <- Trips.sessionEntries Trips.riderEntry trip.merchantOperatingCityId trip.serviceDate trip.session
+        let byHand = isManualTrip trip || Map.member person.id.getId added
+        pure (maybe False (\endedAt -> TripRules.seatOfEndedTrip endedAt byHand seat.booking.createdAt seat.quote.updatedAt) plan.endedAt)
+  -- from yesterday: its evening's seats can board after midnight
+  if plan.cancelsRides then cancelSeatsFrom person (addDays (-1) (TripRules.localDay timeDiff now)) Nothing ofTheTrip else pure (0, 0)
+
+-- | Runs the city's discontinues again while they have work left: the open change to the trip, or a seat still booked, of
+-- one that was cut short or could not cancel a seat (the trip has ended by then, so the rider has nothing to stop again).
+-- One older than the furthest seat the trip can have had (Trips.openTripsAhead) has none left. One failing does not stop the others.
+finishDiscontinues :: Id.Id DMOC.MerchantOperatingCity -> Environment.Flow ()
+finishDiscontinues cityId = do
+  now <- getCurrentTime
+  rows <- Store.cityRows cityId Nothing Nothing
+  let changed = Set.fromList [old.getId | t <- rows, t.status `elem` [DRT.REQUESTED, DRT.REJECTED], Just old <- [t.replaces]]
+      -- a trip that was in force has its review; a request had no seats
+      seatsLeft t
+        | isNothing t.reviewedAt = pure False
+        | otherwise = any ((== DShuttleTrip.CONFIRMED) . (.trip.status)) <$> Trips.findAllSeatsAhead t.riderId now
+      finish t reason = do
+        unfinished <- if Set.member t.id.getId changed then pure True else seatsLeft t
+        if unfinished then QPerson.findById t.riderId >>= mapM (\person -> discontinueTrip person (Just t.id) reason) else pure Nothing
+  forM_ [(t, reason) | t <- rows, t.status == DRT.DISCONTINUED, t.updatedAt > addUTCTime (negate Trips.openTripsAhead) now, Just reason <- [t.discontinueReason]] $ \(t, reason) ->
+    withTryCatch "shuttle:finishDiscontinue" (finish t reason) >>= \case
+      Right result -> forM_ result $ \(cancelled, _) -> when (cancelled > 0) $ logInfo ("Corporate shuttle: " <> show cancelled <> " seats left by the discontinue of " <> t.id.getId <> " cancelled")
+      Left err -> logError ("Corporate shuttle: could not finish the discontinue of " <> t.id.getId <> ": " <> show err)
 
 -- | The rider's trip a seat booking is: the trip of the seat's search (a seat is the booking of its trip's search).
 -- Nothing when the booking is not a seat of the rider's.
@@ -4162,7 +4205,7 @@ saveRequestDecisions merchantShortId opCity req = do
       rejectionTarget pid = do
         versions <- Store.riderTrips pid
         t <-
-          (Left <$> Store.riderRequest versions) <|> (Right <$> find ((== DRT.APPROVED) . (.trip.status)) versions)
+          (Left <$> mfilter (not . Store.withdrawn . (.trip)) (Store.riderRequest versions)) <|> (Right <$> find ((== DRT.APPROVED) . (.trip.status)) versions)
             & fromMaybeM (InvalidRequest ("No request or approved trip of " <> pid.getId))
         unless ((either (.trip) (.trip) t).merchantOperatingCityId == cityId) $ throwError (InvalidRequest (pid.getId <> " rides in another city"))
         pure t
@@ -4174,7 +4217,9 @@ saveRequestDecisions merchantShortId opCity req = do
       changing = not (null req.assignments && null edits && null routePlans)
   let onRoutes = nubOrd (map (.personId) req.assignments <> concat [st.riders | p <- routePlans, st <- p.stops])
   -- a change waiting for ops is what its rider is put on a route by; it is approved below, once nothing stops the save
-  waiting <- fmap catMaybes . forM onRoutes $ \pid -> (>>= Riders.riderOfTrip) . find ((== DRT.REQUESTED) . (.trip.status)) <$> Store.riderTrips pid
+  waiting <- fmap catMaybes . forM onRoutes $ \pid -> do
+    trips <- Store.riderTrips pid
+    pure $ Riders.riderOfTrip =<< find (Store.awaitsOps . (.trip)) trips
   forM_ waiting $ \r -> unless (r.trip.trip.merchantOperatingCityId == cityId) $ throwError (InvalidRequest (r.personId.getId <> " rides in another city"))
   let isWaiting pid = pid `elem` map (.personId) waiting
   assigned <- (waiting <>) <$> everyInParallel inForce (filter (not . isWaiting) onRoutes)
@@ -4224,7 +4269,9 @@ saveRequestDecisions merchantShortId opCity req = do
       Store.clearOpsPlacements t
       forM_ t.legs $ \l -> Store.setBasePlacement l Nothing
     when (t.trip.status `elem` [DRT.REJECTED, DRT.ENDED]) $ Store.reconsider t
-  forM_ leaves $ \(l, r) -> do
+  forM_ (map fst leaves) $ \l -> do
+    -- read again: a change approved above is the trip in force now
+    r <- inForce l.personId
     Store.pause r.trip l.fromDate (Just l.toDate)
     person <- QPerson.findById l.personId >>= fromMaybeM (PersonNotFound l.personId.getId)
     (cancelled, kept) <- cancelTripsInPause person (max today l.fromDate) (Just l.toDate)

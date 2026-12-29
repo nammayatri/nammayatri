@@ -772,6 +772,73 @@
       ]
     },
     {
+      "name": "Rider: another change while one waits replaces it",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"legs\": [{\"direction\": \"TO_HUB\", \"from\": {\"lat\": 12.9352, \"lon\": 77.6245, \"address\": \"Home, Koramangala 5th Block\", \"locationSource\": \"MANUAL\", \"accuracyMeters\": null}, \"to\": {\"lat\": 12.94225, \"lon\": 77.6220637, \"address\": \"Namma Yatri office, Koramangala\", \"locationSource\": null, \"accuracyMeters\": null}, \"departAt\": \"10:15:00\", \"stopCode\": null}], \"daysOfWeek\": [\"Monday\", \"Wednesday\"], \"vehiclePreference\": null, \"anyVehicle\": true}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('replaces the pending change', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rider: the newer change waits, the trip in force is unchanged",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{shuttle_rider_token}}"
+          }
+        ],
+        "url": "{{baseUrl_app}}/recurringTrip"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "pm.test('the newer change replaced the first', function () { pm.response.to.have.status(200); pm.expect(d.approved.id).to.eql(pm.environment.get('_shuttle_request_id')); pm.expect(d.request.status).to.eql('REQUESTED'); pm.expect(d.request.id).to.not.eql(pm.environment.get('_shuttle_change_id')); pm.expect(d.request.id).to.not.eql(d.approved.id); });",
+              "pm.environment.set('_shuttle_change_id', d.request.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "Rider: re-sending the trip in force withdraws the change",
       "request": {
         "method": "POST",

@@ -569,11 +569,14 @@ rideAssignedReqHandler req = do
         _ -> DRide.NEW
   -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own.
   -- A run's assignment reaches every seat once per callback, and the driver platform can send two at once (scheduled,
-  -- then activated): a seat's ride is looked up and made under a lock of the seat's own on the BPP ride, so the second
+  -- then activated): a seat's ride is looked up and made under a lock of the seat's own, so the second
   -- finds the first's ride and updates it instead of making another. A plain booking is handled as it always was.
-  withSeatRideLock booking bppRideId $ do
+  withSeatRideLock booking $ do
     mbRide <- listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
+    -- the seat may have ended while this waited for the lock (Trips.cancelUnservedSeats): it is not brought back
+    seatEnded <- if Trip.hasSharedRouteTrip booking.tripCategory then maybe False ((`elem` DRB.terminalBookingStatus) . (.status)) <$> QRB.findById booking.id else pure False
     case mbRide of
+      _ | seatEnded -> logInfo $ "seat " <> booking.id.getId <> " has ended, assignment ignored"
       -- a shared-route seat that already holds this assignment: a repeat of the run's callback that passed the seat filter
       -- before the first one made the ride (the filter reads outside this lock). Only the activation moves the ride on.
       Just ride
@@ -2039,14 +2042,15 @@ updateAndNotifyDriverArrivalStatus booking ride newStatus =
 driverArrivalStatusLockKey :: Text -> Text
 driverArrivalStatusLockKey rideId = "Ride:DriverArrivalStatus:Lock:" <> rideId
 
--- | A shared-route seat's ride on a BPP ride is looked up and made under this lock ('rideAssignedReqHandler').
-seatRideLockKey :: Id DRB.Booking -> Id DRide.BPPRide -> Text
-seatRideLockKey bookingId bppRideId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId <> ":" <> bppRideId.getId
+-- | A shared-route seat's ride is looked up and made under this lock ('rideAssignedReqHandler'), and a seat no driver came
+-- for is cancelled under it (Trips.cancelUnservedSeats), which knows no BPP ride: it is the seat's alone.
+seatRideLockKey :: Id DRB.Booking -> Text
+seatRideLockKey bookingId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId
 
 -- | Runs the action under the seat's ride lock when the booking is a shared-route seat, otherwise as it is.
-withSeatRideLock :: (MonadFlow m, CacheFlow m r) => DRB.Booking -> Id DRide.BPPRide -> m a -> m a
-withSeatRideLock booking bppRideId action
-  | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id bppRideId) 60 50000 action
+withSeatRideLock :: (MonadFlow m, CacheFlow m r) => DRB.Booking -> m a -> m a
+withSeatRideLock booking action
+  | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id) 60 50000 action
   | otherwise = action
 
 -- | Under the seat's ride lock, runs the action once per step ("start", "complete") for a shared-route seat: a run's
@@ -2057,7 +2061,7 @@ withSeatRideLock booking bppRideId action
 -- status is one for which it is no longer valid (`isStale`). What a skipped repeat still has to record is `onRepeat`.
 withSeatRideOnce :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> DRide.Ride -> Text -> (DRide.RideStatus -> Bool) -> m () -> (DRide.Ride -> m ()) -> m ()
 withSeatRideOnce booking ride step isStale onRepeat action
-  | Trip.hasSharedRouteTrip booking.tripCategory = withSeatRideLock booking ride.bppRideId $ do
+  | Trip.hasSharedRouteTrip booking.tripCategory = withSeatRideLock booking $ do
     let doneKey = seatRideDoneKey step booking.id ride.bppRideId
     done :: Maybe Bool <- Redis.get doneKey
     current <- fromMaybe ride <$> QRide.findById ride.id

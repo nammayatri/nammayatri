@@ -56,6 +56,7 @@ types:
     programId: Maybe (Id PassOrganization)
     programName: "Maybe !Text"
     status: RecurringTripStatus
+    discontinueReason: "Maybe !Text" # why the rider discontinued it (status DISCONTINUED), in English
     replaces: Maybe (Id RecurringTrip) # the approved version this request changes
     legs: "[RecurringLegItem]"
     daysOfWeek: "[DayOfWeek]"

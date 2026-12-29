@@ -12,10 +12,14 @@ module SharedLogic.CorporateShuttle.Config
     vehicleSeats,
     smallestVehicle,
     allowsAnyLocation,
+    offeredVehicles,
+    offeredTimes,
     cityTimeDiff,
   )
 where
 
+import Data.Containers.ListUtils (nubOrd)
+import Data.List (sort)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -86,6 +90,14 @@ smallestVehicle = (.serviceTier) . NE.head
 -- without its own mode follows the city's allowNewStops (no city config: GIMS stops).
 allowsAnyLocation :: Maybe DRC.CorporateShuttleConfig -> DPassOrganization.PassOrganization -> Bool
 allowsAnyLocation mbCfg company = fromMaybe (maybe False (.allowNewStops) mbCfg) company.shuttleAllowAnyLocation
+
+-- | The vehicles a rider may prefer in the form: the ones the city's routes run with that it has any of, smallest first.
+offeredVehicles :: DRC.CorporateShuttleConfig -> [DVST.ServiceTierType]
+offeredVehicles = maybe [] (map (.serviceTier) . NE.filter ((/= Just 0) . (.count))) . vehiclesOf
+
+-- | The times a list of the config offers, in order and each once.
+offeredTimes :: Maybe [TimeOfDay] -> [TimeOfDay]
+offeredTimes = sort . nubOrd . fromMaybe []
 
 -- | The city's offset from UTC (rider_config.timeDiffFromUtc), which the shuttle's local-time rules run on; IST when the
 -- city has no rider config.

@@ -291,7 +291,10 @@ data CitizenReportLimits = CitizenReportLimits {perDay :: Kernel.Prelude.Maybe K
 
 data CorporateShuttleConfig = CorporateShuttleConfig
   { allowNewStops :: Kernel.Prelude.Bool,
+    enrolmentClosesAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    eveningSlots :: Kernel.Prelude.Maybe [Data.Time.TimeOfDay],
     finaliseBeforeSec :: Kernel.Prelude.Int,
+    morningSlots :: Kernel.Prelude.Maybe [Data.Time.TimeOfDay],
     planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
     requireSubscription :: Kernel.Prelude.Bool,
     sendTripPlannedViaWhatsapp :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

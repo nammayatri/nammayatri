@@ -25,6 +25,7 @@ data RecurringTrip = RecurringTrip
     committedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     createdAt :: Data.Time.UTCTime,
     daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
+    discontinueReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id Domain.Types.RecurringTrip.RecurringTrip,
     merchantId :: Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     merchantOperatingCityId :: Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity,
@@ -47,8 +48,9 @@ data RecurringTripStatus
   | REJECTED
   | SUPERSEDED
   | ENDED
-  deriving (Show, (Eq), (Ord), (Read), (Generic), (ToJSON), (FromJSON), (ToSchema), (ToParamSchema))
+  | DISCONTINUED
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
-$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum (''RecurringTripStatus))
+$(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum ''RecurringTripStatus)
 
-$(Kernel.Utils.TH.mkHttpInstancesForEnum (''RecurringTripStatus))
+$(Kernel.Utils.TH.mkHttpInstancesForEnum ''RecurringTripStatus)
