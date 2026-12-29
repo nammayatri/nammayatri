@@ -2185,7 +2185,7 @@ getDriverFleetVehicleAssociationForFleets checkEachFleet merchantShortId opCity 
         let vehicleType = DCommon.castVehicleVariantDashboard vrc.vehicleVariant
         let isDriverActive = isJust driverName -- Check if there is a current active driver
         let isRcAssociated = isJust rcActiveAssociation
-        vehicleImages <- QImage.findAllByRcId (Just vrc.id.getId)
+        vehicleImages <- QImage.findDocumentsByRcId vrc.id
         inspectionHubStatus <- do
           mbRequestStatus <- SStatus.checkInspectionHubRequestCreated DOHR.ONBOARDING_INSPECTION Nothing (Just decryptedVehicleRC)
           pure $ mapInspectionHubRequestStatusToDashboard mbRequestStatus

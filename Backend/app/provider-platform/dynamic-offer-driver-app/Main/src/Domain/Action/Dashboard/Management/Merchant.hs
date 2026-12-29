@@ -239,6 +239,7 @@ import qualified SharedLogic.Allocator.Jobs.Wallet.MigratePendingDues as WalletD
 import qualified SharedLogic.DashboardAlert as SDA
 import qualified SharedLogic.DriverFee as SDF
 import qualified SharedLogic.DriverOnboarding as SDO
+import SharedLogic.DriverOnboarding.DocConfigs (rejectTakeoverPhotoConfig)
 import SharedLogic.Finance.Prepaid (counterpartyDriver)
 import qualified SharedLogic.Finance.Wallet as Wallet
 import SharedLogic.Finance.WalletAccount (isDriverWalletSubscriptionCity, isMinBalanceEnforced)
@@ -1344,6 +1345,7 @@ castDDocumentType = \case
   DVC.ChallanStatus -> Common.ChallanStatus
   DVC.ApplicantAadhaar -> Common.ApplicantAadhaar
   DVC.DriverAadhaar -> Common.DriverAadhaar
+  DVC.RCTakeoverPhoto -> Common.RCTakeoverPhoto
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentUpdate ::
@@ -1360,6 +1362,7 @@ postMerchantConfigOnboardingDocumentUpdate merchantShortId opCity mbReqRole reqD
   -- runRequestValidation Common.validateDocumentVerificationConfigUpdateReq req
   merchant <- findMerchantByShortId merchantShortId
   let documentType = castDocumentType reqDocumentType
+  rejectTakeoverPhotoConfig documentType
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   config <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing >>= fromMaybeM (DocumentVerificationConfigDoesNotExist merchantOpCityId.getId $ show documentType)
   let updConfig =
@@ -1489,6 +1492,7 @@ castDocumentType = \case
   Common.ChallanStatus -> DVC.ChallanStatus
   Common.ApplicantAadhaar -> DVC.ApplicantAadhaar
   Common.DriverAadhaar -> DVC.DriverAadhaar
+  Common.RCTakeoverPhoto -> DVC.RCTakeoverPhoto
 
 ---------------------------------------------------------------------
 postMerchantConfigOnboardingDocumentCreate ::
@@ -1506,6 +1510,7 @@ postMerchantConfigOnboardingDocumentCreate merchantShortId opCity mbReqRole reqD
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   let documentType = castDocumentType reqDocumentType
+  rejectTakeoverPhotoConfig documentType
   mbConfig <- getOneConfig (DocumentVerificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, documentType = Just documentType, vehicleCategory = Just reqCategory, onboardingType = Just (roleOnboardingType role), role = Just role}) Nothing
   whenJust mbConfig $ \_ -> throwError (DocumentVerificationConfigAlreadyExists merchantOpCityId.getId $ show documentType)
   newConfig <- buildDocumentVerificationConfig merchant.id merchantOpCityId role documentType req
