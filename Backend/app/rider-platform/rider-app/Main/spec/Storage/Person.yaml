@@ -307,27 +307,27 @@ Person:
       where: id
 
     updateDeviceToken:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [deviceToken, updatedAt]
       where: id
 
     updateFirebaseAppInstanceId:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [firebaseAppInstanceId, updatedAt]
       where: id
 
     updateWhatsappNotificationEnrollStatus:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [whatsappNotificationEnrollStatus, updatedAt]
       where: id
 
     updateFreqLocGeohashes:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [frequentLocGeohashes]
       where: id
 
     setIsNewFalse:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [isNew, updatedAt]
       where: id
 
@@ -336,17 +336,17 @@ Person:
       where: id
 
     updateIsValidRating:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [isValidRating, updatedAt]
       where: id
 
     updateHasDisability:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [hasDisability, updatedAt]
       where: id
 
     updateReferralCodeAndReferredAt:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [referredAt, referralCode, updatedAt]
       where: id
 
@@ -355,7 +355,7 @@ Person:
       where: referralCode
 
     updateBlockedState:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [blocked, updatedAt]
       where: id
 
@@ -370,7 +370,7 @@ Person:
       where: id
 
     updateSafetyDrillStatus:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [hasCompletedMockSafetyDrill, updatedAt]
       where: id
 
@@ -379,12 +379,12 @@ Person:
       where: customerReferralCode
 
     updateJuspayCustomerPaymentId:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [juspayCustomerPaymentID]
       where: id
 
     updatePaymentMode:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [paymentMode]
       where: id
 
@@ -398,37 +398,37 @@ Person:
         and: [deviceId, merchantId]
 
     updateCustomerTags:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [customerNammaTags]
       where: id
 
     updatePayoutVpa:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [payoutVpa]
       where: id
 
     updateLiveActivityToken:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [liveActivityToken]
       where: id
 
     updateBusEtaPushToStartToken:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [busEtaPushToStartToken]
       where: id
 
     updateLastUsedVehicleServiceTiers:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [lastUsedVehicleServiceTiers]
       where: id
 
     updateLastUsedVehicleServiceTiersAndCategories:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [lastUsedVehicleServiceTiers, lastUsedVehicleCategories]
       where: id
 
     updateLastUsedVehicleCategories:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [lastUsedVehicleCategories]
       where: id
 
@@ -438,7 +438,7 @@ Person:
       where: id
 
     updatePersonPassword:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [passwordHash]
       where: id
 
