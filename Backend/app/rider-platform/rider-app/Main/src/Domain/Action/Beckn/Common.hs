@@ -917,7 +917,7 @@ rideStartedReqHandler ValidatedRideStartedReq {..} = withSeatRideOnce booking ri
                   whenJust (either (const Nothing) (Just . (.ticketId)) ticketResponse) $ \newTicketId ->
                     void $ SafetySos.updateSosTicketId sos (Just newTicketId)
           Just SafetyDSos.LiveTracking -> do
-            SafetyQSos.updateStatus SafetyDSos.Resolved sos.id
+            SafetyCQSos.withSosWriteLock sos.id $ SafetyQSos.updateStatus SafetyDSos.Resolved sos.id
             SafetyCQSos.clearAllCacheKeys sos
           Nothing -> pure ()
 

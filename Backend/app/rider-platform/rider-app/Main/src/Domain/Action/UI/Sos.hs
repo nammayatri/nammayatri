@@ -171,6 +171,7 @@ getSosGetDetails (mbPersonId, _) rideId_ = do
           rideId = Just (cast rideId_),
           status = mockSos.status,
           ticketId = Nothing,
+          additionalTicketId = Nothing,
           requesterId = Nothing,
           mediaFiles = [],
           merchantId = Nothing,
@@ -406,7 +407,7 @@ createTicketForNewSos person ride riderConfig merchantId merchantOperatingCityId
             Right ticketResponse' -> do
               void $ SafetySos.updateSosTicketId result.sosDetails (Just ticketResponse'.ticketId)
               whenJust ticketResponse'.requesterId $ \rid ->
-                SafetyQSos.updateRequesterId (Just rid) (cast result.sosId)
+                SafetyCQSos.withSosWriteLock (cast result.sosId) $ SafetyQSos.updateRequesterId (Just rid) (cast result.sosId)
               return (cast result.sosId, Just ticketResponse'.ticketId)
             Left _ -> return (cast result.sosId, Nothing)
 
@@ -431,7 +432,7 @@ createNonRideSupportTicket logTag flow person sosId' riderConfig = do
     Right resp -> do
       logInfo $ logTag <> ": ticket created successfully ticketId=" <> resp.ticketId
       whenJust resp.requesterId $ \rid ->
-        SafetyQSos.updateRequesterId (Just rid) sosId'
+        SafetyCQSos.withSosWriteLock sosId' $ SafetyQSos.updateRequesterId (Just rid) sosId'
       pure $ Just resp.ticketId
     Left err -> do
       logError $ logTag <> ": ticket creation failed err=" <> show err
@@ -725,7 +726,7 @@ sendUnattendedSosTicketAlert ticketId = do
       return ()
     Nothing -> do
       Redis.setExp mkUnattendedSosAlertKey True 60
-      sos <- SafetySos.findSosByTicketId (Just ticketId) >>= fromMaybeM (InvalidRequest $ "SOS with ticketId-" <> ticketId <> " does not exist.")
+      sos <- SafetySos.findSosByAnyTicketId ticketId >>= fromMaybeM (InvalidRequest $ "SOS with ticketId-" <> ticketId <> " does not exist.")
       merchantOpCityId <-
         maybe
           ( ( QP.findById (cast sos.personId)
@@ -1338,7 +1339,7 @@ postSosErssStatusUpdateInternal req sosDetails = do
       updatedHistory = existingHistory <> [newEntry]
       updatedHistoryJson = Just $ TE.decodeUtf8 $ LBS.toStrict $ A.encode updatedHistory
 
-  SafetyQSos.updateExternalReferenceStatus (Just newStatus) updatedHistoryJson sosDetails.id
+  SafetyCQSos.withSosWriteLock sosDetails.id $ SafetyQSos.updateExternalReferenceStatus (Just newStatus) updatedHistoryJson sosDetails.id
 
   logInfo $ "ERSS status update received for SOS " <> sosDetails.id.getId <> ": " <> fromMaybe "none" previousStatus <> " -> " <> newStatus
 

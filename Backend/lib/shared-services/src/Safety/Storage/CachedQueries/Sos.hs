@@ -13,6 +13,7 @@ module Safety.Storage.CachedQueries.Sos
     clearAllCacheKeys,
     cacheSosIdByRideId,
     updateStatusToNotResolvedIfPendingByRideId,
+    withSosWriteLock,
   )
 where
 
@@ -63,11 +64,37 @@ updateStatusToNotResolvedIfPendingByRideId rideId = do
       ]
   whenJust mbSos $ \sos -> do
     _now <- getCurrentTime
-    updateWithKV
-      [Se.Set Beam.status DSos.NotResolved, Se.Set Beam.updatedAt _now]
-      [ Se.And
-          [ Se.Is Beam.rideId $ Se.Eq (Just rideId.getId),
-            Se.Is Beam.status $ Se.Eq DSos.Pending
-          ]
-      ]
+    withSosWriteLock sos.id $
+      updateWithKV
+        [Se.Set Beam.status DSos.NotResolved, Se.Set Beam.updatedAt _now]
+        [ Se.And
+            [ Se.Is Beam.rideId $ Se.Eq (Just rideId.getId),
+              Se.Is Beam.status $ Se.Eq DSos.Pending
+            ]
+        ]
     clearAllCacheKeys sos
+
+-- | Runs one update of an SOS row at a time. A KV update reads the whole row,
+-- changes its columns and writes it back, so two at once (the primary and the
+-- secondary ticket id are saved in parallel) would undo each other. After about
+-- 3 seconds the update runs anyway: an SOS is never held up by the lock.
+withSosWriteLock :: (CacheFlow m r, MonadFlow m) => Id DSos.Sos -> m a -> m a
+withSosWriteLock sosId update = do
+  locked <- waitForLock maxAttempts
+  if locked
+    then do
+      result <- withTryCatch "sosWriteLock" update
+      Hedis.unlockRedis lockKey
+      either throwM pure result
+    else do
+      logWarning $ "SOS write lock not free, updating anyway sosId=" <> sosId.getId
+      update
+  where
+    lockKey = "Sos:WriteLock:SosId-" <> sosId.getId
+    lockExpiry = 5
+    maxAttempts = 60 :: Int
+    waitForLock attemptsLeft = do
+      locked <- Hedis.tryLockRedis lockKey lockExpiry
+      if locked || attemptsLeft <= 1
+        then pure locked
+        else threadDelay 50000 >> waitForLock (attemptsLeft - 1)

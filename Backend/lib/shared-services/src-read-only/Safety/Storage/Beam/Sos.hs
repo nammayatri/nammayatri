@@ -11,7 +11,8 @@ import qualified Kernel.Prelude
 import qualified Safety.Domain.Types.Sos
 
 data SosT f = SosT
-  { createdAt :: B.C f Kernel.Prelude.UTCTime,
+  { additionalTicketId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    createdAt :: B.C f Kernel.Prelude.UTCTime,
     entityType :: B.C f (Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosEntityType),
     externalReferenceId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     externalReferenceStatus :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

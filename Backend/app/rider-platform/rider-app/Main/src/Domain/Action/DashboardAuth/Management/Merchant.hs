@@ -17,10 +17,12 @@ module Domain.Action.DashboardAuth.Management.Merchant
     postMerchantConfigOperatingCityCreate,
     postMerchantSpecialLocationUpsert,
     postMerchantSpecialLocationGatesUpsert,
+    postMerchantRiderConfigTicketServiceCopy,
   )
 where
 
 import qualified Dashboard.Common.Merchant
+import qualified Dashboard.Common.TicketServiceConfig
 import qualified Data.Text as T
 import qualified Domain.Action.Dashboard.Merchant
 import qualified "lib-dashboard" Domain.Types.FleetScopeMode as DFSM
@@ -138,6 +140,13 @@ postMerchantSpecialLocationGatesUpsert :: (Kernel.Types.Id.ShortId Domain.Types.
 postMerchantSpecialLocationGatesUpsert a5 a4 _a3 a2 req@Dashboard.Common.Merchant.UpsertSpecialLocationGateReq {..} = do
   geom <- maybe (pure Nothing) mkGeom req.file
   Domain.Action.Dashboard.Merchant.postMerchantSpecialLocationGatesUpsert a5 a4 a2 Dashboard.Common.Merchant.UpsertSpecialLocationGateReqT {geom = geom, ..}
+
+-- | Ticket provider copy: the generated handler checks access to the city in the
+-- URL only, but this also takes credentials out of the source city.
+postMerchantRiderConfigTicketServiceCopy :: (Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Dashboard.Common.TicketServiceConfig.TicketServiceConfigCopyReq -> Environment.Flow Kernel.Types.APISuccess.APISuccess)
+postMerchantRiderConfigTicketServiceCopy a4 a3 a2 a1 = do
+  enforceMerchantCityAccessForUser a2 (Kernel.Types.Id.ShortId a1.sourceMerchantShortId) a1.sourceCity
+  Domain.Action.Dashboard.Merchant.postMerchantRiderConfigTicketServiceCopy a4 a3 a1
 
 mkGeom :: FilePath -> Environment.Flow (Kernel.Prelude.Maybe Kernel.Prelude.Text)
 mkGeom kmlFile = do

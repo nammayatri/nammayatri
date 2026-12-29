@@ -10,6 +10,7 @@ import qualified Domain.Types.MerchantServiceUsageConfig
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import qualified Kernel.External.SMS.Types
+import qualified Kernel.External.Ticket.Types
 import qualified Kernel.External.Whatsapp.Types
 import Kernel.Prelude
 import qualified Kernel.Prelude
@@ -41,6 +42,25 @@ updateSmsProvidersPriorityList smsProvidersPriorityList merchantOperatingCityId 
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.smsProvidersPriorityList smsProvidersPriorityList, Se.Set Beam.updatedAt _now] [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
 
+updateTicketServices ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.External.Ticket.Types.IssueTicketService ->
+  Kernel.Prelude.Maybe Kernel.External.Ticket.Types.IssueTicketService ->
+  Kernel.Prelude.Maybe [Kernel.External.Ticket.Types.IssueTicketService] ->
+  Kernel.Prelude.Maybe [Kernel.External.Ticket.Types.IssueTicketService] ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
+updateTicketServices issueTicketService sosTicketService additionalIssueTicketServices additionalSosTicketServices merchantOperatingCityId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.issueTicketService issueTicketService,
+      Se.Set Beam.sosTicketService sosTicketService,
+      Se.Set Beam.additionalIssueTicketServices additionalIssueTicketServices,
+      Se.Set Beam.additionalSosTicketServices additionalSosTicketServices,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
+
 updateWhatsappProvidersPriorityList ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Kernel.External.Whatsapp.Types.WhatsappService] ->
@@ -60,6 +80,7 @@ updateByPrimaryKey (Domain.Types.MerchantServiceUsageConfig.MerchantServiceUsage
   updateWithKV
     [ Se.Set Beam.aadhaarVerificationService aadhaarVerificationService,
       Se.Set Beam.additionalIssueTicketServices additionalIssueTicketServices,
+      Se.Set Beam.additionalSosTicketServices additionalSosTicketServices,
       Se.Set Beam.autoComplete autoComplete,
       Se.Set Beam.cancelPaymentIntent (Kernel.Prelude.Just cancelPaymentIntent),
       Se.Set Beam.capturePaymentIntent capturePaymentIntent,

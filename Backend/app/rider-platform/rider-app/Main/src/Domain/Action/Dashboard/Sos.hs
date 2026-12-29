@@ -34,6 +34,7 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Safety.Domain.Types.Common as SafetyDCommon
 import qualified Safety.Domain.Types.Sos as SafetyDSos
+import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
 import Servant.Client (showBaseUrl)
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTS
@@ -186,7 +187,7 @@ callExternalSOS sosId mbComments = do
           unless initialRes.success $
             throwError $ InternalError (fromMaybe "External SOS call failed" initialRes.errorMessage)
           whenJust initialRes.trackingId $ \trackingId -> do
-            SafetyQSos.updateExternalReferenceId (Just trackingId) sosId
+            SafetyCQSos.withSosWriteLock sosId $ SafetyQSos.updateExternalReferenceId (Just trackingId) sosId
             Redis.del (Sos.mkExternalSOSTraceKey sosId)
             -- Register ERSS config with LTS for location trace forwarding
             case specificConfig of
@@ -281,10 +282,10 @@ postSosErssStatusUpdate _merchantShortId _opCity req = do
       updatedHistory = existingHistory <> [newEntry]
       updatedHistoryJson = Just $ TE.decodeUtf8 $ LBS.toStrict $ A.encode updatedHistory
 
-  SafetyQSos.updateExternalReferenceStatus (Just newStatus) updatedHistoryJson sosDetails.id
+  SafetyCQSos.withSosWriteLock sosDetails.id $ SafetyQSos.updateExternalReferenceStatus (Just newStatus) updatedHistoryJson sosDetails.id
 
   when (newStatus == "RESOLVED") $ do
-    SafetyQSos.updateStatus SafetyDSos.Resolved sosDetails.id
+    SafetyCQSos.withSosWriteLock sosDetails.id $ SafetyQSos.updateStatus SafetyDSos.Resolved sosDetails.id
 
   pure $
     API.Types.RiderPlatform.Management.Sos.ErssStatusUpdateRes

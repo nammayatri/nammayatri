@@ -59,6 +59,8 @@ library
       Dashboard.Common.RideDebug
       Dashboard.Common.RSFReconciliation
       Dashboard.Common.SpecialZone
+      Dashboard.Common.TicketServiceConfig
+      Dashboard.Common.TicketServiceConfig.Field
       Dashboard.Common.VehicleOwnership
       Domain.Action.Dashboard.AccessMatrix
       Domain.Action.Dashboard.AssignmentSync
