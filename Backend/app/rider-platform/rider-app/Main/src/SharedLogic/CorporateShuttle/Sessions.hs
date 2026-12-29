@@ -4884,8 +4884,6 @@ replanOpen merchantOperatingCity timeDiff now vehicles req reschedules off named
   let cancelledRuns = mapMaybe (\tid -> do t <- find ((== tid) . (.tripId)) after.savedTrips; cancelledRunOf now date (tid `elem` sentTrips) (Set.difference subscribed (Set.union notRiding placedRiders)) placedRiders current (t.routeCode, tid)) cancelled
   -- a trip someone is put on runs again
   saveCancelledRuns cityId date session cancelledRuns [tid | (_, tid, _, _) <- placements]
-  -- its driver is kept for when it is restored
-  Trips.saveCrew cityId date session (Map.fromList [(b.bppEstimateId, number) | (b, Just ride) <- seatsHeld, b.bppEstimateId `elem` cancelled, Just number <- [ride.driverMobileNumber]])
   saveCancelledRuns cityId date session [] (map (T.strip . (.tripId)) (fromMaybe [] req.restores))
   let joined = [leg.trip.tripId | (_, _, _, leg) <- placements, joinsRun leg]
       toSend = nubOrd (catMaybes (placedIds <> retieredIds) <> [t.id | t <- staying, maybe False (`elem` joined) t.tripId])
@@ -5036,7 +5034,8 @@ replanFixed merchantOperatingCity timeDiff now vehicles req reschedules off name
       -- the driver a run made again goes to: the one who has it now, else the one ops named for it (a run changing
       -- vehicle too: its driver keeps it, and ops name another with crew when the vehicle goes to someone else)
       driverOf (_, tid) = listToMaybe [number | (b, Just ride) <- held, b.bppEstimateId == tid, Just number <- [ride.driverMobileNumber]] <|> Map.lookup tid crewBefore
-      keepsDriver = [(newId, number) | (trip, newId) <- renamed, trip `elem` (takenOver <> remade <> restoredTrips <> retiered <> map fst retimed), Just number <- [driverOf trip]]
+      -- (a restored trip is not, though it is remade too: it comes back awaiting a driver, as it stood before it had one)
+      keepsDriver = [(newId, number) | (trip, newId) <- renamed, trip `elem` (takenOver <> remade <> retiered <> map fst retimed), trip `notElem` restoredTrips, Just number <- [driverOf trip]]
       newIdOf trip@(_, tid) = fromMaybe tid (lookup trip renamed)
       plan5 = foldl renameTrip plan4 renamed
       legs = planLegs plan5
@@ -5076,8 +5075,7 @@ replanFixed merchantOperatingCity timeDiff now vehicles req reschedules off name
   saveDayRoutes cityId date session [route {routeCode = baseRouteCode route.routeCode} | (route, _) <- plan5, route.routeCode `elem` ownCodes]
   Trips.saveEntries Trips.riderEntry cityId date session (Map.fromList [(rider, Just "1") | not finalised, (rider, _, _) <- placed])
   saveCancelledRuns cityId date session dropped [run.cancelledTrip | run <- restored]
-  Trips.saveCrew cityId date session (Map.fromList ([(tid, number) | trip@(_, tid) <- cancelledTrips, Just number <- [driverOf trip]] <> keepsDriver <> [(newIdOf trip, number) | (trip, number) <- crew]))
-  -- (a cancelled trip's driver is kept for when it is restored)
+  Trips.saveCrew cityId date session (Map.fromList (keepsDriver <> [(newIdOf trip, number) | (trip, number) <- crew]))
   -- a run handed back to the driver who had it waits for the old one to end there, or they cannot take it
   unless (null keepsDriver || null droppedRuns) $ threadDelayMilliSec 2000
   sent <-
