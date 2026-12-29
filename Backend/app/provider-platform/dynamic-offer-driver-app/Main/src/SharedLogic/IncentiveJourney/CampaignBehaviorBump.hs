@@ -211,6 +211,7 @@ metricBaseName = \case
   BMRedis.RrAccepted -> BTQuote.quoteAcceptBump.metric
   BMRedis.DxCancel -> BTCancel.driverCancelBump.metric
   BMRedis.DafCancel -> BTCancel.customerCancelBump.metric
+  BMRedis.NudgeCancel -> BTCancel.nudgeCancelBump.metric
 
 -- | Unbounded / missing → only "daily". Bounded → short "tb" (or legacy tb:… fingerprint) while inside window.
 -- Window schedule itself comes from controls.timeBounds (cache), never parsed from the key string.

@@ -17,6 +17,7 @@ import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import Domain.Types.Person
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.TransporterConfig as DTC
 import Environment
 import Kernel.External.Maps as Maps
 import Kernel.External.Types (ServiceFlow)
@@ -27,17 +28,21 @@ import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.APISuccess
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified Lib.BehaviorTracker.CampaignCancel as BTCancel
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LTS
 import SharedLogic.Finance.PostActions (PostActionsEnv)
+import qualified SharedLogic.IncentiveJourney as SLJourney
 import qualified SharedLogic.NudgeRide as NudgeRide
 import qualified SharedLogic.NudgeRide.Payout as NudgePayout
 import Storage.Beam.Finance ()
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.Person as QPerson
@@ -197,6 +202,16 @@ postNudgeRideRespond (mbPersonId, merchantId, merchantOpCityId) event = do
             True
             0
             0
+        mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing
+        forM_ mbTransporterConfig $ \transporterConfig ->
+          SLJourney.bumpCampaignBehaviorMetric
+            driverId
+            merchantId
+            merchantOpCityId
+            (DTC.timeDiffFromUtc transporterConfig)
+            BTCancel.nudgeCancelBump.metric
+            1
+            BTCancel.nudgeCancelBump.actionType
         pure API.NudgeRideDecisionResult {nudgeRideId = Nothing}
   either (const $ throwError $ InternalError "Failed to acquire lock for NudgeRideStart") pure resp
 

@@ -36,6 +36,7 @@ data CampaignBehaviorMetric
   | RrAccepted
   | DxCancel
   | DafCancel
+  | NudgeCancel
   deriving (Eq, Show, Generic)
 
 metricToText :: CampaignBehaviorMetric -> Text
@@ -47,6 +48,7 @@ metricToText = BTNames.campaignMetricText . toCampaignMetric
       RrAccepted -> BTNames.RrAccepted
       DxCancel -> BTNames.DxCancel
       DafCancel -> BTNames.DafCancel
+      NudgeCancel -> BTNames.NudgeCancel
 
 campaignBehaviorTtlSeconds :: Hedis.ExpirationTime
 campaignBehaviorTtlSeconds = BTCampaign.campaignBehaviorTtlSeconds

@@ -31,6 +31,7 @@ module Lib.IncentiveJourney.BehaviorMetric
     varRrAccepted,
     varDxCancel,
     varDafCancel,
+    varNudgeCancel,
   )
 where
 
@@ -126,6 +127,9 @@ varDxCancel = "dxCancel"
 varDafCancel :: Text
 varDafCancel = "dafCancel"
 
+varNudgeCancel :: Text
+varNudgeCancel = "nudgeCancel"
+
 mergeMetricContext :: MetricContext -> MetricContext -> MetricContext
 mergeMetricContext base overlay =
   MetricContext {vars = HM.union overlay.vars base.vars}
@@ -180,7 +184,7 @@ metricContextFromCurrentMetrics scope mbMetrics =
           { vars =
               HM.fromList $
                 (varEarnings, earnings) :
-                  [(k, get k) | k <- [varOnlineMinutes, varRrReceived, varRrAccepted, varDxCancel, varDafCancel, varRidesCompleted, varDistanceMeters, varRideTimeSeconds]]
+                  [(k, get k) | k <- [varOnlineMinutes, varRrReceived, varRrAccepted, varDxCancel, varDafCancel, varNudgeCancel, varRidesCompleted, varDistanceMeters, varRideTimeSeconds]]
           }
 
 -- | Stats row (progressive SoT) merged with the Redis bag, in a scope.

@@ -101,6 +101,7 @@ import qualified SharedLogic.Allocator.Jobs.SendSearchRequestToDrivers.Handle.In
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.DriverIdleTime as DriverIdleTime
 import qualified SharedLogic.DriverPool as SDP
+import qualified SharedLogic.DriverPool.AreaPreference as AreaPref
 import qualified SharedLogic.DriverPool.AvailableForRides as AvailableForRides
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
@@ -907,14 +908,16 @@ attemptPriorityDirectAssign ::
 attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails cityServiceTiers driverPoolCfg batchNum transporterConfig coinConfigCache fleetConfigs localTime batch = do
   mgEligiblePriority <- filterM mgAllowsSilentAssignM sortedPriority
   if null mgEligiblePriority
-    then pure batch
+    then filterBatchForMgAreaPreference batch
     else do
       now <- getCurrentTime
       let validTill = fromIntegral driverPoolCfg.singleBatchProcessTime `addUTCTime` now
       quoteRespondCoolDown <- asks (.quoteRespondCoolDown)
       assigned <- tryAssign validTill quoteRespondCoolDown mgEligiblePriority
       -- On success return [] -- broadcasting the remainder would still notify for an already-taken ride.
-      pure $ if assigned then [] else batch
+      if assigned
+        then pure []
+        else filterBatchForMgAreaPreference batch
   where
     tripQuoteDetailsHashMap = HashMap.fromList $ (\tqd -> (tqd.vehicleServiceTier, tqd)) <$> tripQuoteDetails
     mgAllowsSilentAssignM dp = do
@@ -1044,6 +1047,22 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
               logError $ "attemptPriorityDirectAssign: candidate check failed for driverId " <> driverId.getId <> ", searchTryId " <> searchTry.id.getId <> ": " <> show err
               unlockThisDriver >> tryAssign validTill quoteRespondCoolDown rest
             Right False -> unlockThisDriver >> tryAssign validTill quoteRespondCoolDown rest
+    -- True when the driver is an MgCampaign member AND has area preference set
+    -- but the ride's drop falls outside it. Non-campaign drivers and drivers
+    -- with no area preference set (Nothing = not applicable) are never filtered.
+    isMgCampaignAreaPreferenceMismatch dp = do
+      mgSource <- MgCampaign.resolveMgPerkSourceFromDriverTags localTime dp.driverPoolResult.driverTags
+      case mgSource of
+        MgCampaign.UseNoCampaign -> pure False
+        MgCampaign.CampaignMember {} ->
+          if not (MgCampaign.mgSkipBookingOutsideGeo mgSource)
+            then pure False
+            else case AreaPref.dropAreaMatch dp.driverPoolResult.driverTags (EMaps.getCoordinates <$> searchReq.toLocation) searchReq.toLocGeohash of
+                   Just False -> do
+                     logInfo $ "MgCampaign driver " <> dp.driverPoolResult.driverId.getId <> " filtered from batch: area preference mismatch for searchTry " <> searchTry.id.getId
+                     pure True
+                   _ -> pure False
+    filterBatchForMgAreaPreference = filterM (fmap not . isMgCampaignAreaPreferenceMismatch)
     autoAcceptanceConfigForTier tier =
       DL.find (\vst -> vst.serviceTierType == tier) cityServiceTiers >>= (.autoAcceptanceConfig)
     isAutoAssignEnabledForTier tier =

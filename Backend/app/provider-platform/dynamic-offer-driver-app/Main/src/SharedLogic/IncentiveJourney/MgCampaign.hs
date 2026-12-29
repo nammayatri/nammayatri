@@ -30,6 +30,7 @@ module SharedLogic.IncentiveJourney.MgCampaign
     mgPreferencePolicyValue,
     isAssuredLabelActive,
     inCampaignHours,
+    mgSkipBookingOutsideGeo,
     -- Legacy alias used by older call sites during transition.
     syncMgCampaignSnapshot,
   )
@@ -81,7 +82,8 @@ data MgPerkSource
         poolingPerkActive :: Bool,
         preferencePolicyPerkActive :: Bool,
         -- | Decided per campaign before merging: one campaign's label never pairs with another's perk.
-        assuredLabelActive :: Bool
+        assuredLabelActive :: Bool,
+        skipBookingOutsideGeoPerkActive :: Bool
       }
   deriving (Show)
 
@@ -368,7 +370,9 @@ resolveFromControls localTime membership optedIn = \case
                 poolingEnableIn = controls.poolingEnableIn,
                 preferencePolicy = controls.preferencePolicy,
                 preferencePolicyEnableIn = controls.preferencePolicyEnableIn,
-                showAssuredLabel = controls.showAssuredLabel
+                showAssuredLabel = controls.showAssuredLabel,
+                skipBookingOutsideGeo = controls.skipBookingOutsideGeo,
+                skipBookingOutsideGeoEnableIn = controls.skipBookingOutsideGeoEnableIn
               }
           -- Membership (fleet slot) once startDate <= now; enableIn gates each perk separately.
           membershipActive =
@@ -379,6 +383,7 @@ resolveFromControls localTime membership optedIn = \case
           autoAssignPerkActive = membershipActive && windowOk snap.autoAssignEnableIn
           poolingPerkActive = membershipActive && windowOk snap.poolingEnableIn
           preferencePolicyPerkActive = membershipActive && windowOk snap.preferencePolicyEnableIn
+          skipBookingOutsideGeoPerkActive = membershipActive && windowOk snap.skipBookingOutsideGeoEnableIn
        in CampaignMember
             { snapshot = snap,
               perksActive = membershipActive,
@@ -388,7 +393,8 @@ resolveFromControls localTime membership optedIn = \case
               preferencePolicyPerkActive = preferencePolicyPerkActive,
               assuredLabelActive =
                 snap.showAssuredLabel
-                  && ((autoAssignPerkActive && isJust snap.autoAssign) || (poolingPerkActive && isJust snap.poolingPriority))
+                  && ((autoAssignPerkActive && isJust snap.autoAssign) || (poolingPerkActive && isJust snap.poolingPriority)),
+              skipBookingOutsideGeoPerkActive = skipBookingOutsideGeoPerkActive
             }
 
 -- | Whether a campaign feature with these hours is on at this city-local time: started, and in its hours. The one
@@ -402,8 +408,8 @@ mergePerkSources :: MgPerkSource -> MgPerkSource -> MgPerkSource
 mergePerkSources UseNoCampaign other = other
 mergePerkSources other UseNoCampaign = other
 mergePerkSources
-  (CampaignMember a activeA cancelA aaA poolA prefA labelA)
-  (CampaignMember b activeB cancelB aaB poolB prefB labelB) =
+  (CampaignMember a activeA cancelA aaA poolA prefA labelA skipGeoA)
+  (CampaignMember b activeB cancelB aaB poolB prefB labelB skipGeoB) =
     let active = activeA || activeB
         allowCancel =
           case (cancelA, cancelB) of
@@ -425,7 +431,9 @@ mergePerkSources
               MgCampaignSnapshot.preferencePolicy = policyFrom >>= (.preferencePolicy),
               MgCampaignSnapshot.preferencePolicyEnableIn =
                 maybe a.preferencePolicyEnableIn (.preferencePolicyEnableIn) policyFrom,
-              MgCampaignSnapshot.showAssuredLabel = a.showAssuredLabel || b.showAssuredLabel
+              MgCampaignSnapshot.showAssuredLabel = a.showAssuredLabel || b.showAssuredLabel,
+              MgCampaignSnapshot.skipBookingOutsideGeo = (skipGeoA && a.skipBookingOutsideGeo) || (skipGeoB && b.skipBookingOutsideGeo),
+              MgCampaignSnapshot.skipBookingOutsideGeoEnableIn = if skipGeoA then a.skipBookingOutsideGeoEnableIn else b.skipBookingOutsideGeoEnableIn
             }
      in CampaignMember
           { snapshot = snap,
@@ -434,7 +442,8 @@ mergePerkSources
             autoAssignPerkActive = aaA || aaB,
             poolingPerkActive = poolA || poolB,
             preferencePolicyPerkActive = prefA || prefB,
-            assuredLabelActive = labelA || labelB
+            assuredLabelActive = labelA || labelB,
+            skipBookingOutsideGeoPerkActive = skipGeoA || skipGeoB
           }
 
 resolveMgPerkSourceAt :: UTCTime -> Maybe DI.DriverInformation -> MgPerkSource
@@ -491,6 +500,11 @@ mgPreferencePolicyValue = \case
   CampaignMember {preferencePolicyPerkActive, snapshot}
     | preferencePolicyPerkActive -> snapshot.preferencePolicy
     | otherwise -> Nothing
+
+mgSkipBookingOutsideGeo :: MgPerkSource -> Bool
+mgSkipBookingOutsideGeo = \case
+  UseNoCampaign -> False
+  CampaignMember {snapshot, skipBookingOutsideGeoPerkActive} -> skipBookingOutsideGeoPerkActive && snapshot.skipBookingOutsideGeo
 
 mgForbidsDriverCancellation :: MgPerkSource -> Maybe Bool
 mgForbidsDriverCancellation = \case

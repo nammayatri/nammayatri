@@ -27,6 +27,7 @@ data CampaignMetric
   | RrAccepted
   | DxCancel
   | DafCancel
+  | NudgeCancel
   deriving (Eq, Show, Generic)
 
 -- | BehaviourMetricTick.actionType (and city bt: series where they align).
@@ -37,6 +38,7 @@ data CampaignTickAction
   | CustomerCancellation
   | OnlineMinutesTick
   | RrReceivedFlush
+  | NudgeCancellation
   deriving (Eq, Show, Generic)
 
 campaignMetricText :: CampaignMetric -> Text
@@ -46,6 +48,7 @@ campaignMetricText = \case
   RrAccepted -> "rrAccepted"
   DxCancel -> "dxCancel"
   DafCancel -> "dafCancel"
+  NudgeCancel -> "nudgeCancel"
 
 campaignTickActionText :: CampaignTickAction -> Text
 campaignTickActionText = \case
@@ -55,3 +58,4 @@ campaignTickActionText = \case
   CustomerCancellation -> "CUSTOMER_CANCELLATION"
   OnlineMinutesTick -> "ONLINE_MINUTES"
   RrReceivedFlush -> "RR_RECEIVED_FLUSH"
+  NudgeCancellation -> "NUDGE_CANCELLATION"
