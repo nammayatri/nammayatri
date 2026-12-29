@@ -26,6 +26,7 @@ import Data.Singletons.TH
 import qualified Domain.Action.WebhookHandler as AWebhook
 import qualified Domain.Types.Booking as DB
 import qualified Domain.Types.DailyStats as DS
+import qualified Domain.Types.FareParameters as DFareParams
 import qualified Domain.Types.FarePolicy as DFP
 import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
 import qualified Domain.Types.Merchant as DM
@@ -54,6 +55,7 @@ import Kernel.Prelude
 import Kernel.Types.Common (HighPrecMoney, Meters, Seconds)
 import Kernel.Types.Id
 import Kernel.Utils.Dhall (FromDhall)
+import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Reconciliation.Job
 import qualified Lib.Finance.Reconciliation.Types
 import qualified Lib.Payment.Domain.Types.Common as DPayment
@@ -1065,7 +1067,17 @@ data ProcessEndRideFollowUpsJobData = ProcessEndRideFollowUpsJobData
   { rideId :: Id DRide.Ride,
     bookingId :: Id DB.Booking,
     riderDetailsId :: Maybe (Id RD.RiderDetails),
-    fareBeforePaymentCharge :: HighPrecMoney
+    fareBeforePaymentCharge :: HighPrecMoney,
+    -- | The fare params the ride ended with. Nothing in a job queued by an older build.
+    endedFareParams :: Maybe DFareParams.FareParameters,
+    -- | The trip end time of the ride end that created this job. A ride end whose save failed is done again
+    -- later, maybe with another fare and with a job of its own. Nothing in a job queued by an older build.
+    endedAt :: Maybe UTCTime,
+    -- | Who ended the ride. Nothing in a job queued by an older build.
+    endedBy :: Maybe Finance.ActorInfo,
+    -- | Whether the pair counter, the BAP message and the finance belong to this job too. Nothing in a job
+    -- queued by an older build: the server did those itself, and doing them again would post twice.
+    coversAllSteps :: Maybe Bool
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 

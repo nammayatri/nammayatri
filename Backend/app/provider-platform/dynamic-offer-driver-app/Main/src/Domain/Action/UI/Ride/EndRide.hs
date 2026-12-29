@@ -61,6 +61,7 @@ import qualified Domain.Types as DVST
 import qualified Domain.Types.Booking as SRB
 import qualified Domain.Types.ConditionalCharges as Fields
 import qualified Domain.Types.DriverGoHomeRequest as DDGR
+import qualified Domain.Types.DriverInformation as DI
 import Domain.Types.Extra.RideEndFastPath (RideEndLevel (..))
 import Domain.Types.FareParameters as Fare
 import qualified Domain.Types.FarePolicy as DFP
@@ -198,7 +199,8 @@ newtype CallBasedEndRideReq = CallBasedEndRideReq
 data ServiceHandle m = ServiceHandle
   { rideReads :: Reads.RideEndReads m,
     getMerchant :: Id DM.Merchant -> m (Maybe DM.Merchant),
-    endRideTransaction :: RideEndLevel -> Id DP.Driver -> SRB.Booking -> DRide.Ride -> Maybe FareParameters -> Maybe (Id RD.RiderDetails) -> FareParameters -> DTConf.TransporterConfig -> HighPrecMoney -> m (),
+    endRideTransaction :: RideEndLevel -> Id DP.Driver -> SRB.Booking -> DRide.Ride -> Maybe FareParameters -> Maybe (Id RD.RiderDetails) -> FareParameters -> DTConf.TransporterConfig -> HighPrecMoney -> m DI.DriverInformation,
+    processEndRideFollowUps :: Bool -> m () -> SRB.Booking -> DRide.Ride -> Maybe (Id RD.RiderDetails) -> HighPrecMoney -> FareParameters -> DI.DriverInformation -> DTConf.TransporterConfig -> m (),
     notifyCompleteToBAP :: SRB.Booking -> DRide.Ride -> Fare.FareParameters -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe LatLong -> m (),
     getFarePolicyByEstOrQuoteId :: Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m DFP.FullFarePolicy,
     getFarePolicyOnEndRide :: Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> LatLong -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m DFP.FullFarePolicy,
@@ -243,6 +245,7 @@ buildEndRideHandle merchantId merchantOpCityId rideId allowSnapshotVehicleFallba
         getMerchant = MerchantS.findById,
         notifyCompleteToBAP = \b r fp pm pu loc -> CallBAP.sendRideCompletedUpdateToBAP b r fp pm pu loc allowSnapshotVehicleFallback,
         endRideTransaction = RideEndInt.endRideTransaction,
+        processEndRideFollowUps = RideEndInt.processEndRideFollowUps,
         getFarePolicyByEstOrQuoteId = FarePolicy.getFarePolicyByEstOrQuoteId,
         getFarePolicyOnEndRide = FarePolicy.getFarePolicyOnEndRide,
         calculateFareParameters = Fare.calculateFareParameters,
@@ -649,8 +652,7 @@ endRideOfRow level handle@ServiceHandle {..} rideRow req = do
     newRideTags <- withTimeAPI "endRide" "computeRideEndTags" $ withTryCatch "computeNammaTags:RideEnd" (LYDL.computeNammaTagsWithDebugLogFrom (rideReads.findRideEndTags booking.merchantOperatingCityId) LYDL.Driver (cast booking.merchantOperatingCityId) LYT.RideEnd (Just booking.transactionId) (Y.EndRideTagData updRide' booking isDriverSameAsCustomer shouldBlockCoinsForSameRiderFlow rideDurationSeconds))
     let updRide = updRide' {DRide.rideTags = ride.rideTags <> eitherToMaybe newRideTags}
     -- Before endRideTransaction publishes the ride-ended event, whose consumer reads this count.
-    (if withAllChanges then fork "endRide->incrementDriverRiderRideCount" else identity) $
-      QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
+    unless withAllChanges $ QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
     fork "updating time and latlong in advance ride if any" $ do
       whenJust advanceRide $ \advanceRide' -> do
         QRide.updatePreviousRideTripEndPosAndTime (Just tripEndPoint) (Just now) advanceRide'.id
@@ -665,6 +667,11 @@ endRideOfRow level handle@ServiceHandle {..} rideRow req = do
           pure $ L.await Nothing driverRideResFork >>= either (throwError . InternalError . ("Building the end ride response failed: " <>) . show) pure
         else pure $ buildDriverRideRes DUIRideCommon.mkDriverRideRes booking updRide
 
+    -- Before the save, so that a crash at any later point leaves the job to finish the ride's follow-ups. The
+    -- lock keeps the job away until the server is done with them.
+    followUpsLock <- if withAllChanges then RideEndInt.lockEndRideFollowUps rideOld.id else pure RideEndInt.HeldByOther
+    followUpsJobCreated <- if withAllChanges then RideEndInt.createEndRideFollowUpsJob booking updRide rideFareParams finalFare else pure False
+
     -- we need to store fareParams only when they changed
     endRideTransactionFork <- awaitableFork "endRide->endRideTransaction" $ withTimeAPI "endRide" "endRideTransaction" $ endRideTransaction level (cast @DP.Person @DP.Driver driverId) booking updRide mbFareParamsToPersist booking.riderId rideFareParams thresholdConfig finalFare
     clearInterpolatedPointsFork <- awaitableFork "endRide->clearInterpolatedPoints" $ withTimeAPI "endRide" "clearInterpolatedPoints" $ clearInterpolatedPoints driverId
@@ -676,13 +683,37 @@ endRideOfRow level handle@ServiceHandle {..} rideRow req = do
       findPaymentMethodByIdAndMerchantId paymentMethodId booking.merchantOperatingCityId
         >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
     let mbPaymentMethodInfo = DMPM.mkPaymentMethodInfo <$> mbPaymentMethod
-    fork "endRide->notifyCompleteToBAP" $ withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
-    awaitAll [clearEditDestinationWayAndSnappedPointsFork, endRideTransactionFork, clearInterpolatedPointsFork, clearReachedStopLocationsFork]
+    let notifyCompletion = withTimeAPI "endRide" "notifyCompleteToBAP" $ notifyCompleteToBAP booking updRide rideFareParams mbPaymentMethodInfo Nothing (Just tripEndPoint)
+    unless withAllChanges $ fork "endRide->notifyCompleteToBAP" notifyCompletion
+    awaitAll [clearEditDestinationWayAndSnappedPointsFork, clearInterpolatedPointsFork, clearReachedStopLocationsFork]
+    savedDriverInfo <- L.await Nothing endRideTransactionFork
 
-    -- endRideTransaction rewrites the whole ride row, so the shadow result is saved only after it finished.
-    when withAllChanges $
-      fork "endRide->shadowRecompute" $
-        recomputeReasonAfterSave >>= mapM_ (QRide.updateRecomputeReason rideOld.id)
+    when withAllChanges $ do
+      let runFollowUps driverInfo = processEndRideFollowUps True notifyCompletion booking updRide booking.riderId finalFare rideFareParams driverInfo thresholdConfig
+          followUps = case savedDriverInfo of
+            Right driverInfo -> do
+              -- The shadow result and the finance both write the ride row, and a KV update rewrites the whole
+              -- row, so they run one after the other, after endRideTransaction.
+              void . withTryCatch "endRide->shadowRecompute" $
+                recomputeReasonAfterSave >>= flip whenJust (QRide.updateRecomputeReason rideOld.id)
+              -- When Redis did not say who holds the lock they run too: every step is guarded on its own.
+              if followUpsLock == RideEndInt.HeldByOther && followUpsJobCreated
+                then logWarning $ "End-ride follow-ups of ride " <> rideOld.id.getId <> " are left to the job: the lock was not free"
+                else runFollowUps driverInfo
+            Left err
+              | followUpsJobCreated -> logError $ "Saving the end of ride " <> rideOld.id.getId <> " failed; the job does the follow-ups if the ride is completed: " <> show err
+              | otherwise -> do
+                mbSavedRide <- QRide.findById rideOld.id
+                if maybe False (\savedRide -> savedRide.status == DRide.COMPLETED && RideEndInt.isSameRideEnd updRide.tripEndTime savedRide) mbSavedRide
+                  then QDI.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound >>= runFollowUps
+                  else logError $ "Saving the end of ride " <> rideOld.id.getId <> " failed; no follow-ups are done: " <> show err
+          afterSave = do
+            result <- withTryCatch "endRide->followUps" followUps
+            when (followUpsLock == RideEndInt.Claimed) $ RideEndInt.unlockEndRideFollowUps rideOld.id
+            whenLeft result $ \err ->
+              logError $ "End-ride follow-ups of ride " <> rideOld.id.getId <> " not finished, " <> (if followUpsJobCreated then "the job repeats them: " else "and there is no job to repeat them, needs a manual check: ") <> show err
+      -- Without the job nothing would repeat them after a crash, so then the driver waits for them.
+      if followUpsJobCreated then fork "endRide->followUps" afterSave else afterSave
 
     whenJust (booking.area >>= SL.dropSpecialZoneIdFromArea) $ \slIdText ->
       fork "endRide -> airport drop queue priority" $ do
@@ -702,7 +733,7 @@ endRideOfRow level handle@ServiceHandle {..} rideRow req = do
         driverRideRes = driverRideRes
       }
   where
-    buildDriverRideRes mkDriverRideRes booking finalUpdatedRide = withTimeAPI "endRide" "buildDriverRideRes" $ do
+    buildDriverRideRes mkDriverRideRes (booking :: SRB.Booking) (finalUpdatedRide :: DRide.Ride) = withTimeAPI "endRide" "buildDriverRideRes" $ do
       mbRideDetail <- rideReads.findRideDetails finalUpdatedRide.id
       case mbRideDetail of
         Nothing -> return Nothing

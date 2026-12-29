@@ -12,18 +12,19 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
--- | The end-ride work the reply does not wait for (the ride's cache clears, the driver's and rider's totals,
---   the ride-ended event, the driver score update): 'processEndRideFollowUps' run as an allocator job that
---   is retried on failure, so a restart right after the reply can't lose it.
---   The steps that are not safe to repeat are marked done per ride inside 'processEndRideFollowUps',
---   so a retry finishes what is missing and never counts the ride twice.
+-- | The safety net for the end-ride work the reply does not wait for (counts, ride-ended event, driver score,
+--   finance, BAP message). The server creates this job before it saves the ride and runs
+--   'processEndRideFollowUps' itself right after; the job runs the same function later, and is retried on
+--   failure, so a restart can't lose the work. The steps are guarded per ride inside that function, so a
+--   second run finishes what is missing and never counts the ride twice.
 module SharedLogic.Allocator.Jobs.EndRide.ProcessEndRideFollowUps
   ( processEndRideFollowUpsJob,
   )
 where
 
+import qualified Data.HashMap.Strict as HMS
 import qualified Data.Map as M
-import Domain.Action.UI.Ride.EndRide.Internal (processEndRideFollowUps)
+import Domain.Action.UI.Ride.EndRide.Internal (KeyClaim (Claimed), isSameRideEnd, lockEndRideFollowUps, processEndRideFollowUps, unlockEndRideFollowUps)
 import qualified Domain.Types.Booking as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Environment
@@ -31,24 +32,31 @@ import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
 import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
-import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer)
+import Kernel.Streaming.Kafka.Producer.Types (HasKafkaProducer, KafkaProducerTools)
 import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.IncentiveJourney.Storage.Beam.BeamFlow as IJBeamFlow
 import Lib.Scheduler
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import SharedLogic.Allocator
+import qualified SharedLogic.CallBAP as CallBAP
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
+import SharedLogic.Finance.PostActions (PostActionsEnv)
+import qualified SharedLogic.MerchantPaymentMethod as DMPM
 import Storage.Beam.IncentiveJourney ()
+import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.FareParameters as QFare
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
+import TransactionLogs.Types (KeyConfig, TokenConfig)
 
 processEndRideFollowUpsJob ::
   ( CacheFlow m r,
@@ -64,6 +72,14 @@ processEndRideFollowUpsJob ::
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
     LT.HasLocationService m r,
     HasShortDurationRetryCfg r c,
+    HasLongDurationRetryCfg r c,
+    HasHttpClientOptions r c,
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools],
+    PostActionsEnv r,
     ClickhouseFlow m r,
     HasField "blackListedJobs" r [Text],
     HasField "activeDriversListKeyShards" r Int,
@@ -79,32 +95,63 @@ processEndRideFollowUpsJob ::
   Job 'ProcessEndRideFollowUps ->
   m ExecutionResult
 processEndRideFollowUpsJob Job {id, jobInfo, createdAt} = withLogTag ("JobId-" <> id.getId) $ do
-  let jobData = jobInfo.jobData
-  ride <- QRide.findById jobData.rideId >>= fromMaybeM (RideNotFound jobData.rideId.getId)
-  booking <- QRB.findById jobData.bookingId >>= fromMaybeM (BookingNotFound jobData.bookingId.getId)
+  let rideId = jobInfo.jobData.rideId
   now <- getCurrentTime
-  case ride.status of
-    DRide.COMPLETED -> do
-      -- The fare params the ride ended with: persisted by the end-ride transaction and linked on the
-      -- ride; the booking's own when the fare wasn't recomputed.
-      fareParams <- case ride.fareParametersId of
-        Just fareParamsId -> fromMaybe booking.fareParams <$> QFare.findById fareParamsId
-        Nothing -> pure booking.fareParams
+  let pastWaitCap = diffUTCTime now createdAt >= endRideStatusWaitCap
+      retryInAMinute = pure $ ReSchedule (addUTCTime 60 now)
+  locked <- (== Claimed) <$> lockEndRideFollowUps rideId
+  -- Past the cap it runs without the lock rather than drop the work: the steps themselves are claimed per ride.
+  if not locked && not pastWaitCap
+    then do
+      logInfo $ "ProcessEndRideFollowUps: the follow-ups of ride " <> rideId.getId <> " are locked; retrying in a minute"
+      retryInAMinute
+    else do
+      result <- withTryCatch "processEndRideFollowUpsJob" $ do
+        ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
+        case ride.status of
+          DRide.COMPLETED
+            | isJust jobInfo.jobData.endedAt && not (isSameRideEnd jobInfo.jobData.endedAt ride) -> do
+              logWarning $ "ProcessEndRideFollowUps: ride " <> rideId.getId <> " was completed by another ride end than the one that created this job; that one does the follow-ups"
+              pure Complete
+            | otherwise -> do
+              runFollowUps ride
+              pure Complete
+          DRide.CANCELLED -> do
+            logWarning $ "ProcessEndRideFollowUps: ride " <> rideId.getId <> " is CANCELLED; nothing to do"
+            pure Complete
+          -- The job is created before the ride is saved, so the save is still running or has failed. After a
+          -- failed save the driver ends the ride again, which creates a job of its own.
+          _
+            | pastWaitCap -> do
+              logWarning $ "ProcessEndRideFollowUps: ride " <> rideId.getId <> " is still " <> show ride.status <> "; its end was not saved, giving up"
+              pure Complete
+            | otherwise -> retryInAMinute
+      when locked $ unlockEndRideFollowUps rideId
+      either throwM pure result
+  where
+    runFollowUps (ride :: DRide.Ride) = do
+      let jobData = jobInfo.jobData
+      booking <- QRB.findById jobData.bookingId >>= fromMaybeM (BookingNotFound jobData.bookingId.getId)
+      -- A job of an older build does not carry the fare params: those the end-ride transaction persisted and
+      -- linked on the ride, or the booking's own when the fare wasn't recomputed.
+      fareParams <- case (jobData.endedFareParams, ride.fareParametersId) of
+        (Just fareParamsAtEnd, _) -> pure fareParamsAtEnd
+        (Nothing, Just fareParamsId) -> fromMaybe booking.fareParams <$> QFare.findById fareParamsId
+        (Nothing, Nothing) -> pure booking.fareParams
       driverInfo <- QDI.findById (cast ride.driverId) >>= fromMaybeM DriverInfoNotFound
-      processEndRideFollowUps booking ride jobData.riderDetailsId jobData.fareBeforePaymentCharge fareParams driverInfo
-      pure Complete
-    DRide.CANCELLED -> do
-      logWarning $ "ProcessEndRideFollowUps: ride " <> ride.id.getId <> " is CANCELLED; nothing to do"
-      pure Complete
-    -- The job is created as the ride is completed, so a ride not seen as COMPLETED yet is a read that is
-    -- behind: try again shortly, for at most an hour, rather than drop the ride's follow-ups.
-    _
-      | diffUTCTime now createdAt < endRideStatusWaitCap -> do
-        logWarning $ "ProcessEndRideFollowUps: ride " <> ride.id.getId <> " is " <> show ride.status <> ", not COMPLETED yet; retrying in a minute"
-        pure $ ReSchedule (addUTCTime 60 now)
-      | otherwise -> do
-        logError $ "ProcessEndRideFollowUps: ride " <> ride.id.getId <> " still " <> show ride.status <> " an hour after its end-ride job was created; giving up, needs a manual check"
-        pure Complete
+      transporterConfig <-
+        getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+          >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
+      let notifyCompleteToBAP = do
+            mbPaymentMethod <- forM booking.paymentMethodId $ \paymentMethodId ->
+              CQMPM.findByIdAndMerchantOpCityId paymentMethodId booking.merchantOperatingCityId
+                >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
+            -- With the vehicle fallback: by now the driver may have no vehicle linked any more.
+            CallBAP.sendRideCompletedUpdateToBAP booking ride fareParams (DMPM.mkPaymentMethodInfo <$> mbPaymentMethod) Nothing ride.tripEndPos True
+          -- An older build did not carry the actor either; its rides count as ended by the driver.
+          (actorType, actorId) = maybe (Finance.PERSON, Just ride.driverId.getId) (\actor -> (actor.actorType, actor.actorId)) jobData.endedBy
+      Finance.withActorInfo actorType actorId $
+        processEndRideFollowUps (jobData.coversAllSteps == Just True) notifyCompleteToBAP booking ride jobData.riderDetailsId jobData.fareBeforePaymentCharge fareParams driverInfo transporterConfig
 
 endRideStatusWaitCap :: NominalDiffTime
 endRideStatusWaitCap = 3600
