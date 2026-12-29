@@ -21,6 +21,7 @@ data CallStatus = CallStatus
     createdAt :: Kernel.Prelude.UTCTime,
     dtmfNumberUsed :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     entityId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    entityType :: Kernel.Prelude.Maybe Domain.Types.CallStatus.CallEntityType,
     id :: Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus,
     merchantId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
@@ -29,6 +30,18 @@ data CallStatus = CallStatus
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data CallAttemptStatus = Attempted | Resolved | Failed | Pending deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data CallAttemptStatus
+  = Attempted
+  | Resolved
+  | Failed
+  | Pending
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+
+data CallEntityType
+  = Ride
+  | WaybillTrip
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''CallAttemptStatus)
+
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''CallEntityType)

@@ -20,6 +20,7 @@ where
 import BecknV2.FRFS.Enums (VehicleCategory (..))
 import qualified Data.HashMap.Strict as HM
 import Domain.Action.UI.FRFSFleetOperator (makeTripIdFromWaybillNoAndTripNo)
+import Domain.Types.CallStatus (CallEntityType (WaybillTrip))
 import qualified Domain.Types.IntegratedBPPConfig as Fields
 import Domain.Types.Merchant (Merchant)
 import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
@@ -131,6 +132,7 @@ callDriver merchant merchantOpCityId appletId trip = do
                   notificationKey = "",
                   maybeAppId = Just appletId,
                   entityId = Just entityId,
+                  entityType = Just WaybillTrip,
                   messageTransformer = identity,
                   merchant,
                   merchantOpCityId,

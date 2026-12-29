@@ -243,7 +243,8 @@ buildDriverCallStatus callStatusId entityId merchantId merchantOpCityId exotelRe
         callAttempt = Just (handleCallStatus exotelResponse.callStatus),
         callError = Nothing,
         createdAt = now,
-        aiCallAnalyzed = Nothing
+        aiCallAnalyzed = Nothing,
+        entityType = Nothing
       }
 
 getDriverMobileNumber :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, HasField "esqDBReplicaEnv" r EsqDBEnv, HasField "loggerEnv" r LoggerEnv, CallBAPConstraints m r c) => (Id Person.Person, Id DM.Merchant, Id DMOC.MerchantOperatingCity) -> Text -> m CallRes
@@ -285,7 +286,8 @@ getDriverMobileNumber (driverId, merchantId, merchantOpCityId) rcNo = do
             callService = Just Exotel,
             callAttempt = callAttemptStatus,
             createdAt = now,
-            aiCallAnalyzed = Nothing
+            aiCallAnalyzed = Nothing,
+            entityType = Nothing
           }
 
 getDecryptedMobileNumberByDriverId :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r) => Id Person.Person -> m Text
@@ -302,7 +304,10 @@ callStatusCallback req = do
   callStatus <- QCallStatus.findById callStatusId >>= fromMaybeM CallStatusDoesNotExist
   let interfaceStatus = exotelStatusToInterfaceStatus req.status
   let dCallStatus = Just $ handleCallStatus interfaceStatus
-  isSendFCMSuccess <- sendFCMToBAPOnFailedCallStatus interfaceStatus (Right callStatus.entityId)
+  isSendFCMSuccess <-
+    if isRideCall callStatus
+      then sendFCMToBAPOnFailedCallStatus interfaceStatus (Right callStatus.entityId)
+      else pure False
   let callAttemptStatus = if isSendFCMSuccess then Just DCallStatus.Resolved else dCallStatus
   QCallStatus.updateCallStatus req.conversationDuration (Just req.recordingUrl) interfaceStatus callAttemptStatus callStatusId
   handleCallFeedback interfaceStatus callStatus (Just req.recordingUrl) req.callSid
@@ -314,24 +319,29 @@ directCallStatusCallback callSid dialCallStatus recordingUrl_ callDuratioExotel 
   callStatus <- QCallStatus.findByCallSid callSid >>= fromMaybeM CallStatusDoesNotExist
   let newCallStatus = exotelStatusToInterfaceStatus dialCallStatus
   let dCallStatus = Just $ handleCallStatus newCallStatus
-  isSendFCMSuccess <- sendFCMToBAPOnFailedCallStatus newCallStatus (Right callStatus.entityId)
-  _ <- sendFCMToBPPOnFailedCallStatus newCallStatus (Right callStatus.entityId)
+  isSendFCMSuccess <-
+    if isRideCall callStatus
+      then do
+        isSuccess <- sendFCMToBAPOnFailedCallStatus newCallStatus (Right callStatus.entityId)
+        sendFCMToBPPOnFailedCallStatus newCallStatus (Right callStatus.entityId)
+        pure isSuccess
+      else pure False
   let callAttemptStatus = if isSendFCMSuccess then Just DCallStatus.Resolved else dCallStatus
   _ <- case recordingUrl_ of
     Just recordUrl -> do
       if recordUrl == ""
         then do
           updateCallStatus callStatus.id newCallStatus Nothing callDuration callAttemptStatus
-          throwError CallStatusDoesNotExist
+          when (isRideCall callStatus) $ throwError CallStatusDoesNotExist
         else do
           updateCallStatus callStatus.id newCallStatus (Just recordUrl) callDuration callAttemptStatus
     Nothing -> do
       if newCallStatus == CallTypes.COMPLETED
         then do
           updateCallStatus callStatus.id newCallStatus Nothing callDuration callAttemptStatus
-          throwError CallStatusDoesNotExist
+          when (isRideCall callStatus) $ throwError CallStatusDoesNotExist
         else updateCallStatus callStatus.id newCallStatus Nothing callDuration callAttemptStatus
-  DCE.sendCallDataToKafka (Just "EXOTEL") (Id <$> callStatus.entityId) (Just "ANONYMOUS_CALLER") (Just callSid) (Just (show dialCallStatus)) System Nothing
+  DCE.sendCallDataToKafka (Just "EXOTEL") (if isRideCall callStatus then Id <$> callStatus.entityId else Nothing) (if isRideCall callStatus then Nothing else Id <$> callStatus.merchantId) (Just "ANONYMOUS_CALLER") (Just callSid) (Just (show dialCallStatus)) System Nothing
   handleCallFeedback newCallStatus callStatus recordingUrl_ callSid
   return Ack
   where
@@ -384,7 +394,7 @@ getCustomerMobileNumber callSid callFrom_ callTo_ dtmfNumber_ callStatus to_ = d
 
   requestorPhone <- decrypt riderDetails.mobileNumber
   QCallStatus.updateCallStatusInformation dtmfNumberUsed (Just exophone.merchantId.getId) (Just exophone.callService) id'
-  DCE.sendCallDataToKafka (Just "EXOTEL") (Just activeRide.id) (Just "ANONYMOUS_CALLER") (Just callSid) Nothing System (Just to)
+  DCE.sendCallDataToKafka (Just "EXOTEL") (Just activeRide.id) Nothing (Just "ANONYMOUS_CALLER") (Just callSid) Nothing System (Just to)
 
   return requestorPhone
   where
@@ -411,7 +421,8 @@ getCustomerMobileNumber callSid callFrom_ callTo_ dtmfNumber_ callStatus to_ = d
                     callError = Nothing,
                     callAttempt = Just DCallStatus.Pending,
                     createdAt = now,
-                    aiCallAnalyzed = Nothing
+                    aiCallAnalyzed = Nothing,
+                    entityType = Nothing
                   }
           void $ QCallStatus.create callStatusObj
 
@@ -473,6 +484,12 @@ handleCallStatus status
     failedCallStatuses = [CallTypes.INVALID_STATUS, CallTypes.NOT_CONNECTED, CallTypes.FAILED]
     ignoredCallStatuses = [CallTypes.BUSY, CallTypes.NO_ANSWER, CallTypes.MISSED, CallTypes.CANCELED, CallTypes.QUEUED]
     successCallStatuses = [CallTypes.COMPLETED, CallTypes.RINGING, CallTypes.IN_PROGRESS, CallTypes.CONNECTED]
+
+isRideCall :: SCS.CallStatus -> Bool
+isRideCall callStatus = case callStatus.entityType of
+  Nothing -> True
+  Just SCS.Ride -> True
+  Just SCS.WaybillTrip -> False
 
 sendFCMToBAPOnFailedCallStatus ::
   CallBAPConstraints m r c =>
@@ -651,7 +668,7 @@ responseToXML Response {..} =
 handleCallFeedback :: (CacheFlow m r, EsqDBFlow m r, CallBAPConstraints m r c, HasFlowEnv m r '["vocalyticsCnfg" ::: TLiveEKD.VocalyticsCnfg], EventStreamFlow m r) => CallTypes.CallStatus -> CallStatus.CallStatus -> Maybe Text -> Text -> m ()
 handleCallFeedback callStatus callStatusObj mbRecordingUrl callSid = do
   case (callStatusObj.merchantOperatingCityId, mbRecordingUrl, callStatus) of
-    (Just merchantOpCityId, Just recordingUrl, CallTypes.COMPLETED) -> do
+    (Just merchantOpCityId, Just recordingUrl, CallTypes.COMPLETED) | isRideCall callStatusObj -> do
       when (callStatusObj.aiCallAnalyzed /= Just True && recordingUrl /= "") $ do
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
         when (transporterConfig.liveEKD == Just True) $ do

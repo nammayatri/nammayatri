@@ -95,7 +95,7 @@ sendScheduledRideNotificationsToDriver Job {id, jobInfo} = withLogTag ("JobId-" 
       when isNotificationRequired do
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
         let maybeAppId = (HM.lookup RentalAppletID . exotelMap) =<< transporterConfig.exotelAppIdMapping
-        sendCommunicationToDriver $ SendCommunicationToDriverReq {entityId = Just booking.id.getId, messageTransformer = formatMessageTransformer booking merchant.shortId, ..}
+        sendCommunicationToDriver $ SendCommunicationToDriverReq {entityId = Just booking.id.getId, entityType = Nothing, messageTransformer = formatMessageTransformer booking merchant.shortId, ..}
       case jobData.repeatInterval of
         Just interval | interval.getSeconds > 0 && now < booking.startTime -> return $ ReSchedule (addUTCTime (secondsToNominalDiffTime interval) now)
         _ -> return Complete
@@ -129,7 +129,7 @@ sendTagActionNotification Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) 
       notificationKey = jobData.notificationKey
       merchantId = jobData.merchantId
   merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantDoesNotExist merchantId.getId)
-  sendCommunicationToDriver $ SendCommunicationToDriverReq {maybeAppId = Nothing, entityId = Nothing, messageTransformer = identity, ..}
+  sendCommunicationToDriver $ SendCommunicationToDriverReq {maybeAppId = Nothing, entityId = Nothing, entityType = Nothing, messageTransformer = identity, ..}
   return Complete
 
 data SendCommunicationToDriverReq = SendCommunicationToDriverReq
@@ -137,6 +137,7 @@ data SendCommunicationToDriverReq = SendCommunicationToDriverReq
     notificationKey :: Text,
     maybeAppId :: Maybe Text,
     entityId :: Maybe Text,
+    entityType :: Maybe SCS.CallEntityType,
     messageTransformer :: (Text, Text) -> (Text, Text),
     merchant :: Merchant,
     merchantOpCityId :: Id MerchantOperatingCity,
@@ -205,5 +206,6 @@ sendCommunicationToDriver SendCommunicationToDriverReq {..} = do
             callAttempt = Just SCS.Resolved,
             callError = Nothing,
             createdAt = now,
-            aiCallAnalyzed = Nothing
+            aiCallAnalyzed = Nothing,
+            entityType
           }

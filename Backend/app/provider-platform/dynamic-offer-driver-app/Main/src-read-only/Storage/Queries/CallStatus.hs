@@ -18,21 +18,25 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.CallStatus as Beam
 import Storage.Queries.CallStatusExtra as ReExport
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.CallStatus.CallStatus] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.CallStatus.CallStatus] -> m ()
 createMany = traverse_ create
 
-findByCallId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> m (Maybe Domain.Types.CallStatus.CallStatus))
+findByCallId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> m (Maybe Domain.Types.CallStatus.CallStatus)
 findByCallId callId = do findOneWithKV [Se.Is Beam.callId $ Se.Eq callId]
 
-findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m (Maybe Domain.Types.CallStatus.CallStatus))
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m (Maybe Domain.Types.CallStatus.CallStatus)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateAiCallAnalyzed :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Text -> m ())
+updateAiCallAnalyzed :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Bool -> Kernel.Prelude.Text -> m ()
 updateAiCallAnalyzed aiCallAnalyzed callId = do updateWithKV [Se.Set Beam.aiCallAnalyzed aiCallAnalyzed] [Se.Is Beam.callId $ Se.Eq callId]
 
 updateCallError ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.External.Call.Types.CallService -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.External.Call.Types.CallService ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus ->
+  m ()
 updateCallError callError callService merchantId id = do
   updateWithKV
     [ Se.Set Beam.callError callError,
@@ -43,7 +47,12 @@ updateCallError callError callService merchantId id = do
 
 updateCallStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Int -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.External.Call.Interface.Types.CallStatus -> Kernel.Prelude.Maybe Domain.Types.CallStatus.CallAttemptStatus -> Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m ())
+  Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.External.Call.Interface.Types.CallStatus ->
+  Kernel.Prelude.Maybe Domain.Types.CallStatus.CallAttemptStatus ->
+  Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus ->
+  m ()
 updateCallStatus conversationDuration recordingUrl status callAttempt id = do
   updateWithKV
     [ Se.Set Beam.conversationDuration conversationDuration,
@@ -53,12 +62,16 @@ updateCallStatus conversationDuration recordingUrl status callAttempt id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateCallStatusCallId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m ())
+updateCallStatusCallId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m ()
 updateCallStatusCallId callId id = do updateWithKV [Se.Set Beam.callId callId] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateCallStatusInformation ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.External.Call.Types.CallService -> Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.External.Call.Types.CallService ->
+  Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus ->
+  m ()
 updateCallStatusInformation dtmfNumberUsed merchantId callService id = do
   updateWithKV
     [ Se.Set Beam.dtmfNumberUsed dtmfNumberUsed,
@@ -67,10 +80,10 @@ updateCallStatusInformation dtmfNumberUsed merchantId callService id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m (Maybe Domain.Types.CallStatus.CallStatus))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.CallStatus.CallStatus -> m (Maybe Domain.Types.CallStatus.CallStatus)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.CallStatus.CallStatus -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.CallStatus.CallStatus -> m ()
 updateByPrimaryKey (Domain.Types.CallStatus.CallStatus {..}) = do
   updateWithKV
     [ Se.Set Beam.aiCallAnalyzed aiCallAnalyzed,
@@ -81,6 +94,7 @@ updateByPrimaryKey (Domain.Types.CallStatus.CallStatus {..}) = do
       Se.Set Beam.conversationDuration conversationDuration,
       Se.Set Beam.dtmfNumberUsed dtmfNumberUsed,
       Se.Set Beam.entityId entityId,
+      Se.Set Beam.entityType entityType,
       Se.Set Beam.merchantId merchantId,
       Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId <$> merchantOperatingCityId),
       Se.Set Beam.recordingUrl recordingUrl,

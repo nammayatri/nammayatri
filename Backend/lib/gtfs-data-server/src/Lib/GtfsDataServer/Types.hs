@@ -513,7 +513,8 @@ instance ToJSON GimsEmployeeRole where
 data GimsEmployeeLoginResp = GimsEmployeeLoginResp
   { verified :: Bool,
     token :: Maybe Text,
-    role :: Maybe GimsEmployeeRole
+    role :: Maybe GimsEmployeeRole,
+    mobile_no :: Maybe Text
   }
   deriving (Generic, FromJSON, ToJSON, Show)
 

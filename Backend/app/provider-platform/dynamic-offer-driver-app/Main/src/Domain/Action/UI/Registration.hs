@@ -120,6 +120,7 @@ import qualified Lib.Yudhishthira.Types as LYT
 import SMS.OtpCountryRestriction (validateSmsOtpCountryCode)
 import qualified SharedLogic.AppAttestation as SAttestation
 import SharedLogic.IntegratedBPPConfig (findFirstIbppConfigByCityAndVehicle, getGimsBaseUrl)
+import SharedLogic.Merchant (defaultCountryDialCode)
 import qualified SharedLogic.OTP as SOTP
 import qualified SharedLogic.SocialLogin as SSL
 import Storage.Beam.IncentiveJourney ()
@@ -398,6 +399,7 @@ runGimsEmployeeLogin req' mbBundleVersion mbClientVersion mbClientConfigVersion 
                 QP.updateByPrimaryKey refreshedPerson
                 pure refreshedPerson
         )
+      >>= syncGimsMobileNumber merchant merchantOpCityId gimsResp.mobile_no
   checkSlidingWindowLimit (authHitsCountKey person)
   let entityId = getId person.id
       useFakeOtpM = (show <$> useFakeSms smsCfg) <|> person.useFakeOtp
@@ -419,6 +421,39 @@ runGimsEmployeeLogin req' mbBundleVersion mbClientVersion mbClientConfigVersion 
         token = Just token.token,
         person = Just personAPIEntity
       }
+
+syncGimsMobileNumber :: DO.Merchant -> Id DMOC.MerchantOperatingCity -> Maybe Text -> SP.Person -> Flow SP.Person
+syncGimsMobileNumber merchant merchantOpCityId mbMobileNumber person =
+  case (person.role, mbMobileNumber) of
+    (SP.BUS_DRIVER, Just mobileNumber) ->
+      CQMOC.findById merchantOpCityId >>= \case
+        Nothing -> do
+          logError $ "GIMS login: merchant operating city " <> merchantOpCityId.getId <> " not found, not saving mobile number for person " <> person.id.getId
+          pure person
+        Just merchantOpCity -> do
+          let dialCode = fromMaybe defaultCountryDialCode merchantOpCity.countryDialCode
+          if not (P.pFun (P.getMobileNumberPredicate merchantOpCity.country) mobileNumber && P.pFun (P.getMobileCountryCodePredicate merchantOpCity.country) dialCode)
+            then do
+              logError $ "GIMS login: invalid mobile number or country dial code, not saving mobile number for person " <> person.id.getId
+              pure person
+            else do
+              mobileNumberHash <- getDbHash mobileNumber
+              if ((.hash) <$> person.mobileNumber) == Just mobileNumberHash && person.mobileCountryCode == Just dialCode
+                then pure person
+                else
+                  QP.findByMobileNumberAndMerchantAndRole dialCode mobileNumberHash merchant.id SP.BUS_DRIVER >>= \case
+                    Just otherPerson | otherPerson.id /= person.id -> do
+                      logError $ "GIMS login: mobile number already used by person " <> otherPerson.id.getId <> ", not saving it for person " <> person.id.getId
+                      pure person
+                    _ -> do
+                      encMobileNumber <- encrypt mobileNumber
+                      let updatedPerson = person {SP.mobileNumber = Just encMobileNumber, SP.mobileCountryCode = Just dialCode}
+                      withTryCatch "GimsLogin:saveMobileNumber" (QPExtra.updateMobileNumberAndCode updatedPerson) >>= \case
+                        Left err -> do
+                          logError $ "GIMS login: saving mobile number failed for person " <> person.id.getId <> ": " <> show err
+                          pure person
+                        Right () -> pure updatedPerson
+    _ -> pure person
 
 castChannelToMedium :: SOTP.OTPChannel -> SR.Medium
 castChannelToMedium SOTP.SMS = SR.SMS

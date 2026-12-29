@@ -27,3 +27,8 @@ ALTER TABLE atlas_driver_offer_bpp.call_status ADD COLUMN merchant_operating_cit
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.call_status ADD COLUMN ai_call_analyzed boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.call_status ADD COLUMN entity_type text ;
