@@ -33,7 +33,7 @@ type API = "ride" :> (GetRideList :<|> GetRideInfo :<|> CancellationChargesWaive
 
 type GetRideList = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_LIST" :> API.Types.RiderPlatform.Management.Ride.GetRideList
 
-type GetRideInfo = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_INFO" :> API.Types.RiderPlatform.Management.Ride.GetRideInfo
+type GetRideInfo = DashboardUserAuthS2S 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/GET_RIDE_INFO" :> API.Types.RiderPlatform.Management.Ride.GetRideInfo
 
 type CancellationChargesWaiveOff =
   DashboardUserAuth
@@ -49,7 +49,7 @@ type GetRideTripRoute = API.Types.RiderPlatform.Management.Ride.GetRideTripRoute
 
 type GetRidePickupRoute = API.Types.RiderPlatform.Management.Ride.GetRidePickupRoute
 
-type PostRideSyncMultiple = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/POST_RIDE_SYNC_MULTIPLE" :> API.Types.RiderPlatform.Management.Ride.PostRideSyncMultiple
+type PostRideSyncMultiple = DashboardUserAuthS2S 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/POST_RIDE_SYNC_MULTIPLE" :> API.Types.RiderPlatform.Management.Ride.PostRideSyncMultiple
 
 type PostRidePayoutOfferSync = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/RIDE/POST_RIDE_PAYOUT_OFFER_SYNC" :> API.Types.RiderPlatform.Management.Ride.PostRidePayoutOfferSync
 

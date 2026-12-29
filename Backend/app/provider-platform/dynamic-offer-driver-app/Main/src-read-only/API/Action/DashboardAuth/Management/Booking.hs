@@ -33,7 +33,7 @@ type PostBookingCancelAllStuck =
     :> API.Types.ProviderPlatform.Management.Booking.PostBookingCancelAllStuck
 
 type PostBookingSyncMultiple =
-  DashboardUserAuth
+  DashboardUserAuthS2S
     'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_MANAGEMENT/BOOKING/POST_BOOKING_SYNC_MULTIPLE"
     :> API.Types.ProviderPlatform.Management.Booking.PostBookingSyncMultiple
