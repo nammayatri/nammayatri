@@ -198,7 +198,7 @@ newtype CallBasedEndRideReq = CallBasedEndRideReq
 data ServiceHandle m = ServiceHandle
   { rideReads :: Reads.RideEndReads m,
     getMerchant :: Id DM.Merchant -> m (Maybe DM.Merchant),
-    endRideTransaction :: Id DP.Driver -> SRB.Booking -> DRide.Ride -> Maybe FareParameters -> Maybe (Id RD.RiderDetails) -> FareParameters -> DTConf.TransporterConfig -> HighPrecMoney -> m (),
+    endRideTransaction :: RideEndLevel -> Id DP.Driver -> SRB.Booking -> DRide.Ride -> Maybe FareParameters -> Maybe (Id RD.RiderDetails) -> FareParameters -> DTConf.TransporterConfig -> HighPrecMoney -> m (),
     notifyCompleteToBAP :: SRB.Booking -> DRide.Ride -> Fare.FareParameters -> Maybe DMPM.PaymentMethodInfo -> Maybe Text -> Maybe LatLong -> m (),
     getFarePolicyByEstOrQuoteId :: Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m DFP.FullFarePolicy,
     getFarePolicyOnEndRide :: Maybe UTCTime -> Maybe LatLong -> Maybe LatLong -> Maybe Text -> Maybe Text -> Maybe Meters -> Maybe Seconds -> LatLong -> Id DMOC.MerchantOperatingCity -> DTC.TripCategory -> DVST.ServiceTierType -> Maybe SL.Area -> Text -> Maybe UTCTime -> Maybe Bool -> Maybe Int -> Maybe Text -> [LYT.ConfigVersionMap] -> Maybe Text -> m DFP.FullFarePolicy,
@@ -395,18 +395,21 @@ endRideHandler handle rideId req = do
     Just rideMerchantOpCityId -> do
       level <- findRideEndLevel rideMerchantOpCityId
       if level >= LoadOnce
-        then Reads.withRideLoadedOnce handle.findConfig rideMerchantOpCityId rideRow $ \loadedReads -> endRideOfRow handle {rideReads = loadedReads} rideRow req
-        else endRideOfRow handle rideRow req
-    Nothing -> endRideOfRow handle rideRow req
+        then Reads.withRideLoadedOnce handle.findConfig rideMerchantOpCityId rideRow $ \loadedReads -> endRideOfRow level handle {rideReads = loadedReads} rideRow req
+        else endRideOfRow level handle rideRow req
+    Nothing -> endRideOfRow ReadInPlace handle rideRow req
 
 endRideOfRow ::
   (EndRideFlow m r, CacheFlow m r, EsqDBFlow m r, EncFlow m r, HasShortDurationRetryCfg r c, ClickhouseFlow m r, Redis.HedisLTSFlowEnv r, HasField "enableAPILatencyLogging" r Bool, HasField "enableAPIPrometheusMetricLogging" r Bool) =>
+  RideEndLevel ->
   ServiceHandle m ->
   QRide.RideRow ->
   EndRideReq ->
   m EndRideResp
-endRideOfRow handle@ServiceHandle {..} rideRow req = do
+endRideOfRow level handle@ServiceHandle {..} rideRow req = do
   let rideId = QRide.rowId rideRow
+      -- What the driver does not need in the reply is done beside the save or after it.
+      withAllChanges = level >= AllChanges
   rideOld <- rideReads.findRide rideRow >>= fromMaybeM (RideDoesNotExist rideId.getId)
   let driverId = rideOld.driverId
   booking0 <- rideReads.findBooking rideOld.bookingId >>= fromMaybeM (BookingNotFound rideOld.bookingId.getId)
@@ -493,7 +496,7 @@ endRideOfRow handle@ServiceHandle {..} rideRow req = do
                 let driverHomeLocation = Maps.LatLong {lat = driverGoHomeReq.lat, lon = driverGoHomeReq.lon}
                     -- A road route is never shorter than the straight line, so a drop outside the radius as the
                     -- crow flies is outside it by road too, and the route call is not needed to say "not reached".
-                    outsideRadiusAsCrowFlies = distanceBetweenInMeters tripEndPoint driverHomeLocation > fromIntegral goHomeConfig.destRadiusMeters
+                    outsideRadiusAsCrowFlies = withAllChanges && distanceBetweenInMeters tripEndPoint driverHomeLocation > fromIntegral goHomeConfig.destRadiusMeters
                 reachedHome <-
                   if outsideRadiusAsCrowFlies
                     then pure False
@@ -511,7 +514,7 @@ endRideOfRow handle@ServiceHandle {..} rideRow req = do
               Nothing -> return Nothing
       else return Nothing
 
-  driverRideResFork <- whenWithLocationUpdatesLock driverId $ do
+  getDriverRideRes <- whenWithLocationUpdatesLock driverId $ do
     now <- getCurrentTime
     thresholdConfig <- findConfig >>= fromMaybeM (InternalError "TransportConfigNotFound")
     let estimatedDistance = fromMaybe 0 booking.estimatedDistance -- TODO: Fix later with rentals
@@ -575,10 +578,20 @@ endRideOfRow handle@ServiceHandle {..} rideRow req = do
     FinalisedRideFare {baseFareParams, discountAmount, offerDiscountResp, mbFarePolicy, commission = finalCommission, chargeRes, mbFareParamsToPersist} <-
       withTimeAPI "endRide" "finaliseRideFare" $ finaliseRideFare rideReads booking finalFare mbUpdatedFareParams mbRecalcFarePolicy tripEndPoint
     let finalCancellationDuesCommission = Fare.calculateCancellationDuesCommission booking.cancellationDuesCommission baseFareParams
-    -- SHADOW MODE: the legacy ladder above did the billing; the unified decision core is evaluated on the
-    -- same inputs after the ride is saved (see below), so the driver does not wait for it. Only this flag
-    -- is read now, because ending the ride clears it. See RecomputeDecision module header.
-    shadowPassedThroughDrop <- either (const False) identity <$> withTryCatch "shadowPassedThroughDrop" (LocUpd.isPassedThroughDrop ride.driverId)
+    -- SHADOW MODE: the legacy ladder above did the billing; this evaluates the
+    -- unified decision core on the same inputs, persists its reason on the
+    -- ride, and logs/counts divergence. See RecomputeDecision module header.
+    let shadowRecomputeReason findPassedThroughDrop =
+          fmap (\d -> RD.mkShadowRecordText d chargeableDistance)
+            <$> shadowRecomputeDecision req booking ride mbOdometer pickupDropOutsideOfThreshold distanceCalculationFailed mbShadowApprox chargeableDistance tripEndPoint thresholdConfig mbFarePolicy now findPassedThroughDrop
+    (mbRecomputeReason, recomputeReasonAfterSave) <-
+      if withAllChanges
+        then do
+          -- Evaluated after the ride is saved, so the driver does not wait for it. Only this flag is read
+          -- now, because ending the ride clears it.
+          passedThroughDrop <- either (const False) identity <$> withTryCatch "shadowPassedThroughDrop" (LocUpd.isPassedThroughDrop ride.driverId)
+          pure (ride.recomputeReason, shadowRecomputeReason (pure passedThroughDrop))
+        else (,pure Nothing) <$> shadowRecomputeReason (LocUpd.isPassedThroughDrop ride.driverId)
     let finalFareWithPaymentCharge = chargeRes.adjustedFare
         mbPaymentCharge = chargeRes.paymentCharge
         mbPaymentChargeBearer = chargeRes.paymentChargeBearer
@@ -606,7 +619,8 @@ endRideOfRow handle@ServiceHandle {..} rideRow req = do
                DRide.paymentCharge = mbPaymentCharge,
                DRide.paymentChargeBearer = mbPaymentChargeBearer,
                DRide.discountAmount = discountAmount,
-               DRide.offerDriverMessages = mbOfferDriverMessages
+               DRide.offerDriverMessages = mbOfferDriverMessages,
+               DRide.recomputeReason = mbRecomputeReason
               }
     let mbDriverFromReq = case req of
           DriverReq driverReq -> Just driverReq.requestor
@@ -634,46 +648,25 @@ endRideOfRow handle@ServiceHandle {..} rideRow req = do
     when shouldFlagRiderForRepeatCustomerFraud $ QRiderDetails.flagRiderForCoinZero booking.riderId
     newRideTags <- withTimeAPI "endRide" "computeRideEndTags" $ withTryCatch "computeNammaTags:RideEnd" (LYDL.computeNammaTagsWithDebugLogFrom (rideReads.findRideEndTags booking.merchantOperatingCityId) LYDL.Driver (cast booking.merchantOperatingCityId) LYT.RideEnd (Just booking.transactionId) (Y.EndRideTagData updRide' booking isDriverSameAsCustomer shouldBlockCoinsForSameRiderFlow rideDurationSeconds))
     let updRide = updRide' {DRide.rideTags = ride.rideTags <> eitherToMaybe newRideTags}
-    -- Forked before endRideTransaction publishes the ride-ended event, whose consumer reads this count.
-    fork "endRide->incrementDriverRiderRideCount" $ QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
+    -- Before endRideTransaction publishes the ride-ended event, whose consumer reads this count.
+    (if withAllChanges then fork "endRide->incrementDriverRiderRideCount" else identity) $
+      QRide.incrementDriverRiderRideCountForDay (cast driverId) booking.riderId
     fork "updating time and latlong in advance ride if any" $ do
       whenJust advanceRide $ \advanceRide' -> do
         QRide.updatePreviousRideTripEndPosAndTime (Just tripEndPoint) (Just now) advanceRide'.id
 
-    -- The reply is built while the ride is saved, so it must not read what endRideTransaction writes:
-    -- the fare params come from memory, and no fare policy is passed because the save clears its cache.
-    let storedFareParams = Just $ fromMaybe baseFareParams mbFareParamsToPersist
-    driverRideResFork <- awaitableFork "endRide->buildDriverRideRes" $
-      withTimeAPI "endRide" "buildDriverRideRes" $ do
-        mbRideDetail <- rideReads.findRideDetails updRide.id
-        case mbRideDetail of
-          Nothing -> return Nothing
-          Just rideDetail -> do
-            driverNumber <- getDriverNumberFromRequest rideReads req updRide.driverId
-            let rideRating = Nothing
-                mbExophone = Nothing
-                bapMetadata = Nothing
-            isValueAddNP <- CQVAN.isValueAddNP booking.bapId
-            stopsInfo <- if fromMaybe False updRide.hasStops then QSI.findAllByRideId updRide.id else return []
-            let goHomeReqId = updRide.driverGoHomeRequestId
-            mbDriverPerson <- rideReads.findDriver updRide.driverId
-            let endRideLanguage = fromMaybe KET.ENGLISH (mbDriverPerson >>= (.language))
-            endRideLabels <- DUIRideCommon.fetchEarningsLabels updRide.merchantOperatingCityId endRideLanguage
-            mbEndRideTransporterConfig <- findConfig
-            let endRideCalling =
-                  DUIRideCommon.ResolvedCalling
-                    { riderMobileNumber = Nothing,
-                      callingNumber =
-                        DUIRideCommon.CallingNumberAPIEntity
-                          { number = DUIRideCommon.mkExoPhone mbExophone booking,
-                            countryCode = Nothing,
-                            numberType = DUIRideCommon.ANONYMOUS
-                          }
-                    }
-            Just <$> DUIRideCommon.mkDriverRideResWith storedFareParams Nothing endRideLanguage (Just endRideLabels) rideDetail driverNumber rideRating mbExophone (updRide, booking) bapMetadata goHomeReqId Nothing isValueAddNP stopsInfo endRideCalling (mbEndRideTransporterConfig >>= (.showRoutePerRequest)) (mbEndRideTransporterConfig >>= (.enableManualArrival)) Nothing
+    getDriverRideRes <-
+      if withAllChanges
+        then do
+          -- The reply is built while the ride is saved, so it must not read what endRideTransaction writes:
+          -- the fare params come from memory, and no fare policy is passed because the save clears its cache.
+          let storedFareParams = Just $ fromMaybe baseFareParams mbFareParamsToPersist
+          driverRideResFork <- awaitableFork "endRide->buildDriverRideRes" $ buildDriverRideRes (DUIRideCommon.mkDriverRideResWith storedFareParams Nothing) booking updRide
+          pure $ L.await Nothing driverRideResFork >>= either (throwError . InternalError . ("Building the end ride response failed: " <>) . show) pure
+        else pure $ buildDriverRideRes DUIRideCommon.mkDriverRideRes booking updRide
 
     -- we need to store fareParams only when they changed
-    endRideTransactionFork <- awaitableFork "endRide->endRideTransaction" $ withTimeAPI "endRide" "endRideTransaction" $ endRideTransaction (cast @DP.Person @DP.Driver driverId) booking updRide mbFareParamsToPersist booking.riderId rideFareParams thresholdConfig finalFare
+    endRideTransactionFork <- awaitableFork "endRide->endRideTransaction" $ withTimeAPI "endRide" "endRideTransaction" $ endRideTransaction level (cast @DP.Person @DP.Driver driverId) booking updRide mbFareParamsToPersist booking.riderId rideFareParams thresholdConfig finalFare
     clearInterpolatedPointsFork <- awaitableFork "endRide->clearInterpolatedPoints" $ withTimeAPI "endRide" "clearInterpolatedPoints" $ clearInterpolatedPoints driverId
 
     -- Driver coins / incentive-journey evaluation moved to kafka-consumers
@@ -687,9 +680,9 @@ endRideOfRow handle@ServiceHandle {..} rideRow req = do
     awaitAll [clearEditDestinationWayAndSnappedPointsFork, endRideTransactionFork, clearInterpolatedPointsFork, clearReachedStopLocationsFork]
 
     -- endRideTransaction rewrites the whole ride row, so the shadow result is saved only after it finished.
-    fork "endRide->shadowRecompute" $ do
-      mbRecomputeDecision <- shadowRecomputeDecision req booking ride mbOdometer pickupDropOutsideOfThreshold distanceCalculationFailed mbShadowApprox chargeableDistance tripEndPoint thresholdConfig mbFarePolicy now shadowPassedThroughDrop
-      whenJust mbRecomputeDecision $ \d -> QRide.updateRecomputeReason rideOld.id (RD.mkShadowRecordText d chargeableDistance)
+    when withAllChanges $
+      fork "endRide->shadowRecompute" $
+        recomputeReasonAfterSave >>= mapM_ (QRide.updateRecomputeReason rideOld.id)
 
     whenJust (booking.area >>= SL.dropSpecialZoneIdFromArea) $ \slIdText ->
       fork "endRide -> airport drop queue priority" $ do
@@ -699,8 +692,8 @@ endRideOfRow handle@ServiceHandle {..} rideRow req = do
 
     fork "Push End Ride Metric" $ incrementRideEndCounter "endRide"
 
-    return driverRideResFork
-  driverRideRes <- L.await Nothing driverRideResFork >>= either (throwError . InternalError . ("Building the end ride response failed: " <>) . show) pure
+    return getDriverRideRes
+  driverRideRes <- getDriverRideRes
 
   return $
     EndRideResp
@@ -709,6 +702,33 @@ endRideOfRow handle@ServiceHandle {..} rideRow req = do
         driverRideRes = driverRideRes
       }
   where
+    buildDriverRideRes mkDriverRideRes booking finalUpdatedRide = withTimeAPI "endRide" "buildDriverRideRes" $ do
+      mbRideDetail <- rideReads.findRideDetails finalUpdatedRide.id
+      case mbRideDetail of
+        Nothing -> return Nothing
+        Just rideDetail -> do
+          driverNumber <- getDriverNumberFromRequest rideReads req finalUpdatedRide.driverId
+          let rideRating = Nothing
+              mbExophone = Nothing
+              bapMetadata = Nothing
+          isValueAddNP <- CQVAN.isValueAddNP booking.bapId
+          stopsInfo <- if fromMaybe False finalUpdatedRide.hasStops then QSI.findAllByRideId finalUpdatedRide.id else return []
+          let goHomeReqId = finalUpdatedRide.driverGoHomeRequestId
+          mbDriverPerson <- rideReads.findDriver finalUpdatedRide.driverId
+          let endRideLanguage = fromMaybe KET.ENGLISH (mbDriverPerson >>= (.language))
+          endRideLabels <- DUIRideCommon.fetchEarningsLabels finalUpdatedRide.merchantOperatingCityId endRideLanguage
+          mbEndRideTransporterConfig <- findConfig
+          let endRideCalling =
+                DUIRideCommon.ResolvedCalling
+                  { riderMobileNumber = Nothing,
+                    callingNumber =
+                      DUIRideCommon.CallingNumberAPIEntity
+                        { number = DUIRideCommon.mkExoPhone mbExophone booking,
+                          countryCode = Nothing,
+                          numberType = DUIRideCommon.ANONYMOUS
+                        }
+                  }
+          Just <$> mkDriverRideRes endRideLanguage (Just endRideLabels) rideDetail driverNumber rideRating mbExophone (finalUpdatedRide, booking) bapMetadata goHomeReqId Nothing isValueAddNP stopsInfo endRideCalling (mbEndRideTransporterConfig >>= (.showRoutePerRequest)) (mbEndRideTransporterConfig >>= (.enableManualArrival)) Nothing
     clearEditDestinationWayAndSnappedPoints driverId = LocUpdInternal.deleteEditDestinationSnappedWaypoints driverId >> LocUpdInternal.deleteEditDestinationWaypoints driverId
     clearReachedStopLocations existingRideId = do
       Redis.del (VID.mkReachedStopsKey existingRideId)
@@ -1094,10 +1114,10 @@ shadowRecomputeDecision ::
   DTConf.TransporterConfig ->
   Maybe DFP.FullFarePolicy ->
   UTCTime ->
-  -- | Whether the driver passed through the drop, read before the ride's Redis keys are cleared.
-  Bool ->
+  -- | Whether the driver passed through the drop; ending the ride clears the Redis key it is read from.
+  m Bool ->
   m (Maybe RD.RecomputeDecision)
-shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistanceCalcFailed mbApproxUsed billedDistance tripEndPoint thresholdConfig mbFarePolicy now passedThroughDrop = do
+shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistanceCalcFailed mbApproxUsed billedDistance tripEndPoint thresholdConfig mbFarePolicy now findPassedThroughDrop = do
   res <- withTryCatch "recomputeDecisionShadow" $ do
     let requestSource = case req of
           DriverReq _ -> RD.DriverSource
@@ -1108,6 +1128,7 @@ shadowRecomputeDecision req booking ride mbOdometer mbPickupDropOutside mbDistan
     if requestSource /= RD.CronJobSource && not isOdometerBilled && isNothing mbPickupDropOutside
       then pure Nothing
       else do
+        passedThroughDrop <- findPassedThroughDrop
         dropOutside <- isDropOutsideOfThreshold booking tripEndPoint thresholdConfig
         -- Post-increment budget values, matching what the legacy
         -- checkExtraKmsThreshold compared against; absent daily key means the

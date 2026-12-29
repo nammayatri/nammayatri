@@ -25,7 +25,7 @@ data RideEndLevel
     ReadInPlace
   | -- | 1: everything a ride end reads is loaded once, side by side.
     LoadOnce
-  | -- | 2: every ride-end change. Same as 'LoadOnce' until the later changes are added.
+  | -- | 2: every ride-end change: what the driver does not need in the reply is done beside the save or after it.
     AllChanges
   deriving stock (Eq, Ord, Show, Generic)
 

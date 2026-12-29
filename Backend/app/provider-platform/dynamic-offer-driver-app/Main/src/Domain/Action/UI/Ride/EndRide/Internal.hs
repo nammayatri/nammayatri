@@ -57,6 +57,7 @@ import qualified Domain.Types.DriverFee as DF
 import qualified Domain.Types.DriverInformation as DI
 import Domain.Types.DriverPlan
 import Domain.Types.Extra.MerchantPaymentMethod
+import Domain.Types.Extra.RideEndFastPath (RideEndLevel (..))
 import qualified Domain.Types.FareParameters as DFare
 import qualified Domain.Types.FarePolicy as DFP
 import Domain.Types.FinancialYear (financialYearOf)
@@ -209,6 +210,7 @@ endRideTransaction ::
     BeamFlow m r,
     IJBeamFlow.BeamFlow m r
   ) =>
+  RideEndLevel ->
   Id DP.Driver ->
   SRB.Booking ->
   Ride.Ride ->
@@ -218,7 +220,9 @@ endRideTransaction ::
   TransporterConfig ->
   HighPrecMoney ->
   m ()
-endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFareParams thresholdConfig fareBeforePaymentCharge = do
+endRideTransaction rideEndLevel driverId booking ride mbFareParams mbRiderDetailsId newFareParams thresholdConfig fareBeforePaymentCharge = do
+  -- Whether what the reply does not need is left to the ProcessEndRideFollowUps job.
+  let followUpsInJob = rideEndLevel >= AllChanges
   (merchantLabel, cityLabel) <- SML.getMetricsLabels booking.providerId booking.merchantOperatingCityId
   DSC.recordOnRideChange booking.merchantOperatingCityId False
   let (pickupZone, dropZone) = SML.specialZoneLabels booking.area
@@ -240,6 +244,9 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   let newFlowStatus = DDriverMode.getDriverFlowStatus oldDriverInfo.mode oldDriverInfo.active
   DDriverMode.updateDriverModeAndFlowStatus driverId thresholdConfig oldDriverInfo.active Nothing newFlowStatus oldDriverInfo (Just False) Nothing
   let driverInfo = oldDriverInfo {DI.driverFlowStatus = Just newFlowStatus}
+  unless followUpsInJob $
+    whenJust mbRiderDetailsId $ \riderDetailsId -> do
+      QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
   whenJust mbFareParams QFare.create
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
@@ -248,6 +255,13 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
     markPrepaidSettlementPending settlementOwnerId ride.id.getId
   QRB.updateStatus booking.id SRB.COMPLETED
   QRide.updateAll ride.id ride
+  unless followUpsInJob $ do
+    let safetyPlusCharges = find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) (fromMaybe newFareParams mbFareParams).conditionalCharges
+    -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
+    -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
+    void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance)
+    whenJust safetyPlusCharges $ \safetyPlus -> QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) safetyPlus.charge
+    clearEndedRideCaches booking
   -- Keyed by the driver, so it stays here: a late clear would wipe the next ride's toll state.
   clearTollStartGateBatchCache ride.driverId.getId
   mbRiderDetails <- join <$> QRD.findById `mapM` mbRiderDetailsId
@@ -304,14 +318,29 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
 
   -- Driver operating-city migration on relocation is handled by kafka-consumers'
   -- RIDE_EVENTS_CONSUMER (Processor.RideEvents.Handlers.handleDriverCityMigration), off the
-  -- RideEndedEvent published by processEndRideFollowUps -- not here. See that module for the full design.
+  -- RideEndedEvent published below (from AllChanges on: by processEndRideFollowUps) -- not here. See that
+  -- module for the full design.
 
-  -- The end-ride response reads neither the driver's totals nor the rider's ride count, so the driver does
-  -- not wait for them. They, the ride's cache clears, the ride-ended event and the driver score update run in
-  -- one retried job (processEndRideFollowUps), enqueued after the cancellation dues above, which update the
-  -- same rider_details row (a KV update rewrites the whole row).
-  createJobIn @_ @'ProcessEndRideFollowUps (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
-    ProcessEndRideFollowUpsJobData {rideId = ride.id, bookingId = booking.id, riderDetailsId = mbRiderDetailsId, fareBeforePaymentCharge}
+  if followUpsInJob
+    then -- The end-ride response reads neither the driver's totals nor the rider's ride count, so the driver does
+    -- not wait for them. They, the ride's cache clears, the ride-ended event and the driver score update run in
+    -- one retried job (processEndRideFollowUps), enqueued after the cancellation dues above, which update the
+    -- same rider_details row (a KV update rewrites the whole row).
+
+      createJobIn @_ @'ProcessEndRideFollowUps (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+        ProcessEndRideFollowUpsJobData {rideId = ride.id, bookingId = booking.id, riderDetailsId = mbRiderDetailsId, fareBeforePaymentCharge}
+    else do
+      -- Best-effort publish; failures here never affect ride completion. For what the consumer does with
+      -- the event see processEndRideFollowUps.
+      RideEventsPublisher.publishRideEnded booking ride mbRiderDetailsId (isValidRide ride) fareBeforePaymentCharge
+      DS.driverScoreEventHandler booking.merchantOperatingCityId DST.OnRideCompletion {merchantId = booking.providerId, driverId = cast driverId, ride = ride, fareParameter = Just newFareParams, ..}
+
+-- | Keyed by the ended ride's search transaction and quote: nothing reads them once the ride is completed.
+clearEndedRideCaches :: (CacheFlow m r, EsqDBFlow m r, Esq.EsqDBReplicaFlow m r) => SRB.Booking -> m ()
+clearEndedRideCaches booking = do
+  Hedis.del $ multipleRouteKey booking.transactionId
+  Hedis.del $ searchRequestKey booking.transactionId
+  clearCachedFarePolicyByEstOrQuoteId booking.quoteId
 
 -- | The end-ride work the reply does not wait for, run by the ProcessEndRideFollowUps job.
 --   A retry (the job failed part-way) must not count the ride twice or publish its event twice, so every
@@ -352,11 +381,8 @@ processEndRideFollowUps ::
   m ()
 processEndRideFollowUps booking ride mbRiderDetailsId fareBeforePaymentCharge newFareParams driverInfo = do
   let safetyPlusCharges = find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) newFareParams.conditionalCharges
-  -- Keyed by this ride's search transaction and quote, nothing reads them once the ride is completed
-  -- (the response is built without the cached fare policy). Safe to repeat.
-  Hedis.del $ multipleRouteKey booking.transactionId
-  Hedis.del $ searchRequestKey booking.transactionId
-  clearCachedFarePolicyByEstOrQuoteId booking.quoteId
+  -- Safe to repeat. The response is built without the cached fare policy.
+  clearEndedRideCaches booking
   once "riderRideCount" $
     whenJust mbRiderDetailsId $ \riderDetailsId ->
       QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
