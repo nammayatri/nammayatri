@@ -50,6 +50,9 @@ module Domain.Action.UI.Registration
     extractClientIP,
     isIPBlocked,
     checkAndUpdateAuthFraudByIP,
+    authHitsCountKey,
+    verifyHitsCountKey,
+    mkPhoneAuthCounterKey,
   )
 where
 
