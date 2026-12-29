@@ -672,15 +672,21 @@ resolveTimeWindow merchantOperatingCityId visitDate ticketService req now = do
         if ruled.isClosed
           then pure False
           else not . maybe False (elem req.businessHourId . (.businessHours)) <$> QSO.findBySplDayAndEntityIdAndDate Domain.Types.SpecialOccasion.Closed c.id.getId (Just visitDate)
-  candidates <-
-    if req.anySlot == Just True && isNothing extension && isJust requestedCategory.vehicleType
-      then filterM bayOpen $ sortOn (.name) [c | (h, c, p) <- vehicleTypes, h == req.businessHourId, p == peopleCategoryId, c.vehicleType == requestedCategory.vehicleType]
-      else pure [requestedCategory]
+      anySlot = req.anySlot == Just True && isNothing extension && isJust requestedCategory.vehicleType
+      candidates =
+        if anySlot
+          then sortOn (.name) [c | (h, c, p) <- vehicleTypes, h == req.businessHourId, p == peopleCategoryId, c.vehicleType == requestedCategory.vehicleType]
+          else [requestedCategory]
   let hold = TWB.parkingHoldSeconds (riderConfig.parkingConfig >>= (.holdSeconds))
   rows <- QTicketBookingService.findTimeWindowOverlapping ticketService.id start end
+  -- room is checked in memory first, so the open-bay lookup runs only until the first bay that has room and is open
+  let firstOpen [] = pure Nothing
+      firstOpen (c : cs) = do
+        open <- if anySlot then bayOpen c else pure True
+        if open then pure (Just c) else firstOpen cs
   bookedCategory <-
-    TWB.firstWithRoom start end [(c, c.availableSeats, holdingWindows c.id hold now rows) | c <- candidates]
-      & fromMaybeM (InvalidRequest "Zone is full for the selected time")
+    firstOpen [c | c <- candidates, TWB.hasRoom start end c.availableSeats (holdingWindows c.id hold now rows)]
+      >>= fromMaybeM (InvalidRequest "Zone is full for the selected time")
 
   -- An extension pays the whole-stay fee minus the fee for the stay so far, as in ParkWise.
   let fee = TWB.calculateFee tz tariff stayStart end - TWB.calculateFee tz tariff stayStart start
