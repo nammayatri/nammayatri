@@ -201,6 +201,10 @@ JourneyLegMapping:
       kvFunction: updateOneWithKV
       params: [journeyLegId]
       where: id
+    updateJourneyAndLegDetailsById:
+      kvFunction: updateOneWithKV
+      params: [isDeleted, journeyId, journeyLegId, merchantId, merchantOperatingCityId, sequenceNumber]
+      where: id
     findAllLegsMappingByJourneyId:
       kvFunction: findAllWithOptionsKV
       where:
@@ -335,11 +339,11 @@ JourneyLeg:
       params: [mode]
       where: id
     updateDistanceAndDuration:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [distance, duration]
       where: id
     updateAfterEditLocation:
-      kvFunction: updateWithKV
+      kvFunction: updateOneWithKV
       params: [duration, distance, endLocation]
       where: id
 

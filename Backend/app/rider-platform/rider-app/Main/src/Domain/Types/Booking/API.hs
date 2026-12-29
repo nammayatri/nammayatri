@@ -106,6 +106,7 @@ import qualified SharedLogic.Type as SLT
 import Storage.Beam.Sos ()
 import qualified Storage.CachedQueries.BppDetails as CQBPP
 import qualified Storage.CachedQueries.Exophone as CQExophone
+import qualified Storage.CachedQueries.JourneyLeg as CQJourneyLeg
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as QOMSC
 import qualified Storage.CachedQueries.Sos as CQSos
@@ -115,7 +116,6 @@ import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.BookingUpdateRequest as QBUR
-import qualified Storage.Queries.JourneyLeg as QJL
 import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.OfferEntity as QOfferEntity
@@ -533,7 +533,7 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
           let names = catMaybes [person.firstName, person.middleName, person.lastName]
            in if null names then Nothing else Just $ T.intercalate " " names
     let providerNum = fromMaybe "+91" bppDetails.supportNumber
-    mbJourneyLeg <- QJL.findByLegSearchId (Just booking.transactionId)
+    mbJourneyId <- CQJourneyLeg.findJourneyIdByRideSearchId booking.transactionId
     fleetEngineEnabled <- lookupFleetEngineEnabled booking.merchantId booking.merchantOperatingCityId
     mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
     mbRentalStops <- mkRentalStopsAPIEntity booking activeRide isValueAddNP
@@ -625,7 +625,7 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
             insuredAmount = booking.insuredAmount,
             billingCategory = booking.billingCategory,
             vehicleCategory = booking.vehicleCategory,
-            mbJourneyId = mbJourneyLeg <&> (.journeyId),
+            mbJourneyId = mbJourneyId,
             displayBookingId = booking.displayBookingId,
             driverPreference = booking.driverPreference,
             specialLocationSupportNumber = booking.specialLocationSupportNumber,

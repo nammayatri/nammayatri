@@ -14,6 +14,7 @@
 
 module Storage.CachedQueries.JourneyLeg
   ( findJourneyIdByLegSearchId,
+    findJourneyIdByRideSearchId,
     clearCache,
   )
 where
@@ -42,6 +43,26 @@ findJourneyIdByLegSearchId legSearchId = IM.withInMemCache ["JourneyIdByLegSearc
       return (journeyLeg <&> (.journeyId))
   where
     cacheKey = "CachedQueries:JourneyLeg:journeyIdByLegSearchId:" <> legSearchId
+
+-- | Journey of a ride booking, looked up by the booking's ride search. Most ride searches have no journey leg, and the
+-- booking status APIs repeat this lookup on every poll, so only the "no leg" answer is cached.
+-- Safe because a leg is linked to a ride search right after that search is created, before it can have a booking.
+-- Do not use it for FRFS searches: their leg can be created after the booking.
+findJourneyIdByRideSearchId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Text ->
+  m (Maybe (Id Journey.Journey))
+findJourneyIdByRideSearchId rideSearchId =
+  Hedis.safeGet noLegKey >>= \case
+    Just True -> pure Nothing
+    _ -> do
+      mbJourneyLeg <- Queries.findByLegSearchId (Just rideSearchId)
+      when (isNothing mbJourneyLeg) $
+        void . withTryCatch "cacheNoJourneyLegForRideSearch" $ Hedis.setExp noLegKey True noLegTTL
+      pure $ mbJourneyLeg <&> (.journeyId)
+  where
+    noLegKey = "CachedQueries:JourneyLeg:noLegForRideSearch:" <> rideSearchId
+    noLegTTL = 60 * 60
 
 clearCache :: (CacheFlow m r) => Text -> m ()
 clearCache legSearchId = do
