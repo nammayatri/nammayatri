@@ -21,6 +21,7 @@ module Domain.Action.UI.Route
     NavigationRouteReq (..),
     NavigationRouteRes (..),
     TrafficStretch (..),
+    LaterRoute (..),
     getNavigationRoute,
     prepareGuidedRoute,
     NavigationTilesResp (..),
@@ -77,7 +78,7 @@ import qualified Network.HTTP.Client.TLS as Http
 import qualified Network.HTTP.Types as HttpTypes
 import SharedLogic.ClientFeatures (ClientFeature (IN_APP_NAVIGATION), supportsClientFeature)
 import SharedLogic.Navigation.MatchCover (MatchedRoute (..), matchCover, matchedRouteResp)
-import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersBetween, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, quoteSecondsFor, routeLine, routeTraffic)
+import SharedLogic.Navigation.RouteChecks (JoinPoint (..), SearchRoute (..), cutRouteAt, endRouteAt, joinPoints, lineMeters, metersBetween, metersFromLine, previousStopOn, quoteFingerprint, quoteLength, quoteSecondsFor, restAfterStop, routeLine, routeTraffic)
 import SharedLogic.Ride (searchRequestKey)
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
@@ -177,7 +178,19 @@ data NavigationRouteRes = NavigationRouteRes
     -- Absent on every plain route, OSRM's own even when it covers the quote as well: it may still be another road.
     googleSeconds :: Maybe Double,
     -- | The quote's whole length, sent with 'googleSeconds', for the app to tell a long ride from a short one.
-    quoteMeters :: Maybe Double
+    quoteMeters :: Maybe Double,
+    -- | On a ride with stops, the rest of its guided route after the stop asked for, for the app to draw as the way on
+    -- (see 'laterRouteOf'). Absent on the way to the drop, on a ride without stops, and without a guided route.
+    laterRoute :: Maybe LaterRoute
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+-- | The way on from a stop, only to be drawn: the app asks for each leg, with its turns, when the driver starts it.
+data LaterRoute = LaterRoute
+  { -- | The line from the stop to the drop, as polyline6 like a route's.
+    geometry :: Text,
+    -- | Where the line reaches each stop after that one, in order, then the drop.
+    places :: [Maps.LatLong]
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -206,12 +219,28 @@ withLeadIn mbTraffic mbLeadIn resp =
         pure [TrafficStretch {fromMeters = stretchStart, toMeters = stretchEnd, level = trafficLevel} | (stretchStart, stretchEnd, trafficLevel) <- routeTraffic trafficCfg route],
       trafficAsOf = snd <$> mbTraffic,
       googleSeconds = Nothing,
-      quoteMeters = Nothing
+      quoteMeters = Nothing,
+      laterRoute = Nothing
     }
 
 -- | The response with the quote's travel time for its route and the quote's length ('quoteSecondsFor'), or without.
 withQuoteSeconds :: Maybe (Double, Double) -> NavigationRouteRes -> NavigationRouteRes
 withQuoteSeconds quoteTime res = res {googleSeconds = fst <$> quoteTime, quoteMeters = snd <$> quoteTime}
+
+-- | The rest of a ride's guided route after the stop asked for ('restAfterStop'), with its length for the log.
+laterRouteOf :: Maybe [Maps.LatLong] -> NavigationRouteReq -> OSRM.NavigationRouteResp -> (Maybe LaterRoute, [(Text, Text)])
+laterRouteOf mbLegEnds req guided = fromMaybe (Nothing, []) $ do
+  legEnds <- mbLegEnds
+  route <- listToMaybe guided.routes
+  stop <- case req.waypoints of
+    [onlyStop] -> Just onlyStop
+    _ -> Nothing
+  (rest, placesOnRest) <- restAfterStop legEnds stop route
+  pure (Just LaterRoute {geometry = rest.geometry, places = placesOnRest}, [("laterMeters", show (roundMeters rest.distance))])
+
+-- | The response with the way on after the stop asked for ('laterRouteOf'), or without.
+withLaterRoute :: Maybe LaterRoute -> NavigationRouteRes -> NavigationRouteRes
+withLaterRoute mbLater res = res {laterRoute = mbLater}
 
 -- | The quote's travel time for a route, as logged: nothing when the route has none.
 quoteSecondsDetails :: Maybe (Double, Double) -> [(Text, Text)]
@@ -267,18 +296,23 @@ getNavigationRoute (personId, _merchantId, merchantOpCityId) req = do
       let quoteDetails = [("quoteMeters", show (roundMeters searchRoute.quotedMeters)), ("cached", cacheState)]
       case guidedOrReason of
         Left reason -> usePlain reason quoteDetails
-        Right (guided, guidedDetails) -> case legToRequestedStop mbLegEnds req guided of
-          Left reason -> usePlain reason (quoteDetails <> guidedDetails)
-          Right (legRoute, legDetails) ->
-            joinGuided entityId cityId osrmCfg req plain legRoute >>= \case
-              Left (reason, joinLogged) -> usePlain reason (quoteDetails <> guidedDetails <> legDetails <> joinLogged)
-              Right joined -> case endAtRequestedStop (isJust mbLegEnds) req joined.routeResp of
-                Left reason -> usePlain reason (quoteDetails <> guidedDetails <> legDetails)
-                Right (routeResp, stopDetails) -> do
-                  let quoteSeconds = quoteSecondsFor searchRoute =<< listToMaybe routeResp.routes
-                  logDecision "GUIDED" "matches_quote" $
-                    quoteDetails <> guidedDetails <> legDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))] <> joined.joinLog <> stopDetails <> quoteSecondsDetails quoteSeconds
-                  pure $ withQuoteSeconds quoteSeconds (withLeadIn (trafficAt (fromMaybe startedAt mbMadeAt)) joined.dots routeResp)
+        Right (guided, guidedDetails) -> do
+          -- The way on after the stop is the guided route's also when this leg itself is OSRM's own.
+          let (mbLater, laterDetails) = laterRouteOf mbLegEnds req guided
+              foundDetails = quoteDetails <> guidedDetails <> laterDetails
+              usePlainLeg why details = withLaterRoute mbLater <$> usePlain why (foundDetails <> details)
+          case legToRequestedStop mbLegEnds req guided of
+            Left reason -> usePlainLeg reason []
+            Right (legRoute, legDetails) ->
+              joinGuided entityId cityId osrmCfg req plain legRoute >>= \case
+                Left (reason, joinLogged) -> usePlainLeg reason (legDetails <> joinLogged)
+                Right joined -> case endAtRequestedStop (isJust mbLegEnds) req joined.routeResp of
+                  Left reason -> usePlainLeg reason legDetails
+                  Right (routeResp, stopDetails) -> do
+                    let quoteSeconds = quoteSecondsFor searchRoute =<< listToMaybe routeResp.routes
+                    logDecision "GUIDED" "matches_quote" $
+                      foundDetails <> legDetails <> [("joinedAt", show (roundMeters joined.joinedAtMeters)), ("leadInMeters", show (roundMeters joined.leadInMeters))] <> joined.joinLog <> stopDetails <> quoteSecondsDetails quoteSeconds
+                    pure $ withLaterRoute mbLater (withQuoteSeconds quoteSeconds (withLeadIn (trafficAt (fromMaybe startedAt mbMadeAt)) joined.dots routeResp))
 
 -- | For a ride with stops, its guided route from the stop before the one asked for ('previousStopOn'), as Google Maps
 -- would start the leg there: the driver is joined only on that leg, never on a leg already done that the route comes
