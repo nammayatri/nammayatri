@@ -129,7 +129,7 @@ import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.CoinsConfig (CoinsConfigDimensions (..))
 import Storage.ConfigPilot.Config.FleetConfig (fleetForbidsDriverCancellation, getCityFleetConfigs)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.BookingExtra as QBE
+import qualified Storage.Queries.Booking as QBE
 import qualified Storage.Queries.Coins.CoinsConfig as SQCC
 import qualified Storage.Queries.DriverQuote as QDrQt
 import qualified Storage.Queries.DriverStats as QDriverStats
@@ -980,11 +980,11 @@ attemptPriorityDirectAssign merchant searchReq searchTry tripQuoteDetails citySe
             -- confirmed booking -- re-run the two DB guards respondQuote's Accept branch enforces.
             driverUnlockDelay <- asks (.driverUnlockDelay)
             activeQuotes <- QDrQt.findActiveQuotesByDriverId driverId driverUnlockDelay
-            mbActiveBooking <-
+            hasActiveBooking <-
               if DTC.isDynamicOfferTrip searchTry.tripCategory
-                then runInMasterRedis $ QBE.findByTransactionIdAndStatuses searchReq.transactionId [DRB.NEW, DRB.TRIP_ASSIGNED]
-                else pure Nothing
-            if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || isJust mbActiveBooking
+                then runInMasterRedis $ QBE.existsByTransactionIdAndStatuses searchReq.transactionId [DRB.NEW, DRB.TRIP_ASSIGNED]
+                else pure False
+            if onRide || inCoolOff || not isStillLive || not (null activeQuotes) || hasActiveBooking
               then pure False
               else do
                 when (fromMaybe False ((.onNudgeRide) =<< mbFreshPoolData)) $

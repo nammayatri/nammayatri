@@ -27,6 +27,13 @@ data WalletTransaction = WalletTransaction
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
-data WalletTransactionStatus = INITIATED | PROCESSING | SUCCESS | FAILED | REFUNDED | EXPIRED deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+data WalletTransactionStatus
+  = INITIATED
+  | PROCESSING
+  | SUCCESS
+  | FAILED
+  | REFUNDED
+  | EXPIRED
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum ''Domain.Types.WalletTransaction.WalletTransactionStatus)
