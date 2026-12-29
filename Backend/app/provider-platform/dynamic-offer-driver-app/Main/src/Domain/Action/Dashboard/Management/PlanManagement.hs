@@ -77,6 +77,7 @@ postPlanManagementCreate merchantShortId opCity req = do
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
   planId <- generateGUID
   airportRideSubscriptionByTier <- forM req.airportRideSubscriptionByTier $ mapM toServiceTierRideSubscription
+  interCityRideSubscriptionByTier <- forM req.interCityRideSubscriptionByTier $ mapM toServiceTierRideSubscription
   let plan =
         DPlan.Plan
           { id = planId,
@@ -93,6 +94,7 @@ postPlanManagementCreate merchantShortId opCity req = do
             airportRideSubscription = req.airportRideSubscription,
             airportRideSubscriptionByTier = airportRideSubscriptionByTier,
             mahilaShaktiRideSubscription = req.mahilaShaktiRideSubscription,
+            interCityRideSubscriptionByTier = interCityRideSubscriptionByTier,
             maxCreditLimit = req.maxCreditLimit,
             maxMandateAmount = req.maxMandateAmount,
             productOwnershipAmount = req.productOwnershipAmount,
@@ -202,6 +204,7 @@ toPlanAPIEntity plan =
       airportRideSubscription = plan.airportRideSubscription,
       airportRideSubscriptionByTier = map (\c -> Common.ServiceTierRideSubscriptionAPIEntity {serviceTier = show c.serviceTier, serviceTierName = c.serviceTierName, amount = c.amount}) <$> plan.airportRideSubscriptionByTier,
       mahilaShaktiRideSubscription = plan.mahilaShaktiRideSubscription,
+      interCityRideSubscriptionByTier = map (\c -> Common.ServiceTierRideSubscriptionAPIEntity {serviceTier = show c.serviceTier, serviceTierName = c.serviceTierName, amount = c.amount}) <$> plan.interCityRideSubscriptionByTier,
       maxCreditLimit = plan.maxCreditLimit,
       maxMandateAmount = plan.maxMandateAmount,
       productOwnershipAmount = plan.productOwnershipAmount,
