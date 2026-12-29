@@ -1128,7 +1128,7 @@ postNammaTagConfigPilotGetConfigWithDimensions merchantShortId opCity configType
       cfgs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = mocId}) Nothing
       pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
     LYTU.RideRelatedNotificationConfigRider -> do
-      cfgs <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = mocId, timeDiffEvent = Nothing}) (Just (SQRRNC.findAllByMerchantOperatingCityId (Id mocId) (Just [])))
+      cfgs <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = mocId, timeDiffEvent = Nothing, tripCategory = Nothing}) (Just (SQRRNC.findAllByMerchantOperatingCityId (Id mocId) (Just [])))
       pure LYTU.TableDataResp {configs = map A.toJSON cfgs}
     LYTU.RiderChargePolicy -> do
       cfgs <- getConfig (RiderChargePolicyDimensions {merchantOperatingCityId = mocId, purpose = Nothing, vehicleCategory = Nothing, isScheduled = Nothing, paymentInstrument = Nothing}) (Just (CPRiderChargePolicy.findAllCurrent (Id mocId)))

@@ -1,10 +1,11 @@
 {-# OPTIONS_GHC -Wno-deprecations #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
-module Storage.ConfigPilot.Config.RideRelatedNotificationConfig (RideRelatedNotificationConfigDimensions (..)) where
+module Storage.ConfigPilot.Config.RideRelatedNotificationConfig (RideRelatedNotificationConfigDimensions (..), forTripCategory) where
 
 import qualified Domain.Types.RideRelatedNotificationConfig
 import qualified Domain.Types.RideRelatedNotificationConfig as DT
+import Domain.Types.Trip (TripCategory)
 import Kernel.Prelude
 import Kernel.Types.Id
 import qualified Lib.ConfigPilot.Interface.Getter as LCP
@@ -16,7 +17,8 @@ import qualified Storage.Queries.RideRelatedNotificationConfig as QRideRelatedNo
 
 data RideRelatedNotificationConfigDimensions = RideRelatedNotificationConfigDimensions
   { merchantOperatingCityId :: Text,
-    timeDiffEvent :: Maybe Domain.Types.RideRelatedNotificationConfig.TimeDiffEvent
+    timeDiffEvent :: Maybe Domain.Types.RideRelatedNotificationConfig.TimeDiffEvent,
+    tripCategory :: Maybe TripCategory
   }
   deriving (Eq, Show, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -36,9 +38,23 @@ instance ConfigDimensions RideRelatedNotificationConfigDimensions where
       (LYT.RIDER_CONFIG RideRelatedNotificationConfigRider)
       (Id a.merchantOperatingCityId)
       (QRideRelatedNotificationConfig.findAllByMerchantOperatingCityId (Id a.merchantOperatingCityId))
-      [ LCP.DimMatcher (.timeDiffEvent) (Just . (.timeDiffEvent)) (==)
+      [ LCP.DimMatcher (.timeDiffEvent) (Just . (.timeDiffEvent)) (==),
+        LCP.DimMatcher (.tripCategory) (.tripCategory) (==)
       ]
-      Nothing
-  configFallback a = Just $ case a.timeDiffEvent of
-    Just e -> QRideRelatedNotificationConfig.findAllByMerchantOperatingCityIdAndTimeDiffEvent (Id a.merchantOperatingCityId) e
-    Nothing -> QRideRelatedNotificationConfig.findAllByMerchantOperatingCityId (Id a.merchantOperatingCityId)
+      ( Just
+          [ LCP.DimMatcher (.timeDiffEvent) (Just . (.timeDiffEvent)) (==),
+            LCP.DimMatcher (const (Just Nothing)) (Just . (.tripCategory)) (==)
+          ]
+      )
+  configFallback a =
+    Just $
+      forTripCategory a.tripCategory <$> case a.timeDiffEvent of
+        Just e -> QRideRelatedNotificationConfig.findAllByMerchantOperatingCityIdAndTimeDiffEvent (Id a.merchantOperatingCityId) e
+        Nothing -> QRideRelatedNotificationConfig.findAllByMerchantOperatingCityId (Id a.merchantOperatingCityId)
+
+forTripCategory :: HasField "tripCategory" a (Maybe TripCategory) => Maybe TripCategory -> [a] -> [a]
+forTripCategory Nothing rows = rows
+forTripCategory tripCategory rows =
+  case filter ((== tripCategory) . (.tripCategory)) rows of
+    [] -> filter (isNothing . (.tripCategory)) rows
+    own -> own

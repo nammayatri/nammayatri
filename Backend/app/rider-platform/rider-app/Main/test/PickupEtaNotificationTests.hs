@@ -6,7 +6,7 @@ module PickupEtaNotificationTests (tests) where
 import qualified "beckn-spec" Domain.Types.Trip as Trip
 import "mobility-core" Kernel.Prelude
 import qualified "rider-app" SharedLogic.PickupEtaNotification as E
-import qualified "rider-app" SharedLogic.ScheduledNotifications as SN
+import qualified "rider-app" Storage.ConfigPilot.Config.RideRelatedNotificationConfig as RN
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -35,10 +35,11 @@ tests =
         E.thresholdDue [900, 600, 300] (Just 600) 840 @?= Nothing
         E.thresholdDue [900, 600, 300] (Just 600) 240 @?= Just 300,
       testCase "the trip category's rows replace the rows without one" $
-        map (.tag) (SN.forTripCategory staticOffer [Row Nothing 1, Row staticOffer 2, Row dynamicOffer 3]) @?= [2],
-      testCase "a trip category with no rows of its own, or none at all, gets the rows without one" $ do
-        map (.tag) (SN.forTripCategory staticOffer [Row Nothing 1, Row dynamicOffer 3]) @?= [1]
-        map (.tag) (SN.forTripCategory Nothing [Row Nothing 1, Row dynamicOffer 3]) @?= [1],
+        map (.tag) (RN.forTripCategory staticOffer [Row Nothing 1, Row staticOffer 2, Row dynamicOffer 3]) @?= [2],
+      testCase "a trip category with no rows of its own gets the rows without one" $
+        map (.tag) (RN.forTripCategory staticOffer [Row Nothing 1, Row dynamicOffer 3]) @?= [1],
+      testCase "no trip category gets every row" $
+        map (.tag) (RN.forTripCategory Nothing [Row Nothing 1, Row dynamicOffer 3]) @?= [1, 3],
       testCase "the ETA is rounded up to whole minutes, at least 1" $
         map E.etaMinutes [0, 30, 60, 61, 479] @?= [1, 1, 1, 2, 8],
       testCase "the ETA in minutes replaces every {#eta#} in the title and body" $ do

@@ -78,7 +78,7 @@ returnConfigs cfgType merchantOpCityId merchantId opCity = do
       payoutCfg <- getConfigList (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing, payoutEntity = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON payoutCfg}
     LYTU.RIDER_CONFIG LYTU.RideRelatedNotificationConfigRider -> do
-      rideRelatedNotificationCfg <- getConfigList (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, timeDiffEvent = Nothing})
+      rideRelatedNotificationCfg <- getConfigList (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, timeDiffEvent = Nothing, tripCategory = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON rideRelatedNotificationCfg}
     LYTU.RIDER_CONFIG LYTU.RiderChargePolicy -> do
       cfgs <- getConfigList (RiderChargePolicyDimensions {merchantOperatingCityId = merchantOpCityId.getId, purpose = Nothing, vehicleCategory = Nothing, isScheduled = Nothing, paymentInstrument = Nothing})
@@ -147,7 +147,7 @@ returnDBConfigs cfgType merchantOpCityId merchantId opCity = do
       payoutCfg <- getConfigFromDB (PayoutConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, vehicleCategory = Nothing, isPayoutEnabled = Nothing, payoutEntity = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON payoutCfg}
     LYTU.RIDER_CONFIG LYTU.RideRelatedNotificationConfigRider -> do
-      rideRelatedNotificationCfg <- getConfigFromDB (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, timeDiffEvent = Nothing})
+      rideRelatedNotificationCfg <- getConfigFromDB (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, timeDiffEvent = Nothing, tripCategory = Nothing})
       return LYTU.TableDataResp {configs = map A.toJSON rideRelatedNotificationCfg}
     LYTU.RIDER_CONFIG LYTU.RiderChargePolicy -> do
       cfgs <- getConfigFromDB (RiderChargePolicyDimensions {merchantOperatingCityId = merchantOpCityId.getId, purpose = Nothing, vehicleCategory = Nothing, isScheduled = Nothing, paymentInstrument = Nothing})

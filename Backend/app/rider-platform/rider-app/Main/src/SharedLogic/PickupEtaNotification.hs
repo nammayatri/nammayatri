@@ -38,7 +38,6 @@ import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
 import qualified SharedLogic.CorporateShuttle.Config as ShuttleConfig
 import qualified SharedLogic.CorporateShuttle.Planning as Planning
 import SharedLogic.JobScheduler
-import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import Storage.Beam.SchedulerJob ()
 import Storage.ConfigPilot.Config.RideRelatedNotificationConfig (RideRelatedNotificationConfigDimensions (..))
@@ -52,8 +51,8 @@ data PickupRoute = PickupRoute
 -- | The trip category's PICKUP_ETA rows (a row's timeDiff is its threshold); none, no ETA notifications.
 getEtaNotifications :: Id DMOC.MerchantOperatingCity -> Maybe TripCategory -> Flow [DRN.RideRelatedNotificationConfig]
 getEtaNotifications cityId tripCategory =
-  filter ((> 0) . thresholdSec) . SN.forTripCategory tripCategory
-    <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = cityId.getId, timeDiffEvent = Just DRN.PICKUP_ETA}) Nothing
+  filter ((> 0) . thresholdSec)
+    <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = cityId.getId, timeDiffEvent = Just DRN.PICKUP_ETA, tripCategory}) Nothing
 
 -- | Starts the ride's ETA job once, when its driver is activated (a shuttle run's ride is shared by its seats).
 startPickupEtaJob :: DRB.Booking -> Id DRide.BPPRide -> Flow ()
