@@ -50,6 +50,7 @@ apis:
         type: RideListRes
   - GET:
       endpoint: /rideinfo/{rideId}
+      s2sAccessible: true
       name: GetRideInfo
       appServerHandler: custom
       auth: ApiAuthV2
@@ -103,6 +104,7 @@ apis:
         type: GetRoutesResp
   - POST:
       endpoint: /sync
+      s2sAccessible: true
       name: PostRideSyncMultiple
       auth: ApiAuthV2
       request:

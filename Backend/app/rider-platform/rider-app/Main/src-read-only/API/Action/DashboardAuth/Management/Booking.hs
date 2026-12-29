@@ -14,7 +14,7 @@ import qualified Domain.Action.Dashboard.Booking
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortOn)
+import EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
@@ -32,7 +32,11 @@ type PostBookingCancelAllStuck =
     "RIDER_MANAGEMENT/BOOKING/POST_BOOKING_CANCEL_ALL_STUCK"
     :> API.Types.RiderPlatform.Management.Booking.PostBookingCancelAllStuck
 
-type PostBookingSyncMultiple = DashboardUserAuth 'APP_BACKEND_MANAGEMENT "RIDER_MANAGEMENT/BOOKING/POST_BOOKING_SYNC_MULTIPLE" :> API.Types.RiderPlatform.Management.Booking.PostBookingSyncMultiple
+type PostBookingSyncMultiple =
+  DashboardUserAuthS2S
+    'APP_BACKEND_MANAGEMENT
+    "RIDER_MANAGEMENT/BOOKING/POST_BOOKING_SYNC_MULTIPLE"
+    :> API.Types.RiderPlatform.Management.Booking.PostBookingSyncMultiple
 
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
 handler merchantId city = postBookingCancelAllStuck merchantId city :<|> postBookingSyncMultiple merchantId city

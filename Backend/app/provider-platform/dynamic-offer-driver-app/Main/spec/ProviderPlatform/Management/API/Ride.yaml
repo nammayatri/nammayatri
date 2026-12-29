@@ -153,6 +153,7 @@ apis:
               type: RideListResV2
   - POST: # MultipleRideEndAPI
       endpoint: /end
+      s2sAccessible: true
       name: PostRideEndMultiple
       auth: ApiAuthV2
       request:
