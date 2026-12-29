@@ -7,6 +7,8 @@ module Storage.Queries.JourneyLegMapping where
 import qualified Domain.Types.Journey
 import qualified Domain.Types.JourneyLeg
 import qualified Domain.Types.JourneyLegMapping
+import qualified Domain.Types.Merchant
+import qualified Domain.Types.MerchantOperatingCity
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -26,7 +28,10 @@ createMany = traverse_ create
 findAllLegsMappingByJourneyId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Journey.Journey -> (Kernel.Prelude.Bool -> m [Domain.Types.JourneyLegMapping.JourneyLegMapping])))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+  Kernel.Prelude.Bool ->
+  m [Domain.Types.JourneyLegMapping.JourneyLegMapping]
 findAllLegsMappingByJourneyId limit offset journeyId isDeleted = do
   findAllWithOptionsKV
     [ Se.And
@@ -41,7 +46,9 @@ findAllLegsMappingByJourneyId limit offset journeyId isDeleted = do
 findByJourneyIdAndSequenceNumber ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
-  (Kernel.Prelude.Int -> (Kernel.Prelude.Bool -> m (Maybe Domain.Types.JourneyLegMapping.JourneyLegMapping)))
+  Kernel.Prelude.Int ->
+  Kernel.Prelude.Bool ->
+  m (Maybe Domain.Types.JourneyLegMapping.JourneyLegMapping)
 findByJourneyIdAndSequenceNumber journeyId sequenceNumber isDeleted = do
   findOneWithKV
     [ Se.And
@@ -54,15 +61,39 @@ findByJourneyIdAndSequenceNumber journeyId sequenceNumber isDeleted = do
 findByJourneyLegId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m (Maybe Domain.Types.JourneyLegMapping.JourneyLegMapping)
 findByJourneyLegId journeyLegId = do findOneWithKV [Se.Is Beam.journeyLegId $ Se.Eq (Kernel.Types.Id.getId journeyLegId)]
 
-updateIsDeleted :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> (Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m ())
+updateIsDeleted :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Bool -> Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg -> m ()
 updateIsDeleted isDeleted journeyLegId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.isDeleted isDeleted, Se.Set Beam.updatedAt _now] [Se.Is Beam.journeyLegId $ Se.Eq (Kernel.Types.Id.getId journeyLegId)]
 
+updateJourneyAndLegDetailsById ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Bool ->
+  Kernel.Types.Id.Id Domain.Types.Journey.Journey ->
+  Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg ->
+  Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.JourneyLegMapping.JourneyLegMapping ->
+  m ()
+updateJourneyAndLegDetailsById isDeleted journeyId journeyLegId merchantId merchantOperatingCityId sequenceNumber id = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.isDeleted isDeleted,
+      Se.Set Beam.journeyId (Kernel.Types.Id.getId journeyId),
+      Se.Set Beam.journeyLegId (Kernel.Types.Id.getId journeyLegId),
+      Se.Set Beam.merchantId (Kernel.Types.Id.getId merchantId),
+      Se.Set Beam.merchantOperatingCityId (Kernel.Types.Id.getId merchantOperatingCityId),
+      Se.Set Beam.sequenceNumber sequenceNumber,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateJourneyLegId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.JourneyLeg.JourneyLeg ->
-  (Kernel.Types.Id.Id Domain.Types.JourneyLegMapping.JourneyLegMapping -> m ())
+  Kernel.Types.Id.Id Domain.Types.JourneyLegMapping.JourneyLegMapping ->
+  m ()
 updateJourneyLegId journeyLegId id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.journeyLegId (Kernel.Types.Id.getId journeyLegId), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
