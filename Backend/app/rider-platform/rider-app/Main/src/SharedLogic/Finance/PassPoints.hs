@@ -37,9 +37,11 @@ module SharedLogic.Finance.PassPoints
     reverseSettled,
     reverseGrant,
     grantUnspent,
+    movePurse,
   )
 where
 
+import qualified Data.Map.Strict as Map
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -543,10 +545,9 @@ findGrant pointsAccountId termId =
 
 -- | True total ever credited to this purse, summed off the ledger's own posted grants -- not
 -- recomputed from today's bonus config, which can disagree with what a term actually posted once
--- the config has since changed (a backfill, an edited bonus, ...). Bounded by the term count: one
--- grant entry per term, unlike the purse's redemption history, which is unbounded.
+-- the config has since changed (a backfill, an edited bonus, ...).
 --
--- Read through a cache: a miss costs one primary read per term, and this sits on the pass list.
+-- Read through a cache, and a miss is one bulk read for every term: this sits on the pass list.
 grantedPointsTotal ::
   (BeamFlow.BeamFlow m r, Redis.HedisFlow m r) =>
   Text ->
@@ -562,7 +563,12 @@ grantedPointsTotal merchantId personId purchasedPassId termIds = do
       total <-
         findPointsAccount merchantId personId >>= \case
           Nothing -> pure 0
-          Just pointsAcc -> sum <$> mapM (fmap (maybe 0 (.amount)) . findGrant pointsAcc.id) termIds
+          Just pointsAcc -> do
+            entries <-
+              filter LedgerService.entryMovedMoney
+                <$> withMasterReads (QLedgerExtra.findByReferenceTypesAndReferenceIds [onePassGrantRefType] (map (.getId) termIds))
+            let entriesByTerm = Map.fromListWith (<>) [(entry.referenceId, [entry]) | entry <- entries]
+            pure . sum $ mapMaybe (fmap (.amount) . liveGrant pointsAcc.id) (Map.elems entriesByTerm)
       void . withTryCatch "PassPoints:grantedPointsTotal:cacheWrite" $
         Redis.setExp key total availablePointsCacheTtl
       pure total

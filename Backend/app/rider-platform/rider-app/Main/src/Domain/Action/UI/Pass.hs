@@ -1358,21 +1358,11 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         Just maxTrips -> Just $ max 0 (maxTrips - fromMaybe 0 purchasedPass.usedTripCount)
         Nothing -> Nothing
 
-  liveTerms <-
-    sortOn (\p -> (p.startDate, Down (fromMaybe maxBound p.availableTripCount)))
-      <$> QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus
-        Nothing
-        Nothing
-        purchasedPass.id
-        [DPurchasedPass.Active, DPurchasedPass.PreBooked]
-        today
-  let mbLivePayment = listToMaybe liveTerms
-  (mbPayment, mbLatestPayment) <-
-    case mbLivePayment of
-      Just live -> pure (Just live, Just live)
-      Nothing -> do
-        payments <- sortOn (Down . (.endDate)) <$> QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
-        pure (find ((== DPurchasedPass.Expired) . (.status)) payments, listToMaybe payments)
+  let liveTerms =
+        sortOn (\p -> (p.startDate, Down (fromMaybe maxBound p.availableTripCount))) $
+          filter (\p -> p.status `elem` [DPurchasedPass.Active, DPurchasedPass.PreBooked] && p.endDate >= today) paymentsByStartDate
+      mbLivePayment = listToMaybe liveTerms
+      mbPayment = mbLivePayment <|> (listToMaybe . sortOn (Down . (.endDate)) . filter ((== DPurchasedPass.Expired) . (.status))) allPayments
   mbOverridePass <- maybe (pure Nothing) CQPass.findById (mbPayment >>= (.passId))
   mbBenefit <- case (mbPayment, mbOverridePass) of
     (Just payment, Just overridePass) -> FRFSPassOverride.benefitForPayment payment overridePass
@@ -1411,7 +1401,7 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
           Just primary ->
             filter (\t -> hasDateOverlap (t.startDate, t.endDate) (primary.startDate, primary.endDate)) (drop 1 liveTerms)
   overlappingPassEntities <- buildPurchasedPassPaymentAPIEntities overlappingTerms
-  mbOnePass <- buildOnePassAPIEntity purchasedPass
+  mbOnePass <- buildOnePassAPIEntity purchasedPass allPayments
   return $
     PassAPI.PurchasedPassAPIEntity
       { id = purchasedPass.id,
@@ -2727,18 +2717,18 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
 buildOnePassAPIEntity ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r) =>
   DPurchasedPass.PurchasedPass ->
+  -- | Every payment of this pass, which the caller has already read.
+  [DPurchasedPassPayment.PurchasedPassPayment] ->
   m (Maybe PassAPI.OnePassAPIEntity)
-buildOnePassAPIEntity purchasedPass = do
-  mbConfig <- onePassConfigForPass purchasedPass
+buildOnePassAPIEntity purchasedPass allTerms = do
+  mbConfig <- onePassConfigFromPayments allTerms
   case mbConfig of
     Nothing -> pure Nothing
     Just config -> do
       availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable purchasedPass.merchantId.getId purchasedPass.personId purchasedPass.merchantOperatingCityId purchasedPass.id
-      allTerms <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
       -- Off the ledger's own posted grants, not recomputed from today's bonus config: a term's
       -- config can change after it was granted (a backfill, an edited bonus, ...), and only the
-      -- ledger still knows what actually landed. Bounded by the term count, unlike the purse's
-      -- unbounded redemption history.
+      -- ledger still knows what actually landed.
       -- Only unpaid terms are skipped: a term that left Active (refund pending or failed) still has
       -- its points in the purse until the grant is reversed.
       let neverGrantedStatuses = [DPurchasedPass.Pending, DPurchasedPass.Failed]
@@ -2761,15 +2751,7 @@ buildOnePassAPIEntity purchasedPass = do
 -- Shared
 -- ---------------------------------------------------------------------------
 
--- | The One Pass config of a pass, if it is one.
-onePassConfigForPass ::
-  (CacheFlow m r, EsqDBFlow m r) =>
-  DPurchasedPass.PurchasedPass ->
-  m (Maybe FRFSPassOverride.PointsBenefitConfig)
-onePassConfigForPass purchasedPass =
-  QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id >>= onePassConfigFromPayments
-
--- | 'onePassConfigForPass' for a caller that already holds the pass's payments.
+-- | The One Pass config of a pass, given its payments, if it is one.
 onePassConfigFromPayments ::
   (CacheFlow m r, EsqDBFlow m r) =>
   [DPurchasedPassPayment.PurchasedPassPayment] ->
