@@ -136,13 +136,13 @@ onePassSweep Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
         -- an operator-cancel's own reversal (FRFSCancel.hs) failed and left this marker set.
         reverseOwed <-
           if booking.status == DFRFSTicketBookingStatus.COUNTER_CANCELLED
-            then FRFSPassOverride.hasPendingPointsRefund booking.searchId
+            then FRFSPassOverride.hasPendingPointsRefund booking.id
             else pure True
         if not reverseOwed
           then void . withTryCatch "OnePassSweep:release" $ OnePass.releaseRedemption booking "One Pass sweep: booking ended without a ticket"
           else
             withTryCatch "OnePassSweep:reverse" (OnePass.reverseRedemption booking "One Pass sweep: booking ended without a ticket") >>= \case
-              Right (Right ()) -> when (booking.status == DFRFSTicketBookingStatus.COUNTER_CANCELLED) $ FRFSPassOverride.clearPendingPointsRefund booking.searchId
+              Right (Right ()) -> when (booking.status == DFRFSTicketBookingStatus.COUNTER_CANCELLED) $ FRFSPassOverride.clearPendingPointsRefund booking.id
               _ -> pure ()
         pure (settled, released + 1, skipped)
       -- Still in flight, or stuck past every window it had. Past the window it is stranded, and the
