@@ -463,6 +463,7 @@ getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcI
           verificationStatus = DCommon.castVerificationStatus doc.verificationStatus,
           rejectReason = doc.rejectReason,
           documentImageId = getId <$> doc.documentImageId,
+          rcId = getId <$> doc.rcId,
           createdAt = doc.createdAt,
           updatedAt = doc.updatedAt
         }

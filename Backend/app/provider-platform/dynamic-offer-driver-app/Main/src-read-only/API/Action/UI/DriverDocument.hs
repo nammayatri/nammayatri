@@ -47,9 +47,19 @@ type API =
     :> Get
          '[JSON]
          API.Types.ProviderPlatform.Management.DriverRegistration.GetDocumentResponse
+    :<|> TokenAuth
+    :> "driver"
+    :> "document"
+    :> "list"
+    :> QueryParam
+         "rcNumber"
+         Kernel.Prelude.Text
+    :> Get
+         '[JSON]
+         API.Types.ProviderPlatform.Management.DriverRegistration.DocumentsListResponse
 
 handler :: Environment.FlowServer API
-handler = postDriverDocumentRegister :<|> getDriverDocumentGet
+handler = postDriverDocumentRegister :<|> getDriverDocumentGet :<|> getDriverDocumentList
 
 postDriverDocumentRegister ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -70,3 +80,12 @@ getDriverDocumentGet ::
   Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.DriverRegistration.EntityType ->
   Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.GetDocumentResponse
 getDriverDocumentGet auth entityId docType entityType = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverDocument.getDriverDocumentGet (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) entityId docType entityType
+
+getDriverDocumentList ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Environment.FlowHandler API.Types.ProviderPlatform.Management.DriverRegistration.DocumentsListResponse
+getDriverDocumentList auth rcNumber = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverDocument.getDriverDocumentList (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) rcNumber

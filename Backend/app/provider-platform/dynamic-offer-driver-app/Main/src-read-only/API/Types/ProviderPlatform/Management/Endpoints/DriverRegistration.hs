@@ -140,6 +140,7 @@ data CommonDocumentItem = CommonDocumentItem
     verificationStatus :: Dashboard.Common.VerificationStatus,
     rejectReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     documentImageId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    rcId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }
