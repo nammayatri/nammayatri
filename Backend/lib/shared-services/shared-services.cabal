@@ -140,6 +140,7 @@ library
       IssueManagement.Tools.UtilsTH
       IssueManagement.Utils.Html
       IssueManagement.Utils.RemoteFile
+      LoginLimit.Counters
       MerchantDocuments.Domain.Action.UI.MerchantDocument
       MerchantDocuments.Domain.Types.Common
       MerchantDocuments.Storage.BeamFlow

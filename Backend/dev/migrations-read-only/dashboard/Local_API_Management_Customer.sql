@@ -44,3 +44,12 @@
 -- ("execute: Empty query"). A DO block is used rather than SELECT because the
 -- runner executes statements with `execute`, which refuses a result set.
 DO $$ BEGIN NULL; END $$;
+
+
+------- SQL updates -------
+
+-- {"api":"GetCustomerLoginLimit","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.role_capability (role_id, capability_id) VALUES ( '37947162-3b5d-4ed6-bcac-08841be1534d', 'city-operations.login_limit.read' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostCustomerLoginLimitReset","migration":"localAccessForRoleId","param":"37947162-3b5d-4ed6-bcac-08841be1534d","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.role_capability (role_id, capability_id) VALUES ( '37947162-3b5d-4ed6-bcac-08841be1534d', 'city-operations.login_limit.write' ) ON CONFLICT DO NOTHING;

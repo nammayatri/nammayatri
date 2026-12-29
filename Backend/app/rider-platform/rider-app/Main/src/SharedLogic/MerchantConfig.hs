@@ -32,6 +32,7 @@ module SharedLogic.MerchantConfig
     isIPWhitelisted,
     updateCustomerAuthCountersByPhone,
     checkAuthLimitExceededByPhone,
+    mkPhoneAuthCounterKey,
   )
 where
 

@@ -144,7 +144,39 @@ apis:
         type: BulkApplyCustomerOfferReq
       response:
         type: "[BulkApplyCustomerOfferRes]"
+  - GET:
+      endpoint: /{customerId}/loginLimit
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      response:
+        type: LoginLimitStatusRes
+      migrate:
+        capability: city-operations.login_limit.read
+  - POST:
+      endpoint: /{customerId}/loginLimit/reset
+      auth: ApiAuthV2
+      params:
+        customerId: Id Customer
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.login_limit.write
 types:
+  LoginLimitKind:
+    - enum: "PHONE_LIMIT_1, PHONE_LIMIT_2, OTP_REQUEST_LIMIT, OTP_VERIFY_LIMIT"
+  LoginLimitPeriod:
+    - enum: "PER_SECOND, PER_MINUTE, PER_HOUR, PER_DAY, PER_MONTH, PER_YEAR"
+  LoginLimitInfo:
+    - kind: LoginLimitKind
+    - used: Int
+    - maxAllowed: Int
+    - blocked: Bool
+    - resetsAt: Maybe UTCTime
+    - periodType: LoginLimitPeriod
+    - periodValue: Int
+  LoginLimitStatusRes:
+    - limits: "[LoginLimitInfo]"
   CustomerListRes:
     - totalItems: Int # for backward compatibility
     - summary: Summary

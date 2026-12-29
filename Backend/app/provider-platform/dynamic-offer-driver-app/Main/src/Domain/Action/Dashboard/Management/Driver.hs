@@ -14,6 +14,8 @@
 
 module Domain.Action.Dashboard.Management.Driver
   ( getDriverDocumentsInfo,
+    getDriverLoginLimit,
+    postDriverLoginLimitReset,
     getDriverAadhaarInfo,
     getDriverAadhaarInfobyMobileNumber,
     getDriverLoginOtp,
@@ -166,6 +168,7 @@ import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Beckn.Context as Context
 import qualified Kernel.Types.Documents as Documents
 import Kernel.Types.Id
+import qualified Kernel.Types.SlidingWindowCounters as SWT
 import Kernel.Utils.Common
 import Kernel.Utils.Validation (runRequestValidation)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
@@ -175,6 +178,7 @@ import qualified Lib.Yudhishthira.Flow.Dashboard as Yudhishthira
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified Lib.Yudhishthira.Types.NammaTagV2 as Fields
+import qualified LoginLimit.Counters as LoginLimit
 import SharedLogic.Allocator
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.DeleteDriver as DeleteDriver
@@ -2384,3 +2388,64 @@ buildLinkedRcItem merchantId certificate = do
         hasMoreDrivers = length associations > maxLinkedDriversPerRc,
         drivers = mapMaybe buildLinkedDriver linkedDriverIds
       }
+
+findDriverForLoginLimit :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Flow (DP.Person, [(Common.LoginLimitKind, Text, SWT.SlidingWindowOptions, Int)])
+findDriverForLoginLimit merchantShortId opCity reqDriverId = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+  let personId = cast @Common.Driver @DP.Person reqDriverId
+  driver <- B.runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  unless (merchant.id == driver.merchantId && merchantOpCityId == driver.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
+  let phoneLimits = case (.hash) <$> driver.mobileNumber >>= LoginLimit.phoneHashText of
+        Nothing -> []
+        Just phoneHash ->
+          [ (kind, DReg.mkPhoneAuthCounterKey merchantOpCityId.getId windowTag phoneHash, window, threshold)
+            | (kind, windowTag, Just window, Just threshold) <-
+                [ (Common.PHONE_LIMIT_1, "W1", transporterConfig.authPhoneNumberCountWindow1, transporterConfig.authPhoneNumberCountThreshold1),
+                  (Common.PHONE_LIMIT_2, "W2", transporterConfig.authPhoneNumberCountWindow2, transporterConfig.authPhoneNumberCountThreshold2)
+                ]
+          ]
+  pure (driver, phoneLimits)
+
+getDriverLoginLimit :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Flow Common.LoginLimitStatusRes
+getDriverLoginLimit merchantShortId opCity reqDriverId = do
+  (driver, phoneLimits) <- findDriverForLoginLimit merchantShortId opCity reqDriverId
+  options <- asks (.apiRateLimitOptions)
+  phoneUsage <- forM phoneLimits $ \(kind, key, window, threshold) ->
+    mkLoginLimitInfo kind <$> LoginLimit.readPhoneLimit key window threshold
+  requestUsage <- LoginLimit.readOtpLimit (DReg.authHitsCountKey driver) options
+  verifyUsage <- LoginLimit.readOtpLimit (DReg.verifyHitsCountKey driver.id) options
+  pure $
+    Common.LoginLimitStatusRes
+      { limits = phoneUsage <> [mkLoginLimitInfo Common.OTP_REQUEST_LIMIT requestUsage, mkLoginLimitInfo Common.OTP_VERIFY_LIMIT verifyUsage]
+      }
+
+postDriverLoginLimitReset :: ShortId DM.Merchant -> Context.City -> Id Common.Driver -> Flow APISuccess
+postDriverLoginLimitReset merchantShortId opCity reqDriverId = do
+  (driver, phoneLimits) <- findDriverForLoginLimit merchantShortId opCity reqDriverId
+  forM_ phoneLimits $ \(_, key, window, _) -> LoginLimit.resetPhoneLimit key window
+  LoginLimit.resetOtpLimit (DReg.authHitsCountKey driver)
+  LoginLimit.resetOtpLimit (DReg.verifyHitsCountKey driver.id)
+  logTagInfo "dashboard -> resetDriverLoginLimit : " driver.id.getId
+  pure Success
+
+mkLoginLimitInfo :: Common.LoginLimitKind -> LoginLimit.LimitUsage -> Common.LoginLimitInfo
+mkLoginLimitInfo kind usage =
+  Common.LoginLimitInfo
+    { kind = kind,
+      used = usage.used,
+      maxAllowed = usage.maxAllowed,
+      blocked = usage.blocked,
+      resetsAt = usage.resetsAt,
+      periodType = maybe Common.PER_SECOND castLoginLimitPeriod usage.periodType,
+      periodValue = usage.periodValue
+    }
+
+castLoginLimitPeriod :: SWT.PeriodType -> Common.LoginLimitPeriod
+castLoginLimitPeriod = \case
+  SWT.Minutes -> Common.PER_MINUTE
+  SWT.Hours -> Common.PER_HOUR
+  SWT.Days -> Common.PER_DAY
+  SWT.Months -> Common.PER_MONTH
+  SWT.Years -> Common.PER_YEAR

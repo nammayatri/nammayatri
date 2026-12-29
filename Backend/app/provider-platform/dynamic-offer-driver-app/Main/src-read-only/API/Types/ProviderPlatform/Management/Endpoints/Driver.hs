@@ -405,6 +405,40 @@ data LinkedVehicleInfo = LinkedVehicleInfo
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data LoginLimitInfo = LoginLimitInfo
+  { kind :: LoginLimitKind,
+    used :: Kernel.Prelude.Int,
+    maxAllowed :: Kernel.Prelude.Int,
+    blocked :: Kernel.Prelude.Bool,
+    resetsAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    periodType :: LoginLimitPeriod,
+    periodValue :: Kernel.Prelude.Int
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data LoginLimitKind
+  = PHONE_LIMIT_1
+  | PHONE_LIMIT_2
+  | OTP_REQUEST_LIMIT
+  | OTP_VERIFY_LIMIT
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data LoginLimitPeriod
+  = PER_SECOND
+  | PER_MINUTE
+  | PER_HOUR
+  | PER_DAY
+  | PER_MONTH
+  | PER_YEAR
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data LoginLimitStatusRes = LoginLimitStatusRes {limits :: [LoginLimitInfo]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data MembershipFeeCreateReq = MembershipFeeCreateReq
   { driverId :: Kernel.Prelude.Text,
     firstName :: Kernel.Prelude.Text,
@@ -1000,6 +1034,10 @@ type PostDriverAssociationChange =
 
 type PostDriverMembershipFeeCreate = "membershipFee" :> "create" :> ReqBody '[JSON] MembershipFeeCreateReq :> Post '[JSON] Kernel.External.Payment.Interface.Types.CreateOrderResp
 
+type GetDriverLoginLimit = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "loginLimit" :> Get '[JSON] LoginLimitStatusRes
+
+type PostDriverLoginLimitReset = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "loginLimit" :> "reset" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
 data DriverUserActionType
   = GET_DRIVER_DOCUMENTS_INFO
   | POST_DRIVER_PERSON_NUMBERS
@@ -1066,6 +1104,8 @@ data DriverUserActionType
   | GET_DRIVER_COURT_RECORD_REPORT
   | POST_DRIVER_ASSOCIATION_CHANGE
   | POST_DRIVER_MEMBERSHIP_FEE_CREATE
+  | GET_DRIVER_LOGIN_LIMIT
+  | POST_DRIVER_LOGIN_LIMIT_RESET
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
