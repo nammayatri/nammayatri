@@ -69,7 +69,6 @@ import qualified Domain.Types.VehicleRegistrationCertificate as DVRC
 import Environment
 import qualified EulerHS.Language as L
 import EulerHS.Types (base64Decode, base64Encode)
-import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Verification.Interface as VI
 import Kernel.Prelude
 import Kernel.ServantMultipart
@@ -90,7 +89,6 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
 import qualified SharedLogic.DriverOnboarding.VehicleImageGridVerification as VehicleImageGrid
-import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverRCAssociation as QDRCA
@@ -416,7 +414,6 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
         unless (uploaderRole `elem` allowedRoles) $
           throwError (InvalidRequesterRole $ show uploaderRole)
   when (isJust validationStatus && imageType == DVC.ProfilePhoto) $ checkIfGenuineReq merchantId req
-  org <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   storedExtension <- checkUploadedContent transporterConfig imageType image fileExtension
   let rcDependentDocuments = [DVC.VehiclePUC, DVC.VehiclePermit, DVC.VehicleInsurance, DVC.VehicleFitnessCertificate, DVC.VehicleNOC, DVC.VehicleBack, DVC.VehicleBackInterior, DVC.VehicleFront, DVC.VehicleFrontInterior, DVC.VehicleRight, DVC.VehicleLeft, DVC.Odometer, DVC.InspectionHub]
@@ -441,10 +438,7 @@ validateImageHandler isDashboard mbUploaderRole mbDocConfigs (personId, _, merch
   let images = filter ((\txnId -> isNothing txnId || (txnId /= workflowTransactionId)) . (.workflowTransactionId)) allImages
   unless isDashboard $ do
     let onboardingTryLimit = transporterConfig.onboardingTryLimit
-    when (length images > onboardingTryLimit * bool 1 2 (imageType == DVC.AadhaarCard || imageType == DVC.DriverLicense)) $ do
-      -- not needed now
-      driverPhone <- mapM decrypt person.mobileNumber
-      notifyErrorToSupport person org.id merchantOpCityId driverPhone org.name ((.failureReason) <$> images)
+    when (length images > onboardingTryLimit * bool 1 2 (imageType == DVC.AadhaarCard || imageType == DVC.DriverLicense)) $
       throwError (ImageValidationExceedLimit personId.getId)
 
   -- WorkflowTransactionId is used only in case of hyperverge request
