@@ -328,6 +328,7 @@ data FavouriteBusConfig = FavouriteBusConfig
     cardEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     liveEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxArrivalAlerts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxFavouriteRoutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxRoutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxShardsPerRoute :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,

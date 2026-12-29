@@ -103,7 +103,7 @@ mkBackendHandle merchantId mocId ctx =
               },
       getSavedLocations = \auth ->
         runBot "getSavedLocations" $ do
-          res <- DSavedReqLocation.getSavedReqLocations (Id auth.personId)
+          res <- DSavedReqLocation.getSavedReqLocations (Id auth.personId) Nothing
           pure (map toBotSavedLocation res.list),
       searchPlaces = \_auth query mBias ->
         runBot "searchPlaces" $ do
@@ -259,7 +259,7 @@ mkBackendHandle merchantId mocId ctx =
         runBot "replaceSavedLocation" $ do
           let riderId = Id auth.personId
           old <- QSavedReqLocation.findAllByRiderIdAndTag riderId loc.tag
-          void $ DSavedReqLocation.deleteSavedReqLocation riderId loc.tag
+          void $ DSavedReqLocation.deleteSavedReqLocation riderId loc.tag Nothing
           res <- try @_ @SomeException $ DSavedReqLocation.createSavedReqLocation riderId (toCreateSavedReq loc)
           case res of
             Right _ -> pure ()
@@ -498,8 +498,8 @@ mkSearchLoc p =
 toCreateSavedReq :: BotSavedLocation -> DSavedReqLocation.CreateSavedReqLocationReq
 toCreateSavedReq loc =
   DSavedReqLocation.CreateSavedReqLocationReq
-    { lat = loc.lat,
-      lon = loc.lon,
+    { lat = Just loc.lat,
+      lon = Just loc.lon,
       street = Nothing,
       door = Nothing,
       city = loc.city,
@@ -508,12 +508,15 @@ toCreateSavedReq loc =
       building = loc.building,
       areaCode = Nothing,
       area = loc.area,
-      tag = loc.tag,
+      tag = Just loc.tag,
       placeId = loc.placeId,
       ward = Nothing,
       isMoved = Nothing,
       locationName = Nothing,
-      preferredServiceTierType = Nothing
+      preferredServiceTierType = Nothing,
+      kind = Nothing,
+      routeCode = Nothing,
+      fromStopCode = Nothing
     }
 
 toBotSavedLocation :: DSRL.SavedReqLocationAPIEntity -> BotSavedLocation
