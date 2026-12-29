@@ -42,21 +42,37 @@ verify (Base64 privateKey) msg signatureBs =
       signature = Ed25519.signature signatureBs
    in Crypto.eitherCryptoError $ Ed25519.verify <$> pk <*> pure (TE.encodeUtf8 msg) <*> signature
 
-generateQR :: (MonadTime m, MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DIRECTConfig -> TicketPayload -> m Text
-generateQR config ticket = do
-  let secretKey = config.cipherKey
-      qrData = ticket.ticketNumber <> "," <> ticket.fromRouteProviderCode <> "," <> ticket.toRouteProviderCode <> "," <> show ticket.adultQuantity <> "," <> show ticket.childQuantity <> "," <> ticket.vehicleTypeProviderCode <> "," <> show ticket.ticketAmount.getMoney <> "," <> maybe "" show ticket.otpCode <> "," <> maybe "" (\otpCode -> qrColorHex !! (otpCode `mod` length qrColorHex)) ticket.otpCode <> "," <> ticket.expiry <> "," <> maybe "" show ticket.refreshAt <> "," <> fromMaybe "" ticket.fleetNo <> "," <> fromMaybe "" (T.intercalate "|" <$> ticket.seatLabels)
-  signature <- sign secretKey qrData & fromEitherM (\err -> InternalError $ "Failed to encrypt: " <> show err)
-  return $ (TE.decodeUtf8 $ Base64.encode signature) <> "," <> qrData
-
-decodeQR :: (MonadTime m, MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DIRECTConfig -> Text -> m TicketPayload
+ 
 decodeQR config signatureAndQrData = do
+  when (T.null (T.strip signatureAndQrData)) $
+    throwError (InvalidRequest "QR data cannot be empty")
+
   let secretKey = config.cipherKey
-  signature <- Base64.decode (TE.encodeUtf8 $ T.takeWhile (/= ',') signatureAndQrData) & fromEitherM (\err -> InternalError $ "Failed to decode signature to base64: " <> show err)
-  let qrData = T.drop 1 $ T.dropWhile (/= ',') signatureAndQrData
-  isVerified <- verify secretKey qrData signature & fromEitherM (\err -> InternalError $ "Failed to decrypt: " <> show err)
-  unless isVerified $ throwError (InvalidRequest "Invalid QR data")
-  let fields = T.strip <$> T.splitOn "," qrData
+      (signatureText, commaAndQrData) = T.breakOn "," signatureAndQrData
+
+  when (T.null signatureText || T.null commaAndQrData) $
+    throwError (InvalidRequest "Malformed QR data")
+
+  signature <-
+    Base64.decode (TE.encodeUtf8 signatureText)
+      & fromEitherM
+        (\_ -> InvalidRequest "Invalid QR signature encoding")
+
+  let qrData = T.drop 1 commaAndQrData
+
+  when (T.null (T.strip qrData)) $
+    throwError (InvalidRequest "QR payload cannot be empty")
+
+  isVerified <-
+    verify secretKey qrData signature
+      & fromEitherM
+        (\err -> InternalError $ "Failed to decrypt: " <> show err)
+
+  unless isVerified $
+    throwError (InvalidRequest "Invalid QR data")
+
+  -- Keep the existing field parsing and TicketPayload construction
+  -- below this point unchanged.
 
   -- helper
   let atMay' i = if length fields > i then Just (fields !! i) else Nothing
