@@ -33,7 +33,8 @@ findByBookingId bookingId = do findOneWithKV [Se.And [Se.Is Beam.bookingId $ Se.
 findByMerchantIdAndOperatingCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.FRFSTicketBookingFeedback.FRFSTicketBookingFeedback])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.FRFSTicketBookingFeedback.FRFSTicketBookingFeedback]
 findByMerchantIdAndOperatingCityId merchantId merchantOperatingCityId = do
   findAllWithKV
     [ Se.And
@@ -45,7 +46,11 @@ findByMerchantIdAndOperatingCityId merchantId merchantOperatingCityId = do
 updateByBookingId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ()))))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking ->
+  m ()
 updateByBookingId isFareAccepted feedbackDetails driverRating fleetRating bookingId = do
   _now <- getCurrentTime
   updateOneWithKV

@@ -25,7 +25,9 @@ createMany = traverse_ create
 findByRouteAndStopCode ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.FRFSFarePolicy.FRFSFarePolicy ->
-  (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> m (Maybe Domain.Types.FRFSRouteStopStageFare.FRFSRouteStopStageFare)))
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Text ->
+  m (Maybe Domain.Types.FRFSRouteStopStageFare.FRFSRouteStopStageFare)
 findByRouteAndStopCode farePolicyId routeCode stopCode = do
   findOneWithKV
     [ Se.And
@@ -38,7 +40,9 @@ findByRouteAndStopCode farePolicyId routeCode stopCode = do
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.FRFSFarePolicy.FRFSFarePolicy ->
-  (Kernel.Prelude.Text -> (Kernel.Prelude.Text -> m (Maybe Domain.Types.FRFSRouteStopStageFare.FRFSRouteStopStageFare)))
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Text ->
+  m (Maybe Domain.Types.FRFSRouteStopStageFare.FRFSRouteStopStageFare)
 findByPrimaryKey farePolicyId routeCode stopCode = do
   findOneWithKV
     [ Se.And

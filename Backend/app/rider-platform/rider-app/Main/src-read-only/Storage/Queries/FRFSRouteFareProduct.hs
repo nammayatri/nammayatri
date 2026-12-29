@@ -26,7 +26,8 @@ createMany = traverse_ create
 findByRouteCode ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig -> m [Domain.Types.FRFSRouteFareProduct.FRFSRouteFareProduct])
+  Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig ->
+  m [Domain.Types.FRFSRouteFareProduct.FRFSRouteFareProduct]
 findByRouteCode routeCode integratedBppConfigId = do
   findAllWithKV
     [ Se.And
@@ -38,7 +39,8 @@ findByRouteCode routeCode integratedBppConfigId = do
 findByRouteCodeAndVehicleServiceTierId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Types.Id.Id Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier -> m (Maybe Domain.Types.FRFSRouteFareProduct.FRFSRouteFareProduct))
+  Kernel.Types.Id.Id Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier ->
+  m (Maybe Domain.Types.FRFSRouteFareProduct.FRFSRouteFareProduct)
 findByRouteCodeAndVehicleServiceTierId routeCode vehicleServiceTierId = do
   findOneWithKV
     [ Se.And
