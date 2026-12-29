@@ -49,6 +49,9 @@ data DisplayTagLabel = DisplayTagLabel {label :: Kernel.Prelude.Text, language :
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets DisplayTagLabel where
+  hideSecrets = Kernel.Prelude.identity
+
 data DisplayTagUpsertReq = DisplayTagUpsertReq
   { entityType :: Domain.Types.DisplayTag.DisplayTagEntityType,
     isNew :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

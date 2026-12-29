@@ -22,6 +22,9 @@ data NotificationType
   deriving stock (Show, Eq, Ord, Read, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets NotificationType where
+  hideSecrets = Kernel.Prelude.identity
+
 data NotifyRideInfoRequest = NotifyRideInfoRequest {notificationType :: NotificationType, rideId :: Kernel.Types.Id.Id Domain.Types.Ride.Ride}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

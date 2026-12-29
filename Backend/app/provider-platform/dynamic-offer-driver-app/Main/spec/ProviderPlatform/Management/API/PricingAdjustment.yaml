@@ -110,20 +110,17 @@ types:
     - validTill: Maybe UTCTime
     - reason: Text
     - createdBy: Maybe Text
-    - derive: "'HideSecrets"
   PricingAdjustmentRes:
     - adjustmentId: Id FareAdjustment
     - status: PricingAdjustmentStatus
   PricingAdjustmentStatusReq:
     - status: PricingAdjustmentStatus
-    - derive: "'HideSecrets"
   PricingAdjustmentPreviewReq:
     - vehicleServiceTier: ServiceTierType
     - baseFareScalePct: Maybe Double
     - perKmRateScalePct: Maybe Double
     - perMinRateScalePct: Maybe Double
     - congestionScalePct: Maybe Double
-    - derive: "'HideSecrets"
   PricingAdjustmentSnapshot:
     - baseFare: HighPrecMoney
     - firstPerKmRate: HighPrecMoney

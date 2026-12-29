@@ -57,15 +57,24 @@ data CancellationConsequenceRowAPI = CancellationConsequenceRowAPI
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets CancellationConsequenceRowAPI where
+  hideSecrets = Kernel.Prelude.identity
+
 data ChargeRateAPI
   = FixedRateAPIEntity Kernel.Types.Common.HighPrecMoney
   | PercentageRateAPIEntity Kernel.Types.Common.HighPrecMoney
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets ChargeRateAPI where
+  hideSecrets = Kernel.Prelude.identity
+
 data CoinDeductionAPI = CoinDeductionAPI {coins :: Kernel.Prelude.Int, expirySeconds :: Kernel.Prelude.Maybe Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CoinDeductionAPI where
+  hideSecrets = Kernel.Prelude.identity
 
 data CommissionAndTaxAPI = CommissionAndTaxAPI
   { taxPercentage :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
@@ -78,6 +87,9 @@ data CommissionAndTaxAPI = CommissionAndTaxAPI
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CommissionAndTaxAPI where
+  hideSecrets = Kernel.Prelude.identity
 
 data CreateCancellationConsequenceReq = CreateCancellationConsequenceReq {row :: CancellationConsequenceRowAPI}
   deriving stock (Generic)
@@ -95,6 +107,9 @@ data DeductionAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets DeductionAPIEntity where
+  hideSecrets = Kernel.Prelude.identity
+
 data FaultRuleRegistryEntryAPI = FaultRuleRegistryEntryAPI {name :: Kernel.Prelude.Text, description :: Kernel.Prelude.Text, active :: Kernel.Prelude.Bool}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -107,12 +122,18 @@ data FixedMoneyAPI = FixedMoneyAPI {amount :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FixedMoneyAPI where
+  hideSecrets = Kernel.Prelude.identity
+
 data MoneyDeductionAPI
   = FixedMoneyAPIEntity FixedMoneyAPI
   | PercentageMoneyAPIEntity PercentageMoneyAPI
   | MatchBookingDepositAPIEntity
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets MoneyDeductionAPI where
+  hideSecrets = Kernel.Prelude.identity
 
 data PercentageMoneyAPI = PercentageMoneyAPI
   { percentage :: Kernel.Types.Common.HighPrecMoney,
@@ -121,6 +142,9 @@ data PercentageMoneyAPI = PercentageMoneyAPI
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets PercentageMoneyAPI where
+  hideSecrets = Kernel.Prelude.identity
 
 data UpdateCancellationConsequenceReq = UpdateCancellationConsequenceReq {rowId :: Kernel.Types.Id.Id Dashboard.Common.CancellationConsequenceMatrix, row :: CancellationConsequenceRowAPI}
   deriving stock (Generic)

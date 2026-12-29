@@ -31,7 +31,6 @@ types:
     - startsAt: UTCTime
     - endsAt: Maybe UTCTime
     - displayOrder: Int
-    - derive: "'HideSecrets"
 
   CreateCampaignResp:
     - campaignId: Id RewardCampaign
@@ -50,7 +49,6 @@ types:
     - startsAt: Maybe UTCTime
     - endsAt: Maybe UTCTime
     - displayOrder: Maybe Int
-    - derive: "'HideSecrets"
 
   CreateCohortReq:
     - name: Text
@@ -63,7 +61,6 @@ types:
     - presentation: Maybe Value
     - maxUnlocksPerCohort: Maybe Int
     - unlockResetPeriod: Maybe UnlockResetPeriod
-    - derive: "'HideSecrets"
 
   CreateCohortResp:
     - cohortId: Id RewardCohort
@@ -79,14 +76,12 @@ types:
     - presentation: Maybe Value
     - maxUnlocksPerCohort: Maybe Int
     - unlockResetPeriod: Maybe UnlockResetPeriod
-    - derive: "'HideSecrets"
 
   UploadCodesResp:
     - uploadBatchId: Text
 
   SetStatusReq:
     - newStatus: CampaignStatus
-    - derive: "'HideSecrets"
 
   CohortCount:
     - cohortId: Id RewardCohort
@@ -163,7 +158,6 @@ types:
     - cohortId: Maybe (Id RewardCohort)
     - eligibilityJsonLogic: Maybe Value
     - context: Maybe RewardContext
-    - derive: "'HideSecrets"
 
   ValidateCohortEligibilityResp:
     - eligible: Bool

@@ -276,6 +276,7 @@ let defaultConfigs =
         , _extraDefaultFields = extraDefaultFields
         , _defaultCachedQueryKeyPrefix = "providerDashboard"
         , _cacheFlowType = None Text
+        , _extraPiiFieldNames = [] : List Text
         }
       , _defaultImports = defaultImports
       , _defaultTypeImportMapper = defaultTypeImportMapper

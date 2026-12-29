@@ -127,7 +127,6 @@ types:
 
   TranslationUpsertReq:
     - entries: [TranslationUpsertEntry]
-    - derive: "'HideSecrets"
 
   TranslationUpsertEntry:
     - key: Text

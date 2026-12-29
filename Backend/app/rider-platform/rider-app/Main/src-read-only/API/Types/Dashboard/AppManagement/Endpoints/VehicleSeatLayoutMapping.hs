@@ -35,6 +35,9 @@ data VehicleSeatLayoutMappingUpsertEntry = VehicleSeatLayoutMappingUpsertEntry
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets VehicleSeatLayoutMappingUpsertEntry where
+  hideSecrets = Kernel.Prelude.identity
+
 data VehicleSeatLayoutMappingUpsertReq = VehicleSeatLayoutMappingUpsertReq {entries :: [VehicleSeatLayoutMappingUpsertEntry]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

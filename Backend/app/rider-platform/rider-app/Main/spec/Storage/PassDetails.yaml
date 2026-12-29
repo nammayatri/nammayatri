@@ -11,7 +11,6 @@ imports:
   LatLong: Kernel.External.Maps.Types
   LatLngV2: Kernel.External.Maps.Google.MapsClient.Types
   EncryptedHashedField: Kernel.External.Encryption
-  DbHash: Kernel.External.Encryption
 
 PassDetails:
   tableName: pass_details
@@ -75,28 +74,14 @@ PassDetails:
     routePairs: Maybe Value
     address: Maybe Value
 
-  beamFields:
-    aadharNo:
-      aadharNoEncrypted: Maybe Text
-      aadharNoHash: Maybe DbHash
-    guardianMobileNumber:
-      guardianMobileNumberEncrypted: Maybe Text
-      guardianMobileNumberHash: Maybe DbHash
-
   fromTType:
     routePairs: |-
       fromMaybe [] ((\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< routePairs)|E
     address: |-
       ((\val -> case Data.Aeson.fromJSON val of Data.Aeson.Success x -> Just x; Data.Aeson.Error _ -> Nothing) =<< address)|E
-    aadharNo: EncryptedHashed <$> (Encrypted <$> aadharNoEncrypted) <*> aadharNoHash|E
-    guardianMobileNumber: EncryptedHashed <$> (Encrypted <$> guardianMobileNumberEncrypted) <*> guardianMobileNumberHash|E
   toTType:
     routePairs: Just (Kernel.Prelude.toJSON routePairs)|E
     address: (Kernel.Prelude.toJSON <$> address)|E
-    aadharNoEncrypted: (aadharNo <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    aadharNoHash: (aadharNo <&> Kernel.External.Encryption.hash)|E
-    guardianMobileNumberEncrypted: (guardianMobileNumber <&> unEncrypted . Kernel.External.Encryption.encrypted)|E
-    guardianMobileNumberHash: (guardianMobileNumber <&> Kernel.External.Encryption.hash)|E
 
   constraints:
     id: PrimaryKey
@@ -106,10 +91,6 @@ PassDetails:
   sqlType:
     address: jsonb
     routePairs: jsonb
-    aadharNoEncrypted: character varying(255)
-    aadharNoHash: bytea
-    guardianMobileNumberEncrypted: character varying(255)
-    guardianMobileNumberHash: bytea
 
   queries:
     findById:

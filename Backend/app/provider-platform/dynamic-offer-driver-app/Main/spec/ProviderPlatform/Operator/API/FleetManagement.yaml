@@ -141,15 +141,12 @@ types:
     - fleetOwnerId: Maybe (Id Person) # the fleet the OTP was sent for; empty when the number has several and one has to be picked
     - name: "Maybe !Text"
     - fleets: Maybe [FleetToLink] # set when no OTP was sent: the fleets to pick from, to be sent back as fleetId
-    - derive: "'HideSecrets"
   FleetToLink:
     - fleetOwnerId: Id Person
     - name: "!Text"
-    - derive: "'HideSecrets"
   FleetOwnerVerifyOtpReq:
     - fleetOwnerId: Id Person
     - otp: Text
-    - derive: "'HideSecrets"
   FleetMemberAssociationCreateReq:
     - fleetMemberId: Text
     - fleetOwnerId: Text
@@ -159,4 +156,3 @@ types:
     - parentGroupCode: Maybe Text
     - groupCode: Maybe Text
     - order: Maybe Int
-    - derive: "'HideSecrets"

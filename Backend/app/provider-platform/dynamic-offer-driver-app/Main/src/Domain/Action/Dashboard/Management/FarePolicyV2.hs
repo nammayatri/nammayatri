@@ -37,6 +37,8 @@ module Domain.Action.Dashboard.Management.FarePolicyV2
 where
 
 import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as Common
+import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as FPV2InterCityDetails (FPV2InterCityDetails (..))
+import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as FPV2Policy (FPV2Policy (..))
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as DPM
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
@@ -101,6 +103,7 @@ import qualified Storage.Queries.FarePolicy.FarePolicyAmbulanceDetailsSlab as QF
 import qualified Storage.Queries.FarePolicyChangeRequest as QFPCR
 import qualified Storage.Queries.FareProduct as QFareProduct
 import qualified Storage.Queries.FareProductExtra as QFareProductExtra
+import qualified Tools.Encryption
 import qualified Tools.Fields as Fields
 
 --------------------------------------------------------------------------------
@@ -316,7 +319,7 @@ keepStateEntryPermitCharges :: Common.FPV2Policy -> Common.FPV2Policy -> Common.
 keepStateEntryPermitCharges stored requested = case (stored.farePolicyDetails, requested.farePolicyDetails) of
   (Common.FPV2InterCity storedDetails, Common.FPV2InterCity requestedDetails)
     | isNothing requestedDetails.stateEntryPermitChargesByState ->
-      (requested {Common.farePolicyDetails = Common.FPV2InterCity requestedDetails {Common.stateEntryPermitChargesByState = storedDetails.stateEntryPermitChargesByState}} :: Common.FPV2Policy)
+      requested {FPV2Policy.farePolicyDetails = Common.FPV2InterCity requestedDetails {FPV2InterCityDetails.stateEntryPermitChargesByState = storedDetails.stateEntryPermitChargesByState}}
   _ -> requested
 
 -- inline cancellation policy: always mint a NEW row and re-point the policy;
@@ -764,7 +767,10 @@ sendCoverageAlerts merchantOpCity before after actor = do
   unless (null activated && null deactivated) $
     fork "farePolicyV2 coverage alert email" $ do
       subscriptions <- QFAS.findAllByMerchantOperatingCityId merchantOpCity.id
-      let recipients = [s.email | s <- subscriptions, s.alertType == DFAS.AREA_VEHICLES]
+      recipients <-
+        mapM
+          (Tools.Encryption.decryptWithFallback . (.email))
+          [s | s <- subscriptions, s.alertType == DFAS.AREA_VEHICLES]
       if null recipients
         then logInfo $ "coverage changed in " <> show merchantOpCity.city <> " but no AREA_VEHICLES subscribers"
         else do
@@ -795,30 +801,39 @@ getFarePolicyV2AlertsSubscriptions :: ShortId DM.Merchant -> Context.City -> Flo
 getFarePolicyV2AlertsSubscriptions merchantShortId opCity = do
   (_, merchantOpCity) <- resolveCity merchantShortId opCity
   subscriptions <- QFAS.findAllByMerchantOperatingCityId merchantOpCity.id
-  pure $
-    Common.FPV2SubscriptionListRes
-      { subscriptions =
-          map
-            (\s -> Common.FPV2Subscription {email = s.email, alertType = DCommon.AREA_VEHICLES, subscribedBy = s.subscribedBy, createdAt = s.createdAt})
-            subscriptions
-      }
+  apiSubscriptions <-
+    forM subscriptions $ \s -> do
+      email <- Tools.Encryption.decryptWithFallback s.email
+      pure $
+        Common.FPV2Subscription
+          { email = email,
+            alertType = DCommon.AREA_VEHICLES,
+            subscribedBy = s.subscribedBy,
+            createdAt = s.createdAt
+          }
+  pure $ Common.FPV2SubscriptionListRes {subscriptions = apiSubscriptions}
 
 postFarePolicyV2AlertsSubscribe :: ShortId DM.Merchant -> Context.City -> Common.FPV2SubscriptionReq -> Flow APISuccess
 postFarePolicyV2AlertsSubscribe merchantShortId opCity req = do
   (merchant, merchantOpCity) <- resolveCity merchantShortId opCity
   let email = T.toLower (T.strip req.email)
   unless ("@" `T.isInfixOf` email) $ throwError (InvalidRequest "invalid email address")
-  existing <- QFAS.findAllByMerchantOperatingCityId merchantOpCity.id
+  matching <-
+    QFAS.findAllByMerchantOperatingCityIdAndAlertTypeAndEmail
+      merchantOpCity.id
+      DFAS.AREA_VEHICLES
+      email
   -- idempotent: an existing identical subscription is a no-op
-  unless (any (\s -> s.email == email && s.alertType == DFAS.AREA_VEHICLES) existing) $ do
+  when (null matching) $ do
     subscriptionId <- generateGUID
     now <- getCurrentTime
+    encryptedEmail <- Tools.Encryption.encryptWithFallback email
     QFAS.create
       DFAS.FareAlertSubscription
         { id = subscriptionId,
           merchantId = merchant.id,
           merchantOperatingCityId = merchantOpCity.id,
-          email,
+          email = encryptedEmail,
           alertType = DFAS.AREA_VEHICLES,
           subscribedBy = email,
           createdAt = now,
@@ -830,8 +845,12 @@ postFarePolicyV2AlertsUnsubscribe :: ShortId DM.Merchant -> Context.City -> Comm
 postFarePolicyV2AlertsUnsubscribe merchantShortId opCity req = do
   (_, merchantOpCity) <- resolveCity merchantShortId opCity
   let email = T.toLower (T.strip req.email)
-  existing <- QFAS.findAllByMerchantOperatingCityId merchantOpCity.id
-  forM_ (filter (\s -> s.email == email && s.alertType == DFAS.AREA_VEHICLES) existing) $ \s ->
+  matching <-
+    QFAS.findAllByMerchantOperatingCityIdAndAlertTypeAndEmail
+      merchantOpCity.id
+      DFAS.AREA_VEHICLES
+      email
+  forM_ matching $ \s ->
     QFAS.deleteById s.id
   pure Success
 

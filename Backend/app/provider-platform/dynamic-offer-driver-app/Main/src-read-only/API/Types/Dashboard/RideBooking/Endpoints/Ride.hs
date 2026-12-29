@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -13,6 +14,7 @@ import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -34,15 +36,17 @@ data BookingWithVehicleAndPhoneReq = BookingWithVehicleAndPhoneReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data BookingWithVehicleAndPhoneTReq = BookingWithVehicleAndPhoneTReq {countryCode :: Kernel.Prelude.Text, endRideForDriver :: Kernel.Prelude.Bool, endRideForVehicle :: Kernel.Prelude.Bool}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets BookingWithVehicleAndPhoneReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets BookingWithVehicleAndPhoneReq = BookingWithVehicleAndPhoneTReq
+  hideSecrets (BookingWithVehicleAndPhoneReq {..}) = (BookingWithVehicleAndPhoneTReq {..})
 
 newtype BookingWithVehicleAndPhoneRes = BookingWithVehicleAndPhoneRes {driverId :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets BookingWithVehicleAndPhoneRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data CancelRideReq = CancelRideReq {reasonCode :: Dashboard.Common.Booking.CancellationReasonCode, additionalInfo :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)

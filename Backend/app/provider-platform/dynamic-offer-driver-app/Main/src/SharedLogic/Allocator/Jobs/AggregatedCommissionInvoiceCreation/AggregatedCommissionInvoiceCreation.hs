@@ -48,7 +48,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QPerson
-import Tools.Encryption (decryptWithDefault)
+import Tools.Encryption (decryptWithFallback)
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -170,9 +170,8 @@ resolveRecipientInfo ::
 resolveRecipientInfo BeckInvoice.FLEET_OWNER recipientId = do
   mbFoi <- QFOI.findByPrimaryKey (Id recipientId)
   forM mbFoi $ \f -> do
-    -- GSTIN/PAN live in the encrypted columns; the *Dec fields map to legacy plaintext columns, which are always written as NULL.
-    gstin <- decryptWithDefault f.gstNumber f.gstNumberDec
-    pan <- decryptWithDefault f.panNumber f.panNumberDec
+    gstin <- mapM decryptWithFallback f.gstNumber
+    pan <- mapM decryptWithFallback f.panNumber
     pure
       RecipientInfo
         { riName = f.fleetName,

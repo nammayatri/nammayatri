@@ -54,7 +54,6 @@ types:
     - mkDuesToAmount: Maybe HighPrecMoney
     - mkDuesToAmountWithCurrency: Maybe PriceAPIEntity
     - subscribed: Maybe Bool
-    - derive: "'HideSecrets"
   DriverFeeInfoToUpdate:
     - driverFeeId: "!Text"
     - mkManualDue: Maybe Bool
@@ -76,5 +75,4 @@ types:
     - overlayKey: Maybe Text
     - messageId: Maybe Text
     - minWalletAmount: Maybe HighPrecMoney
-    - derive: "'HideSecrets"
 

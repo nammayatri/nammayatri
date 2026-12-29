@@ -192,6 +192,9 @@ data RewardContext = RewardContext
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets RewardContext where
+  hideSecrets = Kernel.Prelude.identity
+
 data SetStatusReq = SetStatusReq {newStatus :: Dashboard.Common.Rewards.CampaignStatus.CampaignStatus}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

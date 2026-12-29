@@ -20,6 +20,9 @@ data TransferResolveAction
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets TransferResolveAction where
+  hideSecrets = Kernel.Prelude.identity
+
 data TransferResolveReq = TransferResolveReq {action :: TransferResolveAction, reason :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

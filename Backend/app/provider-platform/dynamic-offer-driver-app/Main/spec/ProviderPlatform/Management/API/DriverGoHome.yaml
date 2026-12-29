@@ -44,7 +44,7 @@ types:
     - lon: Double
     - address: Text
     - tag: Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [address]
   GetHomeLocationsRes:
     - recordType: Type
     - type: "[DriverHomeLocationAPIEntity]"
@@ -58,4 +58,3 @@ types:
     - driverGoHomeRequestId: Maybe (Id DriverGoHomeRequest)
     - isOnRide: Bool
     - goHomeReferenceTime: UTCTime
-    - derive: "'HideSecrets"

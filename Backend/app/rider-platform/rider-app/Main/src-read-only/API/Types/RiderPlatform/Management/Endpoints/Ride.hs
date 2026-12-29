@@ -38,6 +38,9 @@ data BookingCancelledReq = BookingCancelledReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets BookingCancelledReq where
+  hideSecrets = Kernel.Prelude.identity
+
 data BookingStatus
   = UPCOMING
   | UPCOMING_6HRS
@@ -73,6 +76,9 @@ data CancellationStage
   | OnAssign
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CancellationStage where
+  hideSecrets = Kernel.Prelude.identity
 
 data EstimateBreakup = EstimateBreakup {title :: Kernel.Prelude.Text, price :: EstimateBreakupPrice}
   deriving stock (Generic)
@@ -129,6 +135,9 @@ instance Kernel.Types.HideSecrets.HideSecrets MultipleRideCancelReq where
 newtype MultipleRideItem = MultipleRideItem {rideId :: Kernel.Types.Id.Id Dashboard.Common.Ride}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets MultipleRideItem where
+  hideSecrets = Kernel.Prelude.identity
 
 newtype MultipleRideSyncReq = MultipleRideSyncReq {rides :: [MultipleRideItem]}
   deriving stock (Generic)

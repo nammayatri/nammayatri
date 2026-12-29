@@ -31,6 +31,9 @@ data SeatDef = SeatDef
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets SeatDef where
+  hideSecrets = Kernel.Prelude.identity
+
 data SeatLayoutDetailResp = SeatLayoutDetailResp
   { columns :: Kernel.Prelude.Int,
     id :: Kernel.Types.Id.Id Domain.Types.SeatLayout.SeatLayout,

@@ -86,7 +86,6 @@ types:
     id: Id RecurringTrip
     approve: Bool
     note: "Maybe !Text"
-    derive: "'HideSecrets"
 
 apis:
   - GET:

@@ -29,6 +29,9 @@ data RefundComponentItem = RefundComponentItem {component :: Domain.Types.FareBr
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets RefundComponentItem where
+  hideSecrets = Kernel.Prelude.identity
+
 data RefundRequestInfoResp = RefundRequestInfoResp
   { orderId :: Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder,
     rideId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Ride.Ride),
@@ -111,9 +114,6 @@ data RefundRequestRespondResp = RefundRequestRespondResp
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets RefundRequestRespondResp where
-  hideSecrets = Kernel.Prelude.identity
 
 type GetPaymentRefundRequestList =
   "refundRequest" :> "list" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int

@@ -1,0 +1,18 @@
+title = "nammayatri"
+
+[extend]
+useDefault = true
+
+# The generated audit instance writes
+#   type ReqWithoutSecrets FPV2AmbulanceSlab = FPV2AmbulanceSlabT
+# generic-api-key sees "Secret" in that name and treats the type on the
+# right as a key. The equation is a type name, so this one line is ignored.
+[[rules]]
+id = "generic-api-key"
+
+  [[rules.allowlists]]
+  description = "ReqWithoutSecrets equations name a Haskell type"
+  regexTarget = "line"
+  regexes = [
+    '''^\s*type ReqWithoutSecrets\s+[A-Za-z][A-Za-z0-9_]*\s*=\s*[A-Za-z][A-Za-z0-9_]*\s*$''',
+  ]

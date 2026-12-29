@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -14,6 +15,7 @@ import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Common
 import qualified Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import qualified Kernel.Types.Time
@@ -26,9 +28,15 @@ data FPV2AllowedTripDistanceBounds = FPV2AllowedTripDistanceBounds {minAllowedTr
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2AllowedTripDistanceBounds where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2AmbulanceDetails = FPV2AmbulanceDetails {slabs :: [FPV2AmbulanceSlab]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2AmbulanceDetails where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2AmbulanceSlab = FPV2AmbulanceSlab
   { vehicleAge :: Kernel.Types.Time.Months,
@@ -42,11 +50,17 @@ data FPV2AmbulanceSlab = FPV2AmbulanceSlab
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2AmbulanceSlab where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2BoothCharge
   = BoothChargeFixed Kernel.Types.Common.HighPrecMoney
   | BoothChargePercentage Kernel.Prelude.Double
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2BoothCharge where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2BulkReplaceItem = FPV2BulkReplaceItem {farePolicyId :: Kernel.Types.Id.Id Dashboard.Common.FarePolicy, issues :: [FPV2ValidationIssue], diff :: [FPV2FieldDiff]}
   deriving stock (Generic)
@@ -76,9 +90,15 @@ data FPV2CancellationFarePolicy = FPV2CancellationFarePolicy
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2CancellationFarePolicy where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2CardCharge = FPV2CardCharge {perDistanceUnitMultiplier :: Kernel.Prelude.Maybe Kernel.Prelude.Double, fixed :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2CardCharge where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2ChangeRequest = FPV2ChangeRequest
   { requestId :: Kernel.Types.Id.Id Dashboard.Common.FarePolicyChangeRequest,
@@ -119,6 +139,9 @@ data FPV2ConditionalCharge = FPV2ConditionalCharge
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2ConditionalCharge where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2ConditionalChargeCategory
   = SAFETY_PLUS_CHARGES
   | NYREGULAR_SUBSCRIPTION_CHARGE
@@ -130,11 +153,17 @@ data FPV2ConditionalChargeCategory
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2ConditionalChargeCategory where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2CongestionChargeMultiplier
   = BaseFareAndExtraDistanceFare Kernel.Types.Common.Centesimal
   | ExtraDistanceFare Kernel.Types.Common.Centesimal
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2CongestionChargeMultiplier where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2CreateProductReq = FPV2CreateProductReq
   { serviceTier :: Dashboard.Common.ServiceTierType,
@@ -174,6 +203,9 @@ data FPV2DriverExtraFeeBounds = FPV2DriverExtraFeeBounds
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2DriverExtraFeeBounds where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2FareBreakupItem = FPV2FareBreakupItem {title :: Kernel.Prelude.Text, amount :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
@@ -239,9 +271,15 @@ data FPV2FareChargeComponent
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2FareChargeComponent where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2FareChargeConfig = FPV2FareChargeConfig {value :: Kernel.Prelude.Text, appliesOn :: [FPV2FareChargeComponent]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2FareChargeConfig where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2FarePolicyDetails
   = FPV2Progressive FPV2ProgressiveDetails
@@ -252,6 +290,9 @@ data FPV2FarePolicyDetails
   | FPV2SharedRoute FPV2SharedRouteDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2FarePolicyDetails where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2FarePolicyType
   = Progressive
@@ -289,13 +330,22 @@ data FPV2InterCityDetails = FPV2InterCityDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2InterCityDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2InterCityPerKmRateSection = FPV2InterCityPerKmRateSection {startDistance :: Kernel.Types.Common.Meters, perKmRate :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2InterCityPerKmRateSection where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2NightShiftBounds = FPV2NightShiftBounds {nightShiftStart :: Kernel.Prelude.TimeOfDay, nightShiftEnd :: Kernel.Prelude.TimeOfDay}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2NightShiftBounds where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2NightShiftCharge
   = ProgressiveNightShiftCharge Kernel.Prelude.Float
@@ -303,9 +353,15 @@ data FPV2NightShiftCharge
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2NightShiftCharge where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2PerExtraKmRateSection = FPV2PerExtraKmRateSection {startDistance :: Kernel.Types.Common.Meters, perExtraKmRate :: Kernel.Types.Common.HighPrecMoney, baseFareDepreciation :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2PerExtraKmRateSection where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2PerMinRateDurationBasis
   = TotalDuration
@@ -313,13 +369,22 @@ data FPV2PerMinRateDurationBasis
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2PerMinRateDurationBasis where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2PerMinRateSection = FPV2PerMinRateSection {rideDurationInMin :: Kernel.Prelude.Int, perMinRate :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2PerMinRateSection where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2PickupCharges = FPV2PickupCharges {pickupChargesMin :: Kernel.Types.Common.HighPrecMoney, pickupChargesMax :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2PickupCharges where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2PlatformFeeCharge
   = ProgressivePlatformFee Kernel.Types.Common.HighPrecMoney
@@ -327,9 +392,15 @@ data FPV2PlatformFeeCharge
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2PlatformFeeCharge where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2PlatformFeeInfo = FPV2PlatformFeeInfo {platformFeeCharge :: FPV2PlatformFeeCharge, cgst :: Kernel.Prelude.Double, sgst :: Kernel.Prelude.Double}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2PlatformFeeInfo where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2PlatformFeeMethod
   = Subscription
@@ -340,6 +411,9 @@ data FPV2PlatformFeeMethod
   | PlanBased
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2PlatformFeeMethod where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2Policy = FPV2Policy
   { farePolicyDetails :: FPV2FarePolicyDetails,
@@ -389,6 +463,9 @@ data FPV2Policy = FPV2Policy
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2Policy where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2PolicyRes = FPV2PolicyRes
   { farePolicyId :: Kernel.Types.Id.Id Dashboard.Common.FarePolicy,
@@ -441,6 +518,9 @@ data FPV2PricingSlab = FPV2PricingSlab
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2PricingSlab where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2ProductListItem = FPV2ProductListItem
   { fareProductId :: Kernel.Types.Id.Id Dashboard.Common.FareProduct,
     farePolicyId :: Kernel.Types.Id.Id Dashboard.Common.FarePolicy,
@@ -476,6 +556,9 @@ data FPV2ProgressiveDetails = FPV2ProgressiveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2ProgressiveDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2RemoveProductReq = FPV2RemoveProductReq {reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text, requestedBy :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -501,9 +584,15 @@ data FPV2RentalDetails = FPV2RentalDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2RentalDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2RentalDistanceBuffer = FPV2RentalDistanceBuffer {rideDuration :: Kernel.Types.Common.Seconds, bufferKms :: Kernel.Prelude.Int, bufferMeters :: Kernel.Prelude.Int}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2RentalDistanceBuffer where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2ReplaceReq = FPV2ReplaceReq {policy :: FPV2Policy}
   deriving stock (Generic)
@@ -520,11 +609,17 @@ data FPV2Replacement = FPV2Replacement {farePolicyId :: Kernel.Types.Id.Id Dashb
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2Replacement where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2ReturnFee
   = ReturnFeeFixed Kernel.Types.Common.HighPrecMoney
   | ReturnFeePercentage Kernel.Prelude.Double
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2ReturnFee where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2SampleTrip = FPV2SampleTrip
   { distance :: Kernel.Types.Common.Meters,
@@ -535,11 +630,17 @@ data FPV2SampleTrip = FPV2SampleTrip
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2SampleTrip where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2SchedulingCharge
   = ProgressiveSchedulingCharge Kernel.Prelude.Double
   | ConstantSchedulingCharge Kernel.Types.Common.HighPrecMoney
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2SchedulingCharge where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2SearchSource
   = ALL
@@ -547,6 +648,9 @@ data FPV2SearchSource
   | MOBILE_APP
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2SearchSource where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2SharedRouteDetails = FPV2SharedRouteDetails
   { baseFare :: Kernel.Types.Common.HighPrecMoney,
@@ -565,9 +669,15 @@ data FPV2SharedRouteDetails = FPV2SharedRouteDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2SharedRouteDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2SharedRouteOccupancyDiscount = FPV2SharedRouteOccupancyDiscount {minSeatsSold :: Kernel.Prelude.Int, discountPercentage :: Kernel.Prelude.Double}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2SharedRouteOccupancyDiscount where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2Slab = FPV2Slab
   { startDistance :: Kernel.Types.Common.Meters,
@@ -579,13 +689,22 @@ data FPV2Slab = FPV2Slab
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2Slab where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2SlabsDetails = FPV2SlabsDetails {slabs :: [FPV2Slab]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2SlabsDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2StateEntryPermitCharge = FPV2StateEntryPermitCharge {state :: Kernel.Types.Beckn.Context.IndianState, charge :: Kernel.Types.Common.HighPrecMoney}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2StateEntryPermitCharge where
+  hideSecrets = Kernel.Prelude.identity
 
 data FPV2Subscription = FPV2Subscription {email :: Kernel.Prelude.Text, alertType :: Dashboard.Common.FPV2AlertType, subscribedBy :: Kernel.Prelude.Text, createdAt :: Kernel.Prelude.UTCTime}
   deriving stock (Generic)
@@ -599,8 +718,13 @@ data FPV2SubscriptionReq = FPV2SubscriptionReq {email :: Kernel.Prelude.Text, al
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+newtype FPV2SubscriptionTReq = FPV2SubscriptionTReq {alertType :: Dashboard.Common.FPV2AlertType}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets FPV2SubscriptionReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets FPV2SubscriptionReq = FPV2SubscriptionTReq
+  hideSecrets (FPV2SubscriptionReq {..}) = (FPV2SubscriptionTReq {..})
 
 data FPV2TripPreview = FPV2TripPreview
   { distance :: Kernel.Types.Common.Meters,
@@ -640,9 +764,15 @@ data FPV2WaitingCharge
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FPV2WaitingCharge where
+  hideSecrets = Kernel.Prelude.identity
+
 data FPV2WaitingChargeInfo = FPV2WaitingChargeInfo {freeWaitingTime :: Kernel.Types.Common.Minutes, waitingCharge :: FPV2WaitingCharge}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets FPV2WaitingChargeInfo where
+  hideSecrets = Kernel.Prelude.identity
 
 type GetFarePolicyV2List =
   "list" :> QueryParam "tripCategory" Dashboard.Common.TripCategory :> QueryParam "area" Lib.Types.SpecialLocation.Area

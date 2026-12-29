@@ -24,6 +24,12 @@ importPackageOverrides:
 # city-operations.support_refund.* capabilities, checked in the handler on top of the endpoint's capability.
 module: SupportRefund
 
+hideSecretsMapping:
+  - ProofUploadReq: ProofUploadTReq
+  - RefundForm: RefundForm
+  - SaveDraftReq: SaveDraftReq
+  - SubmitReq: SubmitReq
+
 types:
   # How an approval step stands, worked out from the request and its events. WAITING: a later
   # step, not active until the one before it is approved.
@@ -186,14 +192,11 @@ types:
     - holdOverride: Maybe Bool # TL step only: turn the hold on or off; needs holdOverrideReason
     - holdOverrideReason: Maybe Text
     - seenUpdatedAt: Maybe UTCTime # updatedAt of the request the approver was looking at; refused if it has changed since
-    - derive: "'HideSecrets"
   ReasonReq:
     - reason: Text
-    - derive: "'HideSecrets"
   MarkPaidReq:
     - utr: Maybe Text # the payment reference, when it is known
     - paidOn: Maybe UTCTime # none: now
-    - derive: "'HideSecrets"
   StatusRes:
     - requestId: "!Text"
     - status: SupportRefundStatus

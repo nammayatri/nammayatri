@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -11,6 +12,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import Kernel.Utils.TH
 import Servant
@@ -126,6 +128,9 @@ data TdsFileInput = TdsFileInput {fileName :: Kernel.Prelude.Text, sizeBytes :: 
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets TdsFileInput where
+  hideSecrets = Kernel.Prelude.identity
+
 data TdsFileIssue
   = INVALID_NAME
   | NOT_PDF
@@ -178,6 +183,9 @@ data TdsQuarter
   | Q4
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets TdsQuarter where
+  hideSecrets = Kernel.Prelude.identity
 
 data TdsQuarterState
   = QS_UPCOMING
@@ -252,8 +260,13 @@ data TdsRetryReq = TdsRetryReq {email :: Kernel.Prelude.Maybe Kernel.Prelude.Tex
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+newtype TdsRetryTReq = TdsRetryTReq {saveToProfile :: Kernel.Prelude.Bool}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets TdsRetryReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets TdsRetryReq = TdsRetryTReq
+  hideSecrets (TdsRetryReq {..}) = (TdsRetryTReq {..})
 
 data TdsSummaryResp = TdsSummaryResp {financialYear :: Kernel.Prelude.Text, quarters :: [TdsQuarterSummary]}
   deriving stock (Generic)

@@ -21,6 +21,9 @@ data CTAButtonReq = CTAButtonReq {label :: Kernel.Prelude.Text, url :: Kernel.Pr
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets CTAButtonReq where
+  hideSecrets = Kernel.Prelude.identity
+
 data CommunicationChannelType
   = CH_PUSH
   | CH_SMS
@@ -30,12 +33,18 @@ data CommunicationChannelType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets CommunicationChannelType where
+  hideSecrets = Kernel.Prelude.identity
+
 data CommunicationContentTypeEnum
   = CONTENT_TEXT
   | CONTENT_IMAGE
   | CONTENT_VIDEO
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CommunicationContentTypeEnum where
+  hideSecrets = Kernel.Prelude.identity
 
 data CommunicationDeliveryStatusType
   = DLV_PENDING
@@ -52,6 +61,9 @@ data CommunicationDomainType
   | COMM_GENERAL
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CommunicationDomainType where
+  hideSecrets = Kernel.Prelude.identity
 
 data CommunicationInfoResponse = CommunicationInfoResponse
   { id :: Kernel.Types.Id.Id Dashboard.Common.Communication,
@@ -120,6 +132,9 @@ data CommunicationMessageStatus
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets CommunicationMessageStatus where
+  hideSecrets = Kernel.Prelude.identity
+
 data CommunicationRoleType
   = ROLE_DRIVER
   | ROLE_FLEET_OWNER
@@ -127,6 +142,9 @@ data CommunicationRoleType
   | ROLE_ADMIN
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CommunicationRoleType where
+  hideSecrets = Kernel.Prelude.identity
 
 data CommunicationStatusType
   = CS_DRAFT

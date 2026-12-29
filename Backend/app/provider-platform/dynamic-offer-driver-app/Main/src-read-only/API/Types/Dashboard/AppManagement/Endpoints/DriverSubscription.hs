@@ -32,9 +32,15 @@ data DriverFeeInfoToUpdate = DriverFeeInfoToUpdate
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets DriverFeeInfoToUpdate where
+  hideSecrets = Kernel.Prelude.identity
+
 data InvoiceInfoToUpdate = InvoiceInfoToUpdate {invoiceId :: Kernel.Prelude.Text, driverFeeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text, invoiceStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets InvoiceInfoToUpdate where
+  hideSecrets = Kernel.Prelude.identity
 
 data SendSmsReq = SendSmsReq
   { channel :: Domain.Types.MerchantMessage.MediaChannel,

@@ -244,14 +244,13 @@ types:
     - url: Text
   RadarReplyReq:
     - body: Text
-    - derive: "'HideSecrets"
   # RadarReplyReq plus the sender, filled from the verified session by the
   # DashboardAuth handler (see appServerHandler: custom).
   RadarReplyByUserReq:
     - body: Text
     - senderEmail: Text
     - senderName: Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [senderEmail]
   RadarKV:
     - key: Text
     - value: Text
@@ -266,7 +265,6 @@ types:
     - body: Text
     - context: [RadarKV]
     - attachmentFileIds: [Text]
-    - derive: "'HideSecrets"
   # RadarCreateTicketReq plus the sender, filled from the verified session by
   # the DashboardAuth handler (see appServerHandler: custom).
   RadarCreateTicketByUserReq:
@@ -282,7 +280,7 @@ types:
     - attachmentFileIds: [Text]
     - senderEmail: Text
     - senderName: Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [senderEmail]
   RadarCreateTicketRes:
     - ticketId: Text
     - xyneId: Text
@@ -290,14 +288,11 @@ types:
     - fileBase64: Text
     - mimeType: Text
     - fileName: Text
-    - derive: "'HideSecrets"
   RadarUploadRes:
     - fileId: Text
   RadarUpdateStatusReq:
     - stageName: Text
-    - derive: "'HideSecrets"
   RadarCsatReq:
     - rating: Text
     - score: Int
     - comment: Maybe Text
-    - derive: "'HideSecrets"

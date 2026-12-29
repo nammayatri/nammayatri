@@ -51,9 +51,15 @@ data DuplicateCoinsConfigsReq = DuplicateCoinsConfigsReq {entriesId :: Kernel.Ty
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets DuplicateCoinsConfigsReq where
+  hideSecrets = Kernel.Prelude.identity
+
 data EventMessage = EventMessage {message :: Kernel.Prelude.Text, language :: Kernel.External.Types.Language}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets EventMessage where
+  hideSecrets = Kernel.Prelude.identity
 
 data NewCoinsConfigReq = NewCoinsConfigReq
   { eventFunction :: Dashboard.Common.DriverCoins.DriverCoinsFunctionType,
@@ -70,6 +76,9 @@ data NewCoinsConfigReq = NewCoinsConfigReq
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets NewCoinsConfigReq where
+  hideSecrets = Kernel.Prelude.identity
 
 data UpdateReq = UpdateReq
   { entriesId :: Kernel.Types.Id.Id Dashboard.Common.CoinsConfig,

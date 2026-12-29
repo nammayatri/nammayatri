@@ -56,7 +56,7 @@ import qualified Domain.Types.Person as DP
 import Domain.Types.TransporterConfig (TransporterConfig (..))
 import Environment
 import EulerHS.Prelude hiding (id)
-import Kernel.External.Encryption (encrypt, getDbHash)
+import Kernel.External.Encryption (getDbHash)
 import qualified Kernel.External.Types as KET
 import Kernel.Sms.Config
 import qualified Kernel.Storage.Hedis as Redis
@@ -85,6 +85,7 @@ import qualified Storage.Queries.FleetOperatorAssociation as QFOA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.PersonExtra as QPExtra
+import qualified Tools.Encryption
 import Tools.Error
 import qualified Tools.Fields as Fields
 import Tools.SMS as Sms hiding (Success)
@@ -154,7 +155,7 @@ fleetOwnerRegister req mbEnabled = do
         whenJust req.gstCertificateImage $ \gstImage -> do
           let req' = Image.ImageValidateRequest {imageType = DVC.GSTCertificate, image = gstImage, rcNumber = Nothing, validationStatus = Nothing, workflowTransactionId = Nothing, vehicleCategory = Nothing, sdkFailureReason = Nothing, fileExtension = Nothing}
           image <- Image.validateImage True Nothing Nothing (person.id, merchant.id, merchantOpCityId) req'
-          gstNumber <- forM req.gstNumber encrypt
+          gstNumber <- forM req.gstNumber Tools.Encryption.encryptWithFallback
           transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
           SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.Add (SGuard.TargetFleetOwner person.id) $
             QFOI.updateGstImage gstNumber (Just image.imageId.getId) person.id
@@ -204,7 +205,7 @@ createPanInfo _ _ _ _ _ _ = pure () --------- currently we can have it like this
 createFleetOwnerInfo :: Id DP.Person -> Id DMerchant.Merchant -> Maybe FOI.FleetType -> Maybe Text -> Maybe Bool -> Maybe Text -> Maybe Text -> Maybe Text -> Id DMOC.MerchantOperatingCity -> Maybe Double -> Flow ()
 createFleetOwnerInfo personId merchantId mbFleetType mbFleetName mbEnabled mbGstNumber mbReferredByOperatorId mbTicketPlaceId merchantOperatingCityId mbTdsRate = do
   now <- getCurrentTime
-  mbGstNumberEnc <- forM mbGstNumber encrypt
+  mbGstNumberEnc <- forM mbGstNumber Tools.Encryption.encryptWithFallback
   mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing
   let useUnifiedOnboardingFlagsRecompute = maybe False (\transporterConfig -> transporterConfig.unifiedOnboardingFlagsRecompute == Just True) mbTransporterConfig
       fleetType = fromMaybe NORMAL_FLEET mbFleetType
@@ -234,22 +235,18 @@ createFleetOwnerInfo personId merchantId mbFleetType mbFleetName mbEnabled mbGst
             subscribed = Nothing,
             businessLicenseImageId = Nothing,
             businessLicenseNumber = Nothing,
-            businessLicenseNumberDec = Nothing,
             referredByOperatorId = mbReferredByOperatorId,
             panImageId = Nothing,
             panNumber = Nothing,
-            panNumberDec = Nothing,
             tdsRate = mbTdsRate,
             aadhaarBackImageId = Nothing,
             aadhaarFrontImageId = Nothing,
             aadhaarNumber = Nothing,
-            aadhaarNumberDec = Nothing,
             stripeIdNumber = Nothing,
             stripeAddress = Nothing,
             fleetDob = Nothing,
             gstNumber = mbGstNumberEnc,
             enableCashRide = Just True,
-            gstNumberDec = Nothing,
             vatNumber = Nothing,
             gstImageId = Nothing,
             createdAt = now,

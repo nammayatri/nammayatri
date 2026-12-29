@@ -58,7 +58,7 @@ types:
     - paymentMode: Maybe PaymentMode
     - bankAccountNo: Maybe Text
     - bankIfscCode: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [bankIfscCode]
   PayoutAccountResp:
     - accountType: PayoutAccountType
     - bankVerifyResp: Maybe VerifyAsyncResp
@@ -68,7 +68,6 @@ types:
     - fleetOwnerId: Maybe Text
     - bankRequestId: Maybe Text
     - upiOrderId: Maybe Text
-    - derive: "'HideSecrets"
   PayoutAccountStatusResp:
     - accountType: PayoutAccountType
     - bankInfoResp: Maybe BankAccountVerificationResponse

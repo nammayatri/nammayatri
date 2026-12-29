@@ -148,7 +148,6 @@ types:
     - templateId: Maybe Text
     - templateName: Maybe Text
     - senderName: Maybe Text
-    - derive: "'HideSecrets"
   CreateCommunicationResponse:
     - communicationId: Id Communication
     - status: CommunicationStatusType
@@ -158,7 +157,6 @@ types:
     - selectAllRoles: Maybe [CommunicationRoleType]
     - fleetOwnerId: Maybe Text
     - operatorId: Maybe Text
-    - derive: "'HideSecrets"
   EditCommunicationRequest:
     - title: Maybe Text
     - body: Maybe Text
@@ -168,7 +166,6 @@ types:
     - channels: Maybe [CommunicationChannelType]
     - ctaButton: Maybe CTAButtonReq
     - variables: Maybe [Text]
-    - derive: "'HideSecrets"
   CommunicationListResponse:
     - communications: [CommunicationListItem]
     - summary: Summary

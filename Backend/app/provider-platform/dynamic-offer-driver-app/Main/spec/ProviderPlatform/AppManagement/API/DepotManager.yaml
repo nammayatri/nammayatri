@@ -7,6 +7,10 @@ importPackageOverrides:
 module: DepotManager
 apiPrefix: depotManager
 
+hideSecretsMapping:
+  - DepotManagerDetail: DepotManagerDetail
+  - DepotManagerDetails: DepotManagerDetails
+
 apis:
   - POST:
       endpoint: /upsertOne
@@ -114,7 +118,6 @@ types:
   DeleteDepotManagerReq:
     personId: Id Person
     depotCode: Maybe Text
-    derive: "'HideSecrets"
 
 extraOperations:
   - EXTRA_API_TYPES_FILE

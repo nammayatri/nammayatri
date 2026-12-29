@@ -34,6 +34,9 @@ data CallingMode
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets CallingMode where
+  hideSecrets = Kernel.Prelude.identity
+
 data GeometryAPIEntity = GeometryAPIEntity
   { region :: Kernel.Prelude.Text,
     state :: Kernel.Types.Beckn.Context.IndianState,
@@ -56,6 +59,9 @@ data JobName
   | FinaliseShuttleSessionsTrigger
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets JobName where
+  hideSecrets = Kernel.Prelude.identity
 
 data MerchantUpdateReq = MerchantUpdateReq
   { name :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -101,9 +107,6 @@ instance Kernel.Types.HideSecrets.HideSecrets ReviveSchedulerJobsReq where
 newtype ReviveSchedulerJobsRes = ReviveSchedulerJobsRes {list :: [Kernel.Prelude.Either Kernel.Prelude.Text Kernel.Prelude.Text]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets ReviveSchedulerJobsRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data RiderCallingConfigRes = RiderCallingConfigRes {enableShareNumberWithDriver :: Kernel.Prelude.Bool, pushConsentToBpp :: Kernel.Prelude.Bool}
   deriving stock (Generic)

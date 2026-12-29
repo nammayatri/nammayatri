@@ -17,20 +17,25 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.FleetBookingAssignments as Beam
 import Storage.Queries.FleetBookingAssignmentsExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetBookingAssignments.FleetBookingAssignments -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetBookingAssignments.FleetBookingAssignments -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.FleetBookingAssignments.FleetBookingAssignments] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.FleetBookingAssignments.FleetBookingAssignments] -> m ()
 createMany = traverse_ create
 
 findAllByMainAssignmentId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.FleetBookingInformation.FleetBookingInformation -> m [Domain.Types.FleetBookingAssignments.FleetBookingAssignments])
+  Kernel.Types.Id.Id Domain.Types.FleetBookingInformation.FleetBookingInformation ->
+  m [Domain.Types.FleetBookingAssignments.FleetBookingAssignments]
 findAllByMainAssignmentId mainAssignmentId = do findAllWithKV [Se.Is Beam.mainAssignmentId $ Se.Eq (Kernel.Types.Id.getId mainAssignmentId)]
 
 updateAssignmentTiming ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Prelude.Maybe Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.FleetBookingAssignments.FleetBookingAssignments -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.FleetBookingAssignments.FleetBookingAssignments ->
+  m ()
 updateAssignmentTiming assignmentStartTime assignmentEndTime skuDurationMins id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -43,10 +48,11 @@ updateAssignmentTiming assignmentStartTime assignmentEndTime skuDurationMins id 
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.FleetBookingAssignments.FleetBookingAssignments -> m (Maybe Domain.Types.FleetBookingAssignments.FleetBookingAssignments))
+  Kernel.Types.Id.Id Domain.Types.FleetBookingAssignments.FleetBookingAssignments ->
+  m (Maybe Domain.Types.FleetBookingAssignments.FleetBookingAssignments)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.FleetBookingAssignments.FleetBookingAssignments -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.FleetBookingAssignments.FleetBookingAssignments -> m ()
 updateByPrimaryKey (Domain.Types.FleetBookingAssignments.FleetBookingAssignments {..}) = do
   _now <- getCurrentTime
   updateWithKV

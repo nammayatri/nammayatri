@@ -16,7 +16,6 @@ types:
   RecentSearchTriesReq:
     - phoneNumbers: "[Text]"
     - limit: Maybe Int
-    - derive: "'HideSecrets"
 
   RecentSearchTriesRes:
     - searchTries: "[RecentSearchTryItem]"

@@ -39,6 +39,9 @@ data FleetOwnerStatus
   deriving stock (Eq, Show, Generic, Read)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets FleetOwnerStatus where
+  hideSecrets = Kernel.Prelude.identity
+
 data PersonAPIEntity = PersonAPIEntity
   { id :: Kernel.Types.Id.Id Dashboard.Common.Person,
     firstName :: Kernel.Prelude.Text,

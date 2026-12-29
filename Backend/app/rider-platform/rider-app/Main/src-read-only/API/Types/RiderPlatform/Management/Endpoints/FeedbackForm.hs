@@ -26,12 +26,18 @@ data BadgeDetail = BadgeDetail
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets BadgeDetail where
+  hideSecrets = Kernel.Prelude.identity
+
 data Category
   = RIDE
   | DRIVER
   | VEHICLE
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets Category where
+  hideSecrets = Kernel.Prelude.identity
 
 data CreateFeedbackFormReq = CreateFeedbackFormReq
   { categoryName :: Category,

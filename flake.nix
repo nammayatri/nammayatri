@@ -26,7 +26,7 @@
     };
 
     namma-dsl = {
-      url = "github:nammayatri/namma-dsl";
+      url = "git+file:///home/roman/Projects/namma-dsl?ref=pii-fields-encryption";
     };
 
     beckn-gateway = {
