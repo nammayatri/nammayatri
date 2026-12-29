@@ -457,7 +457,7 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
             when (reservedAmount > 0) $
               void . withTryCatch "FRFSConfirm:releaseStaleReservation" $
                 OnePass.reverseRedemption booking "FRFS booking fare changed, reconciling reservation"
-            OnePass.reserveForBookings term [(booking.id, required)] >>= \case
+            OnePass.reserveForBooking term booking.id required >>= \case
               Right () -> pure ()
               Left (OnePass.HoldShortOfPoints available required') ->
                 failReservation mayFailBooking booking $ "This pass has " <> show available <> " points left and this booking needs " <> show required' <> ", purchasedPassPaymentId=" <> term.id.getId

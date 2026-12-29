@@ -14,10 +14,10 @@
 
 -- | The One Pass points purse: prepaid ticket value held in the finance kernel's ledger, 1 point = 1 INR.
 --
--- One purse per @purchased_pass@ (its @subLedger@), so a renewal credits the same account and unused
--- points roll over. Redemption is keyed by booking id: 'holdForBookings' reserves (PENDING), 'settleHold'
--- spends once the ticket exists, 'voidHold' releases when no ticket was issued, 'reverseSettled' credits
--- back a ticket that went away. Postings are idempotent on the kernel's leg rule.
+-- One purse per rider (the kernel's 'PrepaidOwner' account), so a renewal credits the same account and unused
+-- points roll over. Redemption is a kernel Charge keyed by booking id: 'holdForBooking' reserves (PENDING),
+-- 'settleHold' spends once the ticket exists, 'voidHold' releases when no ticket was issued, 'reverseSettled'
+-- credits back a ticket that went away. Postings are idempotent on the kernel's leg rule.
 module SharedLogic.Finance.PassPoints
   ( findPointsAccount,
     purseAvailable,
@@ -28,7 +28,7 @@ module SharedLogic.Finance.PassPoints
     grantedStatuses,
     isTermGranted,
     HoldError (..),
-    holdForBookings,
+    holdForBooking,
     hasReservationForBooking,
     heldAmountForBookings,
     liveRedemption,
@@ -53,17 +53,20 @@ import Lib.Finance.Account.Interface (AccountInput (..))
 import Lib.Finance.Account.Service (getOrCreateAccount)
 import qualified Lib.Finance.AccountConfig as FinanceConfig
 import qualified Lib.Finance.Balance as FinanceBalance
+import qualified Lib.Finance.Charge as Charge
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Domain.Types.Account (Account (..), AccountType (..), CounterpartyType (..))
--- EntryType named constructor-by-constructor: a wildcard would bring in Revenue and Expense, which
--- collide with AccountType's. 'LE.Expense' (qualified) is used instead of adding it to this list.
-import Lib.Finance.Domain.Types.LedgerEntry (EntryStatus (PENDING, SETTLED, VOIDED), EntryType (LiabilityCreated, LiabilitySettled), LedgerEntry (..))
-import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
-import Lib.Finance.Error.Types (AccountErrorCode (..), FinanceError (..))
-import Lib.Finance.Ledger.Interface (LedgerEntryInput (..))
+import qualified Lib.Finance.Domain.Types.Account as FAccount
+import Lib.Finance.Domain.Types.LedgerEntry (EntryStatus (SETTLED, VOIDED), EntryType (LiabilityCreated, LiabilitySettled), LedgerEntry (..))
+import qualified Lib.Finance.Domain.Types.Transfer as DT hiding (CoveredRef (..))
+import Lib.Finance.Error.Types (AccountErrorCode (..), FinanceError (..), LedgerErrorCode (DuplicateEntry))
+import Lib.Finance.FinanceM (AccountRole (PrepaidOwner, SellerExpense, SellerRevenue), FinanceCtx, runFinance, transfer, transferPendingWithEntryType, transferWithEntryType)
+import qualified Lib.Finance.FinanceM as FinanceM
 import qualified Lib.Finance.Ledger.Service as LedgerService
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.Account as QFAccount
+import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerExtra
+import qualified SharedLogic.Finance.RidePayment as RidePayment
 
 -- | Reference id is the @purchased_pass_payment@ id, so each purchase grants once however often its
 -- webhook replays.
@@ -79,13 +82,14 @@ onePassRedemptionRefType = "OnePassRedemption"
 onePassSubsidyRefType :: Text
 onePassSubsidyRefType = "OnePassSubsidy"
 
-pointsAccountInput :: Text -> Id DP.Person -> Id DPurchasedPass.PurchasedPass -> Currency -> AccountInput
-pointsAccountInput merchantId personId purchasedPassId currency =
+-- | One purse per rider, the account the kernel's 'PrepaidOwner' role resolves to.
+pointsAccountInput :: Text -> Id DP.Person -> Currency -> AccountInput
+pointsAccountInput merchantId personId currency =
   AccountInput
     { accountType = RideCredit,
       counterpartyType = Just RIDER,
       counterpartyId = Just personId.getId,
-      subLedger = Just purchasedPassId.getId,
+      subLedger = Nothing,
       currency = currency,
       merchantId = merchantId
     }
@@ -95,46 +99,26 @@ findPointsAccount ::
   (BeamFlow.BeamFlow m r) =>
   Text ->
   Id DP.Person ->
-  Id DPurchasedPass.PurchasedPass ->
   m (Maybe Account)
-findPointsAccount merchantId personId purchasedPassId =
+findPointsAccount merchantId personId =
   QFAccount.findByMerchantCounterpartyAndTypeAndSubLedger
     merchantId
     (Just RIDER)
     (Just personId.getId)
     RideCredit
-    (Just purchasedPassId.getId)
+    Nothing
 
 -- | Only the grant path may create the purse.
 getOrCreatePointsAccount ::
   (BeamFlow.BeamFlow m r) =>
   Text ->
   Id DP.Person ->
-  Id DPurchasedPass.PurchasedPass ->
   Currency ->
   m (Either FinanceError Account)
-getOrCreatePointsAccount merchantId personId purchasedPassId currency =
-  getOrCreateAccount (pointsAccountInput merchantId personId purchasedPassId currency)
+getOrCreatePointsAccount merchantId personId currency =
+  getOrCreateAccount (pointsAccountInput merchantId personId currency)
 
--- | Redeemed points recognise revenue: a prepaid liability being consumed.
-pointsCreditAccount ::
-  (BeamFlow.BeamFlow m r) =>
-  Text ->
-  Currency ->
-  m (Either FinanceError Account)
-pointsCreditAccount merchantId currency =
-  getOrCreateAccount
-    AccountInput
-      { accountType = Revenue,
-        counterpartyType = Just SELLER,
-        counterpartyId = Just merchantId,
-        subLedger = Nothing,
-        currency = currency,
-        merchantId = merchantId
-      }
-
--- | The merchant's own subsidy book, not a separate entity: same merchantId/counterpartyId as
--- 'pointsCreditAccount', but 'Expense'-typed, so the two can never collide on the same account.
+-- | The merchant's own subsidy book: the account the kernel's 'SellerExpense' role resolves to.
 subsidyAccount ::
   (BeamFlow.BeamFlow m r) =>
   Text ->
@@ -168,7 +152,7 @@ invalidateAvailablePointsCache purchasedPassId =
     Redis.del (availablePointsCacheKey purchasedPassId)
 
 -- | Balance less every hold in flight, read through the cache. Never decide a posting on this: the hold
--- path reads 'uncachedAvailablePoints' under the pass's lock.
+-- path reads 'uncachedAvailablePoints' under the purse's lock.
 availablePoints ::
   (BeamFlow.BeamFlow m r, Redis.HedisFlow m r) =>
   Id DMOC.MerchantOperatingCity ->
@@ -204,8 +188,15 @@ purseAvailable ::
   Id DPurchasedPass.PurchasedPass ->
   m (Maybe HighPrecMoney)
 purseAvailable merchantId personId merchantOperatingCityId purchasedPassId =
-  findPointsAccount merchantId personId purchasedPassId
+  findPointsAccount merchantId personId
     >>= traverse (availablePoints merchantOperatingCityId purchasedPassId)
+
+-- | The rider is the counterparty, so the 'PrepaidOwner' role is the purse.
+purseCtx :: DPPP.PurchasedPassPayment -> Text -> FinanceCtx
+purseCtx term referenceId =
+  (RidePayment.buildRiderFinanceCtx term.merchantId.getId term.merchantOperatingCityId.getId passPointsCurrency True term.personId.getId referenceId Nothing Nothing Nothing)
+    { FinanceM.concernedIndividualId = Just term.personId.getId
+    }
 
 -- | Credit the purse with the term's own @amount@ plus the pass's own bonus, so a grant is
 -- always a function of what was actually paid -- never an independently-settable figure. Idempotent
@@ -218,59 +209,39 @@ grantPoints ::
   DPPP.PurchasedPassPayment ->
   -- | The row's @bonus_percentage@; 'Nothing' or <= -100 defaults to 0, granting what was paid.
   Maybe HighPrecMoney ->
-  m (Either FinanceError LedgerEntry)
+  m (Either FinanceError ())
 grantPoints term mbBonusPercentage
   | granted <= 0 = pure . Left . AccountError InsufficientBalance $ "One Pass term " <> term.id.getId <> " resolves to " <> show granted <> " points, nothing to grant"
   | otherwise =
-    getOrCreatePointsAccount term.merchantId.getId term.personId term.purchasedPassId passPointsCurrency >>= \case
+    getOrCreatePointsAccount term.merchantId.getId term.personId passPointsCurrency >>= \case
       Left err -> pure (Left err)
-      Right pointsAcc ->
-        -- Checked before resolving the shared Revenue account below, so the common case (already
-        -- granted, no bonus owed) costs only this one lock-free read, same as before bonuses existed.
-        findGrant pointsAcc.id term.id >>= \case
-          Just existing -> do
-            -- Backfill, best-effort, sized off the entry that actually landed (not today's config,
-            -- in case the bonus has since changed) -- without re-querying Revenue when it's 0.
-            let actualSubsidyAmount = max 0 (existing.amount - term.amount)
-            when (actualSubsidyAmount > 0) $
-              pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
-                Left err -> logError $ "PassPoints:grantPoints could not resolve the Revenue account for a subsidy backfill termId=" <> term.id.getId <> " err=" <> show err
-                Right creditAcc -> grantSubsidy term creditAcc actualSubsidyAmount
-            pure (Right existing)
-          Nothing ->
-            pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
-              Left err -> pure (Left err)
-              Right creditAcc -> do
-                warnIfPurseConfigPermissive term pointsAcc
-                posted <-
-                  LedgerService.createEntryWithBalanceUpdate
-                    LedgerEntryInput
-                      { fromAccountId = creditAcc.id,
-                        toAccountId = pointsAcc.id,
-                        concernedIndividualId = Just term.personId.getId,
-                        amount = granted,
-                        currency = passPointsCurrency,
-                        entryType = LiabilityCreated,
-                        status = SETTLED,
-                        referenceType = onePassGrantRefType,
-                        referenceId = term.id.getId,
-                        entityReferenceId = Nothing,
-                        entityReferenceType = Nothing,
-                        metadata = Nothing,
-                        merchantId = term.merchantId.getId,
-                        merchantOperatingCityId = term.merchantOperatingCityId.getId,
-                        settlementStatus = Nothing,
-                        isOnline = Just True
-                      }
-                invalidateAvailablePointsCache term.purchasedPassId
-                invalidateGrantedPointsCache term.purchasedPassId
-                case posted of
-                  Left err -> logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " err=" <> show err
-                  Right entry -> do
-                    logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " entryId=" <> entry.id.getId
-                    let actualSubsidyAmount = max 0 (entry.amount - term.amount)
-                    when (actualSubsidyAmount > 0) $ grantSubsidy term creditAcc actualSubsidyAmount
-                pure posted
+      Right pointsAcc -> do
+        termGrants <- liveGrants <$> LedgerService.getEntriesByReference onePassGrantRefType term.id.getId
+        case (find ((== pointsAcc.id) . (.toAccountId)) termGrants, find ((/= pointsAcc.id) . (.toAccountId)) termGrants) of
+          (Just existing, _) -> do
+            -- Backfill, best-effort, sized off the entry that landed, not today's bonus config.
+            grantSubsidy term (existing.amount - term.amount)
+            pure (Right ())
+          -- A term grants once whichever purse received it: the kernel's own leg rule is per account,
+          -- so a term whose pass changed owner would otherwise be granted again into the new purse.
+          (Nothing, Just elsewhere) -> do
+            logError $ "PassPoints:grantPoints term already granted into another purse, not granting again termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " entryId=" <> elsewhere.id.getId
+            pure . Left . LedgerError DuplicateEntry $ "One Pass term " <> term.id.getId <> " is already granted into another purse"
+          (Nothing, Nothing) -> do
+            warnIfPurseConfigPermissive term pointsAcc
+            posted <-
+              runFinance (purseCtx term term.id.getId) $
+                transferWithEntryType LiabilityCreated Nothing SellerRevenue PrepaidOwner granted onePassGrantRefType Nothing
+            invalidateAvailablePointsCache term.purchasedPassId
+            invalidateGrantedPointsCache term.purchasedPassId
+            case posted of
+              Left err -> do
+                logError $ "PassPoints:grantPoints refused termId=" <> term.id.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " err=" <> show err
+                pure (Left err)
+              Right (mbEntryId, _) -> do
+                logInfo $ "PassPoints:grantPoints termId=" <> term.id.getId <> " passId=" <> term.purchasedPassId.getId <> " granted=" <> show granted <> " paid=" <> show term.amount <> " entryId=" <> show (mbEntryId <&> (.getId))
+                grantSubsidy term (granted - term.amount)
+                pure (Right ())
   where
     granted = term.amount * (1 + bonusPercentage / 100)
     bonusPercentage = case mbBonusPercentage of
@@ -282,39 +253,20 @@ grantPoints term mbBonusPercentage
 grantSubsidy ::
   (BeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  Account ->
   HighPrecMoney ->
   m ()
-grantSubsidy term creditAcc subsidyAmount =
-  subsidyAccount term.merchantId.getId passPointsCurrency >>= \case
-    Left err -> logError $ "PassPoints:grantSubsidy could not resolve the subsidy account termId=" <> term.id.getId <> " err=" <> show err
-    Right subsidyAcc ->
-      findSubsidy subsidyAcc.id term.id >>= \case
-        Just _ -> pure ()
-        Nothing -> do
-          result <-
-            LedgerService.createEntryWithBalanceUpdate
-              LedgerEntryInput
-                { fromAccountId = subsidyAcc.id,
-                  toAccountId = creditAcc.id,
-                  concernedIndividualId = Just term.personId.getId,
-                  amount = subsidyAmount,
-                  currency = passPointsCurrency,
-                  entryType = LE.Expense,
-                  status = SETTLED,
-                  referenceType = onePassSubsidyRefType,
-                  referenceId = term.id.getId,
-                  entityReferenceId = Nothing,
-                  entityReferenceType = Nothing,
-                  metadata = Nothing,
-                  merchantId = term.merchantId.getId,
-                  merchantOperatingCityId = term.merchantOperatingCityId.getId,
-                  settlementStatus = Nothing,
-                  isOnline = Just True
-                }
-          case result of
-            Left err -> logError $ "PassPoints:grantSubsidy refused termId=" <> term.id.getId <> " amount=" <> show subsidyAmount <> " err=" <> show err
-            Right entry -> logInfo $ "PassPoints:grantSubsidy termId=" <> term.id.getId <> " amount=" <> show subsidyAmount <> " entryId=" <> entry.id.getId
+grantSubsidy term subsidyAmount =
+  when (subsidyAmount > 0) $
+    subsidyAccount term.merchantId.getId passPointsCurrency >>= \case
+      Left err -> logError $ "PassPoints:grantSubsidy could not resolve the subsidy account termId=" <> term.id.getId <> " err=" <> show err
+      Right subsidyAcc ->
+        -- Checked first so a replayed grant does not take the shared Revenue account's write lock.
+        findSubsidy subsidyAcc.id term.id >>= \case
+          Just _ -> pure ()
+          Nothing ->
+            runFinance (purseCtx term term.id.getId) (transfer SellerExpense SellerRevenue subsidyAmount onePassSubsidyRefType Nothing) >>= \case
+              Left err -> logError $ "PassPoints:grantSubsidy refused termId=" <> term.id.getId <> " amount=" <> show subsidyAmount <> " err=" <> show err
+              Right (mbEntryId, _) -> logInfo $ "PassPoints:grantSubsidy termId=" <> term.id.getId <> " amount=" <> show subsidyAmount <> " entryId=" <> show (mbEntryId <&> (.getId))
 
 spendableStatuses :: [DPurchasedPass.StatusType]
 spendableStatuses = [DPurchasedPass.Active, DPurchasedPass.PreBooked]
@@ -339,96 +291,66 @@ data HoldError
   | HoldRejected FinanceError
   deriving (Show, Generic)
 
--- | Keyed by the pass, because the purse is the pass: two terms of one pass share a balance.
-passOwnerLockKey :: Id DPurchasedPass.PurchasedPass -> Text
-passOwnerLockKey purchasedPassId = "OnePass:" <> purchasedPassId.getId
+-- | Keyed by the rider, like the purse.
+purseLockKey :: Id DP.Person -> Text
+purseLockKey personId = "OnePass:" <> personId.getId
 
--- | Reserve points for a set of bookings as PENDING entries, all or none, under the pass's
--- lock and against the uncached available figure. A booking that already holds points keeps its hold, so a
--- retried call reserves once; a failure partway voids only what this call placed.
-holdForBookings ::
+-- | Reserve points for a booking as a kernel Charge, under the purse's lock. A booking that already
+-- holds points keeps its hold, so a retried call reserves once.
+holdForBooking ::
   (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  [(Id DFRFSTicketBooking.FRFSTicketBooking, HighPrecMoney)] ->
-  m (Either HoldError [LedgerEntry])
-holdForBookings term legs
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
+  HighPrecMoney ->
+  m (Either HoldError ())
+holdForBooking term bookingId amount
   | not (isTermSpendable term.status) = pure . Left $ TermNotSpendable term.status
-  | null legs = pure (Right [])
-  | any ((<= 0) . snd) legs =
+  | amount <= 0 =
     pure . Left $ HoldRejected (AccountError InsufficientBalance "a One Pass reservation must be for a positive amount")
   | otherwise =
-    findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+    findPointsAccount term.merchantId.getId term.personId >>= \case
       Nothing -> do
-        logError $ "PassPoints:holdForBookings no purse for passId=" <> term.purchasedPassId.getId <> " termId=" <> term.id.getId
+        logError $ "PassPoints:holdForBooking no purse for passId=" <> term.purchasedPassId.getId <> " termId=" <> term.id.getId
         pure (Left PointsPurseMissing)
       Just pointsAcc ->
-        pointsCreditAccount term.merchantId.getId passPointsCurrency >>= \case
-          Left err -> pure (Left (HoldRejected err))
-          Right creditAcc -> FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $ do
-            existing <- forM legs $ \(bookingId, amount) -> (bookingId,amount,) <$> findHold pointsAcc.id bookingId
-            let needed = [(bookingId, amount) | (bookingId, amount, Nothing) <- existing]
-                alreadyHeld = [entry | (_, _, Just entry) <- existing]
-                required = sum (map snd needed)
-            if null needed
-              then do
-                logInfo $ "PassPoints:holdForBookings every leg already reserved passId=" <> term.purchasedPassId.getId
-                pure (Right alreadyHeld)
-              else
-                QFAccount.findById pointsAcc.id >>= \case
-                  Nothing -> pure (Left (HoldRejected (AccountError AccountNotFound pointsAcc.id.getId)))
-                  Just currentPointsAcc -> do
-                    spendable <- uncachedAvailablePoints term.merchantOperatingCityId currentPointsAcc
-                    if spendable < required
-                      then do
-                        logInfo $ "PassPoints:holdForBookings insufficient passId=" <> term.purchasedPassId.getId <> " available=" <> show spendable <> " required=" <> show required
-                        pure . Left $ HoldShortOfPoints spendable required
-                      else do
-                        placed <- placeHolds pointsAcc creditAcc needed
-                        invalidateAvailablePointsCache term.purchasedPassId
-                        case placed of
-                          Left err -> pure (Left err)
-                          Right entries -> do
-                            logInfo $ "PassPoints:holdForBookings passId=" <> term.purchasedPassId.getId <> " legs=" <> show (length entries) <> " amount=" <> show required
-                            pure . Right $ alreadyHeld <> entries
-  where
-    placeHolds pointsAcc creditAcc needed = go [] needed
-      where
-        go placed [] = pure (Right (reverse placed))
-        go placed ((bookingId, amount) : rest) =
-          try @_ @SomeException (LedgerService.createEntry (redemptionInput pointsAcc creditAcc bookingId amount)) >>= \case
-            Right (Right entry) -> go (entry : placed) rest
-            Right (Left err) -> do
-              logError $ "PassPoints:holdForBookings refused, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show err
-              rollback placed
-              pure (Left (HoldRejected err))
-            Left exc -> do
-              logError $ "PassPoints:holdForBookings threw, releasing " <> show (length placed) <> " already placed passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show exc
-              rollback placed
-              throwM exc
-
-        rollback placed = forM_ placed $ \entry ->
-          void . withTryCatch "PassPoints:holdForBookings:rollback" $
-            LedgerService.voidEntry entry.id "One Pass selection could not be reserved in full"
-
-    redemptionInput pointsAcc creditAcc bookingId amount =
-      LedgerEntryInput
-        { fromAccountId = pointsAcc.id,
-          toAccountId = creditAcc.id,
-          concernedIndividualId = Just term.personId.getId,
-          amount = amount,
-          currency = passPointsCurrency,
-          entryType = LiabilitySettled,
-          status = PENDING,
-          referenceType = onePassRedemptionRefType,
-          referenceId = bookingId.getId,
-          entityReferenceId = Nothing,
-          entityReferenceType = Nothing,
-          metadata = Nothing,
-          merchantId = term.merchantId.getId,
-          merchantOperatingCityId = term.merchantOperatingCityId.getId,
-          settlementStatus = Nothing,
-          isOnline = Just True
-        }
+        FinanceBalance.withOwnerLock (purseLockKey term.personId) $
+          findHold pointsAcc.id bookingId >>= \case
+            Just _ -> do
+              logInfo $ "PassPoints:holdForBooking already reserved passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId
+              pure (Right ())
+            Nothing -> do
+              charge <-
+                Charge.plan
+                  Charge.ChargeSpec
+                    { account = pointsAcc,
+                      referenceType = onePassRedemptionRefType,
+                      referenceId = bookingId.getId,
+                      amount,
+                      scheduledFor = Nothing,
+                      merchantOperatingCityId = term.merchantOperatingCityId.getId
+                    }
+              -- Planning writes, which ends the lock's master reads; the balance the hold is sized against must be fresh.
+              held <-
+                withMasterReads $
+                  QFAccount.findById pointsAcc.id >>= \case
+                    Nothing -> pure (Left (AccountError AccountNotFound pointsAcc.id.getId))
+                    Just currentPointsAcc ->
+                      Charge.hold currentPointsAcc charge Charge.WaitForFunds $
+                        Charge.HoldRecipe
+                          { required = amount,
+                            post = fmap snd <$> runFinance (purseCtx term bookingId.getId) (void $ transferPendingWithEntryType LiabilitySettled Nothing PrepaidOwner SellerRevenue amount onePassRedemptionRefType)
+                          }
+              invalidateAvailablePointsCache term.purchasedPassId
+              case held of
+                Left err -> do
+                  logError $ "PassPoints:holdForBooking refused passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show err
+                  pure (Left (HoldRejected err))
+                Right (Charge.AwaitingFunds shortfall) -> do
+                  logInfo $ "PassPoints:holdForBooking insufficient passId=" <> term.purchasedPassId.getId <> " required=" <> show amount <> " shortfall=" <> show shortfall
+                  pure . Left $ HoldShortOfPoints (amount - shortfall) amount
+                Right _ -> do
+                  logInfo $ "PassPoints:holdForBooking passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " amount=" <> show amount
+                  pure (Right ())
 
 -- | The purse's redemption among one booking's entries that is neither voided nor reversed: the kernel's
 -- own posted-leg rule ('LedgerService.findPostedLeg'). @getEntriesByReference@ still returns voided
@@ -448,13 +370,23 @@ findHold ::
 findHold pointsAccountId bookingId =
   liveRedemption pointsAccountId <$> LedgerService.getEntriesByReference onePassRedemptionRefType bookingId.getId
 
+-- | The booking's Charge when it lists this hold; one placed before Charges were used has none.
+chargeTracking ::
+  (BeamFlow.BeamFlow m r) =>
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
+  LedgerEntry ->
+  m (Maybe DT.Transfer)
+chargeTracking bookingId entry =
+  mfilter (elem entry.id.getId . fromMaybe [] . (.entryIds))
+    <$> Charge.findByReference onePassRedemptionRefType bookingId.getId
+
 liveHold ::
   (BeamFlow.BeamFlow m r) =>
   DPPP.PurchasedPassPayment ->
   Id DFRFSTicketBooking.FRFSTicketBooking ->
   m (Maybe (Account, LedgerEntry))
 liveHold term bookingId =
-  findPointsAccount term.merchantId.getId term.personId term.purchasedPassId
+  findPointsAccount term.merchantId.getId term.personId
     >>= maybe (pure Nothing) (\pointsAcc -> fmap (pointsAcc,) <$> findHold pointsAcc.id bookingId)
 
 -- | Whether this booking holds a live redemption on the term's purse. The reservation, not the
@@ -473,7 +405,7 @@ heldAmountForBookings ::
   [Id DFRFSTicketBooking.FRFSTicketBooking] ->
   m HighPrecMoney
 heldAmountForBookings term bookingIds =
-  findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+  findPointsAccount term.merchantId.getId term.personId >>= \case
     Nothing -> pure 0
     Just pointsAcc -> sum <$> mapM (fmap (maybe 0 (.amount)) . findHold pointsAcc.id) bookingIds
 
@@ -485,7 +417,7 @@ settleHold ::
   Id DFRFSTicketBooking.FRFSTicketBooking ->
   m ()
 settleHold term bookingId =
-  FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
+  FinanceBalance.withOwnerLock (purseLockKey term.personId) $
     liveHold term bookingId >>= \case
       Nothing -> logError $ "PassPoints:settleHold nothing live to settle, ticket issued without points passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId
       Just (_, entry)
@@ -495,7 +427,9 @@ settleHold term bookingId =
         -- available figure, so this should never fire.
         when (pointsAcc.balance < entry.amount) $
           logError $ "PassPoints:settleHold settling past the purse balance passId=" <> term.purchasedPassId.getId <> " balance=" <> show pointsAcc.balance <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
-        LedgerService.settleEntry entry.id
+        chargeTracking bookingId entry >>= \case
+          Just charge -> void $ Charge.settle pointsAcc charge
+          Nothing -> LedgerService.settleEntry entry.id
         invalidateAvailablePointsCache term.purchasedPassId
         logInfo $ "PassPoints:settleHold passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " amount=" <> show entry.amount <> " entryId=" <> entry.id.getId
 
@@ -508,12 +442,12 @@ voidHold ::
   Text ->
   m ()
 voidHold term bookingId reason =
-  FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
+  FinanceBalance.withOwnerLock (purseLockKey term.personId) $
     voidHoldLocked term bookingId reason
 
 -- | 'voidHold''s body, for callers that already hold the owner lock (namely 'reverseSettled').
 voidHoldLocked ::
-  (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
   Id DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
@@ -523,8 +457,10 @@ voidHoldLocked term bookingId reason =
     Nothing -> logInfo $ "PassPoints:voidHold nothing reserved bookingId=" <> bookingId.getId
     Just (_, entry)
       | entry.status == SETTLED -> logError $ "PassPoints:voidHold redemption is settled, needs a reversal instead bookingId=" <> bookingId.getId <> " entryId=" <> entry.id.getId
-    Just (_, entry) -> do
-      LedgerService.voidEntry entry.id reason
+    Just (pointsAcc, entry) -> do
+      chargeTracking bookingId entry >>= \case
+        Just charge -> Charge.release pointsAcc charge reason
+        Nothing -> LedgerService.voidEntry entry.id reason
       invalidateAvailablePointsCache term.purchasedPassId
       logInfo $ "PassPoints:voidHold passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " amount=" <> show entry.amount <> " reason=" <> reason
 
@@ -540,7 +476,7 @@ reverseSettled ::
   Text ->
   m (Either FinanceError ())
 reverseSettled term bookingId reason =
-  FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
+  FinanceBalance.withOwnerLock (purseLockKey term.personId) $
     liveHold term bookingId >>= \case
       Nothing -> do
         logInfo $ "PassPoints:reverseSettled nothing to reverse bookingId=" <> bookingId.getId
@@ -565,6 +501,31 @@ liveGrant pointsAccountId entries =
   find (\entry -> entry.toAccountId == pointsAccountId && entry.status /= VOIDED && isNothing entry.reversalOf && entry.id `notElem` reversed) entries
   where
     reversed = [originalId | entry <- entries, entry.status /= VOIDED, Just originalId <- [entry.reversalOf]]
+
+-- | Re-key a pass's purse to the person the pass is being moved to. The purse is found by person, so
+-- a pass moved without it would show no balance and leave its points behind.
+movePurse ::
+  (BeamFlow.BeamFlow m r) =>
+  Text ->
+  Id DP.Person ->
+  Id DP.Person ->
+  Id DPurchasedPass.PurchasedPass ->
+  m ()
+movePurse merchantId fromPersonId toPersonId purchasedPassId =
+  FinanceBalance.withOwnerLock (purseLockKey fromPersonId) $
+    findPointsAccount merchantId fromPersonId >>= \case
+      Nothing -> pure ()
+      Just found ->
+        findPointsAccount merchantId toPersonId >>= \case
+          Just _ -> logError $ "PassPoints:movePurse the new owner already has a purse for this pass, not moved passId=" <> purchasedPassId.getId <> " accountId=" <> found.id.getId
+          Nothing ->
+            -- Re-read under the write lock: the update writes the balance column along with the owner.
+            withAccountWriteLock [found.id] $
+              QFAccount.findById found.id >>= \case
+                Nothing -> pure ()
+                Just pointsAcc -> do
+                  QFAccount.updateByPrimaryKey pointsAcc {FAccount.counterpartyId = Just toPersonId.getId}
+                  logInfo $ "PassPoints:movePurse passId=" <> purchasedPassId.getId <> " accountId=" <> pointsAcc.id.getId <> " from=" <> fromPersonId.getId <> " to=" <> toPersonId.getId
 
 findGrant ::
   (BeamFlow.BeamFlow m r) =>
@@ -593,7 +554,7 @@ grantedPointsTotal merchantId personId purchasedPassId termIds = do
     Right (Just total) -> pure total
     _ -> do
       total <-
-        findPointsAccount merchantId personId purchasedPassId >>= \case
+        findPointsAccount merchantId personId >>= \case
           Nothing -> pure 0
           Just pointsAcc -> sum <$> mapM (fmap (maybe 0 (.amount)) . findGrant pointsAcc.id) termIds
       void . withTryCatch "PassPoints:grantedPointsTotal:cacheWrite" $
@@ -631,7 +592,7 @@ grantUnspent ::
   DPPP.PurchasedPassPayment ->
   m Bool
 grantUnspent term =
-  findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+  findPointsAccount term.merchantId.getId term.personId >>= \case
     Nothing -> pure True
     Just pointsAcc ->
       findGrant pointsAcc.id term.id >>= \case
@@ -646,8 +607,8 @@ reverseGrant ::
   Text ->
   m (Either FinanceError ())
 reverseGrant term reason =
-  FinanceBalance.withOwnerLock (passOwnerLockKey term.purchasedPassId) $
-    findPointsAccount term.merchantId.getId term.personId term.purchasedPassId >>= \case
+  FinanceBalance.withOwnerLock (purseLockKey term.personId) $
+    findPointsAccount term.merchantId.getId term.personId >>= \case
       Nothing -> do
         logInfo $ "PassPoints:reverseGrant no purse, nothing to reverse termId=" <> term.id.getId
         pure (Right ())
