@@ -967,15 +967,19 @@ hasPendingTripRefund searchId = do
   mbPending :: Maybe Bool <- Redis.get (tripMarkerKey "TripRefundPending" searchId)
   pure (isJust mbPending)
 
-claimPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSSearch.FRFSSearch -> m ()
-claimPendingPointsRefund searchId = void $ claimTripMarker "PointsRefundPending" passMarkerTtl searchId
+-- | Keyed by the booking, like the redemption entry the refund reverses.
+pendingPointsRefundKey :: Id DFRFSTicketBooking.FRFSTicketBooking -> Text
+pendingPointsRefundKey bookingId = "FRFSPassOverride:PointsRefundPending-" <> bookingId.getId
 
-clearPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSSearch.FRFSSearch -> m ()
-clearPendingPointsRefund searchId = clearTripMarker "PointsRefundPending" searchId
+claimPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSTicketBooking.FRFSTicketBooking -> m ()
+claimPendingPointsRefund bookingId = void $ Redis.setNxExpire (pendingPointsRefundKey bookingId) passMarkerTtl True
 
-hasPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSSearch.FRFSSearch -> m Bool
-hasPendingPointsRefund searchId = do
-  mbPending :: Maybe Bool <- Redis.get (tripMarkerKey "PointsRefundPending" searchId)
+clearPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSTicketBooking.FRFSTicketBooking -> m ()
+clearPendingPointsRefund bookingId = Redis.del (pendingPointsRefundKey bookingId)
+
+hasPendingPointsRefund :: (MonadFlow m, Redis.HedisFlow m r) => Id DFRFSTicketBooking.FRFSTicketBooking -> m Bool
+hasPendingPointsRefund bookingId = do
+  mbPending :: Maybe Bool <- Redis.get (pendingPointsRefundKey bookingId)
   pure (isJust mbPending)
 
 -- Long enough to outlive any realistic callback replay -- the previous two minutes did not, so a
