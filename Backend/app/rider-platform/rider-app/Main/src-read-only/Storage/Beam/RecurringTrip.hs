@@ -14,24 +14,25 @@ import qualified Kernel.Prelude
 import Tools.Beam.UtilsTH
 
 data RecurringTripT f = RecurringTripT
-  { activeFrom :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
-    activeUntil :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
-    committedAt :: (B.C f (Kernel.Prelude.Maybe Data.Time.UTCTime)),
-    createdAt :: (B.C f Data.Time.UTCTime),
-    daysOfWeek :: (B.C f [Kernel.Prelude.Text]),
-    id :: (B.C f Kernel.Prelude.Text),
-    merchantId :: (B.C f Kernel.Prelude.Text),
-    merchantOperatingCityId :: (B.C f Kernel.Prelude.Text),
-    pausedFrom :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
-    pausedUntil :: (B.C f (Kernel.Prelude.Maybe Data.Time.Day)),
-    programId :: (B.C f (Kernel.Prelude.Maybe (Kernel.Prelude.Text))),
-    replaces :: (B.C f (Kernel.Prelude.Maybe (Kernel.Prelude.Text))),
-    reviewNote :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
-    reviewedAt :: (B.C f (Kernel.Prelude.Maybe Data.Time.UTCTime)),
-    riderId :: (B.C f Kernel.Prelude.Text),
-    status :: (B.C f Domain.Types.RecurringTrip.RecurringTripStatus),
-    updatedAt :: (B.C f Data.Time.UTCTime),
-    vehiclePreference :: (B.C f (Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType))
+  { activeFrom :: B.C f (Kernel.Prelude.Maybe Data.Time.Day),
+    activeUntil :: B.C f (Kernel.Prelude.Maybe Data.Time.Day),
+    committedAt :: B.C f (Kernel.Prelude.Maybe Data.Time.UTCTime),
+    createdAt :: B.C f Data.Time.UTCTime,
+    daysOfWeek :: B.C f [Kernel.Prelude.Text],
+    discontinueReason :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    id :: B.C f Kernel.Prelude.Text,
+    merchantId :: B.C f Kernel.Prelude.Text,
+    merchantOperatingCityId :: B.C f Kernel.Prelude.Text,
+    pausedFrom :: B.C f (Kernel.Prelude.Maybe Data.Time.Day),
+    pausedUntil :: B.C f (Kernel.Prelude.Maybe Data.Time.Day),
+    programId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    replaces :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    reviewNote :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    reviewedAt :: B.C f (Kernel.Prelude.Maybe Data.Time.UTCTime),
+    riderId :: B.C f Kernel.Prelude.Text,
+    status :: B.C f Domain.Types.RecurringTrip.RecurringTripStatus,
+    updatedAt :: B.C f Data.Time.UTCTime,
+    vehiclePreference :: B.C f (Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType)
   }
   deriving (Generic, B.Beamable)
 
@@ -41,6 +42,6 @@ instance B.Table RecurringTripT where
 
 type RecurringTrip = RecurringTripT Identity
 
-$(enableKVPG (''RecurringTripT) [('id)] [[('riderId)]])
+$(enableKVPG ''RecurringTripT ['id] [['riderId]])
 
-$(mkTableInstances (''RecurringTripT) "recurring_trip")
+$(mkTableInstances ''RecurringTripT "recurring_trip")

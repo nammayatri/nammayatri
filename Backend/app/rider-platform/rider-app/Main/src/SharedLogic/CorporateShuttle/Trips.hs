@@ -49,6 +49,7 @@ module SharedLogic.CorporateShuttle.Trips
     Replacement (..),
     loadRows,
     TripRow (..),
+    Seat (..),
     SentRuns (..),
     sendConfirmedTrips,
     sendManualTrips,
@@ -59,7 +60,11 @@ module SharedLogic.CorporateShuttle.Trips
     seatsOnRuns,
     tellRunsSeatsLeft,
     markNoShows,
+    cancelUnservedSeats,
     findAllOpenByPersonId,
+    findAllSeatsAhead,
+    boardingTime,
+    openTripsAhead,
     crewKey,
     sessionCrew,
     saveCrew,
@@ -91,6 +96,7 @@ import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
 import qualified Data.Text as T
 import Data.Time (Day, diffDays, utctDay)
+import qualified Domain.Action.Beckn.Common as Common
 import qualified Domain.Action.Beckn.OnSearch as OnSearch
 import qualified Domain.Action.UI.Cancel as DCancel
 import qualified Domain.Action.UI.Search as DSearch
@@ -140,6 +146,7 @@ import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified Storage.Beam.SearchRequest as BeamSR
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
+import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingCancellationReason as QBCR
@@ -392,7 +399,7 @@ hhmmMinutes clock = case T.splitOn ":" (T.strip clock) of
   _ -> Nothing
 
 -- | When the employee boards and gets off, by the trip's HH:MM times (a time earlier on the clock than the boarding is
--- the next day). With no times: at the session's start, for no time.
+-- the next day, as is an evening boarding past midnight). With no times: at the session's start, for no time.
 seatTimes :: Seconds -> DShuttleTrip.ShuttleTrip -> (UTCTime, Maybe Seconds)
 seatTimes timeDiff trip = case boardAt of
   Nothing -> (clockAt (fst (sessionMinutes trip.session)), Nothing)
@@ -403,7 +410,7 @@ seatTimes timeDiff trip = case boardAt of
     officeAt = trip.officeTime >>= hhmmMinutes
     (boardAt, alightAt) = case trip.session of
       DShuttleTrip.MORNING -> (stopAt, officeAt)
-      DShuttleTrip.EVENING -> (officeAt, stopAt)
+      DShuttleTrip.EVENING -> (TripRules.eveningMinutes <$> officeAt, stopAt)
 
 -- | The search's start time: the trip's slot on its date, in its session's half of the day; the session's start when
 -- the trip has no slot (or a slot outside its session, which the session rule could not read back).
@@ -754,13 +761,54 @@ markNoShows cityId date session personIds = do
       mbRide <- QRide.findActiveByRBId seat.booking.id
       Seats.noShowSeat seat.booking mbRide SBCR.ByMerchant
 
--- | The rider's trips from now on (a month ahead), for a form change to place them afresh.
+-- | The session's seats still open well after their boarding time ('TripRules.seatLapsed') with no driver ever assigned are
+-- cancelled: left open they stay among the rider's active bookings for good. Only here, and without the cancel push (the
+-- trip is hours gone). A seat with a ride is left to the ride's own end: each is read again under the lock a driver's
+-- assignment takes, so a late driver's seat is not cancelled.
+cancelUnservedSeats :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow ()
+cancelUnservedSeats cityId date session = do
+  now <- getCurrentTime
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
+  rows <- sessionRows cityId date session
+  let sessionEnd = snd (sessionWindow timeDiff date session)
+      -- seatTimes gives a duration only with a boarding time
+      boardAt row booking = guard (isJust row.trip.routeId && isJust booking.estimatedDuration) $> boardingTime timeDiff row.trip booking
+      unserved row booking = booking.status `elem` [DRB.NEW, DRB.CONFIRMED] && TripRules.seatLapsed now sessionEnd (boardAt row booking)
+  cancelled <- forM [(row, seat.booking) | row <- rows, Just seat <- [row.seat], unserved row seat.booking] $ \(row, asked) ->
+    Common.withSeatRideLock asked $ do
+      booking <- fromMaybe asked <$> QRB.findById asked.id
+      mbRide <- QRide.findActiveByRBId booking.id
+      let cancels = unserved row booking && isNothing mbRide
+      when cancels $ do
+        QRB.updateStatus booking.riderId booking.id DRB.CANCELLED
+        QPFS.clearCache booking.riderId
+      pure cancels
+  when (or cancelled) $ logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": " <> show (length (filter identity cancelled)) <> " seats no shuttle came for cancelled"
+
+-- | How far ahead a rider's trips are read: a month.
+openTripsAhead :: NominalDiffTime
+openTripsAhead = 30 * 24 * 3600
+
+-- | The rider's trips from now on (openTripsAhead), for a form change to place them afresh.
 findAllOpenByPersonId :: Id DP.Person -> UTCTime -> Flow [DShuttleTrip.ShuttleTrip]
 findAllOpenByPersonId personId now = do
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
-  rows <- QSR.findAllSharedRouteByRiderIdInWindow personId now (addUTCTime (30 * 24 * 3600) now) >>= loadRows timeDiff
+  rows <- QSR.findAllSharedRouteByRiderIdInWindow personId now (addUTCTime openTripsAhead now) >>= loadRows timeDiff
   pure (map (.trip) rows)
+
+-- | The rider's trips from now on (openTripsAhead) with their seats, and those whose slot has begun but that board later:
+-- after midnight, the evening before's too.
+findAllSeatsAhead :: Id DP.Person -> UTCTime -> Flow [TripRow]
+findAllSeatsAhead personId now = do
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
+  rows <- QSR.findAllSharedRouteByRiderIdInWindow personId (addUTCTime (-24 * 3600) now) (addUTCTime openTripsAhead now) >>= loadRows timeDiff
+  pure [row | row <- rows, row.search.startTime >= now || maybe False (\seat -> boardingTime timeDiff row.trip seat.booking > now) row.seat]
+
+-- | When a trip's seat boards ('TripRules.boardingFrom').
+boardingTime :: Seconds -> DShuttleTrip.ShuttleTrip -> DRB.Booking -> UTCTime
+boardingTime timeDiff trip booking = TripRules.boardingFrom (fst (sessionWindow timeDiff trip.serviceDate trip.session)) booking.startTime
 
 -- | The drivers ops named for trips of a date and session (trip id -> driver mobile number): each such trip's run is
 -- handed to that driver when it is sent, instead of being searched for. What else ops chose for that session only is kept
@@ -912,10 +960,9 @@ runSpecOf timeDiff date session routeCode tripId driverMobileNumber riders = do
       lon <- trip.officeLon
       minutes <- trip.officeTime >>= hhmmMinutes
       pure PlannedStop {code = fromMaybe "OFFICE" trip.officeStopCode, name = trip.officeName, lat, lon, minutes}
-    -- an evening time earlier on the clock than noon is past midnight
     reached stop = case session of
       DShuttleTrip.MORNING -> stop.minutes
-      DShuttleTrip.EVENING -> if stop.minutes < 720 then stop.minutes + 1440 else stop.minutes
+      DShuttleTrip.EVENING -> TripRules.eveningMinutes stop.minutes
     placed stop = SharedRunStop {code = stop.code, name = stop.name, lat = stop.lat, lon = stop.lon, time = TripRules.departureAt timeDiff date (reached stop * 60)}
 
 -- | A stop of a run as planned: minutes after local midnight of the service day, before it is placed on the date.

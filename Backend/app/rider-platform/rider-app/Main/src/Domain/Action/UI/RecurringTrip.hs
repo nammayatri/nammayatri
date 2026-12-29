@@ -49,8 +49,9 @@ requirePerson mbPersonId = do
 
 -- | The rider asks for a recurring trip, or a change to the one in force: its legs (each with its places, time and, in a
 -- company that uses GIMS stops, the stop), days and vehicle. Every request waits for ops; meanwhile the trip approved
--- before is ridden. Sending the trip in force again withdraws a pending change. The request is accepted after the
--- work-email OTP, when the email's domain belongs to a company (SharedLogic.CorporateMembership).
+-- before is ridden, and another request replaces it. Sending the trip in force again withdraws a pending change. The
+-- request is accepted after the work-email OTP, when the email's domain belongs to a company
+-- (SharedLogic.CorporateMembership).
 postRecurringTrip :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.RecurringTripReq -> Environment.Flow APISuccess
 postRecurringTrip (mbPersonId, _) req = do
   person <- requirePerson mbPersonId
@@ -138,7 +139,7 @@ placeOf person end p = do
   pure Store.Place {lat = p.lat, lon = p.lon, address}
 
 -- | The rider's trip in force and their open request (a change waiting for ops, or rejected), each with its legs; whether
--- their company lets them ask for their own location; and the stop they ride from now.
+-- their company lets them ask for their own location; the vehicles and times the form offers; when enrolment closes; and the stop they ride from now.
 getRecurringTrip :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow API.RecurringTripResp
 getRecurringTrip (mbPersonId, _) = do
   person <- requirePerson mbPersonId
@@ -153,6 +154,10 @@ getRecurringTrip (mbPersonId, _) = do
         approved = mkDetails <$> approved,
         request = mkDetails <$> Store.riderRequest versions,
         allowNewStops = maybe False (SShuttleConfig.allowsAnyLocation shuttleCfg) mbCompany,
+        vehicles = maybe [] SShuttleConfig.offeredVehicles shuttleCfg,
+        morningSlots = SShuttleConfig.offeredTimes (shuttleCfg >>= (.morningSlots)),
+        eveningSlots = SShuttleConfig.offeredTimes (shuttleCfg >>= (.eveningSlots)),
+        enrolmentClosesAt = shuttleCfg >>= (.enrolmentClosesAt),
         currentStop
       }
   where
@@ -234,6 +239,12 @@ currentStopOf person mbCompany t = case listToMaybe [(l, code) | l <- t.legs, Ju
 requireApproved :: Id DP.Person -> Environment.Flow Store.Trip
 requireApproved personId = Store.riderApproved personId >>= fromMaybeM (InvalidRequest "Your recurring trip is not approved yet")
 
+-- | What a pause or resume acts on: the trip in force, else the rider's first request (pausing it withdraws it).
+requireApprovedOrRequest :: Id DP.Person -> Environment.Flow Store.Trip
+requireApprovedOrRequest personId = do
+  versions <- Store.riderTrips personId
+  find ((== DRT.APPROVED) . (.trip.status)) versions <|> Store.riderRequest versions & fromMaybeM (InvalidRequest "You have no recurring trip yet")
+
 -- | The rider accepts the trip ops offered and rides from the date: once set the date is fixed (stopping the trip clears
 -- it). Their stop must be on a route (the base), and the date a weekday they ride, from tomorrow on (today's plan is fixed).
 postRecurringTripCommit :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.RecurringCommitReq -> Environment.Flow APISuccess
@@ -254,25 +265,34 @@ postRecurringTripCommit (mbPersonId, _) req = do
 
 -- | Pause the trip from a date, through untilDate or (without one) until the rider resumes: they are left out of every
 -- session not yet planned on those dates. Stopping it (no untilDate) also ends the commitment. Rides on sessions whose
--- cancellation window has closed stay booked (their routes are final), and the answer says how many.
+-- cancellation window has closed stay booked (their routes are final), and the answer says how many. A first request not
+-- approved yet is withdrawn by it (Store.withdrawn); it has no rides of its own, so a seat ops gave the rider by hand
+-- stays. Stopping it with a discontinueReason (why the rider discontinues) ends the trip from today instead: riding again
+-- takes a new request. Sent again for the same trip, it cancels the rides the first call did not get to
+-- (the finalise job does too, Sessions.finishDiscontinues).
 postRecurringTripPause :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.RecurringPauseReq -> Environment.Flow API.RecurringPauseResp
 postRecurringTripPause (mbPersonId, _) req = do
   person <- requirePerson mbPersonId
-  approved <- requireApproved person.id
   timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
   now <- getCurrentTime
   when (req.fromDate < TripRules.localDay timeDiff now) $ throwError $ InvalidRequest "A pause cannot start in the past"
   whenJust req.untilDate $ \untilDate -> when (untilDate < req.fromDate) $ throwError $ InvalidRequest "A pause cannot end before it starts"
-  Store.pause approved req.fromDate req.untilDate
-  (tripsCancelled, tripsKept) <- Sessions.cancelTripsInPause person req.fromDate req.untilDate
+  let discontinueReason = guard (isNothing req.untilDate) *> mfilter (not . T.null) (T.strip <$> req.discontinueReason)
+  (tripsCancelled, tripsKept) <- case discontinueReason of
+    Just reason -> Sessions.discontinueTrip person req.recurringTripId reason
+    Nothing -> do
+      trip <- requireApprovedOrRequest person.id
+      Store.pause trip req.fromDate req.untilDate
+      if trip.trip.status == DRT.APPROVED then Sessions.cancelTripsInPause person req.fromDate req.untilDate else pure (0, 0)
   pure API.RecurringPauseResp {tripsCancelled, tripsKept}
 
--- | End the pause: the rider is planned again from the next session whose plan is not fixed yet.
+-- | End the pause: the rider is planned again from the next session whose plan is not fixed yet (a withdrawn first
+-- request waits for ops again).
 postRecurringTripResume :: (Maybe (Id DP.Person), Id DM.Merchant) -> Environment.Flow APISuccess
 postRecurringTripResume (mbPersonId, _) = do
   person <- requirePerson mbPersonId
-  approved <- requireApproved person.id
-  Store.resume approved
+  trip <- requireApprovedOrRequest person.id
+  Store.resume trip
   pure Success
 
 -- Rides --------------------------------------------------------------------------------------------------------------------
