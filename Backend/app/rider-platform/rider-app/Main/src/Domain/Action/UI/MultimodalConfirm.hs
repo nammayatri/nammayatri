@@ -2627,7 +2627,7 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
                       locationUTCTimestamp = posixSecondsToUTCTime $ fromIntegral singleBus.busData.timestamp,
                       serviceTierType = serviceTier,
                       serviceTierName = frfsServiceTierName,
-                      currentTripId = mbCurrentTripId,
+                      currentTripId = JMRouteServiceability.currentTripIdOf singleBus.busData mbCurrentTripId,
                       serviceSubTypes = mbServiceSubTypes,
                       vehicleTagNumber = mbVehicleTagNumber,
                       vehicleVariant = mbVehicleVariant,
