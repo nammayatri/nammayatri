@@ -41,11 +41,11 @@ fromAndToLocation mappings tripCategory id fromLocationId toLocationId providerI
       QLM.create dropLocMapping
       return (pickupLoc, Just dropLoc)
     _ -> do
-      fromLocationMapping <- QLM.getLatestStartByEntityId id >>= fromMaybeM (FromLocationMappingNotFound id)
+      fromLocationMapping <- QLM.latestStartFromMappings id mappings >>= fromMaybeM (FromLocationMappingNotFound id)
       fl <- QL.findById fromLocationMapping.locationId >>= fromMaybeM (FromLocationNotFound fromLocationMapping.locationId.getId)
 
       tl <- do
-        mbToLocationMapping <- QLM.getLatestEndByEntityId id
+        mbToLocationMapping <- QLM.latestEndFromMappings id mappings
         maybe (pure Nothing) (QL.findById . (.locationId)) mbToLocationMapping
 
       return (fl, tl)

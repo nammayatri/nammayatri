@@ -27,14 +27,13 @@ import qualified Storage.Queries.Transformers.Ride
 
 instance FromTType' Beam.Ride Domain.Types.Ride.Ride where
   fromTType' (Beam.RideT {..}) = do
-    backendConfigVersion' <- mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> backendConfigVersion)
-    clientBundleVersion' <- mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientBundleVersion)
-    clientConfigVersion' <- mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientConfigVersion)
-    clientSdkVersion' <- mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientSdkVersion)
-    fromLocation' <- Storage.Queries.Transformers.Ride.getFromLocation id bookingId merchantId merchantOperatingCityId
+    fromAndToLocation' <- Storage.Queries.Transformers.Ride.getFromAndToLocation id bookingId merchantId merchantOperatingCityId
+    backendConfigVersion' <- (mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> backendConfigVersion))
+    clientBundleVersion' <- (mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientBundleVersion))
+    clientConfigVersion' <- (mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientConfigVersion))
+    clientSdkVersion' <- (mapM Kernel.Utils.Version.readVersion (Data.Text.strip <$> clientSdkVersion))
     merchantOperatingCityId' <- Storage.Queries.Transformers.Ride.getMerchantOperatingCityId bookingId merchantId merchantOperatingCityId
     stops' <- Storage.Queries.Transformers.Ride.getStops id hasStops
-    toLocation' <- Storage.Queries.Transformers.Ride.getToLocation id bookingId merchantId merchantOperatingCityId
     trackingUrl' <- Kernel.Prelude.parseBaseUrl trackingUrl
     tripCategory' <- Storage.Queries.Transformers.Ride.getTripCategory bookingId tripCategory
     pure $
@@ -59,7 +58,7 @@ instance FromTType' Beam.Ride Domain.Types.Ride.Ride where
             chargeableDistance = chargeableDistance,
             clientBundleVersion = clientBundleVersion',
             clientConfigVersion = clientConfigVersion',
-            clientDevice = Kernel.Utils.Version.mkClientDevice clientOsType clientOsVersion clientModelName clientManufacturer,
+            clientDevice = (Kernel.Utils.Version.mkClientDevice clientOsType clientOsVersion clientModelName clientManufacturer),
             clientId = clientId,
             clientSdkVersion = clientSdkVersion',
             cloudType = cloudType,
@@ -96,7 +95,7 @@ instance FromTType' Beam.Ride Domain.Types.Ride.Ride where
             fareParametersId = Kernel.Types.Id.Id <$> fareParametersId,
             finalFarePolicyId = Kernel.Types.Id.Id <$> finalFarePolicyId,
             fleetOwnerId = Kernel.Types.Id.Id <$> fleetOwnerId,
-            fromLocation = fromLocation',
+            fromLocation = fst fromAndToLocation',
             hasStops = hasStops,
             id = Kernel.Types.Id.Id id,
             insuredAmount = insuredAmount,
@@ -110,6 +109,7 @@ instance FromTType' Beam.Ride Domain.Types.Ride.Ride where
             isPickupOrDestinationEdited = isPickupOrDestinationEdited,
             merchantId = Kernel.Types.Id.Id <$> merchantId,
             merchantOperatingCityId = merchantOperatingCityId',
+            nudgeRideMetadata = nudgeRideMetadata,
             numberOfDeviation = numberOfDeviation,
             numberOfOsrmSnapToRoadCalls = numberOfOsrmSnapToRoadCalls,
             numberOfSelfTuned = numberOfSelfTuned,
@@ -133,7 +133,6 @@ instance FromTType' Beam.Ride Domain.Types.Ride.Ride where
             returnOtp = returnOtp,
             returnStartedAt = returnStartedAt,
             rideEndedBy = rideEndedBy,
-            nudgeRideMetadata = nudgeRideMetadata,
             rideTags = Lib.Yudhishthira.Tools.Utils.tagsNameValueFromTType rideTags,
             routeCode = routeCode,
             routeDeviatedAtRideEnd = routeDeviatedAtRideEnd,
@@ -146,7 +145,7 @@ instance FromTType' Beam.Ride Domain.Types.Ride.Ride where
             stops = stops',
             subscriptionPurchaseIds = (Kernel.Types.Id.Id <$>) <$> subscriptionPurchaseIds,
             tipAmount = tipAmount,
-            toLocation = toLocation',
+            toLocation = snd fromAndToLocation',
             tollCharges = tollCharges,
             tollConfidence = tollConfidence,
             tollIds = tollIds,
@@ -190,10 +189,10 @@ instance ToTType' Beam.Ride Domain.Types.Ride.Ride where
         Beam.chargeableDistance = chargeableDistance,
         Beam.clientBundleVersion = fmap Kernel.Utils.Version.versionToText clientBundleVersion,
         Beam.clientConfigVersion = fmap Kernel.Utils.Version.versionToText clientConfigVersion,
-        Beam.clientManufacturer = clientDevice >>= Kernel.Types.Version.deviceManufacturer,
-        Beam.clientModelName = clientDevice <&> Kernel.Types.Version.deviceModel,
-        Beam.clientOsType = clientDevice <&> Kernel.Types.Version.deviceType,
-        Beam.clientOsVersion = clientDevice <&> Kernel.Types.Version.deviceVersion,
+        Beam.clientManufacturer = (clientDevice >>= Kernel.Types.Version.deviceManufacturer),
+        Beam.clientModelName = (clientDevice <&> Kernel.Types.Version.deviceModel),
+        Beam.clientOsType = (clientDevice <&> Kernel.Types.Version.deviceType),
+        Beam.clientOsVersion = (clientDevice <&> Kernel.Types.Version.deviceVersion),
         Beam.clientId = clientId,
         Beam.clientSdkVersion = fmap Kernel.Utils.Version.versionToText clientSdkVersion,
         Beam.cloudType = cloudType,
@@ -246,6 +245,7 @@ instance ToTType' Beam.Ride Domain.Types.Ride.Ride where
         Beam.isPickupOrDestinationEdited = isPickupOrDestinationEdited,
         Beam.merchantId = Kernel.Types.Id.getId <$> merchantId,
         Beam.merchantOperatingCityId = Kernel.Prelude.Just $ Kernel.Types.Id.getId merchantOperatingCityId,
+        Beam.nudgeRideMetadata = nudgeRideMetadata,
         Beam.numberOfDeviation = numberOfDeviation,
         Beam.numberOfOsrmSnapToRoadCalls = numberOfOsrmSnapToRoadCalls,
         Beam.numberOfSelfTuned = numberOfSelfTuned,
@@ -270,7 +270,6 @@ instance ToTType' Beam.Ride Domain.Types.Ride.Ride where
         Beam.returnOtp = returnOtp,
         Beam.returnStartedAt = returnStartedAt,
         Beam.rideEndedBy = rideEndedBy,
-        Beam.nudgeRideMetadata = nudgeRideMetadata,
         Beam.rideTags = Lib.Yudhishthira.Tools.Utils.tagsNameValueToTType rideTags,
         Beam.routeCode = routeCode,
         Beam.routeDeviatedAtRideEnd = routeDeviatedAtRideEnd,

@@ -1,6 +1,7 @@
 module Storage.Queries.LocationMappingExtra where
 
 import Data.List (sortOn)
+import Data.Ord (Down (..))
 import qualified Data.Text as T
 import Domain.Types.LocationMapping
 import Kernel.Beam.Functions
@@ -97,6 +98,23 @@ getLatestEndByEntityId entityId =
     ]
     (Just (Se.Desc BeamLM.order))
     <&> listToMaybe
+
+-- | 'getLatestStartByEntityId' for a caller that already holds the entity's mappings ('findByEntityId').
+--   Gives the same mapping: older rows can expire from Redis before newer ones, and 'findByEntityId' then
+--   returns only what Redis still has, so a start that is missing (or not unique) is looked up on its own.
+latestStartFromMappings :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> [LocationMapping] -> m (Maybe LocationMapping)
+latestStartFromMappings entityId mappings =
+  case filter (\mapping -> mapping.order == 0 && mapping.version == latestTag) mappings of
+    [start] -> pure $ Just start
+    _ -> getLatestStartByEntityId entityId
+
+-- | 'getLatestEndByEntityId' for a caller that already holds the entity's mappings. See 'latestStartFromMappings'.
+latestEndFromMappings :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> [LocationMapping] -> m (Maybe LocationMapping)
+latestEndFromMappings entityId mappings =
+  case sortOn (Down . (.order)) $ filter (\mapping -> mapping.order /= 0 && mapping.version == latestTag) mappings of
+    [end] -> pure $ Just end
+    (end : next : _) | end.order > next.order -> pure $ Just end
+    _ -> getLatestEndByEntityId entityId
 
 findAllByEntityIdAndOrder :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Text -> Int -> m [LocationMapping]
 findAllByEntityIdAndOrder entityId order =
