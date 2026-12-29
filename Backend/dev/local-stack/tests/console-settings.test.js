@@ -47,6 +47,18 @@ const WALLET_SETTING = `
     updated_by_email text,
     updated_at timestamptz NOT NULL DEFAULT now());
 `;
+// The website's migrations 001 and 024: where a change is recorded.
+const HISTORY = `
+  CREATE TABLE movin.setting_change (
+    id bigserial PRIMARY KEY,
+    country text NOT NULL CHECK (country IN ('MR', 'DZ')),
+    section text NOT NULL CHECK (section IN ('tariff', 'bands', 'wallet')),
+    item text, field text NOT NULL, before_value text NOT NULL, after_value text NOT NULL,
+    user_id uuid, actor_email text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+  CREATE TABLE movin.admin_audit (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id uuid, actor_email text, action text NOT NULL, subject text, at timestamptz NOT NULL DEFAULT now());
+`;
 const BANDS = {
   MR: [[0, 25], [2000, 35], [4000, 45]],
   DZ: [[0, 85], [2000, 115], [4000, 150]],
@@ -217,7 +229,45 @@ const BANDS = {
   t.ok((await call('::ffff:172.18.0.4', { action: 'refresh' })).status === 200, 'admin-api from the docker bridge: 200');
   t.ok((await call('127.0.0.1', { action: 'nonsense' })).status === 400, 'an unknown action: 400');
 
-  t.section('8. the RESP reader');
+  t.section('8. the history goes with the price, in one transaction (2026-12-29)');
+  const actor = { id: '11111111-1111-4111-8111-111111111111', email: 'admin@example.test' };
+  const rows = () => db.sql('SELECT country, section, item, field, before_value, after_value, user_id, actor_email FROM movin.setting_change ORDER BY id');
+  const trail = () => db.sql('SELECT user_id, actor_email, action, subject FROM movin.admin_audit ORDER BY id');
+  const tariff = (perKm, wasKm, history) => cs.act(db.pool, {
+    action: 'tariff', country: 'MR', variant: 'SUV', history,
+    set: { base_fare: 8, per_km: perKm, approach: 20 }, expect: { base_fare: 8, per_km: wasKm, approach: 20 },
+  });
+  const change = (before, after) => ({ actor, changes: [{ field: 'per_km', before_value: before, after_value: after }] });
+  await db.exec('DROP TABLE IF EXISTS movin.setting_change; DROP TABLE IF EXISTS movin.admin_audit CASCADE');
+  r = await tariff(14, 12, change('12', '14')).catch((e) => ({ threw: e.message }));
+  t.ok('threw' in r && (await fare(MR, 'SUV')).k === 12, 'the history cannot be written: the price does not change either', JSON.stringify(r));
+  await db.exec(HISTORY);
+  r = await tariff(14, 12, change('12', '14'));
+  t.ok(r.status === 200 && r.body.recorded === true && (await fare(MR, 'SUV')).k === 14, 'price and history written, and it says so', JSON.stringify(r));
+  t.ok(JSON.stringify(await rows()) === JSON.stringify([{ country: 'MR', section: 'tariff', item: 'SUV', field: 'per_km', before_value: '12', after_value: '14', user_id: actor.id, actor_email: actor.email }]),
+    'one history row, as the console writes it');
+  t.ok(JSON.stringify(await trail()) === JSON.stringify([{ user_id: actor.id, actor_email: actor.email, action: 'settings.tariff', subject: 'MR SUV.per_km 12 -> 14' }]),
+    'one audit line');
+  r = await tariff(99, 12, change('12', '99'));
+  t.ok(r.status === 409 && (await rows()).length === 1, 'a refused change leaves no history');
+  for (const [history, why] of [
+    [{ changes: change('14', '15').changes }, 'nobody named'],
+    [{ actor, changes: [] }, 'no change in it'],
+    [{ actor, changes: [{ field: 'day_price', before_value: '14', after_value: '15' }] }, 'a field that is not of a tariff'],
+  ]) {
+    r = await tariff(15, 14, history);
+    t.ok(r.status === 400 && (await fare(MR, 'SUV')).k === 14, `400, nothing written: ${why}`);
+  }
+  r = await tariff(15, 14, undefined);
+  t.ok(r.status === 200 && r.body.recorded === false && (await rows()).length === 1, 'without a history (an older console): applied, and it says it recorded none');
+  const mrBands = BANDS.MR.map(([from_metres, cap]) => ({ from_metres, cap }));
+  r = await cs.act(db.pool, { action: 'bands', country: 'MR', bands: [{ from_metres: 0, cap: 30 }], expect: mrBands,
+    history: { actor, changes: [{ field: 'bands', before_value: 'old', after_value: '0 m: 30' }] } });
+  t.ok(r.status === 200 && r.body.recorded === true, 'the bands too');
+  const last = (await rows()).pop();
+  t.ok(last.section === 'bands' && last.item === null && last.after_value === '0 m: 30', 'with their own row', JSON.stringify(last));
+
+  t.section('9. the RESP reader');
   t.ok(JSON.stringify(cs.parse(Buffer.from('*2\r\n$1\r\n0\r\n*1\r\n$3\r\nabc\r\n')).value) === '["0",["abc"]]', 'a SCAN reply');
   t.ok(cs.parse(Buffer.from('*2\r\n$1\r\n0\r\n*1\r\n$3\r\nab')) === null, 'an incomplete reply waits for more bytes');
   t.ok(cs.parse(Buffer.from(':4\r\n')).value === 4, 'an integer');

@@ -257,6 +257,15 @@ this is not. `person.rating` is *derived*, and the only moment it can change is
 when a row in `rating` changes — so a trigger is immediate, cannot drift, and
 needs no service enabling on a rebuilt server.
 
+**One average, whoever writes it (2026-12-29).** The driver server writes
+`person.rating` as well, once a driver has enough ratings: its own average,
+unrounded, after our trigger. A second trigger, on `person` and only for an
+`UPDATE` that names `rating`, now puts the one average in its place
+(`driver_average()`), and the same for an older value put back by a save of the
+whole row. Nothing in the driver server changed. `tests/ratings-average.test.js`
+replays both writes. A release applies the file by itself; `apply-ratings.sh`
+remains for a new server.
+
 Measured on the way in, and worth keeping:
 
 - **The averages that existed were wrong.** Karim carried 3.67 from hand-testing

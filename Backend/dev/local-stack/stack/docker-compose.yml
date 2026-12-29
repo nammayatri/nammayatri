@@ -123,6 +123,12 @@ services:
     container_name: ny-redis
     ports:
       - "${BIND_ADDR:-0.0.0.0}:6379:6379"
+    # Named since 2026-12-29. Most of Redis is copies of rows, but the drivers'
+    # counters and the position during a ride are nowhere else, and the image's
+    # own unnamed volume is lost with the container (`docker compose down`).
+    # A server that already runs: ops/redis-volume.sh first (docs/backups.md).
+    volumes:
+      - ny-redis-data:/data
     restart: unless-stopped
 
   kafka:
@@ -363,6 +369,9 @@ services:
       # Host networking, so 5434 is the published Postgres port. Unset this and
       # the three search endpoints fall back to mock-google.
       PG_URL: "postgres://postgres:root@localhost:5434/atlas_dev"
+      # Days the engine's log of Beckn messages is kept (message-log.js);
+      # 0 keeps everything.
+      MESSAGE_LOG_DAYS: "${MESSAGE_LOG_DAYS:-30}"
       # Where profile photographs live. A named volume rather than a bind mount:
       # these are the only user-created files this stack keeps outside Postgres,
       # and a bind mount under the repo would put faces in git.
@@ -752,6 +761,8 @@ services:
 
 volumes:
   ny-pgdata:
+  # Redis's own save (dump.rdb): see the redis service.
+  ny-redis-data:
   # What the auth guard must remember across a recreate: the trusted
   # phones (2026-10-03). Small, and only hashes.
   auth-guard-state:

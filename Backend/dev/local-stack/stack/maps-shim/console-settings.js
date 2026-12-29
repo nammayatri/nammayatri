@@ -7,13 +7,17 @@
 //     {action: 'tariff',  country, variant, set: {base_fare, per_km, approach}, expect: {...}}
 //     {action: 'bands',   country, bands: [{from_metres, cap}], expect: [...]}
 //     {action: 'refresh'}                  re-read movin.wallet_setting now
+//   A tariff or bands change may carry `history: {actor: {id, email}, changes: [...]}`:
+//   the console's history rows and its audit line, written in the SAME
+//   transaction as the price (2026-12-29), and answered `recorded: true`.
+//   Without it nothing is recorded here and the caller writes its own.
 //
 // ── Why here and not in admin-api ──────────────────────────────────────────
 // The website's critical rule 1: its code never writes the upstream schemas.
 // The prices are upstream rows (`atlas_driver_offer_bpp.fare_policy`,
 // `restricted_extra_fare`), and applying them was already the backend's job
 // (`apply-tariff.sh`). admin-api checks who is asking, the bounds and the
-// history; this file does the write the script did, the same way:
+// words of the history; this file does the write the script did, the same way:
 //
 //   1. one transaction, the rows locked, and `expect` compared first: a value
 //      that changed since the screen read it is a 409, and nothing is written
@@ -157,7 +161,41 @@ async function inTransaction(pool, work) {
   }
 }
 
-async function applyTariff(pool, body) {
+/* ── the console's history, with the price ───────────────────────────────── */
+
+const FIELDS = { tariff: ['base_fare', 'per_km', 'approach'], bands: ['bands'] };
+const text = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
+
+/** undefined: none sent; null: sent, and not usable; else {actor, changes}. */
+function historyValues(body) {
+  if (body.history === undefined) return undefined;
+  const { actor, changes } = body.history || {};
+  if (!actor || !text(String(actor.id ?? ''), 64) || !text(actor.email, 320)) return null;
+  if (!Array.isArray(changes) || changes.length < 1 || changes.length > 3) return null;
+  const item = body.action === 'tariff' ? body.variant : null;
+  const good = changes.every((c) => c && FIELDS[body.action].includes(c.field) && text(c.before_value, 2000) && text(c.after_value, 2000));
+  if (!good) return null;
+  return { actor, changes: changes.map((c) => ({ section: body.action, item, field: c.field, before: c.before_value, after: c.after_value })) };
+}
+
+/** The same rows the website's `record()` writes (apps/api, modules/settings), in the caller's transaction. */
+async function record(db, country, history) {
+  const { actor, changes } = history;
+  for (const c of changes) {
+    await db.query(
+      `INSERT INTO movin.setting_change (country, section, item, field, before_value, after_value, user_id, actor_email)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [country, c.section, c.item, c.field, c.before, c.after, actor.id, actor.email],
+    );
+  }
+  const what = changes.map((c) => `${c.item ?? c.section}.${c.field} ${c.before} -> ${c.after}`).join('; ');
+  await db.query(
+    `INSERT INTO movin.admin_audit (user_id, actor_email, action, subject) VALUES ($1, $2, $3, $4)`,
+    [actor.id, actor.email, `settings.${changes[0].section}`, `${country} ${what}`],
+  );
+}
+
+async function applyTariff(pool, body, history) {
   const merchant = MERCHANT[body.country];
   const set = tariffValues(body.set);
   const expect = tariffValues(body.expect);
@@ -182,7 +220,8 @@ async function applyTariff(pool, body) {
         WHERE merchant_id = $1 AND vehicle_variant = $2`,
       [merchant, body.variant, set.base_fare, set.per_km, set.approach],
     );
-    return { status: 200, body: { before, after: set } };
+    if (history) await record(db, body.country, history);
+    return { status: 200, body: { before, after: set, recorded: Boolean(history) } };
   });
   return out;
 }
@@ -202,7 +241,7 @@ async function currentBands(db, merchant) {
   return [...seen].map(([from_metres, cap]) => ({ from_metres, cap }));
 }
 
-async function applyBands(pool, body) {
+async function applyBands(pool, body, history) {
   const merchant = MERCHANT[body.country];
   const bands = bandValues(body.bands);
   const expect = bandValues(body.expect);
@@ -229,7 +268,8 @@ async function applyBands(pool, body) {
         );
       }
     }
-    return { status: 200, body: { before, after: bands } };
+    if (history) await record(db, body.country, history);
+    return { status: 200, body: { before, after: bands, recorded: Boolean(history) } };
   });
 }
 
@@ -244,7 +284,9 @@ async function act(pool, body) {
   }
   const run = body.action === 'tariff' ? applyTariff : body.action === 'bands' ? applyBands : null;
   if (!run) return { status: 400, body: { error: 'unknown action' } };
-  const out = await run(pool, body);
+  const history = historyValues(body);
+  if (history === null) return { status: 400, body: { error: 'bad history' } };
+  const out = await run(pool, body, history);
   if (out.status !== 200) return out;
   // Written. A cache that cannot be cleared is said, not hidden: the price is
   // in the table, and the driver service would go on quoting the old one.

@@ -30,6 +30,7 @@ const driverName = require('./driver-name');
 const virtualRiderRoute = require('./virtual-rider-route');
 const consoleSettings = require('./console-settings');
 const settings = require('./settings');
+const messageLog = require('./message-log');
 const { directions, OSRM_URL } = require('./directions');
 const { send } = require('./reply');
 const places = require('./places');
@@ -513,6 +514,8 @@ http.createServer((req, res) => {
   // The driver's day as the console set it, before anything charges one.
   settings.start(pool);
   restricted.start(pool);
+  // The engine's log of Beckn messages, kept for a set number of days.
+  messageLog.start(pool);
 
   /* Take the day off each driver's first ride.
      Polled rather than pushed: the shim is not in the ride flow, and the app

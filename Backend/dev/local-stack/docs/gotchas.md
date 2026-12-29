@@ -209,3 +209,13 @@ configured; it runs in a background thread and **the sign-in is unaffected** (ou
 auth guard and Meta's webhook, not through that provider). Seen in the 2026-11-29 health check as
 `rider 6 / driver 6 errors in the last hour` — exactly the owner's two test sign-ins. Do not chase it
 as a fault; if the noise ever matters, the fix is the merchant's WhatsApp service config, not code.
+
+## The engine's log of messages is kept 30 days — 2026-12-29
+
+Both servers write each signed Beckn message they receive into a table of their
+own, `beckn_request`, to help understand a fault. Nothing reads those tables and
+upstream never empties them. `maps-shim/message-log.js` now deletes what is
+older than `MESSAGE_LOG_DAYS` (30 by default, 7 at least, `0` keeps everything;
+in the server's `.env`): ten minutes after the shim starts, then every six
+hours, a thousand rows at a time. To look into a complaint older than that, use
+a backup. `tests/message-log.test.js`.

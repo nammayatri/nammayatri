@@ -13,7 +13,9 @@ What a ride costs in each country, how "a car is near" is decided, and how a dri
 > which locks the row, compares it with what the screen read (`expect`, a 409
 > otherwise), writes `fare_policy` or `restricted_extra_fare` for ONE merchant,
 > and clears both fare caches below, by SCAN and DEL, exactly as this script
-> does. Tested for real in `tests/console-settings.test.js` (PGlite and a fake
+> does. Since 2026-12-29 the console sends who and what with the change, and
+> the history (`movin.setting_change`) and the audit line are written in the
+> **same transaction** as the price: both, or neither. Tested for real in `tests/console-settings.test.js` (PGlite and a fake
 > Redis). **This script still works, and it puts the FILES' prices back over
 > whatever the console set**: run it only to restore the grid of the two
 > `*-tariff.sql` files, and say so in the console's history. The website's

@@ -158,6 +158,25 @@ a rebuild drops `name_ar`, and the hand-reviewed names in git are keyed on
 `geo.place.id`, which a rebuild renumbers — so until then 58 329 names were in
 no backup at all.
 
+### Redis is not in the backup, and has a named volume (2026-12-29)
+
+Almost all of Redis is copies of rows, which come back by themselves. Three
+things are only there: the drivers' counters, the position during a ride and
+the points of a ride not yet measured. They are short-lived, so they are not
+backed up; but they should outlive the container, so `/data` is the named
+volume `ny-redis-data`. Before that it was the image's own unnamed volume,
+which a `docker compose down` leaves behind for good.
+
+A server already running needs one step, once, **just before** the release
+that brings the volume, or Redis starts empty:
+
+    ops/redis-volume.sh            # says what it would do
+    ops/redis-volume.sh --apply    # saves Redis and copies the save across
+
+It stops nothing and removes nothing. The release then recreates Redis: a few
+seconds during which both servers answer errors, so choose a moment with no
+ride in progress. `restore.sh` still empties Redis on purpose.
+
 ### Verifying, rather than assuming
 
 `./backup.sh restore` decrypts into a **scratch database**, never the live one,
