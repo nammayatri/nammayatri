@@ -845,11 +845,12 @@ initiate2FASetup Initiate2FASetupReq {..} = do
   -- Resolve the person from the token (identity-only) or from credentials.
   person <- case token of
     Just authToken -> do
-      personId <- Auth.verifyPerson authToken
+      -- The token came in the body, where no replacement can be handed back.
+      session <- Auth.verifyPerson Auth.NeverRotate authToken
       -- The token names no merchant, so a session an OTP opened is checked against every merchant
       -- the person has access to.
-      FleetScope.assertOtpSessionStillAllowedByIds authToken personId Nothing
-      QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+      FleetScope.assertOtpSessionStillAllowedByIds session.token session.personId Nothing
+      QP.findById session.personId >>= fromMaybeM (PersonNotFound session.personId.getId)
     Nothing -> do
       email_ <- email & fromMaybeM (InvalidRequest "Email is required when token is not provided")
       password_ <- password & fromMaybeM (InvalidRequest "Password is required when token is not provided")
@@ -1205,7 +1206,8 @@ buildRegistrationToken device personId = do
         deviceName = device.deviceName,
         userAgent = device.userAgent,
         isOtpSession = False,
-        selectedFleetIds = Nothing
+        selectedFleetIds = Nothing,
+        previous = Nothing
       }
 
 registerFleetOwner ::

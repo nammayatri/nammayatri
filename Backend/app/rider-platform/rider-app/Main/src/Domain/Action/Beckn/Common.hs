@@ -67,6 +67,7 @@ import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.SearchRequest as Fields
+import Domain.Types.SharedRoute (runReplacedCancellationReason)
 import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DV
@@ -591,7 +592,7 @@ rideAssignedReqHandler req = do
       Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
   where
     notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
-      rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
+      rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
       forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
     assignRideUpdate ::
       ( HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
@@ -824,7 +825,7 @@ rideStartedReqHandler ValidatedRideStartedReq {..} = withSeatRideOnce booking ri
   QPFS.clearCache booking.riderId
   when (updRideForStartReq.isInsured) $ fork "create insurance" $ SI.createInsurance updRideForStartReq
   now <- getCurrentTime
-  rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.START_TIME}) Nothing
+  rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.START_TIME}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updRideForStartReq (fromMaybe now rideStartTime))
   person <- QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
@@ -1079,7 +1080,7 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
       QRB.updateStatus booking.riderId booking.id DRB.COMPLETED
       QBPL.makeAllInactiveByBookingId booking.id
   now <- getCurrentTime
-  rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.END_TIME}) Nothing
+  rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.END_TIME}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updRide (fromMaybe now rideEndTime))
   recordPayment
   QRide.updateMultiple updRide.id updRide
@@ -1435,9 +1436,8 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
       case mbRide of
         Just ride -> do
           now <- getCurrentTime
-          mbCallStatus <- QCallStatus.findOneByRideId (Just $ ride.id.getId)
-          let callAtemptByDriver = isJust mbCallStatus
-              currentTime = floor $ utcTimeToPOSIXSeconds now
+          callAtemptByDriver <- QCallStatus.existsByRideId (Just ride.id)
+          let currentTime = floor $ utcTimeToPOSIXSeconds now
               rideCreatedTime = floor $ utcTimeToPOSIXSeconds ride.createdAt
               bookingCreatedTime = floor $ utcTimeToPOSIXSeconds booking.createdAt
               driverArrivalTime = floor . utcTimeToPOSIXSeconds <$> ride.driverArrivalTime
@@ -1486,7 +1486,11 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
     else
       if isJust booking.supersededByBookingId
         then logInfo $ "Skipping cancel push for booking " <> booking.id.getId <> ": swapped out for a closer driver"
-        else Notify.notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParties
+        else -- a seat on a shared run dropped to be sent again: the seat replacing it follows and names this one
+
+          if mbReasonCode == Just runReplacedCancellationReason
+            then logInfo $ "Skipping cancel push for booking " <> booking.id.getId <> ": its shared run is replaced, the seat superseding it follows"
+            else Notify.notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParties
   when (booking.isDashboardRequest == Just True && riderConfig.autoSendBookingDetailsViaWhatsapp == Just True) $ do
     fork "Sending Dashboard Cancelled Ride Message" $ do
       sendBookingCancelledMessageViaWhatsapp booking.riderId riderConfig

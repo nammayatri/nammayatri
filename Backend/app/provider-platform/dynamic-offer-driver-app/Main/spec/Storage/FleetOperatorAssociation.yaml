@@ -25,6 +25,22 @@ FleetOperatorAssociation:
     fleetOwnerId: text
 
   queries:
+    existsActiveByFleetOwnerId:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - fleetOwnerId
+          - isActive: True|CB
+          - gt:
+              - associatedTill: (Just _now)|CIM
+    existsActiveByOperatorId:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - operatorId
+          - isActive: True|CB
+          - gt:
+              - associatedTill: (Just _now)|CIM
     findByFleetIdAndOperatorId:
       kvFunction: findOneWithKV
       where:

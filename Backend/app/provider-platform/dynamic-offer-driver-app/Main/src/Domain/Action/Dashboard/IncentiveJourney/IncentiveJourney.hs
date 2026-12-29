@@ -348,8 +348,12 @@ postIncentiveJourneyCohortJourneyRoll ::
   Common.RollCohortJourneyMappingReq ->
   Environment.Flow Common.RollCohortJourneyMappingRes
 postIncentiveJourneyCohortJourneyRoll merchantShortId opCity req = do
-  -- The rolled campaign's lock and priority, read from its row: the cached controls can be a minute old.
-  mbPolicy <- fmap (\row -> (row.policy, row.priority)) <$> QDPL.findByLockerTypeAndLockerId DPL.Campaign req.cohortJourneyMappingId.getId
+  -- The rolled campaign's lock (both rows) and priority, read from its rows: the cached controls can be a minute old.
+  mbRow <- QDPL.findByLockerTypeAndLockerId DPL.Campaign req.cohortJourneyMappingId.getId
+  mbAutoAssignRow <- QDPL.findByLockerTypeAndLockerId DPL.CampaignAutoAssign req.cohortJourneyMappingId.getId
+  let autoAssignRules = maybe [] (.policy.rules) mbAutoAssignRow
+      withAutoAssign row = DDPP.PreferencePolicy row.policy.hidden (row.policy.rules <> autoAssignRules)
+      mbPolicy = (\row -> (withAutoAssign row, row.priority)) <$> mbRow
   res <- LibProvider.postIncentiveJourneyCohortJourneyRoll mkHandle (ShortId merchantShortId.getShortId) opCity req
   saveCampaignLock merchantShortId opCity res.cohortJourneyMappingId mbPolicy
   pure res
@@ -371,7 +375,7 @@ putIncentiveJourneyCohortJourneyUpdate merchantShortId opCity req = do
   CampaignControlsCache.refreshCampaignControls (cast req.cohortJourneyMappingId)
   pure res
 
--- | The campaign's lock row: what it locks and at which priority (its controlFeatures only say when).
+-- | The campaign's lock rows: what it locks and at which priority (its controlFeatures only say when).
 saveCampaignLock ::
   ShortId DM.Merchant ->
   Kernel.Types.Beckn.Context.City ->
@@ -381,7 +385,11 @@ saveCampaignLock ::
 saveCampaignLock merchantShortId opCity cjmId mbPolicy = do
   merchant <- SMerchant.findMerchantByShortId (ShortId merchantShortId.getShortId)
   cityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign cjmId.getId (maybe DPP.defaultCampaignLockPriority snd mbPolicy) (fst <$> mbPolicy)
+  let priority = maybe DPP.defaultCampaignLockPriority snd mbPolicy
+      rows = DPP.splitCampaignPolicy . fst <$> mbPolicy
+  -- The auto-assign row first: the Campaign row's write marks the campaign's drivers stale, after both are written.
+  DPP.saveDriverPrefLock merchant.id cityId DPL.CampaignAutoAssign cjmId.getId priority (snd =<< rows)
+  DPP.saveDriverPrefLock merchant.id cityId DPL.Campaign cjmId.getId priority (fst <$> rows)
 
 validateCampaignAreaPreference ::
   ShortId DM.Merchant ->

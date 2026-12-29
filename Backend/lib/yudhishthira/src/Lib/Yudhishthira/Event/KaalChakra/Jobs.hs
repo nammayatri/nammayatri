@@ -3,15 +3,21 @@ module Lib.Yudhishthira.Event.KaalChakra.Jobs
     runKaalChakraUpdateTagsJob,
     recordChakraJobCancelled,
     getNextChakraTime,
+    getUpdateTagsRetryDelay,
   )
 where
 
+import Control.Applicative ((<|>))
+import qualified Data.Aeson as A
+import qualified Data.Aeson.Types as A
+import qualified Data.Text as T
 import qualified Data.Time.Clock as Time
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.Scheduler
 import qualified Lib.Yudhishthira.Event.KaalChakra.Internal as Event
+import Lib.Yudhishthira.Event.KaalChakra.Metrics
 import Lib.Yudhishthira.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Yudhishthira.Storage.Queries.KaalChakraJobRun as QKCJR
 import qualified Lib.Yudhishthira.Types as LYT
@@ -61,10 +67,19 @@ recordChakraJobRun h jobId batchStartedAt chakra phase eventResult =
                 LYT.Failed -> (DKCJR.Failed, Just now)
               batchSucceeded = status /= DKCJR.Failed
               batchUsers = fromMaybe 0 eventResult.batchUsersCount
+              -- Skipped users are added up over the batches, so the finished run can tell how many there were.
+              addSkippedUsers mbTagStats = skippedUsersFromTagStats mbTagStats + fromMaybe 0 eventResult.skippedUsersCount
+              mkTagStats skippedUsers = if skippedUsers > 0 then Just (A.object ["skippedUsers" A..= skippedUsers]) else Nothing
+              mkFailureReason skippedUsers =
+                case maybeToList eventResult.failureReason <> ["Completed, " <> show skippedUsers <> " users skipped because of errors" | status == DKCJR.Completed && skippedUsers > 0] of
+                  [] -> Nothing
+                  reasons -> Just $ T.intercalate "; " reasons
+              mbQueryOutcomes = eventResult.failedQueries <&> \failedQueries -> A.object ["failedQueries" A..= failedQueries]
           existingRows <- QKCJR.findAllByEventId eventId
           case find ((== phase) . (.phase)) existingRows of
             Nothing -> do
               newId <- generateGUID
+              let skippedUsers = addSkippedUsers Nothing
               QKCJR.create
                 DKCJR.KaalChakraJobRun
                   { id = newId,
@@ -80,10 +95,10 @@ recordChakraJobRun h jobId batchStartedAt chakra phase eventResult =
                     usersProcessed = Just batchUsers,
                     batchesProcessed = Just (if batchSucceeded then 1 else 0),
                     retryCount = Just 0,
-                    failureReason = eventResult.failureReason,
+                    failureReason = mkFailureReason skippedUsers,
                     failedQueryName = eventResult.failedQueryName,
-                    queryOutcomes = Nothing,
-                    tagStats = Nothing,
+                    queryOutcomes = mbQueryOutcomes,
+                    tagStats = mkTagStats skippedUsers,
                     createdAt = now,
                     updatedAt = now
                   }
@@ -91,7 +106,8 @@ recordChakraJobRun h jobId batchStartedAt chakra phase eventResult =
               -- Cancelled while this batch was running: the runner stops the run
               -- right after this, so the row must stay Cancelled.
               | existing.status == DKCJR.Cancelled -> pure ()
-              | otherwise ->
+              | otherwise -> do
+                let skippedUsers = addSkippedUsers existing.tagStats
                 QKCJR.updateByPrimaryKey
                   existing
                     { DKCJR.status = status,
@@ -99,11 +115,17 @@ recordChakraJobRun h jobId batchStartedAt chakra phase eventResult =
                       DKCJR.batchesProcessed = Just (fromMaybe 0 existing.batchesProcessed + (if batchSucceeded then 1 else 0)),
                       DKCJR.usersProcessed = Just (fromMaybe 0 existing.usersProcessed + batchUsers),
                       DKCJR.retryCount = Just (fromMaybe 0 existing.retryCount + (if existing.status == DKCJR.Failed then 1 else 0)),
-                      DKCJR.failureReason = eventResult.failureReason,
+                      DKCJR.failureReason = mkFailureReason skippedUsers,
+                      DKCJR.tagStats = mkTagStats skippedUsers,
+                      -- a batch that failed as a whole does not carry the queries, so the known ones are kept
+                      DKCJR.queryOutcomes = mbQueryOutcomes <|> existing.queryOutcomes,
                       DKCJR.failedQueryName = eventResult.failedQueryName,
                       DKCJR.updatedAt = now
                     }
         _ -> logWarning "Skipping kaal chakra job run history: merchantId/merchantOperatingCityId unavailable"
+
+skippedUsersFromTagStats :: Maybe A.Value -> Int
+skippedUsersFromTagStats mbTagStats = fromMaybe 0 $ mbTagStats >>= A.parseMaybe (A.withObject "tagStats" (A..: "skippedUsers"))
 
 -- Closes this phase's row(s) as Cancelled, or writes one if the phase never ran
 -- (a job cancelled before its first batch has no row and possibly no eventId yet).
@@ -197,12 +219,21 @@ runKaalChakraAndRescheduleJob h jobId isStillActive chakra jobData = withChakraC
   logInfo $ "Running " <> show chakra <> " Job"
   now <- getCurrentTime
   let req = mkRunKaalChakraJobReq chakra jobData now
-  eventResult <- Event.kaalChakraEvent h req
+  createNextCycleJobEarly now
+  eventResult <- withChakraBatchTimer chakra DKCJR.FetchUserData $ Event.kaalChakraEvent h req
   recordChakraJobRun h jobId now chakra DKCJR.FetchUserData eventResult
   stillActive <- isStillActive
   if not stillActive
     then abandonRun h jobId chakra DKCJR.FetchUserData eventResult.eventId
     else continueFetchRun h chakra jobData req eventResult
+  where
+    -- Created with the first batch, so a run that dies or cannot reach Redis later does not end the chakra for good.
+    -- The end of the run creates the job again, which does nothing when it already exists, so an error here is only logged.
+    createNextCycleJobEarly now =
+      handle (\(err :: SomeException) -> logError $ "Could not create the next cycle's job early: " <> show err) $ do
+        batchNumber <- Event.getChakraBatchNumber False h.merchantId h.merchantOperatingCityId chakra
+        when (batchNumber == 0) $
+          h.createFetchUserDataJob chakra jobData (getNextChakraTime jobData.startTime now chakra)
 
 continueFetchRun ::
   forall m r action.
@@ -217,27 +248,31 @@ continueFetchRun h chakra jobData req eventResult = do
   timeAfterRun <- getCurrentTime
   case eventResult.chakraBatchState of
     LYT.Continue shortDelayTime -> do
+      countBatch BatchSucceeded
       Event.resetRetryCounter False h.merchantId h.merchantOperatingCityId chakra
       pure $ ReSchedule $ addUTCTime (fromIntegral shortDelayTime) timeAfterRun
     LYT.Completed -> do
+      countBatch BatchSucceeded
       Event.resetRetryCounter False h.merchantId h.merchantOperatingCityId chakra
-      void $ Event.clearEventData False h.merchantId h.merchantOperatingCityId chakra Nothing --- passing Nothing will only clear the batch number key, which is required for the next job from 0 again
       whenJust eventResult.eventId $ \eventId -> do
-        let updateUserTagJobData = LYT.mkUpdateTagDataFromKaalChakraJobData req eventId jobData.startTime
+        let updateUserTagJobData = LYT.mkUpdateTagDataFromKaalChakraJobData req eventId jobData.startTime eventResult.failedQueries
         h.createUpdateUserTagDataJob chakra updateUserTagJobData (addUTCTime 60 timeAfterRun) -- starting updateTags job after 60 seconds of caching UserData
       pure Complete
     LYT.Failed -> do
-      -- clear all event data and create new job for the next cycle
-      void $ Event.decrChakraBatchNumber False h.merchantId h.merchantOperatingCityId chakra
-      canRetry <- Event.canRetry False h.merchantId h.merchantOperatingCityId chakra
-      if canRetry
-        then do
-          pure $ ReSchedule $ addUTCTime (fromIntegral (10 :: Integer)) timeAfterRun
-        else do
-          Event.resetRetryCounter False h.merchantId h.merchantOperatingCityId chakra
+      mbFailedTimes <- Event.registerFailedTry False h.merchantId h.merchantOperatingCityId chakra
+      case mbFailedTimes of
+        Just _ -> do
+          countBatch BatchRetried
+          pure $ ReSchedule $ addUTCTime 10 timeAfterRun
+        Nothing -> do
+          countBatch BatchFailed
+          -- create new job for the next cycle and clear all event data
           let newScheduleTime = getNextChakraTime jobData.startTime timeAfterRun chakra
           h.createFetchUserDataJob chakra jobData newScheduleTime
+          Event.clearRunState h.merchantId h.merchantOperatingCityId chakra eventResult.eventId
           pure $ Terminate "Fetch user data job failed"
+  where
+    countBatch = incrementChakraBatchCounter chakra DKCJR.FetchUserData h.merchantOperatingCityId
 
 runKaalChakraUpdateTagsJob ::
   forall m r action.
@@ -252,7 +287,8 @@ runKaalChakraUpdateTagsJob h jobId isStillActive chakra jobData = withChakraCity
   logInfo $ "Running " <> show chakra <> "UpdateTag Job"
   batchStartedAt <- getCurrentTime
   let req = mkRunKaalChakraUpdateTagJobReq chakra jobData
-  eventResult <- Event.updateUserTagsHandler h req
+  eventResult <- withChakraBatchTimer chakra DKCJR.UpdateTags $ Event.updateUserTagsHandler h req
+  addTaggedUsersCount chakra h.merchantOperatingCityId eventResult
   recordChakraJobRun h jobId batchStartedAt chakra DKCJR.UpdateTags eventResult
   stillActive <- isStillActive
   if not stillActive
@@ -272,20 +308,41 @@ continueUpdateTagsRun h chakra jobData req eventResult = do
   timeAfterRun <- getCurrentTime
   case eventResult.chakraBatchState of
     LYT.Continue shortDelayTime -> do
+      countBatch BatchSucceeded
+      Event.resetRetryCounter False h.merchantId h.merchantOperatingCityId chakra
       pure $ ReSchedule $ addUTCTime (fromIntegral shortDelayTime) timeAfterRun
     LYT.Completed -> do
-      void $ Event.clearEventData False h.merchantId h.merchantOperatingCityId req.chakra eventResult.eventId
-      let newScheduleTime = getNextChakraTime jobData.startTime timeAfterRun req.chakra
-      let fetchUserDataJobData = LYT.mkKaalChakraJobDataFromUpdateTagData req True
-      h.createFetchUserDataJob chakra fetchUserDataJobData newScheduleTime
+      countBatch BatchSucceeded
+      finishRun timeAfterRun
       pure Complete
     LYT.Failed -> do
-      -- clear all event data and create new job for the next cycle
-      void $ Event.clearEventData False h.merchantId h.merchantOperatingCityId chakra eventResult.eventId
+      mbFailedTimes <- Event.registerFailedTry False h.merchantId h.merchantOperatingCityId chakra
+      case mbFailedTimes of
+        -- user data is kept, the next try needs it
+        Just failedTimes -> do
+          countBatch BatchRetried
+          pure $ ReSchedule $ addUTCTime (getUpdateTagsRetryDelay failedTimes) timeAfterRun
+        Nothing -> do
+          countBatch BatchFailed
+          finishRun timeAfterRun
+          pure $ Terminate "Update user tags job failed"
+  where
+    countBatch = incrementChakraBatchCounter chakra DKCJR.UpdateTags h.merchantOperatingCityId
+
+    -- The next cycle's job comes first: if clearing fails, only this run's leftovers stay behind, and the chakra still runs next time.
+    finishRun timeAfterRun = do
       let newScheduleTime = getNextChakraTime jobData.startTime timeAfterRun chakra
       let fetchUserDataJobData = LYT.mkKaalChakraJobDataFromUpdateTagData req True
       h.createFetchUserDataJob chakra fetchUserDataJobData newScheduleTime
-      pure $ Terminate "Update user tags job failed"
+      Event.clearRunState h.merchantId h.merchantOperatingCityId chakra (Just jobData.eventId)
+
+-- How long to wait before the batch is tried again, after it failed this many times in a row.
+getUpdateTagsRetryDelay :: Int -> NominalDiffTime
+getUpdateTagsRetryDelay failedTimes
+  | failedTimes <= 1 = 10
+  | failedTimes == 2 = 30
+  | failedTimes == 3 = 120
+  | otherwise = 300
 
 getNextChakraTime :: Maybe UTCTime -> UTCTime -> LYT.Chakra -> UTCTime
 getNextChakraTime mbStartTime finishTime chakra = do

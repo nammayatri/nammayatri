@@ -499,7 +499,8 @@ buildRideListItem cityName' QRide.RideItem {..} = do
         sosStatus = Nothing,
         safetyAlertTriggered = Nothing,
         gstAmount = Nothing,
-        tdsAmount = Nothing
+        tdsAmount = Nothing,
+        isDashboardRequest = isDashboardRequest
       }
 
 -- | Fills the list fields behind the requested detail groups; each group runs only its own lookups.

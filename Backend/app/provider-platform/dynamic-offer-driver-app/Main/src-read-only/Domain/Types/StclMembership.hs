@@ -179,6 +179,11 @@ instance EncryptedItem' StclMembership where
   toUnencrypted a salt = (a, salt)
   fromUnencrypted = fst
 
-data ApplicationStatus = SUBMITTED | PENDING | APPROVED | REJECTED deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
+data ApplicationStatus
+  = SUBMITTED
+  | PENDING
+  | APPROVED
+  | REJECTED
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''ApplicationStatus)

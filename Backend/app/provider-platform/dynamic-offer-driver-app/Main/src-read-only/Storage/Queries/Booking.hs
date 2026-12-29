@@ -18,6 +18,9 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.Booking as Beam
 import Storage.Queries.BookingExtra as ReExport
 
+existsByTransactionIdAndStatuses :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> [Domain.Types.Booking.BookingStatus] -> m Bool
+existsByTransactionIdAndStatuses transactionId status = do atLeastOneExist [Se.And [Se.Is Beam.transactionId $ Se.Eq transactionId, Se.Is Beam.status $ Se.In status]]
+
 updateEstimatedDistanceAndFare ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Common.HighPrecMoney ->

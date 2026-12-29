@@ -5,6 +5,8 @@ module Producer.Flow where
 import qualified Data.Aeson as Ae
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as BSL
+import Data.List (partition)
+import qualified Data.Map as M
 import Data.Singletons
 import qualified Data.Text.Encoding as TE
 import qualified Data.Time as T hiding (getCurrentTime)
@@ -12,6 +14,8 @@ import qualified Data.UUID as UU
 import Environment
 import Kernel.Beam.Functions (createWithKVScheduler, updateWithKVScheduler)
 import Kernel.Prelude
+import Kernel.Storage.Hedis.AppPrefixes (riderAppPrefix)
+import qualified Kernel.Storage.Hedis.Config as HedisConfig
 import qualified Kernel.Storage.Hedis.Queries as Hedis
 import Kernel.Tools.Metrics.CoreMetrics (addSchedulerProducerStageCount)
 import Kernel.Types.CacheFlow
@@ -31,13 +35,18 @@ import Lib.Scheduler.Types as ST
 import Producer.SchedulerJob ()
 import qualified Sequelize as Se
 import SharedLogic.Allocator
-import "rider-app" SharedLogic.JobScheduler (RiderJobType (..))
+import "rider-app" SharedLogic.FavouriteBusLive.Types (LiveRoute (..))
+import "rider-app" SharedLogic.FavouriteBusLive.Watcher (resetStalledGauge, reviveStalledRoutes)
+import "rider-app" SharedLogic.JobScheduler (FavouriteBusRouteTickJobData (..), RiderJobType (..))
 
 producerLockKey :: Text
 producerLockKey = "Producer:Lock:key"
 
 reviverLockKey :: Text
 reviverLockKey = "Reviver:Lock:Key"
+
+favBusWatcherLockKey :: Text
+favBusWatcherLockKey = "FavBusWatcher:Lock:Key"
 
 myShardKey :: Text
 myShardKey = "MyShard:Key"
@@ -100,6 +109,50 @@ runReviver producerType = do
       Right _ -> pure ()
   threadDelayMilliSec 60000
 
+runFavBusWatcher :: Flow ()
+runFavBusWatcher = do
+  intervalSecs <- asks (.favBusWatcherIntervalSecs)
+  batch <- asks (.favBusWatcherBatch)
+  someErr <- withTryCatch "runFavBusWatcher" $ do
+    gotLock <- Hedis.tryLockRedis favBusWatcherLockKey intervalSecs
+    if gotLock then withRiderAppKeys $ reviveStalledRoutes (fromIntegral batch) reviveRouteTick else resetStalledGauge
+  case someErr of
+    Left err -> logError $ "fav bus watcher pass failed: " <> show err
+    Right _ -> pure ()
+  threadDelayMilliSec . Milliseconds $ intervalSecs * 1000
+
+withRiderAppKeys :: Flow a -> Flow a
+withRiderAppKeys = local (\env -> env {hedisEnv = withKeys env.hedisEnv, hedisClusterEnv = withKeys env.hedisClusterEnv})
+  where
+    withKeys hedis = hedis {HedisConfig.keyModifier = riderAppPrefix}
+
+reviveRouteTick :: LiveRoute -> Text -> Flow ()
+reviveRouteTick route chainId = do
+  now <- getCurrentTime
+  uuid <- generateGUIDText
+  maxShards <- asks (.maxShards)
+  let jobId :: Id AnyJob = Id uuid
+      jobShard :: Int = fromIntegral ((\(a, b, c, d) -> a + b + c + d) (UU.toWords (fromJust $ UU.fromText uuid))) `mod` maxShards
+      job :: Job 'FavouriteBusRouteTick =
+        Job
+          { id = jobId,
+            parentJobId = jobId,
+            scheduledAt = now,
+            jobInfo = JobInfo {jobType = sing, jobData = FavouriteBusRouteTickJobData {merchantOperatingCityId = route.cityId, integratedBppConfigId = route.integratedBppConfigId, routeCode = route.routeCode, shard = route.shard, chainId}},
+            shardId = jobShard,
+            maxErrors = 5,
+            createdAt = now,
+            updatedAt = now,
+            currErrors = 0,
+            status = Pending,
+            merchantId = route.merchantId,
+            merchantOperatingCityId = Just route.cityId
+          }
+  streamName <- asks (.streamName)
+  entryId <- asks (.entryId)
+  eqId <- generateGUID
+  void $ Hedis.withNonCriticalCrossAppRedis $ Hedis.xAdd streamName entryId [(TE.encodeUtf8 eqId, BSL.toStrict (Ae.encode (AnyJob job)))]
+
 countJobTypes :: (JobProcessor t) => ReviverJobStatus -> [AnyJob t] -> Flow ()
 countJobTypes reviverStatus jobs =
   forM_ jobs $ \(AnyJob Job {..}) ->
@@ -107,6 +160,23 @@ countJobTypes reviverStatus jobs =
 
 mkRunningJobKey :: Text -> Text
 mkRunningJobKey jobId = "RunnningJob:" <> jobId
+
+getJobTypeText :: (JobProcessor t) => AnyJob t -> Text
+getJobTypeText (AnyJob Job {..}) = show (fromSing $ jobType jobInfo)
+
+failJobsBeyondMaxRevivals :: (JobProcessor t) => [AnyJob t] -> Flow [AnyJob t]
+failJobsBeyondMaxRevivals jobs = do
+  defaultMaxRevivals <- asks (.defaultMaxRevivals)
+  maxRevivalsByJobType <- asks (.maxRevivalsByJobType)
+  let maxRevivals job = M.findWithDefault defaultMaxRevivals (getJobTypeText job) maxRevivalsByJobType
+      isExhausted job@(AnyJob x) = x.revivalCount >= maxRevivals job
+      (exhaustedJobs, jobsToRevive) = partition isExhausted jobs
+  forM_ exhaustedJobs $ \job@(AnyJob x) -> do
+    logError $ "REVIVAL_LIMIT_EXCEEDED jobId=" <> x.id.getId <> " parentJobId=" <> x.parentJobId.getId <> " jobType=" <> getJobTypeText job <> " revivals=" <> show x.revivalCount <> "/" <> show (maxRevivals job)
+    updateStatusOfJobs Failed [x.id]
+    Hedis.withCrossAppRedis $ Hedis.unlockRedis (mkRunningJobKey x.id.getId)
+  countJobTypes ReviverRevivalExhausted exhaustedJobs
+  pure jobsToRevive
 
 runReviver' :: ProducerType -> Flow ()
 runReviver' producerType = do
@@ -118,8 +188,9 @@ runReviver' producerType = do
       let jobsIds = map @_ @(Id AnyJob, Id AnyJob) (\(AnyJob Job {..}) -> (id, parentJobId)) pendingJobs
       filteredPendingJobs <- filterM (\(AnyJob Job {..}) -> Hedis.withCrossAppRedis $ Hedis.tryLockRedis (mkRunningJobKey id.getId) 65) pendingJobs
       logDebug $ "Total number of pendingJobs in DB : " <> show (length filteredPendingJobs) <> " Pending (JobsIDs, ParentJobIds) : " <> show jobsIds
+      jobsToRevive <- failJobsBeyondMaxRevivals filteredPendingJobs
       newJobsToExecute <-
-        forM filteredPendingJobs $ \(AnyJob x) -> do
+        forM jobsToRevive $ \(AnyJob x) -> do
           updateStatusOfJobs Revived [x.id]
           now <- getCurrentTime
           uuid <- generateGUIDText
@@ -131,10 +202,11 @@ runReviver' producerType = do
                 Job
                   { id = newid,
                     parentJobId = x.parentJobId,
+                    revivalCount = x.revivalCount + 1,
                     scheduledAt = now,
                     jobInfo = jobInfo,
                     shardId = shardId,
-                    maxErrors = 5,
+                    maxErrors = x.maxErrors,
                     createdAt = now,
                     updatedAt = now,
                     currErrors = 0,
@@ -160,8 +232,9 @@ runReviver' producerType = do
       let jobsIds = map @_ @(Id AnyJob, Id AnyJob) (\(AnyJob Job {..}) -> (id, parentJobId)) pendingJobs
       filteredPendingJobs <- filterM (\(AnyJob Job {..}) -> Hedis.withCrossAppRedis $ Hedis.tryLockRedis (mkRunningJobKey id.getId) 65) pendingJobs
       logDebug $ "Total number of pendingJobs in DB : " <> show (length filteredPendingJobs) <> " Pending (JobsIDs, ParentJobIds) : " <> show jobsIds
+      jobsToRevive <- failJobsBeyondMaxRevivals filteredPendingJobs
       newJobsToExecute <-
-        forM filteredPendingJobs $ \(AnyJob x) -> do
+        forM jobsToRevive $ \(AnyJob x) -> do
           updateStatusOfJobs Revived [x.id]
           now <- getCurrentTime
           uuid <- generateGUIDText
@@ -173,10 +246,11 @@ runReviver' producerType = do
                 Job
                   { id = newid,
                     parentJobId = x.parentJobId,
+                    revivalCount = x.revivalCount + 1,
                     scheduledAt = now,
                     jobInfo = jobInfo,
                     shardId = shardId,
-                    maxErrors = 5,
+                    maxErrors = x.maxErrors,
                     createdAt = now,
                     updatedAt = now,
                     currErrors = 0,

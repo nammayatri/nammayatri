@@ -641,6 +641,7 @@ library
       SharedLogic.FavouriteBusLive.Plan
       SharedLogic.FavouriteBusLive.Store
       SharedLogic.FavouriteBusLive.Types
+      SharedLogic.FavouriteBusLive.Watcher
       SharedLogic.FavouriteBusSchedule
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout
@@ -704,6 +705,7 @@ library
       SharedLogic.PersonDefaultEmergencyNumber
       SharedLogic.PersonPTStats
       SharedLogic.PickupETA
+      SharedLogic.PickupEtaNotification
       SharedLogic.PTCircuitBreaker
       SharedLogic.PublicTransport
       SharedLogic.Quote
@@ -759,6 +761,7 @@ library
       SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
       SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
       SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
+      SharedLogic.Scheduler.Jobs.SendPickupEtaNotification
       SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
       SharedLogic.Scheduler.Jobs.SettlementReportIngestion
       SharedLogic.Scheduler.Jobs.SilentReallocationExpiry
@@ -2328,6 +2331,7 @@ test-suite rider-app-test
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec
       PartnerOfferEnrollmentConfigTests
+      PickupEtaNotificationTests
       RiderPaymentTests
       SpecialRideTests
       StopDistanceTests

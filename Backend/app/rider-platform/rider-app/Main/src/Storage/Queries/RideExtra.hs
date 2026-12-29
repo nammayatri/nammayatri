@@ -233,7 +233,9 @@ data RideItem = RideItem
     bookingStatus :: Common.BookingStatus,
     bookingDetails :: BookingDetails,
     rideScheduledAt :: UTCTime,
-    tripCategory :: Maybe TripCategory
+    tripCategory :: Maybe TripCategory,
+    isDashboardRequest :: Maybe Bool,
+    dashboardAgentId :: Maybe Text
   }
 
 instance BeamBackend.BeamSqlBackend be => B.HasSqlEqualityCheck be Common.BookingStatus
@@ -421,6 +423,8 @@ findAllRideItems merchantID limitVal offsetVal mbBookingStatus mbRideShortId mbC
           rideScheduledAt = booking.startTime,
           bookingDetails = booking.bookingDetails,
           tripCategory = booking.tripCategory,
+          isDashboardRequest = booking.isDashboardRequest,
+          dashboardAgentId = booking.dashboardAgentId,
           ..
         }
 

@@ -2,10 +2,18 @@ module SharedLogic.FavouriteBusLive.Types
   ( LiveRider (..),
     RunState (..),
     emptyRunState,
+    UpdatePriority (..),
+    apnsPriority,
+    LiveSettings (..),
+    defaultLiveSettings,
+    defaultTickIntervalSecs,
+    liveSettings,
+    LiveRoute (..),
     BucketField (..),
     bucketKey,
     routeTickerKey,
     routeLockKey,
+    liveRoutesKey,
     riderLockKey,
     startLockKey,
     shardCountKey,
@@ -13,8 +21,6 @@ module SharedLogic.FavouriteBusLive.Types
     runField,
     parseField,
     pushBatch,
-    tickerLockSecs,
-    routeLockSecs,
     riderLockSecs,
     bucketGraceSecs,
     maxShards,
@@ -27,10 +33,12 @@ import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
+import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.SavedReqLocation as DSRL
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Version (DeviceType)
+import SharedLogic.FavouriteBusCard (CardMode)
 
 data LiveRider = LiveRider
   { reminderId :: Id DSRL.SavedReqLocation,
@@ -44,7 +52,8 @@ data LiveRider = LiveRider
     activityToken :: Maybe Text,
     hasPushToStart :: Bool,
     startedAt :: UTCTime,
-    windowEnd :: UTCTime
+    windowEnd :: UTCTime,
+    startMode :: Maybe CardMode
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
@@ -54,13 +63,74 @@ data RunState = RunState
     arrivingVehicles :: [Text],
     lastArrivingAlertAt :: Maybe UTCTime,
     secondPushSent :: Bool,
-    startedAt :: UTCTime
+    startedAt :: UTCTime,
+    lastHighPriorityAt :: Maybe UTCTime,
+    lastSentMode :: Maybe CardMode
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
-emptyRunState :: UTCTime -> RunState
-emptyRunState startedAt =
-  RunState {lastSentKey = Nothing, lastSentWindowEnd = Nothing, arrivingVehicles = [], lastArrivingAlertAt = Nothing, secondPushSent = False, startedAt}
+emptyRunState :: UTCTime -> Maybe CardMode -> RunState
+emptyRunState startedAt lastSentMode =
+  RunState {lastSentKey = Nothing, lastSentWindowEnd = Nothing, arrivingVehicles = [], lastArrivingAlertAt = Nothing, secondPushSent = False, startedAt, lastHighPriorityAt = Nothing, lastSentMode}
+
+data UpdatePriority = HighPriority | LowPriority
+  deriving (Show, Eq)
+
+apnsPriority :: UpdatePriority -> Text
+apnsPriority = \case
+  HighPriority -> "10"
+  LowPriority -> "5"
+
+data LiveSettings = LiveSettings
+  { urgentEtaSecs :: Int,
+    highPriorityEverySecs :: Int,
+    staleAfterSecs :: Int,
+    tickerLockSecs :: Int,
+    routeLockSecs :: Int,
+    stallAlertSecs :: Int,
+    slowTickSecs :: Int
+  }
+  deriving (Show, Eq)
+
+defaultLiveSettings :: LiveSettings
+defaultLiveSettings =
+  LiveSettings
+    { urgentEtaSecs = 120,
+      highPriorityEverySecs = 90,
+      staleAfterSecs = 240,
+      tickerLockSecs = 90,
+      routeLockSecs = 120,
+      stallAlertSecs = 300,
+      slowTickSecs = 20
+    }
+
+liveSettings :: Maybe DRC.FavouriteBusConfig -> LiveSettings
+liveSettings mbConfig =
+  LiveSettings
+    { urgentEtaSecs = pick (>= 0) (mbConfig >>= (.urgentEtaSecs)) defaults.urgentEtaSecs,
+      highPriorityEverySecs = pick (> 0) (mbConfig >>= (.highPriorityEverySecs)) defaults.highPriorityEverySecs,
+      staleAfterSecs = pick (> 0) (mbConfig >>= (.liveActivityStaleAfterSecs)) defaults.staleAfterSecs,
+      tickerLockSecs = max (2 * tickSecs + 30) (pick (> 0) (mbConfig >>= (.tickerLockSecs)) defaults.tickerLockSecs),
+      routeLockSecs = max (2 * tickSecs + 30) (pick (> 0) (mbConfig >>= (.routeLockSecs)) defaults.routeLockSecs),
+      stallAlertSecs = pick (> 0) (mbConfig >>= (.stallAlertSecs)) defaults.stallAlertSecs,
+      slowTickSecs = pick (> 0) (mbConfig >>= (.slowTickSecs)) defaults.slowTickSecs
+    }
+  where
+    defaults = defaultLiveSettings
+    pick valid value fallback = fromMaybe fallback (find valid value)
+    tickSecs = pick (> 0) (mbConfig >>= (.tickIntervalSecs)) defaultTickIntervalSecs
+
+defaultTickIntervalSecs :: Int
+defaultTickIntervalSecs = 30
+
+data LiveRoute = LiveRoute
+  { merchantId :: Maybe (Id DM.Merchant),
+    cityId :: Id DMOC.MerchantOperatingCity,
+    integratedBppConfigId :: Id DIBC.IntegratedBPPConfig,
+    routeCode :: Text,
+    shard :: Int
+  }
+  deriving (Generic, Show, Eq, ToJSON, FromJSON)
 
 data BucketField
   = RiderField (Id DSRL.SavedReqLocation)
@@ -78,6 +148,9 @@ bucketKey integratedBppConfigId routeCode shard = "favBus:bucket:" <> shardTag i
 
 routeTickerKey :: Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text
 routeTickerKey integratedBppConfigId routeCode shard = "favBus:routeTicker:" <> shardTag integratedBppConfigId routeCode shard
+
+liveRoutesKey :: Text
+liveRoutesKey = "favBus:liveRoutes"
 
 routeLockKey :: Id DIBC.IntegratedBPPConfig -> Text -> Int -> Text
 routeLockKey integratedBppConfigId routeCode shard = "favBus:routeLock:" <> shardTag integratedBppConfigId routeCode shard
@@ -110,12 +183,6 @@ parseField field = case T.stripSuffix runSuffix field of
 
 pushBatch :: Int
 pushBatch = 15
-
-tickerLockSecs :: Int
-tickerLockSecs = 90
-
-routeLockSecs :: Int
-routeLockSecs = 120
 
 riderLockSecs :: Int
 riderLockSecs = 5

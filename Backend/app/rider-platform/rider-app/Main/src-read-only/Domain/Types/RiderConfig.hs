@@ -294,6 +294,7 @@ data CorporateShuttleConfig = CorporateShuttleConfig
     finaliseBeforeSec :: Kernel.Prelude.Int,
     planner :: Kernel.Prelude.Maybe Domain.Types.RiderConfig.ShuttlePlannerConfig,
     requireSubscription :: Kernel.Prelude.Bool,
+    sendTripPlannedViaWhatsapp :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     vehicles :: Kernel.Prelude.Maybe [Domain.Types.RiderConfig.ShuttleVehicle]
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
@@ -325,16 +326,24 @@ data FavouriteBusConfig = FavouriteBusConfig
     arrivalAlertMinSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     arrivalAlertSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cardEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    highPriorityEverySecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    liveActivityStaleAfterSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     liveEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxArrivalAlerts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    maxFavouriteRoutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxRoutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxShardsPerRoute :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     maxWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     pushConcurrency :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     routeBatchSize :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    routeLockSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     scheduleEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     secondPushDelaySecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
-    tickIntervalSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int
+    slowTickSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    stallAlertSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    tickIntervalSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    tickerLockSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    urgentEtaSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema, Eq)
 

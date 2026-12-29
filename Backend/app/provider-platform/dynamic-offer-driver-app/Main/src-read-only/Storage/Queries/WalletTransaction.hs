@@ -17,33 +17,40 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.WalletTransaction as Beam
 import Storage.Queries.WalletTransactionExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.WalletTransaction.WalletTransaction -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.WalletTransaction.WalletTransaction -> m ()
 create = createWithKV
 
-createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => ([Domain.Types.WalletTransaction.WalletTransaction] -> m ())
+createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.WalletTransaction.WalletTransaction] -> m ()
 createMany = traverse_ create
+
+existsByPaymentOrderId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder -> m Bool
+existsByPaymentOrderId paymentOrderId = do atLeastOneExist [Se.Is Beam.paymentOrderId $ Se.Eq (Kernel.Types.Id.getId paymentOrderId)]
 
 findByDriverIdAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.Person.Person -> Domain.Types.WalletTransaction.WalletTransactionStatus -> m (Maybe Domain.Types.WalletTransaction.WalletTransaction))
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Domain.Types.WalletTransaction.WalletTransactionStatus ->
+  m (Maybe Domain.Types.WalletTransaction.WalletTransaction)
 findByDriverIdAndStatus driverId status = do findOneWithKV [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId), Se.Is Beam.status $ Se.Eq status]]
 
 updatePaymentOrderId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder -> Kernel.Types.Id.Id Domain.Types.WalletTransaction.WalletTransaction -> m ())
+  Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder ->
+  Kernel.Types.Id.Id Domain.Types.WalletTransaction.WalletTransaction ->
+  m ()
 updatePaymentOrderId paymentOrderId id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.paymentOrderId (Kernel.Types.Id.getId paymentOrderId), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.WalletTransaction.WalletTransactionStatus -> Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder -> m ())
+updateStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.WalletTransaction.WalletTransactionStatus -> Kernel.Types.Id.Id Lib.Payment.Domain.Types.PaymentOrder.PaymentOrder -> m ()
 updateStatus status paymentOrderId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.paymentOrderId $ Se.Eq (Kernel.Types.Id.getId paymentOrderId)]
 
-findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.WalletTransaction.WalletTransaction -> m (Maybe Domain.Types.WalletTransaction.WalletTransaction))
+findByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.WalletTransaction.WalletTransaction -> m (Maybe Domain.Types.WalletTransaction.WalletTransaction)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.WalletTransaction.WalletTransaction -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.WalletTransaction.WalletTransaction -> m ()
 updateByPrimaryKey (Domain.Types.WalletTransaction.WalletTransaction {..}) = do
   _now <- getCurrentTime
   updateWithKV

@@ -160,7 +160,9 @@ library
       Tools.Auth.DashboardLoginFlow
       Tools.Auth.FleetScope
       Tools.Auth.Merchant
+      Tools.Auth.RotatedToken
       Tools.Auth.Scope
+      Tools.Auth.SessionPolicy
       Tools.Auth.Verify
       Tools.Client
       Tools.DashboardTopic
