@@ -76,7 +76,7 @@ RiderConfig:
     ExternalSOSFlow:
       enum: "ERSS,GJ112,Trinity"
     # Corporate shuttle per-city timings, all in seconds before the rider boards (their stop's time on their trip), and
-    # the seats on one shuttle. Every field but sendTripPlannedViaWhatsapp, vehicles and planner is required: a city without this config cannot plan or show shuttle
+    # the seats on one shuttle. Every field but the Maybe ones is required: a city without this config cannot plan or show shuttle
     # rides.
     CorporateShuttleConfig:
       derive: "Eq"
@@ -89,6 +89,13 @@ RiderConfig:
       # reschedule offers a trip while its vehicle has a seat free; a route's seats are sold and its run made with its
       # vehicle's service tier (the driver platform has a SharedRoute fare product per tier)
       vehicles: "Maybe [ShuttleVehicle]"
+      # the times the rider app offers in the shuttle form, set by ops: leaving home (morning) and leaving the office
+      # (evening); none: the app offers its own. Not checked on a request: a rider keeps a time ops took off the list
+      morningSlots: "Maybe [TimeOfDay]"
+      eveningSlots: "Maybe [TimeOfDay]"
+      # when enrolment closes, set by ops: the rider app counts down to it on the splash; none or past: no countdown.
+      # Only shown: a rider can still send the form after it
+      enrolmentClosesAt: Maybe UTCTime
       planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
     # Corporate shuttle: a vehicle its routes run with: a ride-hailing service tier, the riders it seats and the fewest it
     # runs with.

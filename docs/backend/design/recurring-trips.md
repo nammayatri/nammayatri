@@ -38,8 +38,8 @@ route tag.
    free seat), cancel and no-show are the day's booking rows, open until the rider boards; a cancel takes the seat alone,
    and the last seat on a run takes the run with it on the driver platform (`Trips.cancelSeatOrRun`). A run nobody drives
    is cancelled by the driver platform at departure (`CancelUnassignedScheduledBooking`), and its `on_cancel` cancels the
-   seats. Pause and leave are on the trip.
-7. **End**: `activeUntil`, the rider stops, or the programme ends it. ENDED.
+   seats. Pause and leave are on the trip. A rider who discontinues ends it (`DISCONTINUED`, their reason in `discontinueReason`).
+7. **End**: `activeUntil`, or the programme ends it: ENDED. The rider discontinues: DISCONTINUED.
 
 Who rides on a date is one rule (`enrolledOn`): approved, committed, riding that weekday, not paused, and covered or
 not required.
@@ -84,7 +84,9 @@ the plan object (shapes, metrics) while the session lives and rebuilding it from
    `SharedLogic/CorporateShuttle/Sessions.hs`. Data migration `dev/migrations-after-release/rider-app/0018-recurring-trip.sql`.
 2. Rider API over the store, versions as rows. Done: `/recurringTrip/*` (`Domain/Action/UI/RecurringTrip.hs`), the shuttle's
    own endpoints under `/shuttle/*` (`Domain/Action/UI/CorporateShuttle.hs`). A request identical to the trip in force
-   withdraws the pending change (the app re-sends the approved trip before committing).
+   withdraws the pending change (the app re-sends the approved trip before committing; a planner's stop left out, at the
+   same place, counts as sent back). A different request replaces one waiting for
+   ops (the old one is superseded, so ops can no longer review it); a first request is withdrawn by pausing it.
 3. Dashboard split in two modules over the store. Done: `RecurringTrip` (list, map, requests, review by trip id) and
    `CorporateShuttle` (routes, sessions, rides, manual runs, decisions). The control centre and the consumer app were
    moved to the new contracts (control-center `shuttle-interest/api/recurringTrips.ts` adapts the legs back to the

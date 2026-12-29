@@ -56,6 +56,7 @@ data RecurringTripItem = RecurringTripItem
     committedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     createdAt :: Data.Time.UTCTime,
     daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
+    discontinueReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     id :: Kernel.Types.Id.Id Domain.Types.RecurringTrip.RecurringTrip,
     legs :: [RecurringLegItem],
     pausedFrom :: Kernel.Prelude.Maybe Data.Time.Day,
@@ -94,19 +95,19 @@ type GetRecurringTripList =
     :> QueryParam "limit" Kernel.Prelude.Int
     :> QueryParam "offset" Kernel.Prelude.Int
     :> Get
-         ('[JSON])
+         '[JSON]
          RecurringTripListResp
 
-type GetRecurringTripMapPoints = "mapPoints" :> QueryParam "programId" (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) :> Get ('[JSON]) RecurringTripMapResp
+type GetRecurringTripMapPoints = "mapPoints" :> QueryParam "programId" (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization) :> Get '[JSON] RecurringTripMapResp
 
 type GetRecurringTripRequests =
   "requests" :> QueryParam "status" Domain.Types.RecurringTrip.RecurringTripStatus
     :> QueryParam
          "programId"
          (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization)
-    :> Get ('[JSON]) RecurringRequestListResp
+    :> Get '[JSON] RecurringRequestListResp
 
-type PostRecurringTripRequestsReview = "requests" :> "review" :> ReqBody ('[JSON]) RecurringRequestReviewReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type PostRecurringTripRequestsReview = "requests" :> "review" :> ReqBody '[JSON] RecurringRequestReviewReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 data RecurringTripUserActionType
   = GET_RECURRING_TRIP_LIST
@@ -116,4 +117,4 @@ data RecurringTripUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [(''RecurringTripUserActionType)])
+$(Data.Singletons.TH.genSingletons [''RecurringTripUserActionType])

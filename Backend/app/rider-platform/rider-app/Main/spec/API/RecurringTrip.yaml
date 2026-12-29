@@ -105,6 +105,11 @@ types:
     approved: Maybe RecurringTripDetails
     request: Maybe RecurringTripDetails
     allowNewStops: Bool # the programme's stop mode: true: a leg takes any place; false: the rider picks a GIMS stop
+    # what the form offers, from the city's corporateShuttleConfig; an empty list: ops set none, the app offers its own
+    vehicles: "[ServiceTierType]" # the vehicles a rider may prefer: the ones the routes run with that the city has any of, smallest first
+    morningSlots: "[TimeOfDay]" # the times to leave home
+    eveningSlots: "[TimeOfDay]" # the times to leave the office
+    enrolmentClosesAt: Maybe UTCTime # when enrolment closes, for the splash's countdown; none: ops set none
     currentStop: Maybe RecurringStop # the stop the rider rides from now (their base stop), to set beside a new request
 
   # The rider accepts the offer and starts riding from activeFrom: a weekday they ride, from tomorrow on. Fixed once set.
@@ -113,10 +118,15 @@ types:
 
   # Pause the recurring trip (or stop it: no untilDate) from a date. The rider is not planned on those dates; trips already
   # planned in them are cancelled while their change window is open, the rest are kept. Stopping it also ends the
-  # subscription (clears the start date): subscribing again sets a new one.
+  # subscription (clears the start date): subscribing again sets a new one. Stopping it with a discontinueReason (why the rider
+  # discontinues) ends the trip from today: its status is DISCONTINUED, and riding again takes a new request.
   RecurringPauseReq:
     fromDate: Day
     untilDate: Maybe Day
+    discontinueReason: Maybe Text # the reason picked, in English; only read without an untilDate
+    # the trip to discontinue, as the rider was shown it (the approved one, else the request): sent again, the call never
+    # ends a later one. Only read with a discontinueReason; none (an older app): the trip in force, else the request
+    recurringTripId: Maybe (Id RecurringTrip)
 
   RecurringPauseResp:
     tripsCancelled: Int # planned trips in the pause that were cancelled

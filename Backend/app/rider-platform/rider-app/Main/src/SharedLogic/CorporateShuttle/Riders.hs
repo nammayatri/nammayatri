@@ -191,7 +191,7 @@ groupByCompany companies trips =
 corporateRiders :: DMOC.MerchantOperatingCity -> Flow [ShuttleRider]
 corporateRiders merchantOperatingCity = concatMap snd <$> ridersByCompany merchantOperatingCity
 
--- | ridersByCompany as if the trial riders' open requests were approved: their request stands in for their trip in force.
+-- | ridersByCompany as if the trial riders' open requests were approved: their request (unless they withdrew it) stands in for their trip in force.
 ridersByCompanyWithTrial :: DMOC.MerchantOperatingCity -> Set.Set Text -> Flow [(DPassOrganization.PassOrganization, [ShuttleRider])]
 ridersByCompanyWithTrial merchantOperatingCity trial = do
   companies <- corporateCompanies merchantOperatingCity.id
@@ -201,7 +201,7 @@ ridersByCompanyWithTrial merchantOperatingCity trial = do
   approved <- Store.loadMany approvedRows
   trialVersions <- Store.loadMany (filter (\t -> t.status `elem` [DRT.REQUESTED, DRT.REJECTED, DRT.APPROVED]) trialRows)
   let byRider = Map.fromListWith (<>) [(t.trip.riderId, [t]) | t <- trialVersions]
-      requested = Map.mapMaybe (Store.riderRequest . sortOn (Down . (.trip.createdAt))) byRider
+      requested = Map.mapMaybe (mfilter (not . Store.withdrawn . (.trip)) . Store.riderRequest . sortOn (Down . (.trip.createdAt))) byRider
       stands t = fromMaybe t (Map.lookup t.trip.riderId requested)
       -- a trial rider with no trip in force yet is planned on their request
       firstRequests = [t | (rider, t) <- Map.toList requested, rider `notElem` map (.trip.riderId) approved]

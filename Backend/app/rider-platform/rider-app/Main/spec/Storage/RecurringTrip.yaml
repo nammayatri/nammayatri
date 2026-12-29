@@ -31,8 +31,11 @@ RecurringTrip:
     # the vehicle the rider prefers, a service tier: a hint for ops, the route they ride decides
     vehiclePreference: Maybe ServiceTierType
     # REQUESTED: waiting for ops; APPROVED: in force (planned and ridden); REJECTED: ops said no (the rider stays on the
-    # version approved before, if any); SUPERSEDED: a later version was approved; ENDED: the rider or the programme ended it
+    # version approved before, if any); SUPERSEDED: a later version was approved; DISCONTINUED: the rider ended it (discontinueReason
+    # says why); ENDED: the programme ended it
     status: RecurringTripStatus
+    # why the rider discontinued it (status DISCONTINUED): the reason they picked, in English; none: not ended by the rider
+    discontinueReason: Maybe Text
     # the approved version this request changes; none: the rider's first request, or a change to nothing approved yet
     replaces: Maybe (Id RecurringTrip)
     reviewNote: Maybe Text
@@ -51,7 +54,7 @@ RecurringTrip:
 
   types:
     RecurringTripStatus:
-      enum: "REQUESTED, APPROVED, REJECTED, SUPERSEDED, ENDED"
+      enum: "REQUESTED, APPROVED, REJECTED, SUPERSEDED, ENDED, DISCONTINUED"
       derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
 
   domainInstance:
@@ -71,6 +74,7 @@ RecurringTrip:
     daysOfWeek: "text[]"
     vehiclePreference: text
     status: text
+    discontinueReason: text
     reviewNote: text
     activeFrom: date
     activeUntil: date

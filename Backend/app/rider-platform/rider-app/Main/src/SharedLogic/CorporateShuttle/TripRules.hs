@@ -7,6 +7,11 @@ module SharedLogic.CorporateShuttle.TripRules
   ( configProblems,
     finaliseAt,
     sessionOver,
+    boardingLongPast,
+    seatLapsed,
+    seatOfEndedTrip,
+    eveningMinutes,
+    boardingFrom,
     freeSeats,
     takeVehicle,
     localDay,
@@ -53,6 +58,29 @@ finaliseAt cfg = before cfg.finaliseBeforeSec
 -- | A session is over once its first shuttle has left and its day has ended: until then ops can still finalise it, late.
 sessionOver :: Seconds -> UTCTime -> Day -> UTCTime -> Bool
 sessionOver timeDiff now date departure = departure <= now && localDay timeDiff now > date
+
+-- | Whether a boarding time was more than 3 hours ago: a seat nobody drove by then has no shuttle coming for it.
+boardingLongPast :: UTCTime -> UTCTime -> Bool
+boardingLongPast now boardAt = boardAt < before (3 * 3600) now
+
+-- | Whether no shuttle is coming for a seat any more, by its boarding time. A seat not on a trip has none (its booking
+-- starts at the session's start for want of one): it is by the session's end.
+seatLapsed :: UTCTime -> UTCTime -> Maybe UTCTime -> Bool
+seatLapsed now sessionEnd = boardingLongPast now . fromMaybe sessionEnd
+
+-- | Whether a seat is one of the recurring trip that ended then, by when the seat was made and put on its shuttle: one made
+-- later is of a trip the rider asked for since. One ops gave by hand can be a row made before, so it goes by when they did.
+seatOfEndedTrip :: UTCTime -> Bool -> UTCTime -> UTCTime -> Bool
+seatOfEndedTrip endedAt byHand madeAt placedAt = (if byHand then placedAt else madeAt) <= endedAt
+
+-- | An evening time in minutes after the service day's midnight: one earlier on the clock than noon is past midnight.
+eveningMinutes :: Int -> Int
+eveningMinutes minutes = if minutes < 720 then minutes + 1440 else minutes
+
+-- | A seat's boarding time by its session's start: seats made before eveningMinutes have one past midnight on the service
+-- day itself, so before their session. It is the next day.
+boardingFrom :: UTCTime -> UTCTime -> UTCTime
+boardingFrom sessionStart boardAt = if boardAt < sessionStart then addUTCTime (24 * 3600) boardAt else boardAt
 
 -- | Seats left on a trip of a vehicle with this many seats and this many riders.
 freeSeats :: Int -> Int -> Int
