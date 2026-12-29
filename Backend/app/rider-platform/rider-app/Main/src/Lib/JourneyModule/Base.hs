@@ -32,7 +32,6 @@ import qualified Domain.Types.FRFSTicketStatus as DFRFSTicket
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Journey as DJourney
 import qualified Domain.Types.JourneyLeg as DJourneyLeg
-import qualified Domain.Types.JourneyLegMapping as DJLM
 import qualified Domain.Types.Location as DLocation
 import qualified Domain.Types.LocationAddress as LA
 import Domain.Types.Merchant
@@ -820,30 +819,18 @@ upsertJourneyLeg journeyLeg = do
   (QJourneyLeg.findById journeyLeg.id) >>= \case
     Just _ -> do
       QJourneyLeg.updateByPrimaryKey journeyLeg
-      mbJourneyLegMapping <- getJourneyLegMapping
-      whenJust mbJourneyLegMapping QJourneyLegMapping.updateByPrimaryKey
+      mbExistingMapping <- QJourneyLegMapping.findByJourneyLegId journeyLeg.id
+      whenJust mbExistingMapping $ \mapping ->
+        QJourneyLegMapping.updateJourneyAndLegDetailsById
+          (fromMaybe mapping.isDeleted journeyLeg.isDeleted)
+          journeyLeg.journeyId
+          journeyLeg.id
+          journeyLeg.merchantId
+          journeyLeg.merchantOperatingCityId
+          journeyLeg.sequenceNumber
+          mapping.id
     Nothing -> do
       QJourneyLeg.create journeyLeg
-  where
-    getJourneyLegMapping = do
-      mbExistingMapping <- QJourneyLegMapping.findByJourneyLegId journeyLeg.id
-      now <- getCurrentTime
-      mapM
-        ( \jlm -> do
-            return $
-              DJLM.JourneyLegMapping
-                { id = jlm.id,
-                  journeyLegId = journeyLeg.id,
-                  journeyId = journeyLeg.journeyId,
-                  sequenceNumber = journeyLeg.sequenceNumber,
-                  isDeleted = fromMaybe jlm.isDeleted journeyLeg.isDeleted,
-                  merchantId = journeyLeg.merchantId,
-                  merchantOperatingCityId = journeyLeg.merchantOperatingCityId,
-                  createdAt = jlm.createdAt,
-                  updatedAt = now
-                }
-        )
-        mbExistingMapping
 
 snapJourneyLegToNearestGate ::
   ( JL.SearchRequestFlow m r c
