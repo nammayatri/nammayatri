@@ -39,7 +39,7 @@ import qualified Tools.Notifications as Notify
 
 -- | Trigger IffcoTokio insurance for a driver at ride start.
 -- Skips if (1) config not set for the city, (2) driver already insured today (same local calendar day),
--- or (3) nomineeName / nomineeRelationship is missing in driver_information.
+-- (3) nomineeName / nomineeRelationship is missing in driver_information, or (4) driver has no driver_license row.
 -- "Today" uses the city's timezone (transporterConfig.timeDiffFromUtc).
 -- Creates a PENDING entry, then asynchronously updates it to INSURED or FAILED.
 triggerIffcoTokioInsurance ::
@@ -85,17 +85,16 @@ triggerIffcoTokioInsurance driverId merchantId merchantOpCityId = do
       let identityInfo = DIInfo.getIdentityInfo mbIdentity driverInfo
           nomineeName = identityInfo.nomineeName
           nomineeRelationship = identityInfo.nomineeRelationship
-      if isNothing nomineeName || isNothing nomineeRelationship
-        then logInfo $ "IffcoTokio: skipping insurance for driver=" <> driverId.getId <> " nomineeName or nomineeRelationship is missing"
-        else do
+      mbDriverLicense <- QDL.findByDriverId (cast driverId)
+      case mbDriverLicense of
+        _
+          | isNothing nomineeName || isNothing nomineeRelationship ->
+            logInfo $ "IffcoTokio: skipping insurance for driver=" <> driverId.getId <> " nomineeName or nomineeRelationship is missing"
+        Nothing -> logInfo $ "IffcoTokio: skipping insurance for driver=" <> driverId.getId <> " driver license not found"
+        Just driverLicense -> do
           decPerson <- decrypt person
           mobileNumber <- decPerson.mobileNumber & fromMaybeM (InvalidRequest "Driver mobile number not found for IffcoTokio insurance")
-          mbDriverLicense <- QDL.findByDriverId (cast driverId)
-          dlNumber <- case mbDriverLicense of
-            Just dl -> do
-              decDl <- decrypt dl
-              pure $ Just decDl.licenseNumber
-            Nothing -> pure Nothing
+          decDriverLicense <- decrypt driverLicense
           insId <- generateGUID
           invoiceReqNum <- generateAplhaNumbericCode 30
           let (yr, mon, day) = Cal.toGregorian todayLocal
@@ -138,7 +137,7 @@ triggerIffcoTokioInsurance driverId merchantId merchantOpCityId = do
                         <> maybe "" (" " <>) person.lastName,
                     invoiceDate = invoiceDateStr,
                     invoiceRequestNumber = invoiceReqNum,
-                    insuredAddress = dlNumber,
+                    insuredAddress = Just decDriverLicense.licenseNumber,
                     insuredEmail = Just iffcoExtCfg.insuredEmail,
                     ewCommencesOn = Nothing,
                     customerId = Nothing,
