@@ -16,6 +16,7 @@ apis:
         type: StuckBookingsCancelRes
   - POST: # MultipleBookingSyncAPI
       endpoint: /sync
+      s2sAccessible: true
       name: PostBookingSyncMultiple
       auth: ApiAuthV2
       request:
