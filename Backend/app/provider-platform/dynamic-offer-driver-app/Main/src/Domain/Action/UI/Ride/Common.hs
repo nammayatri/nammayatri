@@ -31,6 +31,7 @@ module Domain.Action.UI.Ride.Common
     getCurrentRentalStops,
     withRideStopsLock,
     waitForRideStopsLock,
+    whenWithRideStopsLock,
     getRentalStopsVersion,
     setRentalStopsVersion,
     makeStop,
@@ -1211,6 +1212,12 @@ waitForRideStopsLock :: (MonadFlow m, Redis.HedisFlow m r, MonadMask m) => Id DR
 waitForRideStopsLock rideId action = do
   isLocked <- fromRight False <$> withTryCatch "ride stops lock" (tryRideStopsLock 10 rideId)
   if isLocked then finally action (unlockRideStops rideId) else action
+
+-- | Runs the action only if the lock is free within the attempts: Nothing if it isn't.
+whenWithRideStopsLock :: (MonadFlow m, Redis.HedisFlow m r, MonadMask m) => Int -> Id DRide.Ride -> m a -> m (Maybe a)
+whenWithRideStopsLock attempts rideId action = do
+  isLocked <- tryRideStopsLock attempts rideId
+  if isLocked then Just <$> finally action (unlockRideStops rideId) else pure Nothing
 
 tryRideStopsLock :: (MonadFlow m, Redis.HedisFlow m r) => Int -> Id DRide.Ride -> m Bool
 tryRideStopsLock attemptsLeft rideId = do

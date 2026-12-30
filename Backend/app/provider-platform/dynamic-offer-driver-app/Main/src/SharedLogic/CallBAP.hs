@@ -57,6 +57,8 @@ module SharedLogic.CallBAP
     notfyDeliveryImageUploadedToBAP,
     sendChangeServiceTierUpdateToBAP,
     sendAddBaggageUpdateToBAP,
+    sendAcUpgradeUpdateToBAP,
+    sendAcUpgradeErrToBAP,
     buildVehicleFromRideDetailsSnapshot,
     callBecknAPIUnsigned,
   )
@@ -164,6 +166,7 @@ import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
 import qualified Lib.Types.SpecialLocation as SL
 import Network.URI (parseURI, uriQuery)
 import Servant (JSON, Post, ReqBody, (:>))
+import qualified SharedLogic.AcUpgrade as SAcUpgrade
 import qualified SharedLogic.Allocator as Alloc
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FarePolicy as SFP
@@ -628,7 +631,7 @@ rideAssignedCommonPrefetched prefetch booking ride driver veh = do
         return $ (.accountId) <$> mDriverBankAccount
       else pure Nothing
   let isTierUpgradeFeatureEnabled = fromMaybe False (mbTransporterConfig >>= (.enableTierUpgradeFeature))
-  (isTierUpgrade, assignedServiceTierType, assignedServiceTierName) <-
+  (isTierUpgrade, assignedServiceTierType, assignedServiceTierName, upgradedToAcTier) <-
     case (isTierUpgradeFeatureEnabled, mbTransporterConfig) of
       (True, Just transporterConfig) -> do
         let bookedTier = booking.vehicleServiceTier
@@ -657,10 +660,14 @@ rideAssignedCommonPrefetched prefetch booking ride driver veh = do
         pure
           ( isUpgrade,
             if isUpgrade then (show . (.serviceTierType)) <$> mbAssignedCfg else Nothing,
-            if isUpgrade then (.name) <$> mbAssignedCfg else Nothing
+            if isUpgrade then (.name) <$> mbAssignedCfg else Nothing,
+            isUpgrade && (DVST.isAirConditioned =<< mbAssignedCfg) == Just True
           )
-      _ -> pure (False, Nothing, Nothing)
+      _ -> pure (False, Nothing, Nothing, False)
   betterDriverAbortRadiusMeters <- forM (mbTransporterConfig >>= (.betterDriverSearchMaxRadiusMeters)) $ \searchRadius -> highPrecMetersToMeters <$> betterDriverCutoffRadius searchRadius (mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters)) booking ride.driverId
+  -- The rider may ask for AC from now on: only a value-add NP gets the tags. A ride upgraded for free to an AC tier
+  -- already has AC, so it is not offered for a fee.
+  acUpgradeOffer <- if isValueAddNP && not upgradedToAcTier then SAcUpgrade.offerAcUpgrade booking ride else pure Nothing
   pure $ (if ride.status == SRide.UPCOMING then ACL.ScheduledRideAssignedBuildReq else ACL.RideAssignedBuildReq) ACL.DRideAssignedReq {vehicleAge = rideDetails.vehicleAge, ..}
   where
     extractRCManufacturerModel :: Idfy.VerificationResponse -> Maybe Text
@@ -2124,6 +2131,67 @@ sendAddBaggageUpdateToBAP booking numberOfLuggages newEstimatedFare fareParams =
     retryConfig <- asks (.shortDurationRetryCfg)
     onUpdateMsg <- ACL.buildOnUpdateMessageV2 merchant booking Nothing addBaggageReq
     void $ callOnUpdateV2 onUpdateMsg retryConfig merchant.id
+
+-- | A rider's AC upgrade: the fee and the fare it makes, as a fare preview (SOFT_UPDATE) or once the driver
+-- accepted (CONFIRM_UPDATE). Sent with the rider-side request's id as the message id, like an edit.
+sendAcUpgradeUpdateToBAP ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EncFlow m r,
+    HasHttpClientOptions r c,
+    HasShortDurationRetryCfg r c,
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools]
+  ) =>
+  DRB.Booking ->
+  Id SRide.Ride ->
+  DBUR.BookingUpdateRequest ->
+  Fare.FareParameters ->
+  HighPrecMoney ->
+  DOU.UpdateType ->
+  m ()
+sendAcUpgradeUpdateToBAP booking rideId bookingUpdateReq fareParams acUpgradeCharge updateType = do
+  isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
+  when isValueAddNP $ do
+    merchant <-
+      CQM.findById booking.providerId
+        >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+    let req = ACL.AcUpgradeBuildReq ACL.DAcUpgradeReq {booking, rideId = rideId.getId, bookingUpdateReq, fareParams, acUpgradeCharge, updateType}
+    retryConfig <- asks (.shortDurationRetryCfg)
+    onUpdateMsg <- ACL.buildOnUpdateMessageV2 merchant booking (Just bookingUpdateReq.bapBookingUpdateRequestId) req
+    void $ callOnUpdateV2 onUpdateMsg retryConfig merchant.id
+
+-- | An AC upgrade that can't go ahead: the code is the reason (an 'SharedLogic.AcUpgrade.AcUpgradeIneligibility'
+-- or a driver's answer such as DECLINED_BY_DRIVER), sent as the on_update error for the rider-side request.
+sendAcUpgradeErrToBAP ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    EncFlow m r,
+    HasHttpClientOptions r c,
+    HasShortDurationRetryCfg r c,
+    HasFlowEnv m r '["nwAddress" ::: BaseUrl],
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HMS.HashMap BaseUrl BaseUrl],
+    HasFlowEnv m r '["ondcTokenHashMap" ::: HMS.HashMap KeyConfig TokenConfig],
+    HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
+    HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools]
+  ) =>
+  DRB.Booking ->
+  Text ->
+  Text ->
+  Text ->
+  m ()
+sendAcUpgradeErrToBAP booking bapBookingUpdateRequestId errorCode errorMessage = do
+  isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
+  when isValueAddNP $ do
+    merchant <-
+      CQM.findById booking.providerId
+        >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
+    retryConfig <- asks (.shortDurationRetryCfg)
+    errMsg <- ACL.buildOnUpdateError merchant booking (Just bapBookingUpdateRequestId) DOU.DErrorObject {errorCode, errorMessage}
+    void $ callOnUpdateV2 errMsg retryConfig merchant.id
 
 type FabricUnsignedAPI = ReqBody '[JSON] A.Value :> Post '[JSON] Ack.AckResponse
 

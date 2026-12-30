@@ -29,6 +29,7 @@ import qualified Lib.BehaviorTracker.Recorder as BTRecorder
 import qualified Lib.BehaviorTracker.Types as BTT
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.AcUpgrade as AcUpgrade
 import SharedLogic.BehaviourManagement.IssueBreach (IssueBreachType (..))
 import qualified SharedLogic.BehaviourManagement.IssueBreach as Fields
 import qualified SharedLogic.BehaviourManagement.IssueBreachMitigation as IBM
@@ -59,11 +60,15 @@ reportIssue rideId issueType apiKey = do
     fork "RF record offence" $ RecordOffence.recordOffence domain (mkRideFacts ride booking.vehicleServiceTier)
   -- Only the old counters below; consequences are decided by the judge, never here.
   case issueType of
+    -- An AC complaint on a non-AC ride (the rider didn't pay for AC) doesn't count against the driver's AC score
+    -- where riders can ask for AC; elsewhere the complaint counts as it always did.
     ICommon.AC_RELATED_ISSUE -> do
-      cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId ride.merchantOperatingCityId Nothing
-      -- Keep old AC restriction logic for backward compat
-      incrementDriverAcUsageRestrictionCount cityVehicleServiceTiers ride.merchantOperatingCityId ride.driverId
-      BTRecorder.incrementCounterOnly (counterConfigFor 365) BTT.DRIVER ride.driverId.getId "AC_RESTRICTION" BTT.ACTION_COUNT
+      notAcRide <- if ride.isAirConditioned == Just False then AcUpgrade.acUpgradeEnabledFor ride.merchantOperatingCityId booking.vehicleServiceTier else pure False
+      unless notAcRide $ do
+        cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId ride.merchantOperatingCityId Nothing
+        -- Keep old AC restriction logic for backward compat
+        incrementDriverAcUsageRestrictionCount cityVehicleServiceTiers ride.merchantOperatingCityId ride.driverId
+        BTRecorder.incrementCounterOnly (counterConfigFor 365) BTT.DRIVER ride.driverId.getId "AC_RESTRICTION" BTT.ACTION_COUNT
     ICommon.DRIVER_TOLL_RELATED_ISSUE -> handleTollRelatedIssue ride
     ICommon.SYNC_BOOKING -> pure ()
     ICommon.EXTRA_FARE_MITIGATION -> handleExtraFareMitigation ride booking.vehicleServiceTier

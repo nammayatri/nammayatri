@@ -229,6 +229,7 @@ acceptDynamicOfferDriverRequest mbReusedAssign clientId merchantId merchantOpCit
           addOnCharges = addOnCharges,
           negotiatedFareDelta = Nothing,
           rideEditCharge = Nothing,
+          acUpgradeCharge = Nothing,
           nightShiftCharge = Nothing,
           customerCancellationDues = searchReq.customerCancellationDues,
           customerCancellationDuesTaxBreakup = searchReq.customerCancellationDuesTaxBreakup,

@@ -993,6 +993,15 @@ isOnRideWithAdvRideConditionKey driverId = "Driver:SetOnRide:" <> driverId
 lockRide :: Text -> Text
 lockRide rideId = "D:C:Rd-" <> rideId
 
+-- | Held by a driver-side cancel for as long as it runs. Anything else that writes the ride's row holds it too: a row
+-- is written whole, so a write that overlaps the cancel's would put the ride back to its status before the cancel.
+cancelRideTransactionKey :: Id DRide.Ride -> Text
+cancelRideTransactionKey rideId = "CancelRideTransaction:RID:-" <> rideId.getId
+
+-- | Held by a start of the ride for as long as it runs, and by an AC accept while it writes the ride's row.
+startRideTransactionKey :: Id DRide.Ride -> Text
+startRideTransactionKey rideId = "StartTransaction:RID:-" <> rideId.getId
+
 editDestinationLockKey :: Id Person -> Text
 editDestinationLockKey driverId = "Driver:EditDes:DId-" <> driverId.getId
 

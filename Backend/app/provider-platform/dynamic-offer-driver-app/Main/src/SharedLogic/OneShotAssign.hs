@@ -270,7 +270,8 @@ buildOneShotAssignPayload prefetch booking ride driver vehicle driverQuote = do
         assignedServiceTierName = rideAssignedReq.assignedServiceTierName,
         billingCategory = booking.billingCategory,
         oldBppBookingId = Nothing,
-        betterDriverAbortRadiusMeters = rideAssignedReq.betterDriverAbortRadiusMeters
+        betterDriverAbortRadiusMeters = rideAssignedReq.betterDriverAbortRadiusMeters,
+        acUpgradeOffer = rideAssignedReq.acUpgradeOffer
       }
 
 -- | The same payload getDriverRideById serves for this ride, built from the entities

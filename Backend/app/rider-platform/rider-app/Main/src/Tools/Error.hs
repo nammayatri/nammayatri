@@ -1454,6 +1454,40 @@ instance IsHTTPError AddBaggageError where
 
 instance IsAPIError AddBaggageError
 
+-- | Why the rider can't ask for AC on this ride. The app words these from the error code.
+data AcUpgradeError
+  = AcUpgradeNotAvailable
+  | AcUpgradeInvalidRideStatus Text
+  | AcUpgradeNotSupportedForJourney
+  | AcUpgradePreviewExpired
+  | AcUpgradeTooManyAsks
+  deriving (Eq, Show, IsBecknAPIError)
+
+instanceExceptionWithParent 'HTTPException ''AcUpgradeError
+
+instance IsBaseError AcUpgradeError where
+  toMessage AcUpgradeNotAvailable = Just "AC upgrade is not available for this ride."
+  toMessage (AcUpgradeInvalidRideStatus status) = Just $ "AC upgrade is not available in ride status: " <> status
+  toMessage AcUpgradeNotSupportedForJourney = Just "AC upgrade is not available for a ride that is part of a journey."
+  toMessage AcUpgradePreviewExpired = Just "The AC price has expired. Ask for AC again."
+  toMessage AcUpgradeTooManyAsks = Just "AC has been asked for too many times on this ride."
+
+instance IsHTTPError AcUpgradeError where
+  toErrorCode = \case
+    AcUpgradeNotAvailable -> "AC_UPGRADE_NOT_AVAILABLE"
+    AcUpgradeInvalidRideStatus _ -> "AC_UPGRADE_INVALID_RIDE_STATUS"
+    AcUpgradeNotSupportedForJourney -> "AC_UPGRADE_NOT_SUPPORTED_FOR_JOURNEY"
+    AcUpgradePreviewExpired -> "AC_UPGRADE_PREVIEW_EXPIRED"
+    AcUpgradeTooManyAsks -> "AC_UPGRADE_TOO_MANY_ASKS"
+  toHttpCode = \case
+    AcUpgradeNotAvailable -> E400
+    AcUpgradeInvalidRideStatus _ -> E400
+    AcUpgradeNotSupportedForJourney -> E400
+    AcUpgradePreviewExpired -> E400
+    AcUpgradeTooManyAsks -> E400
+
+instance IsAPIError AcUpgradeError
+
 data SeatLayoutError
   = SeatLayoutNotFound
   | SeatNotFound [Text]

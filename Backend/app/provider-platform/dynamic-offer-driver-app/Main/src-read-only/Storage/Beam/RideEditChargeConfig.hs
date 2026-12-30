@@ -14,7 +14,8 @@ import qualified Kernel.Types.Common
 import Tools.Beam.UtilsTH
 
 data RideEditChargeConfigT f = RideEditChargeConfigT
-  { changeTypes :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+  { acUpgradeCharge :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
+    changeTypes :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     enabled :: B.C f Kernel.Prelude.Bool,
     id :: B.C f Kernel.Prelude.Text,

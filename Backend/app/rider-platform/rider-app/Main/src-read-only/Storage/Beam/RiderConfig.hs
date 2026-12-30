@@ -85,6 +85,7 @@ data RiderConfigT f = RiderConfigT
     emailBusinessVerificationConfig :: B.C f (Kernel.Prelude.Maybe Email.Types.EmailBusinessVerificationConfig),
     emailMagicLinkConfig :: B.C f (Kernel.Prelude.Maybe Email.Types.EmailMagicLinkConfig),
     emailOtpConfig :: B.C f (Kernel.Prelude.Maybe Email.Types.EmailOTPConfig),
+    enableAcUpgrade :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableAdjacentGeoHashPlaceNameLookup :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableAutoJourneyRefund :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     enableBetterRoutePointSuggestion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
