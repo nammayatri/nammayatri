@@ -81,7 +81,6 @@ import Storage.Beam.DashboardAlert ()
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.Payment ()
 import Storage.Beam.VehicleRecovery ()
-import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Person as QPerson
@@ -540,8 +539,8 @@ orderFor :: DMOC.MerchantOperatingCity -> DTP.TicketPlace -> DVR.VehicleRecovery
 -- Staff and the rider app take the same lock, so a fine never gets two orders at once.
 orderFor placeCity place recovery0 now person = Redis.withWaitAndLockRedis ("Towing:order:" <> recovery0.id.getId) 10 50000 $ do
   recovery <- QVR.findByPrimaryKey recovery0.id >>= fromMaybeM (InvalidRequest "Recovery not found")
-  -- the payment account parking bookings of this place are paid into (TicketService books in the merchant's default city)
-  city <- CQM.getDefaultMerchantOperatingCity placeCity.merchantId
+  -- the payment account parking bookings of this place are paid into: TicketService books a parking place in its own city too
+  let city = placeCity
   unless (isPayable recovery) $ throwError $ InvalidRequest "The fee is already settled"
   let merchantId = city.merchantId
       total = (currentFee recovery now).total

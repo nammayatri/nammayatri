@@ -41,12 +41,15 @@ findByShortId shortId = do findOneWithKV [Se.Is Beam.shortId $ Se.Eq (Kernel.Typ
 getAllBookingsByPersonId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.TicketBooking.TicketBooking])))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  [Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity] ->
+  m [Domain.Types.TicketBooking.TicketBooking]
 getAllBookingsByPersonId limit offset personId merchantOperatingCityId = do
   findAllWithOptionsKV
     [ Se.And
         [ Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId),
-          Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)
+          Se.Is Beam.merchantOperatingCityId $ Se.In (Kernel.Types.Id.getId <$> merchantOperatingCityId)
         ]
     ]
     (Se.Desc Beam.createdAt)
@@ -56,12 +59,16 @@ getAllBookingsByPersonId limit offset personId merchantOperatingCityId = do
 getAllBookingsByPersonIdAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Maybe Int ->
-  (Maybe Int -> (Kernel.Types.Id.Id Domain.Types.Person.Person -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Domain.Types.Extra.TicketBooking.BookingStatus -> m [Domain.Types.TicketBooking.TicketBooking]))))
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  [Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity] ->
+  Domain.Types.Extra.TicketBooking.BookingStatus ->
+  m [Domain.Types.TicketBooking.TicketBooking]
 getAllBookingsByPersonIdAndStatus limit offset personId merchantOperatingCityId status = do
   findAllWithOptionsKV
     [ Se.And
         [ Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId),
-          Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
+          Se.Is Beam.merchantOperatingCityId $ Se.In (Kernel.Types.Id.getId <$> merchantOperatingCityId),
           Se.Is Beam.status $ Se.Eq status
         ]
     ]
@@ -72,7 +79,9 @@ getAllBookingsByPersonIdAndStatus limit offset personId merchantOperatingCityId 
 getAllBookingsByPlaceIdAndVisitDate ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
-  (Data.Time.Day -> (Domain.Types.Extra.TicketBooking.BookingStatus -> m [Domain.Types.TicketBooking.TicketBooking]))
+  Data.Time.Day ->
+  Domain.Types.Extra.TicketBooking.BookingStatus ->
+  m [Domain.Types.TicketBooking.TicketBooking]
 getAllBookingsByPlaceIdAndVisitDate ticketPlaceId visitDate status = do
   findAllWithKV
     [ Se.And
@@ -85,7 +94,8 @@ getAllBookingsByPlaceIdAndVisitDate ticketPlaceId visitDate status = do
 updatePaymentMethodByShortId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Domain.Types.Extra.TicketBooking.PaymentMethod ->
-  (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> m ())
+  Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking ->
+  m ()
 updatePaymentMethodByShortId paymentMethod shortId = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.paymentMethod paymentMethod, Se.Set Beam.updatedAt _now] [Se.Is Beam.shortId $ Se.Eq (Kernel.Types.Id.getShortId shortId)]
@@ -93,12 +103,14 @@ updatePaymentMethodByShortId paymentMethod shortId = do
 updateStatusAndCancelledSeatsById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.Extra.TicketBooking.BookingStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.TicketBooking.TicketBooking -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.TicketBooking.TicketBooking ->
+  m ()
 updateStatusAndCancelledSeatsById status cancelledSeats id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.cancelledSeats cancelledSeats, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateStatusByShortId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.Extra.TicketBooking.BookingStatus -> (Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> m ())
+updateStatusByShortId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.Extra.TicketBooking.BookingStatus -> Kernel.Types.Id.ShortId Domain.Types.TicketBooking.TicketBooking -> m ()
 updateStatusByShortId status shortId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.shortId $ Se.Eq (Kernel.Types.Id.getShortId shortId)]
