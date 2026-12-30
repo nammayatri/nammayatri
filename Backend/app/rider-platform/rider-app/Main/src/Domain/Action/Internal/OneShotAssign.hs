@@ -239,7 +239,8 @@ processAssignment req = do
                       { bppBookingId = Id req.bppBookingId,
                         commission = req.commission,
                         paymentCharge = req.paymentCharge,
-                        paymentChargeBearer = req.paymentChargeBearer
+                        paymentChargeBearer = req.paymentChargeBearer,
+                        betterDriverAbortRadiusMeters = req.betterDriverAbortRadiusMeters
                       }
               }
         pure dConfirmRes.booking

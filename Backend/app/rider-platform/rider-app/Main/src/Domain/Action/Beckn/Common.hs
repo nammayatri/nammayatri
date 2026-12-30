@@ -123,6 +123,7 @@ import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
 import qualified SharedLogic.AcUpgradeLock as AcUpgradeLock
 import qualified SharedLogic.BehaviourManagement.CustomerCancellationRate as CCR
+import SharedLogic.BetterDriverEligibility (decideBetterDriverEligibility)
 import SharedLogic.Booking
 import qualified SharedLogic.CallBPP as CallBPP
 import SharedLogic.DriverNumber (getDriverMobileNumber)
@@ -181,7 +182,6 @@ import qualified Storage.Queries.QueriesExtra.RideLite as QRideLite
 import qualified Storage.Queries.RecentLocation as SQRL
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideExtra as QERIDE
-import System.Random (randomRIO)
 import Tools.Constants
 import Tools.Error
 import Tools.Event
@@ -730,33 +730,10 @@ rideAssignedReqHandler req = do
       if req'.bookingPrePersisted
         then timeOneShotStep req'.bookingPrePersisted "rideAssigned.activeBookingCache" $ QRB.addActiveBookingAvailableInCacheTimed (oneShotStepTimer req'.bookingPrePersisted "rideAssigned.activeBookingCache") booking.riderId booking.id
         else QRB.updateStatus booking.riderId booking.id DRB.TRIP_ASSIGNED
-      -- "find a better driver" rollout gate: rolled once per booking at assignment time and
-      -- never re-rolled (Domain.Action.UI.BetterDriverSearch enforces the persisted value).
-      -- Gated on the city switch too, not just the probability: this value is what the app
-      -- shows the button from, so marking a booking eligible in a disabled city would show a
-      -- button whose trigger always errors. Same for the minimum trip distance: the Find API
-      -- rejects shorter trips, so they are never marked eligible.
-      -- A swap does NOT re-roll - one search per original booking, so a rider cannot chain
-      -- swaps and cancel a driver on each hop. To allow repeats later, drop this branch.
-      -- A scheduled booking is never eligible: its driver is not on the way at assignment time.
-      eligibleForBetterDriverSearch <-
-        if isBetterDriverSwap || booking.isScheduled
-          then pure False
-          else do
-            riderConfigForBetterDriverSearch <- timeOneShotStep req'.bookingPrePersisted "rideAssigned.readRiderConfig" $ getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-            let mbEnabledProbability = case riderConfigForBetterDriverSearch of
-                  Just riderConfig'
-                    | riderConfig'.betterDriverSearchEnabled == Just True,
-                      fromMaybe 0 (distanceToMeters <$> booking.estimatedDistance) >= fromMaybe 0 riderConfig'.minTripDistanceForBetterDriverSearch ->
-                      riderConfig'.betterDriverSearchEligibilityProbability
-                  _ -> Nothing
-            case mbEnabledProbability of
-              Nothing -> pure False
-              Just probability -> do
-                draw <- randomRIO (0 :: Double, 1)
-                pure (draw < probability)
-      timeOneShotStep req'.bookingPrePersisted "rideAssigned.saveBetterDriverFlag" $ QRBE.updateEligibleForBetterDriverSearch booking.id eligibleForBetterDriverSearch now
-      whenJust betterDriverAbortRadiusMeters $ \radius -> timeOneShotStep req'.bookingPrePersisted "rideAssigned.saveAbortRadius" $ QRBE.updateBetterDriverAbortRadiusMeters booking.id radius.getMeters
+      -- One-shot already stored both on the booking it inserted (SharedLogic.Confirm.confirm).
+      unless req'.bookingPrePersisted $ do
+        eligibleForBetterDriverSearch <- decideBetterDriverEligibility isBetterDriverSwap booking
+        QRBE.updateBetterDriverDetails booking.id eligibleForBetterDriverSearch betterDriverAbortRadiusMeters now
       timeOneShotStep req'.bookingPrePersisted "rideAssigned.insertRide" $ QRide.createRideTimed (oneShotStepTimer req'.bookingPrePersisted "rideAssigned.insertRide") ride
       timeOneShotStep req'.bookingPrePersisted "rideAssigned.clearFlowStatus" $ QPFS.clearCache booking.riderId
       fork "Increment assigned count for customer cancellation rate" $ do

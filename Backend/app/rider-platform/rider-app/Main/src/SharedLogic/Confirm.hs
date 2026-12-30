@@ -72,6 +72,7 @@ import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Yudhishthira.Types as LYT
+import SharedLogic.BetterDriverEligibility (decideBetterDriverEligibility)
 import qualified SharedLogic.DisplayBookingId as DBI
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.MerchantPaymentMethod
@@ -134,7 +135,8 @@ data OneShotConfirmDetails = OneShotConfirmDetails
   { bppBookingId :: Id DRB.BPPBooking,
     commission :: Maybe HighPrecMoney,
     paymentCharge :: Maybe HighPrecMoney,
-    paymentChargeBearer :: Maybe Text
+    paymentChargeBearer :: Maybe Text,
+    betterDriverAbortRadiusMeters :: Maybe Meters
   }
 
 newtype BetterDriverSwapDetails = BetterDriverSwapDetails
@@ -280,7 +282,13 @@ confirm DConfirmReq {..} = do
   -- requiresPaymentBeforeConfirm and the deposit amount are decided below, once the row exists, by the
   -- Charges the city's policy times BeforeConfirm (SharedLogic.RiderPayment.BeforeConfirm)
   (builtBooking, bookingParties) <- timeOneShotStep isOneShot "createBooking.buildBooking" $ buildBooking (oneShotStepTimer isOneShot "createBooking.buildBooking") merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId False driverPreference mbOneShotDetails Nothing
-  let booking0 = maybe builtBooking (`SReschedule.forReplacementOf` builtBooking) mbRescheduleSource
+  -- One-shot bookings already have a driver, so decide here if the rider can look for a better one, and save it
+  -- with the booking. Other bookings decide this later, when a driver is assigned.
+  mbBetterDriverEligible <-
+    if isOneShot
+      then Just <$> timeOneShotStep isOneShot "createBooking.betterDriverEligibility" (decideBetterDriverEligibility (isJust mbBetterDriverSwapDetails) builtBooking)
+      else pure Nothing
+  let booking0 = (maybe builtBooking (`SReschedule.forReplacementOf` builtBooking) mbRescheduleSource) {DRB.eligibleForBetterDriverSearch = mbBetterDriverEligible}
   mbFixedPriceTerms <- timeOneShotStep isOneShot "createBooking.offerTerms" $ maybe (pure Nothing) SOffer.fixedPriceTerms booking0.selectedOfferId
   mbBookingOfferEntity <-
     case booking0.selectedOfferId of
@@ -684,13 +692,13 @@ buildBooking timer merchant riderId searchRequest bppQuoteId quote fromLoc mbToL
           issuedByTaxNo = Nothing,
           issuedByLogoUrl = Nothing,
           supplierId = Nothing,
-          -- Both are filled in later, once a driver is assigned (eligibility roll / swap link).
+          -- Filled in by confirm (one-shot) or once a driver is assigned; the swap link when a swap replaces this booking.
           eligibleForBetterDriverSearch = Nothing,
           supersededByBookingId = Nothing,
           -- a corporate shuttle seat's trip (SharedLogic.CorporateShuttle.Trips) sets these on the booking it builds
           routeCode = Nothing,
           slotTime = Nothing,
-          betterDriverAbortRadiusMeters = Nothing,
+          betterDriverAbortRadiusMeters = mbOneShotDetails >>= (.betterDriverAbortRadiusMeters) <&> (.getMeters),
           ..
         },
       bookingParties

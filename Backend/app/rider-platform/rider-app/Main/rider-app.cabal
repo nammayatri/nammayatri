@@ -599,6 +599,7 @@ library
       SharedLogic.AcUpgradeLock
       SharedLogic.AppAttestation
       SharedLogic.BehaviourManagement.CustomerCancellationRate
+      SharedLogic.BetterDriverEligibility
       SharedLogic.BetterRoutePoint
       SharedLogic.BetterRoutePointCache
       SharedLogic.BetterRoutePointSearch

@@ -536,20 +536,16 @@ cancelBookings bookingIds now =
     ]
     [Se.Is BeamB.id (Se.In $ getId <$> bookingIds)]
 
--- | Rolled once, at ride-assignment time, against
--- RiderConfig.betterDriverSearchEligibilityProbability - never re-rolled since.
-updateEligibleForBetterDriverSearch :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Bool -> UTCTime -> m ()
-updateEligibleForBetterDriverSearch bookingId eligible now =
-  updateWithKV
-    [ Se.Set BeamB.eligibleForBetterDriverSearch (Just eligible),
-      Se.Set BeamB.updatedAt now
-    ]
-    [Se.Is BeamB.id (Se.Eq (getId bookingId))]
-
-updateBetterDriverAbortRadiusMeters :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Int -> m ()
-updateBetterDriverAbortRadiusMeters bookingId radiusMeters =
-  updateWithKV
-    [Se.Set BeamB.betterDriverAbortRadiusMeters (Just radiusMeters)]
+-- | The eligibility decision (SharedLogic.BetterDriverEligibility) and the BPP's abort radius, once a driver is assigned.
+-- A missing radius leaves the stored one as it is.
+updateBetterDriverDetails :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Bool -> Maybe Meters -> UTCTime -> m ()
+updateBetterDriverDetails bookingId eligible mbAbortRadius now =
+  updateOneWithKV
+    ( [ Se.Set BeamB.eligibleForBetterDriverSearch (Just eligible),
+        Se.Set BeamB.updatedAt now
+      ]
+        <> [Se.Set BeamB.betterDriverAbortRadiusMeters (Just radius.getMeters) | Just radius <- [mbAbortRadius]]
+    )
     [Se.Is BeamB.id (Se.Eq (getId bookingId))]
 
 -- | Set on the OLD booking after a swap: the new Booking the rider switches to.
