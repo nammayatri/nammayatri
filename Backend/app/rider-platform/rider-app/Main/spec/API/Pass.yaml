@@ -177,7 +177,6 @@ types:
     maxPhotoChangeConfigCount: Maybe Int
     startDate: Day
     expiryDate: Day
-    neverExpires: Bool
     deviceMismatch: Bool
     deviceSwitchAllowed: Bool
     profilePicture: "Maybe !Text"

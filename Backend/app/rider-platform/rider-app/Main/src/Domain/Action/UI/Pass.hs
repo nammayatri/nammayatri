@@ -1269,8 +1269,6 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
             passDetails = passAPIEntity {PassAPI.frfsOverrideConfig = mkFrfsOverrideConfig <$> mbBenefit, PassAPI.maxDays = (mbPayment >>= (.validityDays)) <|> purchasedPass.maxValidDays}
           }
 
-  let daysToExpire = fromIntegral $ DT.diffDays purchasedPass.endDate today
-
   let reUploadValidTill = do
         reUploadWindow <- mbReUploadWindow
         activatedAt <- purchasedPass.activatedAt
@@ -1283,6 +1281,9 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
   -- wallet are normal, not the anomaly these two lists exist to surface for a trip-metered pass.
   isPointsBased <- maybe (pure False) (fmap isJust . FRFSPassOverride.pointsConfigForPayment) mbPayment
   futureRenewalEntities <- if isPointsBased then pure [] else buildPurchasedPassPaymentAPIEntities futureRenewals
+  -- A purse's top-ups are live together, so it lasts until the last of them ends.
+  let expiryDate = if isPointsBased then maximum (purchasedPass.endDate : map (.endDate) liveTerms) else purchasedPass.endDate
+      daysToExpire = fromIntegral $ DT.diffDays expiryDate today
   let overlappingTerms
         | isPointsBased = []
         | otherwise = case mbLivePayment of
@@ -1310,8 +1311,7 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         passPhotoMediaId = purchasedPass.passPhotoMediaId,
         daysToExpire = daysToExpire,
         purchaseDate = DT.utctDay purchasedPass.createdAt,
-        expiryDate = purchasedPass.endDate,
-        neverExpires = isPointsBased,
+        expiryDate,
         isPreferredSourceAndDestinationSet = isJust purchasedPass.preferredDestination && isJust purchasedPass.preferredSource,
         futureRenewals = futureRenewalEntities,
         overlappingPasses = overlappingPassEntities,
