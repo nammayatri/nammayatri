@@ -300,6 +300,7 @@ import qualified SharedLogic.DeleteDriver as DeleteDriverOnCheck
 import qualified SharedLogic.DriverFee as SLDriverFee
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
@@ -364,12 +365,10 @@ import qualified Storage.Queries.DailyStats as SQDS
 import qualified Storage.Queries.DriverBankAccount as QDBA
 import qualified Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.DriverGoHomeRequest as QDGR
-import qualified Storage.Queries.DriverGstinExtra as QDGExtra
 import qualified Storage.Queries.DriverHomeLocation as QDHL
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDriverInformation
 import qualified Storage.Queries.DriverOperatorAssociationExtra as QDOA
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.DriverPlan as QDriverPlan
 import qualified Storage.Queries.DriverQuote as QDrQt
 import qualified Storage.Queries.DriverRCAssociation as QRCAssociation
@@ -2074,9 +2073,9 @@ makeDriverInformationRes merchantOpCityId lockView DriverEntityRes {..} driverIn
     if isPrepaidSubscriptionAndWalletEnabled
       then do
         mbRideCreditAccount <- FAccount.findAccountByCounterpartyAndType (Just FAccountTypes.DRIVER) (Just id.getId) FAccountTypes.RideCredit mbSubLedger
-        mbPanCard <- QPanCard.findByDriverId id
+        mbPanCard <- SDocRead.findDriverPanCard id
         panDec' <- traverse (decrypt . (.panCardNumber)) mbPanCard
-        mbGstin <- QDGExtra.findGSTInByDriverId id
+        mbGstin <- SDocRead.findDriverGstin id
         mbWalletAccount' <- FWallet.getWalletAccountByOwner FAccountTypes.DRIVER id.getId
         mbDriverBankAccountForRes <- QDBA.findByPrimaryKey id
         let panAadhaarLinkedFlag'' = (== DPanCard.PAN_AADHAAR_LINKED) <$> (mbPanCard >>= (.panAadhaarLinkage))

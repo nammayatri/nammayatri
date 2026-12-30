@@ -58,6 +58,7 @@ import Lib.Finance.Invoice.Email (currencySymbol)
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
 import SharedLogic.DriverFee (calculatePlatformFeeAttr, roundToHalf)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.Finance.EInvoice as EInvoice
 import SharedLogic.Finance.GstBreakdown (computeGstBreakdownForPerson, computeGstBreakdownGSTIN, splitSubscriptionGst)
 import SharedLogic.Finance.RideInvoice (resolveInvoiceIssuedToAddress)
@@ -65,8 +66,6 @@ import SharedLogic.Finance.WalletAccount (computeTdsRateReason)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Plan as CQPlan
-import qualified Storage.Queries.DriverGstin as QDG
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import Tools.Error
 
@@ -221,11 +220,11 @@ createPostpaidFeeInvoice transporterConfig person referenceId mbPaymentOrderId m
       merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
       merchantOperatingCity <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist person.merchantOperatingCityId.getId)
       mbFleetInfo <- if isFleetOwner then QFOI.findByPrimaryKey person.id else pure Nothing
-      mbBuyerGstinRow <- QDG.findByDriverId person.id
+      mbBuyerGstinRow <- SDocRead.findDriverGstin person.id
       fleetGstin <- maybe (pure Nothing) (mapM decrypt . (.gstNumber)) mbFleetInfo
       buyerGstin <- traverse (decrypt . (.gstin)) mbBuyerGstinRow
       let gstinOfParty = fleetGstin <|> buyerGstin
-      mbPanCard <- QPanCard.findByDriverId person.id
+      mbPanCard <- SDocRead.findDriverPanCard person.id
       panDecrypted <- traverse (decrypt . (.panCardNumber)) mbPanCard
       let sellerGstin = merchantOperatingCity.gstin <|> merchant.gstin
           issuedByAddress = Just $ show merchant.city <> ", " <> show merchant.state <> ", " <> show merchant.country

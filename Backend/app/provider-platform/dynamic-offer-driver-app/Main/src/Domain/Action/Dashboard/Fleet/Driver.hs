@@ -262,6 +262,7 @@ import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.Common as SOnbCommon
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as OF
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
@@ -303,16 +304,13 @@ import qualified Storage.Clickhouse.Ride as CQRide
 import Storage.Clickhouse.RideDetails (findIdsByFleetOwner)
 import qualified Storage.Clickhouse.VehicleRegistrationCertificate as CHVRC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverBankAccount as QDBA
-import qualified Storage.Queries.DriverGstinExtra as QDGExtra
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDriverInfo
 import qualified Storage.Queries.DriverLicense as QDriverLicense
 import qualified Storage.Queries.DriverOperatorAssociation as DOV
 import qualified Storage.Queries.DriverOperatorAssociationExtra as QDOAExtra
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.DriverPreferenceLock as QDPL
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.DriverRCAssociation as QRCAssociation
@@ -1893,21 +1891,21 @@ getDriverFleetDriverAssociationForFleets checkEachFleet merchantShortId opCity m
         let driverEmail = driver.email
         let driverDob = driverInfo'.driverDob
         driverLicenseStatus <- do
-          mbDl <- B.runInReplica $ QDriverLicense.findByDriverId driver.id
+          mbDl <- B.runInReplica $ SDocRead.findDriverLicense driver.id
           case mbDl of
             Just dl -> do
               let dlStatus = DCommon.castVerificationStatus dl.verificationStatus
               pure dlStatus
             Nothing -> pure DC.PENDING
         panCardStatus <- do
-          mbPan <- B.runInReplica $ QPanCard.findByDriverId driver.id
+          mbPan <- B.runInReplica $ SDocRead.findDriverPanCard driver.id
           case mbPan of
             Just pan -> do
               let panStatus = DCommon.castVerificationStatus pan.verificationStatus
               pure panStatus
             Nothing -> pure DC.PENDING
         aadhaarStatus <- do
-          mbAadhaar <- B.runInReplica $ QAadhaarCard.findByPrimaryKey driver.id
+          mbAadhaar <- B.runInReplica $ SDocRead.findDriverAadhaarCard driver.id
           case mbAadhaar of
             Just aadhaar -> do
               let aadhaarStatus = DCommon.castVerificationStatus aadhaar.verificationStatus
@@ -2856,8 +2854,8 @@ getFleetOrOperatorInfo person = do
 
       -- Populate financial identity fields for OPERATOR
       mbDriverInfo <- QDriverInfo.findById personId
-      mbGstin <- QDGExtra.findGSTInByDriverId personId
-      mbPanCard <- QPanCard.findByDriverId personId
+      mbGstin <- SDocRead.findDriverGstin personId
+      mbPanCard <- SDocRead.findDriverPanCard personId
       mbBankAccount <- QDBA.findByPrimaryKey personId
       mbWalletAccount <- FWallet.getWalletAccountByOwner FLEET_OWNER personId.getId
       linkedDrivers <- FDV.findAllActiveByFleetOwnerId personId.getId
@@ -2982,12 +2980,12 @@ getFleetOrOperatorInfo person = do
       contactEmail' <- mapM decrypt contactEmail
 
       -- Fetch GSTIN details for gstinApplicableFlag and gstImageId
-      mbGstin <- QDGExtra.findGSTInByDriverId fleetOwnerPersonId
+      mbGstin <- SDocRead.findDriverGstin fleetOwnerPersonId
       let gstinApplicableFlag = mbGstin <&> \gstin -> gstin.verificationStatus == Documents.VALID
       let gstImageIdVal = mbGstin <&> \gstin -> gstin.documentImageId1.getId
 
       -- Fetch DriverPanCard for panAadhaarLinkedFlag
-      mbPanCard <- QPanCard.findByDriverId fleetOwnerPersonId
+      mbPanCard <- SDocRead.findDriverPanCard fleetOwnerPersonId
       let panAadhaarLinkedFlag =
             (== DPanCard.PAN_AADHAAR_LINKED) <$> (mbPanCard >>= (.panAadhaarLinkage))
 
@@ -5232,7 +5230,7 @@ getDriverFleetDriverDetails merchantShortId opCity fleetOwnerId driverId = do
   person <- B.runInReplica $ QPerson.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
   unless (merchant.id == person.merchantId && merchantOpCityId == person.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
   driverInfo <- QDriverInfo.findById personId >>= fromMaybeM DriverInfoNotFound
-  mbDriverLicense <- QDriverLicense.findByDriverId personId
+  mbDriverLicense <- SDocRead.findDriverLicense personId
   dob <- case mbDriverLicense of
     Just driverLicense -> pure $ utctDay <$> driverLicense.driverDob
     Nothing -> pure $ utctDay <$> driverInfo.driverDob

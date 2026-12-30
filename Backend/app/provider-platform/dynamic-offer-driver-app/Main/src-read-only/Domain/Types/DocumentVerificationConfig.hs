@@ -86,6 +86,7 @@ data DocumentCategory
 data DocumentFlowGrouping
   = COMMON
   | STANDARD
+  | IMAGE
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 data DocumentPermitType

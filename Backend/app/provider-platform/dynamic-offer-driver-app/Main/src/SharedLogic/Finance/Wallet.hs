@@ -229,6 +229,7 @@ import qualified Lib.Finance.FinanceM as FinanceCtx (FinanceCtx (..))
 import Lib.Finance.Ledger.PayoutSettlement (PayoutLedgerRefs (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Finance.TempBalanceHold (addOfferHoldAtKey, getOfferHoldTotalAtKey, removeOfferHoldAtKey)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import SharedLogic.DriverPool (isScheduledOpenToAll)
 import qualified SharedLogic.FareCalculator as Fare
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
@@ -239,7 +240,6 @@ import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.DriverGstin as QDG
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import Storage.Queries.FleetOwnerInformation as QFOI
@@ -1280,7 +1280,7 @@ driverInvoiceParty merchantOpCityId driverId mbFleetOwnerId = do
   let partyId = fromMaybe driverId mbFleetOwnerId
   mbPerson <- QPerson.findById partyId
   mbFleetInfo <- maybe (pure Nothing) QFOI.findByPrimaryKey mbFleetOwnerId
-  mbBuyerGstinRow <- QDG.findByDriverId partyId
+  mbBuyerGstinRow <- SDocRead.findDriverGstin partyId
   mbOpCity <- CQMOC.findById merchantOpCityId
   let opCityAddress = mbOpCity <&> \opCity -> fromMaybe (show opCity.city <> ", " <> show opCity.state <> ", " <> show opCity.country) opCity.address
   pure ((mbFleetInfo >>= (.fleetName)) <|> (mbPerson <&> (.firstName)), resolveInvoiceIssuedToAddress mbBuyerGstinRow mbFleetInfo <$> opCityAddress)

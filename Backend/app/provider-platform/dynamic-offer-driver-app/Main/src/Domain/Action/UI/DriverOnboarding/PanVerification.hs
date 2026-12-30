@@ -70,7 +70,9 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import SharedLogic.Finance.TdsRate (materializeTdsRateFor)
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -126,7 +128,8 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
   when blocked $ throwError AccountBlocked
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
   validateIndividualPANCheck transporterConfig person req.panNumber
-  case transporterConfig.allowDuplicatePan of
+  storage <- SVerifiedDoc.documentStorageFor merchantOpCityId person.id ODC.PanCard Nothing
+  when (storage == TypedDocumentStorage) $ case transporterConfig.allowDuplicatePan of
     Just False -> do
       panHash <- getDbHash req.panNumber
       panInfoList <- DPQuery.findAllByEncryptedPanNumber panHash
@@ -151,7 +154,7 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
   let runBody = do
         when gstPanLinkCheckRequired $
           GstVerification.assertUploadedPanLinkedToExistingGst transporterConfig person req.panNumber (Id req.imageId)
-        mdriverPanInformation <- DPQuery.findByDriverId person.id
+        mdriverPanInformation <- if storage == TypedDocumentStorage then DPQuery.findByDriverId person.id else pure Nothing
         whenJust mdriverPanInformation $ \driverPanInformation -> do
           let verificationStatus = driverPanInformation.verificationStatus
           when (verificationStatus == Documents.VALID && not (fromMaybe False transporterConfig.allowPanReupload)) $ do
@@ -163,12 +166,12 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
             let panReq = DO.DriverPanReq {panNumber = req.panNumber, imageId1 = Id req.imageId, imageId2 = Nothing, consent = True, nameOnCard = Nothing, dateOfBirth = Nothing, consentTimestamp = Nothing, validationStatus = Nothing, verifiedBy = Nothing, transactionId = Nothing, nameOnGovtDB = Nothing, docType = Nothing}
             mbNameFromGovtDB <- checkIfGenuineReq panReq person
             panCardDetails <- buildPanCard person Nothing mbNameFromGovtDB Nothing (Just verifyBy) (Id req.imageId) req.panNumber (Just Documents.VALID)
-            DPQuery.upsertPanRecord panCardDetails mdriverPanInformation
+            savePanRecord storage person merchantOpCityId panCardDetails mdriverPanInformation
           Just VI.Idfy -> do
-            void $ callIdfy person mdriverPanInformation driverDocument transporterConfig
+            void $ callIdfy storage person mdriverPanInformation driverDocument transporterConfig
           _ -> do
             panCardDetails <- buildPanCard person Nothing Nothing Nothing (Just verifyBy) (Id req.imageId) req.panNumber Nothing
-            DPQuery.upsertPanRecord panCardDetails mdriverPanInformation
+            savePanRecord storage person merchantOpCityId panCardDetails mdriverPanInformation
         case person.role of
           role | DCommon.checkFleetOwnerRole role -> do
             encryptedPanNumber <- encrypt req.panNumber
@@ -178,11 +181,12 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
             DIQuery.updatePanNumber (Just encryptedPanNumber) person.id
           _ -> pure ()
 
-  if isNameCompareRequired transporterConfig verifyBy || gstPanLinkCheckRequired
-    then Redis.withWaitAndLockRedisWithTimeout (makeDocumentVerificationLockKey personId.getId) 10 10 50000 runBody
-    else runBody
+  if
+      | storage == ImageOnlyStorage -> logInfo $ "PAN of " <> person.id.getId <> " is image only in its config, keeping only the uploaded image"
+      | isNameCompareRequired transporterConfig verifyBy || gstPanLinkCheckRequired -> Redis.withWaitAndLockRedisWithTimeout (makeDocumentVerificationLockKey personId.getId) 10 10 50000 runBody
+      | otherwise -> runBody
   void $ withTryCatch "verifyPan:dropImagesProcessingAccess" $ dropImagesProcessingAccess [Id req.imageId]
-  mdriverPanCard <- DPQuery.findByDriverId person.id
+  mdriverPanCard <- if storage == TypedDocumentStorage then DPQuery.findByDriverId person.id else pure Nothing
   logInfo ("mdriverPanCard isJust: " <> show (isJust mdriverPanCard))
   verifyPanAadhaarLinkageIfAadhaarExists person merchantOpCityId mdriverPanCard
   res <- case person.role of
@@ -196,8 +200,8 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
     _ -> pure False
   pure res
   where
-    callIdfy :: Person.Person -> Maybe DPan.DriverPanCard -> DriverDocument -> DTC.TransporterConfig -> Flow APISuccess
-    callIdfy person mdriverPanInformation driverDocument transporterConfig = do
+    callIdfy :: DocumentStorage -> Person.Person -> Maybe DPan.DriverPanCard -> DriverDocument -> DTC.TransporterConfig -> Flow APISuccess
+    callIdfy storage person mdriverPanInformation driverDocument transporterConfig = do
       documentVerificationConfig <-
         listToMaybe
           <$> DocConfigs.findDocConfigs
@@ -260,7 +264,7 @@ verifyPanHandler verifyBy mbMerchant (personId, _, merchantOpCityId) req adminAp
       -- Non-strict path writes the final status here (no webhook): face match deferred -> PENDING until the selfie arrives.
       let nonStrictStatus = if fmOutcome == FMDeferred then Documents.PENDING else Documents.VALID
       panCardDetails <- buildPanCard person extractedPan.pan_type extractedPan.name_on_card extractedPan.date_of_birth (Just verifyBy) (Id req.imageId) req.panNumber (if not documentVerificationConfig.doStrictVerifcation then Just nonStrictStatus else Nothing)
-      DPQuery.upsertPanRecord panCardDetails mdriverPanInformation
+      savePanRecord storage person merchantOpCityId panCardDetails mdriverPanInformation
       pure Success
 
     checkIfGenuineReq :: (ServiceFlow m r) => API.Types.UI.DriverOnboardingV2.DriverPanReq -> Person.Person -> m (Maybe Text)
@@ -330,6 +334,11 @@ onVerifyPanHandler person imageId1 imageId2 output = do
   case output.inputDetails of
     Just details -> do
       mEncryptedPanNumber <- mapM encrypt (Just $ details.inputPanNumber)
+      isCommonDocument <- SDocRead.isCommonDocumentImage imageId1
+      let updatePanStatus status =
+            if isCommonDocument
+              then SVerifiedDoc.updateCommonDocumentStatus person imageId1 ODC.PanCard status
+              else DPQuery.updateVerificationStatus status person.id
       let isvalid = (&&) <$> output.dobMatch <*> output.nameMatch
       (image1, image2) <- uncurry (liftA2 (,)) $ both (maybe (return Nothing) ImageQuery.findById) (Just imageId1, imageId2)
       -- Sticky INVALID: a face-match failure on the document image must not be overturned by a late 3P webhook.
@@ -352,9 +361,9 @@ onVerifyPanHandler person imageId1 imageId2 output = do
             >>= fromMaybeM (DocumentVerificationConfigNotFound person.merchantOperatingCityId.getId (show DTO.PanCard))
         -- Record stays PENDING until the face match passes; reuses a recorded result when the match already ran.
         finalStatus <- resolveFaceMatchVerificationStatus person panConfig imageId1 Nothing (Just details.inputPanNumber)
-        DPQuery.updateVerificationStatus finalStatus person.id
+        updatePanStatus finalStatus
       when (isvalid == Just False) $ do
-        DPQuery.updateVerificationStatus Documents.INVALID person.id
+        updatePanStatus Documents.INVALID
         panDocCfg <-
           listToMaybe
             <$> DocConfigs.findDocConfigs
@@ -385,13 +394,21 @@ onVerifyPanHandler person imageId1 imageId2 output = do
               DocumentInvalid
       void $ withTryCatch "onVerifyPanHandler:dropImagesProcessingAccess" $ dropImagesProcessingAccess (imageId1 : maybeToList imageId2)
       case person.role of
-        role | DCommon.checkFleetOwnerRole role -> do
-          QFOI.updatePanImage mEncryptedPanNumber (Just imageId1.getId) person.id
+        role
+          | DCommon.checkFleetOwnerRole role ->
+            if isvalid == Just True && not docImageInvalid
+              then QFOI.updatePanImage mEncryptedPanNumber (Just imageId1.getId) person.id
+              else SVerifiedDoc.clearFleetOwnerPanOfImage person.id imageId1
         Person.DRIVER -> do
           DIQuery.updatePanNumber mEncryptedPanNumber person.id
         _ -> pure ()
     _ -> pure ()
   materializeTdsRateFor person
+
+savePanRecord :: DocumentStorage -> Person.Person -> Id DMOC.MerchantOperatingCity -> DPan.DriverPanCard -> Maybe DPan.DriverPanCard -> Flow ()
+savePanRecord storage person merchantOpCityId panCard mbExisting = case storage of
+  CommonDocumentStorage -> SVerifiedDoc.saveVerifiedCommonDocument person merchantOpCityId panCard.documentImageId1 ODC.PanCard (SVerifiedDoc.panCardDocumentData panCard) panCard.verificationStatus
+  _ -> DPQuery.upsertPanRecord panCard mbExisting
 
 buildPanCard :: Person.Person -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe DPan.VerifiedBy -> Id Image.Image -> Text -> Maybe Documents.VerificationStatus -> Flow DPan.DriverPanCard
 buildPanCard person panType panName panDob verifyBy image1 panNumber verificationStatus = do

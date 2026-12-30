@@ -109,6 +109,7 @@ import Servant (BasicAuthData)
 import SharedLogic.Allocator
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.DriverFee as SLDriverFee
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.EventTracking as SEVT
 import SharedLogic.Finance.GstBreakdown
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
@@ -129,9 +130,7 @@ import qualified Storage.CachedQueries.SubscriptionConfig as CQSC
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverFee as QDF
-import qualified Storage.Queries.DriverGstin as QDG
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import Storage.Queries.DriverPlan (findByDriverIdWithServiceName)
 import qualified Storage.Queries.DriverPlan as QDP
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
@@ -789,7 +788,7 @@ processSubscriptionPurchasePayment merchantId person subscriptionPurchase = do
         -- Fetch operating city for issuedToAddress
         merchantOperatingCity <- CQMOC.findById latestPurchase.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist latestPurchase.merchantOperatingCityId.getId)
         mbFleetInfo <- if isFleetOwner then QFOI.findByPrimaryKey person.id else pure Nothing
-        mbBuyerGstinRow <- QDG.findByDriverId person.id
+        mbBuyerGstinRow <- SDocRead.findDriverGstin person.id
         fleetGstin <- maybe (pure Nothing) (mapM decrypt . (.gstNumber)) mbFleetInfo
         buyerGstin <- traverse (decrypt . (.gstin)) mbBuyerGstinRow
         let gstinOfParty = fleetGstin <|> buyerGstin
@@ -843,7 +842,7 @@ processSubscriptionPurchasePayment merchantId person subscriptionPurchase = do
                 pure $ computeGstBreakdownGSTIN gstRates sellerGstin buyerGstin igst
             else splitSubscriptionGst referenceId merchantOperatingCity transporterConfig (cgst + sgst) $ \gstRates ->
               computeGstBreakdownForPerson gstRates merchantOperatingCity person.id isFleetOwner mbFleetInfo Nothing (cgst + sgst)
-        mbPanCard <- QPanCard.findByDriverId person.id
+        mbPanCard <- SDocRead.findDriverPanCard person.id
         (_newBalance, mbInvoiceId) <-
           creditPrepaidBalance
             counterpartyType
@@ -906,7 +905,7 @@ updatePrepaidBalanceAndExpiry merchantId person driverFee = do
   let paidAmount = driverFee.platformFee.fee + driverFee.platformFee.cgst + driverFee.platformFee.sgst
   -- The recharge's own fee, not its plan: every recharge of a plan is a separate purchase.
   let referenceId = driverFee.id.getId
-  mbPanCard <- QPanCard.findByDriverId person.id
+  mbPanCard <- SDocRead.findDriverPanCard person.id
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
   merchantOperatingCity <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist person.merchantOperatingCityId.getId)
   let totalGst = driverFee.platformFee.cgst + driverFee.platformFee.sgst

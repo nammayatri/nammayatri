@@ -95,6 +95,7 @@ import SharedLogic.Cancel
 import qualified SharedLogic.CancellationDues as SCD
 import SharedLogic.CancellationOrchestrator
 import qualified SharedLogic.DriverFyEarnings as SDFE
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverSupplyCounter as DSC
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
@@ -123,7 +124,6 @@ import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.FareParameters as QFP
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
@@ -453,7 +453,7 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
       let driverOrFleetPersonId = fromMaybe ride.driverId mbFinanceFleetOwnerId
       -- One wallet's postings must not interleave (balance update is read-modify-write).
       withOwnerLock driverOrFleetPersonId.getId $ do
-        mbPanCard <- QPanCard.findByDriverId driverOrFleetPersonId
+        mbPanCard <- SDocRead.findDriverPanCard driverOrFleetPersonId
         driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
         mbDriverInfo <- QDI.findById (cast ride.driverId)
         -- Resolve the materialized tds_rate for the tax subject (fleet owner if
@@ -615,7 +615,7 @@ buildCancellationFinanceCtx ::
   m FinanceCtx
 buildCancellationFinanceCtx booking ride transporterConfig = do
   driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-  mbPanCard <- QPanCard.findByDriverId ride.driverId
+  mbPanCard <- SDocRead.findDriverPanCard ride.driverId
   mbDriverInfo <- QDI.findById (cast ride.driverId)
   isOnline <- (fromMaybe False transporterConfig.driverWalletConfig.forceOnlineLedger ||) <$> resolveIsOnlineFromBooking booking
   buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig isOnline Nothing

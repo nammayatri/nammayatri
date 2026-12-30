@@ -41,6 +41,7 @@ import Kernel.Utils.Common
 import Lib.Finance (CounterpartyType (..))
 import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.DriverPool.LTSDataSync as LTSSync
 import SharedLogic.Finance.WalletAccount (getWalletBalanceByOwner)
@@ -51,7 +52,6 @@ import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.Person as QPerson
 import Storage.Queries.Person.GetNearestDrivers (isTierEligibleForDriver)
 import qualified Storage.Queries.Vehicle as QVehicle
-import qualified Storage.Queries.VehiclePermit as QVPermit
 import Tools.Error
 
 data ServiceTierFilterMode
@@ -138,7 +138,7 @@ fetchPermitRegionsIfNeeded cityServiceTiers personId
     mbAssoc <- QDRCA.findActiveAssociationByDriver personId True
     forM mbAssoc $ \assoc -> do
       now <- getCurrentTime
-      permits <- QVPermit.findByRcId Nothing Nothing assoc.rcId
+      permits <- SDocRead.findVehiclePermitsByRcId assoc.rcId
       pure [permit.regionCovered | permit <- permits, permit.verificationStatus == VALID, permit.permitExpiry > now]
 
 fetchVehicleTierForDriverWithUsageRestriction ::

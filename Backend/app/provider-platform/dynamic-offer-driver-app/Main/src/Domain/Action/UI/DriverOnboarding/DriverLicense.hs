@@ -43,6 +43,8 @@ import qualified Data.Text as T
 import Data.Time (nominalDay, utctDay)
 import Data.Tuple.Extra (both)
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as VC
+import qualified Domain.Types.CommonDocumentData as DCDD
+import qualified Domain.Types.CommonDriverOnboardingDocuments as DCommonDoc
 import qualified Domain.Types.DocStatus as DocStatus
 import Domain.Types.DocumentVerificationConfig (DocumentVerificationConfig)
 import qualified Domain.Types.DocumentVerificationConfig as DTO
@@ -78,13 +80,17 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Kernel.Utils.Validation
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.CommonDocumentWrite as SCommonDocWrite
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.ProfilePhoto (setProfilePhotoFromDL)
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import SharedLogic.DriverOnboardingDocumentVersion (saveDLVersionMetadata)
 import SharedLogic.Reminder.Helper (createReminder)
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.CommonDriverOnboardingDocumentsExtra as QCommonDocExtra
 import qualified Storage.Queries.DriverInformation as DriverInfo
 import qualified Storage.Queries.DriverLicense as Query
 import qualified Storage.Queries.HyperVergeVerification as HVQuery
@@ -159,6 +165,7 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
   checkSlidingWindowLimitWithOptions (makeVerifyDLHitsCountKey req.driverLicenseNumber) externalServiceRateLimitOptions
   now <- getCurrentTime
   documentVerificationConfig <- findDLConfig personId merchantOpCityId (fromMaybe CAR req.vehicleCategory)
+  storage <- SVerifiedDoc.documentStorageFor merchantOpCityId personId DTO.DriverLicense (Just (fromMaybe CAR req.vehicleCategory))
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   unless isDashboard $ assertDlFailedAttemptsWithinLimit documentVerificationConfig personId
   let regexRules = getRegexRulesFromDocumentConfig documentVerificationConfig
@@ -290,8 +297,66 @@ verifyDL verifyBy autoApproved mbMerchant (personId, merchantId, merchantOpCityI
               <$ if documentVerificationConfig.doStrictVerifcation
                 then verifyDLFlow person merchantOpCityId documentVerificationConfig driverLicenseNumber driverDateOfBirth imageId1 imageId2 dateOfIssue nameOnTheCard req.vehicleCategory req.requestId sdkTransactionId
                 else onVerifyDLHandler person (Just driverLicenseNumber) (Just (maybe "2099-12-12" (T.pack . show . utctDay) dateOfExpiry)) Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
+  let runCommonBody = do
+        when (isNameCompareRequired transporterConfig verifyBy) $
+          validateDocument merchantId merchantOpCityId person.id nameOnTheCard dateOfBirth Nothing DTO.DriverLicense DriverDocument {panNumber = decryptedPanNumber, aadhaarNumber = decryptedAadhaarNumber, dlNumber = decryptedDlNumber, gstNumber = Nothing}
+        mbTypedHolder <- Query.findByDLNumber driverLicenseNumber person.merchantId
+        whenJust mbTypedHolder $ \holder ->
+          when (holder.driverId /= personId && holder.verificationStatus == Documents.VALID) $ do
+            Utils.cleanupUploadedImages ([imageId1] <> maybeToList imageId2) personId
+            throwError $ DLAlreadyLinkedWithTakeover (dlTakeoverAllowed documentVerificationConfig)
+        uploadedNumberHash <- getDbHash driverLicenseNumber
+        mbCurrentLicense <- SDocRead.findDriverLicense personId
+        whenJust mbCurrentLicense $ \current ->
+          when (current.verificationStatus == Documents.VALID && (current.licenseNumber & hash) /= uploadedNumberHash) $ do
+            Utils.cleanupUploadedImages ([imageId1] <> maybeToList imageId2) personId
+            throwImageError imageId1 DriverAlreadyLinked
+        runDlFaceMatch
+        let addsPendingVersion = maybe False ((== Documents.VALID) . (.verificationStatus)) mbCurrentLicense && not autoApproved && transporterConfig.unifiedOnboardingFlagsRecompute == Just True
+        if
+            | addsPendingVersion -> do
+              encryptedDL <- encrypt driverLicenseNumber
+              let pendingVersionData =
+                    DCDD.DriverLicenseData
+                      DCDD.DlDocumentData
+                        { licenseNumber = Just (SCommonDocWrite.encryptedDocumentValue encryptedDL),
+                          driverName = nameOnTheCard,
+                          driverDob = Just driverDateOfBirth,
+                          licenseExpiry = dateOfExpiry <|> (mbCurrentLicense <&> (.licenseExpiry)),
+                          classOfVehicles = Nothing,
+                          dateOfIssue = dateOfIssue,
+                          vehicleCategory = show <$> req.vehicleCategory,
+                          extraFields = Nothing
+                        }
+              SCommonDocWrite.saveVerifiedCommonDocumentWithBack person merchantOpCityId imageId1 imageId2 DTO.DriverLicense pendingVersionData Documents.PENDING
+            | documentVerificationConfig.doStrictVerifcation -> do
+              encryptedDL <- encrypt driverLicenseNumber
+              let pendingData =
+                    DCDD.DriverLicenseData
+                      DCDD.DlDocumentData
+                        { licenseNumber = Just (SCommonDocWrite.encryptedDocumentValue encryptedDL),
+                          driverName = nameOnTheCard,
+                          driverDob = Just driverDateOfBirth,
+                          licenseExpiry = Nothing,
+                          classOfVehicles = Nothing,
+                          dateOfIssue = dateOfIssue,
+                          vehicleCategory = show <$> req.vehicleCategory,
+                          extraFields = Nothing
+                        }
+              SCommonDocWrite.saveVerifiedCommonDocumentWithBack person merchantOpCityId imageId1 imageId2 DTO.DriverLicense pendingData Documents.PENDING
+              verifyResult <- withTryCatch "verifyDL:commonVerifyDLFlow" $ verifyDLFlow person merchantOpCityId documentVerificationConfig driverLicenseNumber driverDateOfBirth imageId1 imageId2 dateOfIssue nameOnTheCard req.vehicleCategory req.requestId sdkTransactionId
+              case verifyResult of
+                Left err -> do
+                  SCommonDocWrite.updateCommonDocumentStatus person imageId1 DTO.DriverLicense Documents.INVALID
+                  throwIO err
+                Right () -> pure ()
+            | otherwise -> onVerifyDLHandler person (Just driverLicenseNumber) (Just (maybe "2099-12-12" (T.pack . show . utctDay) dateOfExpiry)) Nothing Nothing (Just . T.pack . show . utctDay $ driverDateOfBirth) documentVerificationConfig req.imageId1 req.imageId2 nameOnTheCard dateOfIssue req.vehicleCategory
   -- Set when the licence row was left untouched: the details to store for the new pending version.
-  mbPendingVersionDL <- withDocumentOperationLock "DL" personId.getId runBody
+  mbPendingVersionDL <-
+    if
+        | storage == ImageOnlyStorage -> Nothing <$ logInfo ("DL of " <> personId.getId <> " is image only in its config, keeping only the uploaded images")
+        | storage == CommonDocumentStorage -> Nothing <$ withDocumentOperationLock "DL" personId.getId runCommonBody
+        | otherwise -> withDocumentOperationLock "DL" personId.getId runBody
   -- Only an accepted submit becomes a version; a rejected one leaves its images unstamped.
   groupRegisteredImages (imageId1 : maybeToList imageId2)
   mbRegisteredDL <- maybe (Query.findByImageId imageId1) (pure . Just) mbPendingVersionDL
@@ -635,10 +700,16 @@ onVerifyDLHandler person dlNumber dlExpiry covDetails name dob documentVerificat
         if driverLicense.verificationStatus == Documents.VALID
           then resolveFaceMatchVerificationStatus person documentVerificationConfig imageId1 Nothing dlNumber
           else pure driverLicense.verificationStatus
-      Query.upsert driverLicense {Domain.verificationStatus = finalStatus}
-      saveDLVersionMetadata driverLicense
       let docImageInvalid = any (\mbImg -> (mbImg >>= (.verificationStatus)) == Just Documents.INVALID) [image1, image2]
-      when docImageInvalid $ Query.updateVerificationStatus Documents.INVALID imageId1
+      storage <- SVerifiedDoc.documentStorageFor person.merchantOperatingCityId person.id DTO.DriverLicense (Just (fromMaybe CAR vehicleCategory))
+      isCommonImage <- SDocRead.isCommonDocumentImage imageId1
+      let savesCommon = storage == CommonDocumentStorage || isCommonImage
+      if savesCommon
+        then SCommonDocWrite.saveVerifiedCommonDocumentWithBack person person.merchantOperatingCityId imageId1 imageId2 DTO.DriverLicense (SCommonDocWrite.driverLicenseDocumentData driverLicense) (if docImageInvalid then Documents.INVALID else finalStatus)
+        else do
+          Query.upsert driverLicense {Domain.verificationStatus = finalStatus}
+          saveDLVersionMetadata driverLicense
+          when docImageInvalid $ Query.updateVerificationStatus Documents.INVALID imageId1
       -- Runs in a fork, whichever provider verified the DL.
       when (person.role == Person.DRIVER && finalStatus == Documents.VALID && not docImageInvalid) $
         whenJust image1 $ setProfilePhotoFromDL person
@@ -651,16 +722,19 @@ onVerifyDLHandler person dlNumber dlExpiry covDetails name dob documentVerificat
         Just name_ -> void $ Person.updateName name_ person.id
         Nothing -> pure ()
       -- Create reminders for DL when it's updated
-      createReminder
-        DVC.DriverLicense
-        person.id
-        person.merchantId
-        person.merchantOperatingCityId
-        (Just $ driverLicense.id.getId)
-        (Just driverLicense.licenseExpiry)
-        Nothing
+      unless savesCommon $
+        createReminder
+          DVC.DriverLicense
+          person.id
+          person.merchantId
+          person.merchantOperatingCityId
+          (Just $ driverLicense.id.getId)
+          (Just driverLicense.licenseExpiry)
+          Nothing
       pure ()
-    Nothing -> pure ()
+    Nothing -> do
+      mbPendingCommon <- mfilter ((== Documents.PENDING) . DCommonDoc.verificationStatus) <$> QCommonDocExtra.findByAnyImageId imageId1
+      whenJust mbPendingCommon $ \_ -> SCommonDocWrite.updateCommonDocumentStatus person imageId1 DTO.DriverLicense Documents.INVALID
 
 dlCacheKey :: Id Person.Person -> Text
 dlCacheKey personId =

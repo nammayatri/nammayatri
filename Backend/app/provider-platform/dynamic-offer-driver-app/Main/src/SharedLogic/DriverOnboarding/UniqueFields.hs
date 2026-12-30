@@ -1,6 +1,8 @@
 module SharedLogic.DriverOnboarding.UniqueFields
-  ( uniqueFieldValues,
+  ( UniqueValue (..),
+    uniqueFieldValues,
     claimUniqueFieldValues,
+    claimUniqueFieldValuesWithConfigs,
     throwIfUniqueFieldConflicts,
     releaseUniqueFieldValues,
     reclaimCurrentApprovedValues,
@@ -25,7 +27,6 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.VehicleRegistrationCertificate as DRC
-import Environment
 import Kernel.External.Encryption (DbHash, getDbHash)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -40,21 +41,33 @@ import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.VehicleRegistrationCertificate as QRC
 import Tools.Error
 
-uniqueFieldValues :: [DVC.FieldInfo] -> Text -> [(Text, Text)]
+data UniqueValue = PlainValue Text | HashedValue DbHash
+
+uniqueFieldValues :: [DVC.FieldInfo] -> Text -> [(Text, UniqueValue)]
 uniqueFieldValues fields documentData =
   case A.decodeStrict (TE.encodeUtf8 documentData) of
     Just (A.Object submitted) -> DL.nubBy (\a b -> fst a == fst b) (mapMaybe (valueOf submitted) fields)
     _ -> []
   where
-    valueOf :: AKM.KeyMap A.Value -> DVC.FieldInfo -> Maybe (Text, Text)
+    valueOf :: AKM.KeyMap A.Value -> DVC.FieldInfo -> Maybe (Text, UniqueValue)
     valueOf submitted field =
       if field.isUnique /= Just True
         then Nothing
         else do
           key <- field.requestKey
-          value <- AKM.lookup (AK.fromText key) submitted >>= scalarText
-          let cleaned = T.strip value
-          if T.null cleaned then Nothing else Just (key, cleaned)
+          submittedValue <- AKM.lookup (AK.fromText key) submitted
+          case storedHash submittedValue of
+            Just valueHash -> Just (key, HashedValue valueHash)
+            Nothing -> do
+              value <- scalarText submittedValue
+              let cleaned = T.strip value
+              if T.null cleaned then Nothing else Just (key, PlainValue cleaned)
+    storedHash :: A.Value -> Maybe DbHash
+    storedHash = \case
+      A.Object stored -> case A.fromJSON <$> AKM.lookup (AK.fromText "hash") stored of
+        Just (A.Success valueHash) -> Just valueHash
+        _ -> Nothing
+      _ -> Nothing
     scalarText :: A.Value -> Maybe Text
     scalarText = \case
       A.String text -> Just text
@@ -62,6 +75,7 @@ uniqueFieldValues fields documentData =
       _ -> Nothing
 
 claimUniqueFieldValues ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>
   Bool ->
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
@@ -69,9 +83,22 @@ claimUniqueFieldValues ::
   Maybe (Id DRC.VehicleRegistrationCertificate) ->
   DVC.DocumentType ->
   Text ->
-  Flow [(Text, Text, Text)]
-claimUniqueFieldValues checkOnly merchantId merchantOperatingCityId mbDriverId mbRcId documentType documentData = do
-  (ownerId, hashedValues, fieldNames) <- ownerAndHashedValues merchantOperatingCityId mbDriverId mbRcId documentType documentData
+  m [(Text, Text, Text)]
+claimUniqueFieldValues = claimUniqueFieldValuesWithConfigs Nothing
+
+claimUniqueFieldValuesWithConfigs ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>
+  Maybe [DVC.DocumentVerificationConfig] ->
+  Bool ->
+  Id DM.Merchant ->
+  Id DMOC.MerchantOperatingCity ->
+  Maybe (Id DP.Person) ->
+  Maybe (Id DRC.VehicleRegistrationCertificate) ->
+  DVC.DocumentType ->
+  Text ->
+  m [(Text, Text, Text)]
+claimUniqueFieldValuesWithConfigs mbConfigs checkOnly merchantId merchantOperatingCityId mbDriverId mbRcId documentType documentData = do
+  (ownerId, hashedValues, fieldNames) <- ownerAndHashedValues mbConfigs merchantOperatingCityId mbDriverId mbRcId documentType documentData
   let ownerIds = DL.nub (ownerId : maybeToList (getId <$> mbDriverId))
       lockKeys = if checkOnly then [] else DL.sort (map (\(fieldKey, valueHash) -> claimLockKey fieldKey valueHash) hashedValues)
   withLocks lockKeys $ do
@@ -99,7 +126,6 @@ claimUniqueFieldValues checkOnly merchantId merchantOperatingCityId mbDriverId m
               }
     pure conflicts
   where
-    withLocks :: [Text] -> Flow a -> Flow a
     withLocks keys action = foldr (\key inner -> Redis.withWaitAndLockRedis key 10 50000 inner) action keys
 
     conflictOf :: [Text] -> [(Text, Text)] -> (Text, DbHash, Maybe DDUV.DocumentUniqueValue) -> Maybe (Text, Text, Text)
@@ -114,12 +140,13 @@ claimUniqueFieldValues checkOnly merchantId merchantOperatingCityId mbDriverId m
     claimLockKey fieldKey valueHash =
       "DocumentUniqueValue:" <> merchantId.getId <> ":" <> show documentType <> ":" <> fieldKey <> ":" <> TE.decodeUtf8 (BSL.toStrict (A.encode valueHash))
 
-throwIfUniqueFieldConflicts :: DVC.DocumentType -> [(Text, Text, Text)] -> Flow ()
+throwIfUniqueFieldConflicts :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) => DVC.DocumentType -> [(Text, Text, Text)] -> m ()
 throwIfUniqueFieldConflicts documentType conflicts =
   unless (null conflicts) $
     throwError (UniqueDocumentFieldsAlreadyLinked (show documentType) conflicts)
 
 releaseUniqueFieldValues ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>
   Bool ->
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
@@ -127,9 +154,9 @@ releaseUniqueFieldValues ::
   Maybe (Id DRC.VehicleRegistrationCertificate) ->
   DVC.DocumentType ->
   Text ->
-  Flow ()
+  m ()
 releaseUniqueFieldValues thisDocOnly merchantId merchantOperatingCityId mbDriverId mbRcId documentType documentData = do
-  (ownerId, documentValues, _) <- ownerAndHashedValues merchantOperatingCityId mbDriverId mbRcId documentType documentData
+  (ownerId, documentValues, _) <- ownerAndHashedValues Nothing merchantOperatingCityId mbDriverId mbRcId documentType documentData
   ownClaims <- filter isSameDocument <$> QDUV.findAllByOwnerId ownerId
   forM_ (filter (shouldRelease documentValues) ownClaims) $ \own -> QDUV.deleteById own.id
   where
@@ -141,12 +168,12 @@ releaseUniqueFieldValues thisDocOnly merchantId merchantOperatingCityId mbDriver
       let isDocumentValue = (claim.fieldKey, claim.valueHash) `elem` documentValues
        in if thisDocOnly then isDocumentValue else not isDocumentValue
 
-releaseAllUniqueFieldValues :: Text -> Flow ()
+releaseAllUniqueFieldValues :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) => Text -> m ()
 releaseAllUniqueFieldValues ownerId = do
   ownClaims <- QDUV.findAllByOwnerId ownerId
   forM_ ownClaims $ \own -> QDUV.deleteById own.id
 
-reclaimCurrentApprovedValues :: Maybe (Id DP.Person) -> Maybe (Id DRC.VehicleRegistrationCertificate) -> DVC.DocumentType -> Flow ()
+reclaimCurrentApprovedValues :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) => Maybe (Id DP.Person) -> Maybe (Id DRC.VehicleRegistrationCertificate) -> DVC.DocumentType -> m ()
 reclaimCurrentApprovedValues mbDriverId mbRcId documentType =
   whenJust (QCDODE.mkCommonDocumentOwner mbDriverId mbRcId) $ \owner -> do
     mbCurrent <- QCDODE.findCurrentVersionByOwnerAndDocumentType owner documentType
@@ -155,15 +182,18 @@ reclaimCurrentApprovedValues mbDriverId mbRcId documentType =
         void $ claimUniqueFieldValues False current.merchantId current.merchantOperatingCityId current.driverId current.rcId current.documentType (renderCommonDocumentData current.documentData)
 
 ownerAndHashedValues ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r) =>
+  Maybe [DVC.DocumentVerificationConfig] ->
   Id DMOC.MerchantOperatingCity ->
   Maybe (Id DP.Person) ->
   Maybe (Id DRC.VehicleRegistrationCertificate) ->
   DVC.DocumentType ->
   Text ->
-  Flow (Text, [(Text, DbHash)], [(Text, Text)])
-ownerAndHashedValues merchantOperatingCityId mbDriverId mbRcId documentType documentData = do
-  configs <- case mbDriverId of
-    Just driverId ->
+  m (Text, [(Text, DbHash)], [(Text, Text)])
+ownerAndHashedValues mbConfigs merchantOperatingCityId mbDriverId mbRcId documentType documentData = do
+  configs <- case (mbConfigs, mbDriverId) of
+    (Just givenConfigs, _) -> pure (filter (\config -> config.documentType == documentType) givenConfigs)
+    (Nothing, Just driverId) ->
       DocConfigs.findDocConfigs
         DocConfigs.DocConfigContext
           { merchantOperatingCityId = merchantOperatingCityId,
@@ -172,7 +202,7 @@ ownerAndHashedValues merchantOperatingCityId mbDriverId mbRcId documentType docu
             documentType = Just documentType,
             vehicleCategory = Nothing
           }
-    Nothing -> do
+    (Nothing, Nothing) -> do
       mbRc <- maybe (pure Nothing) QRC.findById mbRcId
       onboardingType <- maybe (pure DFO.individualBaseOnboardingType) (QFDA.fleetOnboardingType . Id) (mbRc >>= (.fleetOwnerId))
       filter (\config -> config.documentType == documentType) <$> DocConfigs.findDocConfigsOfType merchantOperatingCityId DocConfigs.All onboardingType
@@ -183,7 +213,9 @@ ownerAndHashedValues merchantOperatingCityId mbDriverId mbRcId documentType docu
       mbOwnerId = if isVehicleDocument then rcOwnerId <|> driverOwnerId else driverOwnerId <|> rcOwnerId
   ownerId <- mbOwnerId & fromMaybeM (InvalidRequest "Common document has neither a driver nor an RC")
   hashedValues <- forM (uniqueFieldValues fields documentData) $ \(fieldKey, value) -> do
-    valueHash <- getDbHash value
+    valueHash <- case value of
+      PlainValue plain -> getDbHash plain
+      HashedValue stored -> pure stored
     pure (fieldKey, valueHash)
   let fieldNames = mapMaybe (\field -> (,field.name) <$> field.requestKey) fields
   pure (ownerId, hashedValues, fieldNames)

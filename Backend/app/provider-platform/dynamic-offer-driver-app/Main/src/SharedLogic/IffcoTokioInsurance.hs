@@ -26,11 +26,11 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Servant.Client.Core ()
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverLicense as QDL
 import qualified Storage.Queries.IffcoTokioInsurance as QIffco
 import qualified Storage.Queries.Person as QPerson
 import Tools.Error
@@ -85,7 +85,7 @@ triggerIffcoTokioInsurance driverId merchantId merchantOpCityId = do
       let identityInfo = DIInfo.getIdentityInfo mbIdentity driverInfo
           nomineeName = identityInfo.nomineeName
           nomineeRelationship = identityInfo.nomineeRelationship
-      mbDriverLicense <- QDL.findByDriverId (cast driverId)
+      mbDriverLicense <- SDocRead.findDriverLicense (cast driverId)
       case mbDriverLicense of
         _
           | isNothing nomineeName || isNothing nomineeRelationship ->

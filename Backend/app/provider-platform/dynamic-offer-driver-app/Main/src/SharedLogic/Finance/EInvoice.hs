@@ -36,8 +36,8 @@ import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Finance.Storage.Queries.IndirectTaxTransaction as QIndirectTax
 import qualified Lib.Finance.Storage.Queries.Invoice as QFInvoice
 import Lib.Finance.Utils.GstBreakdown (summariseInvoiceTaxTxns)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
-import qualified Storage.Queries.DriverGstin as QDriverGstin
 import Tools.Error (EInvoiceError (..))
 
 isEInvoiceEnabledForCity ::
@@ -96,7 +96,7 @@ generateEInvoiceForInvoice invoice = do
           <> " merchantOpCityId="
           <> invoice.merchantOperatingCityId
   logInfo $ "GSTEInvoice: starting e-invoice flow." <> ctx
-  mbDriverGstin <- QDriverGstin.findByDriverId (Id invoice.issuedToId :: Id Person.Person)
+  mbDriverGstin <- SDocRead.findDriverGstin (Id invoice.issuedToId :: Id Person.Person)
   case mbDriverGstin of
     Nothing -> logInfo $ "GSTEInvoice: no DriverGstin for driver — treating as B2C, skipping e-invoice." <> ctx
     Just dg -> do

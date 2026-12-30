@@ -1265,6 +1265,7 @@ castDocumentFlowGrouping :: DVC.DocumentFlowGrouping -> Common.DocumentFlowGroup
 castDocumentFlowGrouping = \case
   DVC.COMMON -> Common.COMMON
   DVC.STANDARD -> Common.STANDARD
+  DVC.IMAGE -> Common.IMAGE
 
 castDDocumentType :: DVC.DocumentType -> Common.DocumentType
 castDDocumentType = \case
@@ -1590,6 +1591,7 @@ castDocumentFlowGroupingFromReq :: Common.DocumentFlowGrouping -> DVC.DocumentFl
 castDocumentFlowGroupingFromReq = \case
   Common.COMMON -> DVC.COMMON
   Common.STANDARD -> DVC.STANDARD
+  Common.IMAGE -> DVC.IMAGE
 
 ---------------------------------------------------------------------
 postMerchantServiceConfigMapsUpdate ::

@@ -5,6 +5,8 @@ module Storage.Queries.CommonDriverOnboardingDocumentsExtra
     findAllForCommonDocuments,
     countForCommonDocuments,
     findCurrentVersionByOwnerAndDocumentType,
+    findAllVersionsByOwnerAndDocumentType,
+    findByAnyImageId,
     createOrReplaceUnreviewed,
   )
 where
@@ -14,6 +16,7 @@ import Data.Ord (Down (..))
 import qualified Database.Beam as B
 import qualified Domain.Types.CommonDriverOnboardingDocuments as DCommonDoc
 import qualified Domain.Types.DocumentVerificationConfig as DVC
+import qualified Domain.Types.Image as DImage
 import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
@@ -27,7 +30,7 @@ import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow)
 import qualified Sequelize as Se
 import qualified Storage.Beam.Common as BeamCommon
 import qualified Storage.Beam.CommonDriverOnboardingDocuments as Beam
-import Storage.Queries.CommonDriverOnboardingDocuments (create, updateByPrimaryKey)
+import Storage.Queries.CommonDriverOnboardingDocuments (create, findByImageId, findByImageId2, updateByPrimaryKey)
 
 data CommonDocumentsFilter = CommonDocumentsFilter
   { merchantId :: Id.Id DM.Merchant,
@@ -108,6 +111,9 @@ data CommonDocumentOwner
   = OwnedByDriver (Id.Id DP.Person)
   | OwnedByRc (Id.Id DRC.VehicleRegistrationCertificate)
   | OwnedByDriverAndRc (Id.Id DP.Person) (Id.Id DRC.VehicleRegistrationCertificate)
+
+findByAnyImageId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id.Id DImage.Image -> m (Maybe DCommonDoc.CommonDriverOnboardingDocuments)
+findByAnyImageId imageId = findByImageId (Just imageId) >>= maybe (findByImageId2 (Just imageId)) (pure . Just)
 
 mkCommonDocumentOwner :: Maybe (Id.Id DP.Person) -> Maybe (Id.Id DRC.VehicleRegistrationCertificate) -> Maybe CommonDocumentOwner
 mkCommonDocumentOwner mbDriverId mbRcId = case (mbDriverId, mbRcId) of

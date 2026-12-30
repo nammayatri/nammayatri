@@ -19,10 +19,10 @@ import qualified Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMSOC
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import qualified Storage.Queries.DriverGullakAssociation as QDGA
-import qualified Storage.Queries.DriverLicense as QDL
 import qualified Storage.Queries.Person as SQP
 import Tools.Error
 import qualified Tools.Fields as Fields
@@ -86,7 +86,7 @@ getDriverSdkToken (mbPersonId, merchantId, merchantOperatingCityId) expirySec sv
     makeGullakOnboardingTokenizeReq personId = do
       person <- SQP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
       unencryptedMobileNumber <- mapM decrypt person.mobileNumber
-      dl <- QDL.findByDriverId personId
+      dl <- SDocRead.findDriverLicense personId
       merchantOperatingCity <- CQMSOC.findById merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOperatingCityId.getId)
       let cityLatLon = merchantOperatingCity.location
       return $

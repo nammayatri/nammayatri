@@ -6,7 +6,6 @@ module SharedLogic.DriverOnboarding.VehicleDocs where
 import Control.Applicative ((<|>))
 import qualified Data.Aeson as A
 import Data.List (nub)
-import qualified Data.Set as Set
 import qualified Data.Text as T
 import Data.Time (Day, defaultTimeLocale, parseTimeM)
 import Domain.Types.CommonDocumentData (renderCommonDocumentData)
@@ -381,8 +380,9 @@ fetchProcessedVehicleDocumentsWithRC entityImagesInfo allDocumentVerificationCon
     vehicleDocumentTypes <- getVehicleDocTypes merchantOpCityId allDocumentVerificationConfigs verifiedVehicleCategory userSelectedVehicleCategory onlyMandatoryDocs
     documents <-
       vehicleDocumentTypes `forM` \docType -> do
+        let storage = SDO.documentStorage docVerificationConfigs docType
         mbCommonDoc <-
-          if docType `Set.member` SDO.domainTableDocumentTypes
+          if storage /= SDO.CommonDocumentStorage
             then pure Nothing
             else do
               let findDocByOwner owner = QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType owner docType
@@ -390,7 +390,10 @@ fetchProcessedVehicleDocumentsWithRC entityImagesInfo allDocumentVerificationCon
               maybe (pure Nothing) (findDocByOwner . (`QCommonDocExtra.OwnedByDriverAndRc` rcId)) mbPersonId
                 |<|>| findDocByOwner (QCommonDocExtra.OwnedByRc rcId)
         let mbCommonDocData = mbCommonDoc <&> renderCommonDocumentData . (.documentData)
-        (mbStatus, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbMetadata, mbProcessedDocumentId) <- getProcessedVehicleDocuments entityImagesInfo docType processedVehicle (Just rcImagesInfo) mbCommonDoc
+        (mbStatus, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbMetadata, mbProcessedDocumentId) <-
+          if storage == SDO.ImageOnlyStorage
+            then pure (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
+            else getProcessedVehicleDocuments entityImagesInfo docType processedVehicle (Just rcImagesInfo) mbCommonDoc
         case mbStatus of
           Just status -> do
             mbMessage <- documentStatusMessage status Nothing docType mbProcessedUrl entityImagesInfo.merchantOperatingCity.id language skipMessages
@@ -451,7 +454,7 @@ fetchProcessedVehicleDocumentsWithoutRC entityImagesInfo allDocumentVerification
           documents <-
             vehicleDocumentTypes `forM` \docType -> do
               mbCommonDoc <-
-                if docType `Set.member` SDO.domainTableDocumentTypes
+                if SDO.documentStorage (filter (\config -> config.vehicleCategory == userSelectedVehicleCategory) allDocumentVerificationConfigs) docType /= SDO.CommonDocumentStorage
                   then pure Nothing
                   else maybe (pure Nothing) (\owner -> QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType owner docType) (QCommonDocExtra.mkCommonDocumentOwner mbPersonId Nothing)
               let mbCommonDocData = mbCommonDoc <&> renderCommonDocumentData . (.documentData)
@@ -533,7 +536,7 @@ fetchInprogressVehicleDocuments entityImagesInfo allDocumentVerificationConfigs 
                   documents <-
                     vehicleDocumentTypes `forM` \docType -> do
                       mbCommonDoc <-
-                        if docType `Set.member` SDO.domainTableDocumentTypes
+                        if SDO.documentStorage docVerificationConfigs docType /= SDO.CommonDocumentStorage
                           then pure Nothing
                           else maybe (pure Nothing) (\owner -> QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType owner docType) (QCommonDocExtra.mkCommonDocumentOwner mbPersonId mbRcId)
                       let mbCommonDocData = mbCommonDoc <&> renderCommonDocumentData . (.documentData)
@@ -639,6 +642,7 @@ data CommonDocumentStatusResult = CommonDocumentStatusResult
     reason :: Maybe Text,
     s3Path :: Maybe Text,
     imageId :: Maybe Text,
+    imageId2 :: Maybe Text,
     documentId :: Maybe Text
   }
 
@@ -664,6 +668,7 @@ withCommonDocumentStatus entityImagesInfo mbCommonDoc (mbS3Path, mbImageId) from
               reason = commonDoc.rejectReason,
               s3Path = s3Path,
               imageId = imageId,
+              imageId2 = (.getId) <$> commonDoc.documentImageId2,
               documentId = Just commonDoc.id.getId
             }
 
@@ -814,7 +819,7 @@ vehicleDocsLoadedByRcId =
 
 getInProgressVehicleDocuments :: OnboardingFlow m r => IQuery.EntityImagesInfo -> Maybe IQuery.RcImagesInfo -> DVC.DocumentType -> [DVC.DocumentVerificationConfig] -> Maybe DCDOD.CommonDriverOnboardingDocuments -> m (ResponseStatus, Maybe Text, Maybe BaseUrl, Maybe UTCTime, Maybe Text, Maybe Text, Maybe Text)
 getInProgressVehicleDocuments entityImagesInfo mbRcImagesInfo docType docVerificationConfigs mbCommonDoc = do
-  let onlyImageLookup = maybe False (fromMaybe False . (.onlyImageVerificationStatusLookupRequired)) $ find (\c -> c.documentType == docType) docVerificationConfigs
+  let onlyImageLookup = SDO.documentStorage docVerificationConfigs docType == SDO.ImageOnlyStorage
       (mbS3Path, mbImageId) = case mbRcImagesInfo of
         Just rcImagesInfo ->
           let images = IQuery.filterRecentByPersonRCAndImageType rcImagesInfo docType
@@ -853,19 +858,24 @@ getInProgressVehicleDocuments entityImagesInfo mbRcImagesInfo docType docVerific
           Just rc -> return (getBotApprovalStatusForVehicle rc.approved, Nothing, Nothing)
           Nothing -> return (NO_DOC_AVAILABLE, Nothing, Nothing)
       _ | docType `elem` vehicleDocsByRcIdList -> return $ checkIfImageUploadedOrInvalidatedByRC mbRcImagesInfo docType onlyImageLookup
-      _ -> return (NO_DOC_AVAILABLE, Nothing, Nothing)
+      _ -> do
+        let onThisRc image = maybe False (\rcImagesInfo -> image.rcId == Just rcImagesInfo.rcId.getId) mbRcImagesInfo
+        return $ imageStatus (filter onThisRc (IQuery.filterRecentByEntityIdAndImageType entityImagesInfo docType)) onlyImageLookup
     return (status, mbReason, mbUrl, Nothing, mbS3Path, mbImageId, Nothing)
   where
     fromCommonDoc res = (res.status, res.reason, Nothing, Nothing, res.s3Path, res.imageId, res.documentId)
 
 checkIfImageUploadedOrInvalidatedByRC :: Maybe IQuery.RcImagesInfo -> DDVC.DocumentType -> Bool -> (ResponseStatus, Maybe Text, Maybe BaseUrl)
-checkIfImageUploadedOrInvalidatedByRC mbRcImagesInfo docType onlyImageLookup = do
-  let images = case mbRcImagesInfo of
-        Just rcImagesInfo -> IQuery.filterRecentByPersonRCAndImageType rcImagesInfo docType
-        _ -> []
+checkIfImageUploadedOrInvalidatedByRC mbRcImagesInfo docType =
+  imageStatus $ case mbRcImagesInfo of
+    Just rcImagesInfo -> IQuery.filterRecentByPersonRCAndImageType rcImagesInfo docType
+    _ -> []
+
+imageStatus :: [DImage.Image] -> Bool -> (ResponseStatus, Maybe Text, Maybe BaseUrl)
+imageStatus images onlyImageLookup =
   case images of
     [] -> (NO_DOC_AVAILABLE, Nothing, Nothing)
-    latestImage : _ -> do
+    latestImage : _ ->
       case latestImage.verificationStatus of
         Just Documents.VALID | onlyImageLookup -> (VALID, Nothing, Nothing)
         Just Documents.INVALID -> (INVALID, extractImageFailReason latestImage.failureReason, Nothing)

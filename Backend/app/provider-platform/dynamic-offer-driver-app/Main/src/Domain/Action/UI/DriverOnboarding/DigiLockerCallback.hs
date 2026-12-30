@@ -40,11 +40,11 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Servant hiding (throwError)
 import qualified SharedLogic.DriverOnboarding.Digilocker as SDDigilocker
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.AadhaarCard as QAC
 import qualified Storage.Queries.DigilockerVerification as QDV
 import qualified Storage.Queries.DigilockerVerificationExtra as QDVExtra
-import qualified Storage.Queries.DriverLicense as QDL
 import qualified Storage.Queries.DriverLicenseExtra as QDLE
 import qualified Storage.Queries.DriverPanCard as QDPC
 import qualified Storage.Queries.Person as QPerson
@@ -237,19 +237,19 @@ getAlreadyVerifiedDocuments driverId = do
   return verifiedDocs
   where
     checkPAN = do
-      mbPan <- QDPC.findByDriverId driverId
+      mbPan <- SDocRead.findDriverPanCard driverId
       return $ case mbPan of
         Just pan | pan.verificationStatus == Documents.VALID -> Just DVC.PanCard
         _ -> Nothing
 
     checkAadhaar = do
-      mbAadhaar <- QAC.findByPrimaryKey driverId
+      mbAadhaar <- SDocRead.findDriverAadhaarCard driverId
       return $ case mbAadhaar of
         Just aadhaar | aadhaar.verificationStatus == Documents.VALID -> Just DVC.AadhaarCard
         _ -> Nothing
 
     checkDL = do
-      mbDL <- QDL.findByDriverId driverId
+      mbDL <- SDocRead.findDriverLicense driverId
       return $ case mbDL of
         Just dl | dl.verificationStatus == Documents.VALID -> Just DVC.DriverLicense
         _ -> Nothing
@@ -657,7 +657,9 @@ verifyAndStoreAadhaar session person xmlBytes extractedAadhaar = do
             validationStatus = APITypes.AUTO_APPROVED
           }
 
-  DriverOnboardingV2.createAadhaarRecord
+  storage <- SVerifiedDoc.documentStorageFor person.merchantOperatingCityId person.id DVC.AadhaarCard Nothing
+  DriverOnboardingV2.storeAadhaarRecord
+    storage
     person.id
     person.merchantId
     person.merchantOperatingCityId

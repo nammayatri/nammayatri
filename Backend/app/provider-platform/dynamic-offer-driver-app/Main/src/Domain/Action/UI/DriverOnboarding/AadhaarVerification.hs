@@ -55,6 +55,7 @@ import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import qualified Storage.CachedQueries.Driver.DriverImage as CQDI
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.AadhaarCard as QAadhaarCard
@@ -395,8 +396,9 @@ verifyAadhaar verifyBy mbMerchant (personId, merchantId, merchantOpCityId) req a
   (blocked, driverDocument) <- getDriverDocumentInfo person
   when blocked $ throwError AccountBlocked
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
-  case (transporterConfig.allowDuplicateAadhaar, req.aadhaarNumber) of
-    (Just False, Just aadhaarNumber) -> do
+  storage <- SVerifiedDoc.documentStorageFor merchantOpCityId person.id ODC.AadhaarCard Nothing
+  case (storage == TypedDocumentStorage, transporterConfig.allowDuplicateAadhaar, req.aadhaarNumber) of
+    (True, Just False, Just aadhaarNumber) -> do
       aadhaarHash <- getDbHash aadhaarNumber
       aadhaarInfoList <- QAadhaarCard.findAllByEncryptedAadhaarNumber (Just aadhaarHash)
       let otherDriverIds = filter (/= person.id) (map (.driverId) aadhaarInfoList)
@@ -429,7 +431,7 @@ verifyAadhaar verifyBy mbMerchant (personId, merchantId, merchantOpCityId) req a
           }
   let runBody = do
         let allowAadhaarReupload = fromMaybe False transporterConfig.allowAadhaarReupload
-        when (not allowAadhaarReupload) $ do
+        when (storage == TypedDocumentStorage && not allowAadhaarReupload) $ do
           aadhaarInfo <- QAadhaarCard.findByPrimaryKey person.id
           whenJust aadhaarInfo $ \aadhaarInfoData -> do
             when (aadhaarInfoData.verificationStatus == Documents.VALID) $ do
@@ -471,7 +473,9 @@ verifyAadhaar verifyBy mbMerchant (personId, merchantId, merchantOpCityId) req a
               validateDocument person.merchantId merchantOpCityId person.id extractedAadhaarOutputData.name_on_card extractedAadhaarOutputData.date_of_birth Nothing ODC.AadhaarCard driverDocument
             let aadhaarStatus = if faceMatchOutcome == FMDeferred then Documents.PENDING else Documents.VALID
             aadhaarCard <- makeAadhaarCardEntity person.id extractedAadhaarOutputData req aadhaarStatus
-            QAadhaarCard.upsertAadhaarRecord aadhaarCard
+            if storage == CommonDocumentStorage
+              then SVerifiedDoc.saveVerifiedCommonDocumentWithBack person merchantOpCityId (Id req.aadhaarFrontImageId) (Id <$> req.aadhaarBackImageId) ODC.AadhaarCard (SVerifiedDoc.aadhaarCardDocumentData aadhaarCard) aadhaarStatus
+              else QAadhaarCard.upsertAadhaarRecord aadhaarCard
             return extractedAadhaarNumber
           Nothing -> throwImageError (Id req.aadhaarFrontImageId) ImageExtractionFailed
         whenJust mbAadhaarNumber $ \aadhaarNumber -> do
@@ -483,9 +487,10 @@ verifyAadhaar verifyBy mbMerchant (personId, merchantId, merchantOpCityId) req a
               encryptedAadhaarNumber <- encrypt aadhaarNumber
               DIQuery.updateAadhaarNumber (Just encryptedAadhaarNumber) person.id
             _ -> pure ()
-  if isNameCompareRequired transporterConfig verifyBy
-    then Redis.withWaitAndLockRedisWithTimeout (makeDocumentVerificationLockKey personId.getId) 10 10 50000 runBody
-    else runBody
+  if
+      | storage == ImageOnlyStorage -> logInfo $ "Aadhaar of " <> person.id.getId <> " is image only in its config, keeping only the uploaded images"
+      | isNameCompareRequired transporterConfig verifyBy -> Redis.withWaitAndLockRedisWithTimeout (makeDocumentVerificationLockKey personId.getId) 10 10 50000 runBody
+      | otherwise -> runBody
   void $ withTryCatch "verifyAadhaar:dropImagesProcessingAccess" $ dropImagesProcessingAccess (Id req.aadhaarFrontImageId : maybe [] (\backImageId -> [Id backImageId]) req.aadhaarBackImageId)
   res <- case person.role of
     Person.DRIVER -> do

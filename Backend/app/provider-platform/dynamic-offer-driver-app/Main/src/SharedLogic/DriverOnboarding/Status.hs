@@ -56,7 +56,6 @@ import Control.Applicative ((<|>))
 import Control.Monad.Extra (anyM)
 import Data.List (nub, sortOn)
 import Data.Ord (Down (..))
-import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Domain.Action.UI.DriverOnboarding.DriverLicense as DDL
 import qualified Domain.Types.AadhaarCard as DAadhaarCard
@@ -113,6 +112,7 @@ import SharedLogic.DriverOnboarding.Common
 import qualified SharedLogic.DriverOnboarding.Digilocker as SDDigilocker
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropProcessingAccess, dropVehicleProcessingAccess)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import SharedLogic.DriverOnboarding.OnboardingFlags.Flow
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.DriverOnboarding.VehicleDocs
@@ -124,23 +124,18 @@ import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.BackgroundVerification as BVQuery
 import qualified Storage.Queries.CommonDriverOnboardingDocumentsExtra as QCommonDocExtra
 import qualified Storage.Queries.DigilockerVerification as QDV
 import qualified Storage.Queries.DocumentVerificationConfigExtra as QDVCExtra
 import qualified Storage.Queries.DriverBankAccount as QDriverBankAccount
-import qualified Storage.Queries.DriverGstin as QDGST
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as DIQuery
 import qualified Storage.Queries.DriverInformation.Internal as DIIQuery
-import qualified Storage.Queries.DriverLicense as DLQuery
 import qualified Storage.Queries.DriverOperatorAssociation as QDOA
-import qualified Storage.Queries.DriverPanCard as QDPC
 import qualified Storage.Queries.DriverProfileQuestions as QDPQ
 import qualified Storage.Queries.DriverRCAssociation as DRAQuery
 import qualified Storage.Queries.DriverSSN as QDSSN
-import qualified Storage.Queries.DriverUdyam as QUDYAM
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOperatorAssociation as QFOA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
@@ -756,7 +751,7 @@ statusHandler' mbLanguage person entityImagesInfo makeSelfieAadhaarPanMandatory 
     case prefillData of
       Just True -> do
         let vehRegImgIds = map (.id) $ IQuery.filterImagesByEntityAndType entityImagesInfo merchantOperatingCity.merchantId DVC.VehicleRegistrationCertificate
-        dl <- runInReplica $ DLQuery.findByDriverId personId <&> maybeToList
+        dl <- runInReplica $ SDocRead.findDriverLicense personId <&> maybeToList
         allRCImgs <- runInReplica $ RCQuery.findAllByImageId vehRegImgIds
         allDLDetails <- mapM convertDLToDLDetails dl
         allRCDetails <- mapM convertRCToRCDetails allRCImgs
@@ -942,23 +937,40 @@ fetchDriverDocuments entityImagesInfo allDocVerificationConfigs possibleVehicleC
   digilockerDocStatusMap <- if isDigiLockerEnabled then getDigilockerDocStatusMap driverId else pure DocStatus.emptyDocStatusMap
 
   driverDocumentTypes <- getDriverDocTypes merchantOpCityId allDocVerificationConfigs possibleVehicleCategories role onlyMandatoryDocs (transporterConfig.enableBotFlow == Just True || transporterConfig.unifiedOnboardingFlagsRecompute == Just True)
+  fleetOwnConfigs <- case allDocVerificationConfigs of
+    Left _ ->
+      DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = driverId,
+            docsRequired = DocConfigs.All,
+            documentType = Nothing,
+            vehicleCategory = Nothing
+          }
+    Right _ -> pure []
   driverDocumentTypes `forM` \docType -> do
     let mbDocStatus = if isDigiLockerEnabled then DocStatus.getDocStatus docType digilockerDocStatusMap else Nothing
         responseCode = mbDocStatus >>= (.responseCode)
         mbDocVerificationStatus = mbDocStatus >>= (mapDigilockerToResponseStatus . (.status))
+        storage = case allDocVerificationConfigs of
+          Left _ -> SDO.documentStorage fleetOwnConfigs docType
+          Right driverConfigs -> SDO.documentStorage (filter (\config -> config.vehicleCategory `elem` possibleVehicleCategories) driverConfigs) docType
     mbCommonDoc <-
-      if docType `Set.member` SDO.domainTableDocumentTypes
+      if storage /= SDO.CommonDocumentStorage
         then pure Nothing
         else QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType (QCommonDocExtra.OwnedByDriver driverId) docType
     let mbCommonDocData = mbCommonDoc <&> renderCommonDocumentData . (.documentData)
 
-    (mbProcessedStatus, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbMetadata, mbDocumentId) <- getProcessedDriverDocuments person.role person.id entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata
+    (mbProcessedStatus, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbMetadata, mbDocumentId) <-
+      if storage == SDO.ImageOnlyStorage
+        then pure (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
+        else getProcessedDriverDocuments person.role person.id entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata
     (status, mbReason, mbUrl, mbExpiryFinal, mbS3PathFinal, mbImageIdFinal, mbImageId2Final, mbDocumentIdFinal) <- case mbProcessedStatus of
       Just VALID -> pure (VALID, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbDocumentId)
       Just s -> pure (s, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbDocumentId)
       Nothing -> case mbDocVerificationStatus of
         Just docStatus -> pure (docStatus, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
-        Nothing -> getInProgressDriverDocuments person.role driverId entityImagesInfo docType possibleVehicleCategories allDocVerificationConfigs mbCommonDoc
+        Nothing -> getInProgressDriverDocuments person.role driverId entityImagesInfo docType possibleVehicleCategories allDocVerificationConfigs (storage == SDO.ImageOnlyStorage) mbCommonDoc
 
     mbShownReason <- fmap translatedTextToText <$> translateRejectReason entityImagesInfo.merchantOperatingCity.id language mbReason
     mbMessage <- documentStatusMessage status mbShownReason docType mbUrl entityImagesInfo.merchantOperatingCity.id language skipMessages
@@ -1202,6 +1214,19 @@ mkUDYAMMetadata driverIdForFoi mbUdyam = forM mbUdyam $ \udyam -> do
 
 getProcessedDriverDocuments :: OnboardingFlow m r => DP.Role -> Id DP.Person -> IQuery.EntityImagesInfo -> Maybe DCDOD.CommonDriverOnboardingDocuments -> DVC.DocumentType -> Maybe Bool -> Bool -> m (Maybe ResponseStatus, Maybe Text, Maybe BaseUrl, Maybe UTCTime, Maybe Text, Maybe Text, Maybe Text, Maybe DocumentMetadata, Maybe Text)
 getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata = do
+  result@(st, reason, url, expiry, s3, iid, iid2, mbMetadata, docId) <- getProcessedDriverDocumentsBase role driverId entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata
+  case mbCommonDoc of
+    Just commonDoc | enableMetadata && isNothing mbMetadata -> do
+      mbCommonMetadata <- case docType of
+        DVC.PanCard -> mkPanMetadata (SDocRead.commonToDriverPanCard commonDoc)
+        DVC.UDYAMCertificate -> mkUDYAMMetadata driverId (SDocRead.commonToDriverUdyam commonDoc)
+        DVC.GSTCertificate -> mkGSTMetadata (SDocRead.commonToDriverGstin commonDoc)
+        _ -> pure Nothing
+      pure (st, reason, url, expiry, s3, iid, iid2, mbCommonMetadata, docId)
+    _ -> pure result
+
+getProcessedDriverDocumentsBase :: OnboardingFlow m r => DP.Role -> Id DP.Person -> IQuery.EntityImagesInfo -> Maybe DCDOD.CommonDriverOnboardingDocuments -> DVC.DocumentType -> Maybe Bool -> Bool -> m (Maybe ResponseStatus, Maybe Text, Maybe BaseUrl, Maybe UTCTime, Maybe Text, Maybe Text, Maybe Text, Maybe DocumentMetadata, Maybe Text)
+getProcessedDriverDocumentsBase role driverId entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata = do
   let merchantOpCityId = entityImagesInfo.merchantOperatingCity.id
       (mbS3Path, mbImageId) = getImageMetaFromLatestImage entityImagesInfo docType
       lookupImage imgId =
@@ -1213,11 +1238,11 @@ getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType u
   withCommonDocumentStatus entityImagesInfo mbCommonDoc (mbS3Path, mbImageId) fromCommonDoc $
     case docType of
       DVC.DriverLicense -> do
-        mbDL <- DLQuery.findByDriverId driverId -- add failure reason in dl and rc
+        mbDL <- SDocRead.findDriverLicense driverId -- add failure reason in dl and rc
         if isNothing mbDL && (useHVSdkForDL == Just True)
           then do
             void $ withTryCatch "callGetDLGetStatus:getProcessedDriverDocuments" $ callGetDLGetStatus driverId merchantOpCityId
-            mbDL' <- DLQuery.findByDriverId driverId
+            mbDL' <- SDocRead.findDriverLicense driverId
             -- Expiry from DL table's licenseExpiry field (not from Image table)
             let (s3, iid) = maybe (mbS3Path, mbImageId) (lookupImage . (.documentImageId1)) mbDL'
                 iid2 = mbDL' >>= (.documentImageId2) <&> (.getId)
@@ -1231,7 +1256,7 @@ getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType u
             mbDlMetadata <- if enableMetadata then mkDLMetadata mbDL else pure Nothing
             return (mapStatus <$> (mbDL <&> (.verificationStatus)), reason, Nothing, mbDL <&> (.licenseExpiry), s3, iid, iid2, mbDlMetadata, mbDL <&> (.id.getId))
       DVC.AadhaarCard -> do
-        mbAadhaarCard <- QAadhaarCard.findByPrimaryKey driverId
+        mbAadhaarCard <- SDocRead.findDriverAadhaarCard driverId
         let (s3, iid) = maybe (mbS3Path, mbImageId) lookupImage (mbAadhaarCard >>= (.aadhaarFrontImageId))
             iid2 = mbAadhaarCard >>= (.aadhaarBackImageId) <&> (.getId)
             reason = if (mbAadhaarCard <&> (.verificationStatus)) == Just Documents.INVALID then ((mbAadhaarCard >>= (.rejectReason)) >>= nonEmptyReason) <|> ((mbAadhaarCard >>= (.aadhaarFrontImageId)) >>= lookupImageFailReason) else Nothing
@@ -1242,14 +1267,14 @@ getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType u
         mbSSN <- QDSSN.findByDriverId driverId
         return (mapStatus <$> (mbSSN <&> (.verificationStatus)), mbSSN >>= (.rejectReason), Nothing, Nothing, mbS3Path, mbImageId, Nothing, Nothing, Nothing)
       DVC.PanCard -> do
-        mbPanCard <- QDPC.findByDriverId driverId
+        mbPanCard <- SDocRead.findDriverPanCard driverId
         let (s3, iid) = maybe (mbS3Path, mbImageId) (lookupImage . (.documentImageId1)) mbPanCard
             iid2 = mbPanCard >>= (.documentImageId2) <&> (.getId)
             reason = if (mbPanCard <&> (.verificationStatus)) == Just Documents.INVALID then ((mbPanCard >>= (.rejectReason)) >>= nonEmptyReason) <|> ((mbPanCard <&> (.documentImageId1)) >>= lookupImageFailReason) else Nothing
         mbPanMetadata <- if enableMetadata then mkPanMetadata mbPanCard else pure Nothing
         return (mapStatus . (.verificationStatus) <$> mbPanCard, reason, Nothing, Nothing, s3, iid, iid2, mbPanMetadata, mbPanCard <&> (.id.getId))
       DVC.GSTCertificate -> do
-        mbGSTCertificate <- QDGST.findByDriverId driverId
+        mbGSTCertificate <- SDocRead.findDriverGstin driverId
         let (s3, iid) = maybe (mbS3Path, mbImageId) (lookupImage . (.documentImageId1)) mbGSTCertificate
             iid2 = mbGSTCertificate >>= (.documentImageId2) <&> (.getId)
             reason = if (mbGSTCertificate <&> (.verificationStatus)) == Just Documents.INVALID then ((mbGSTCertificate >>= (.rejectReason)) >>= nonEmptyReason) <|> ((mbGSTCertificate <&> (.documentImageId1)) >>= lookupImageFailReason) else Nothing
@@ -1309,7 +1334,7 @@ getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType u
         status <- getBotApprovalStatusForPerson role driverId
         return (status, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing)
       DVC.UDYAMCertificate -> do
-        mbUdyam <- QUDYAM.findByDriverId driverId
+        mbUdyam <- SDocRead.findDriverUdyam driverId
         case mbUdyam of
           Just udyam -> do
             mbUdyamMetadata <- if enableMetadata then mkUDYAMMetadata driverId (Just udyam) else pure Nothing
@@ -1411,7 +1436,7 @@ getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType u
         let (status, reason, url) = checkImageValidity entityImagesInfo docType
         return (status, reason, url, Nothing, mbS3Path, mbImageId, Nothing, Nothing, Nothing)
   where
-    fromCommonDoc res = (Just res.status, res.reason, Nothing, Nothing, res.s3Path, res.imageId, Nothing, Nothing, res.documentId)
+    fromCommonDoc res = (Just res.status, res.reason, Nothing, Nothing, res.s3Path, res.imageId, res.imageId2, Nothing, res.documentId)
 
 callGetDLGetStatus :: OnboardingFlow m r => Id DP.Person -> Id DMOC.MerchantOperatingCity -> m ()
 callGetDLGetStatus driverId merchantOpCityId = do
@@ -1517,9 +1542,10 @@ getInProgressDriverDocuments ::
   DDVC.DocumentType ->
   [DVC.VehicleCategory] ->
   DocVerificationConfigs ->
+  Bool ->
   Maybe DCDOD.CommonDriverOnboardingDocuments ->
   m (ResponseStatus, Maybe Text, Maybe BaseUrl, Maybe UTCTime, Maybe Text, Maybe Text, Maybe Text, Maybe Text)
-getInProgressDriverDocuments role driverId entityImagesInfo docType possibleVehicleCategories allDocVerificationConfigs mbCommonDoc = do
+getInProgressDriverDocuments role driverId entityImagesInfo docType possibleVehicleCategories allDocVerificationConfigs onlyImageLookup mbCommonDoc = do
   let merchantOpCityId = entityImagesInfo.merchantOperatingCity.id
       merchantId = entityImagesInfo.merchantOperatingCity.merchantId
       (mbS3Path, mbImageId) = getImageMetaFromLatestImage entityImagesInfo docType
@@ -1527,15 +1553,11 @@ getInProgressDriverDocuments role driverId entityImagesInfo docType possibleVehi
         case allDocVerificationConfigs of
           Left fleetConfs -> Left fleetConfs
           Right driverConfs -> Right $ filter (\c -> c.vehicleCategory `elem` possibleVehicleCategories) driverConfs
-      onlyImageLookup = case allDocVerificationConfigs of
-        Right driverConfs ->
-          let relevantDriverConfs = filter (\c -> c.vehicleCategory `elem` possibleVehicleCategories) driverConfs
-           in maybe False (fromMaybe False . (.onlyImageVerificationStatusLookupRequired)) $ find (\c -> c.documentType == docType) relevantDriverConfs
-        Left fleetConfs ->
-          maybe False (fromMaybe False . (.onlyImageVerificationStatusLookupRequired)) $ find (\c -> c.documentType == docType) fleetConfs
   withCommonDocumentStatus entityImagesInfo mbCommonDoc (mbS3Path, mbImageId) fromCommonDoc $ do
     (status, mbReason, mbUrl) <- case docType of
-      DDVC.DriverLicense -> checkIfUnderProgress entityImagesInfo DDVC.DriverLicense
+      DDVC.DriverLicense
+        | onlyImageLookup -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.DriverLicense onlyImageLookup filteredDocVerificationConfigs
+        | otherwise -> checkIfUnderProgress entityImagesInfo DDVC.DriverLicense
       DDVC.BackgroundVerification -> checkBackgroundVerificationStatus driverId merchantId merchantOpCityId
       DDVC.AadhaarCard -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.AadhaarCard onlyImageLookup filteredDocVerificationConfigs
       DDVC.PanCard -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.PanCard onlyImageLookup filteredDocVerificationConfigs
@@ -1570,10 +1592,10 @@ getInProgressDriverDocuments role driverId entityImagesInfo docType possibleVehi
       DDVC.FinnishIDResidencePermit -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.FinnishIDResidencePermit onlyImageLookup filteredDocVerificationConfigs
       DDVC.TANCertificate -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.TANCertificate onlyImageLookup filteredDocVerificationConfigs
       DDVC.LDCCertificate -> checkIfImageUploadedOrInvalidated role entityImagesInfo DDVC.LDCCertificate onlyImageLookup filteredDocVerificationConfigs
-      _ -> return (NO_DOC_AVAILABLE, Nothing, Nothing)
+      _ -> checkIfImageUploadedOrInvalidated role entityImagesInfo docType onlyImageLookup filteredDocVerificationConfigs
     return (status, mbReason, mbUrl, Nothing, mbS3Path, mbImageId, Nothing, Nothing)
   where
-    fromCommonDoc res = (res.status, res.reason, Nothing, Nothing, res.s3Path, res.imageId, Nothing, res.documentId)
+    fromCommonDoc res = (res.status, res.reason, Nothing, Nothing, res.s3Path, res.imageId, res.imageId2, res.documentId)
 
 checkIfImageUploadedOrInvalidated :: OnboardingFlow m r => DP.Role -> IQuery.EntityImagesInfo -> DDVC.DocumentType -> Bool -> DocVerificationConfigs -> m (ResponseStatus, Maybe Text, Maybe BaseUrl)
 checkIfImageUploadedOrInvalidated role entityImagesInfo docType onlyImageLookup allDocVerificationConfigs = do
@@ -1608,7 +1630,7 @@ checkIfImageUploadedOrInvalidated role entityImagesInfo docType onlyImageLookup 
 
 getAadhaarStatus :: OnboardingFlow m r => Id DP.Person -> m (ResponseStatus, Maybe DAadhaarCard.AadhaarCard)
 getAadhaarStatus personId = do
-  mAadhaarCard <- QAadhaarCard.findByPrimaryKey personId
+  mAadhaarCard <- SDocRead.findDriverAadhaarCard personId
   case mAadhaarCard of
     Just aadhaarCard -> do
       if aadhaarCard.verificationStatus == Documents.VALID
@@ -1620,14 +1642,14 @@ getDLAndStatus :: OnboardingFlow m r => Id DP.Person -> IQuery.EntityImagesInfo 
 getDLAndStatus driverId entityImagesInfo language useHVSdkForDL = do
   let merchantOpCityId = entityImagesInfo.merchantOperatingCity.id
   mDriverLicense <- do
-    mbDL' <- DLQuery.findByDriverId driverId
+    mbDL' <- SDocRead.findDriverLicense driverId
     case mbDL' of
       Just dl -> return $ Just dl
       Nothing -> do
         if useHVSdkForDL == Just True
           then do
             void $ withTryCatch "callGetDLGetStatus:getDLAndStatus" $ callGetDLGetStatus driverId merchantOpCityId
-            DLQuery.findByDriverId driverId
+            SDocRead.findDriverLicense driverId
           else return Nothing
   (status, message) <-
     case mDriverLicense of

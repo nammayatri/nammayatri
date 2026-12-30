@@ -742,10 +742,12 @@ library
       SharedLogic.DriverOnboarding
       SharedLogic.DriverOnboarding.ApprovalComms
       SharedLogic.DriverOnboarding.Common
+      SharedLogic.DriverOnboarding.CommonDocumentWrite
       SharedLogic.DriverOnboarding.Digilocker
       SharedLogic.DriverOnboarding.DocConfigs
       SharedLogic.DriverOnboarding.DocumentIdentifier
       SharedLogic.DriverOnboarding.DocumentProtection
+      SharedLogic.DriverOnboarding.DocumentRead
       SharedLogic.DriverOnboarding.OnboardingComms
       SharedLogic.DriverOnboarding.OnboardingFlags.Checks
       SharedLogic.DriverOnboarding.OnboardingFlags.Flow
@@ -756,6 +758,7 @@ library
       SharedLogic.DriverOnboarding.UniqueFields
       SharedLogic.DriverOnboarding.VehicleDocs
       SharedLogic.DriverOnboarding.VehicleImageGridVerification
+      SharedLogic.DriverOnboarding.VerifiedDocument
       SharedLogic.DriverOnboardingDocumentVersion
       SharedLogic.DriverOnlineHours
       SharedLogic.DriverOnlineHoursCache

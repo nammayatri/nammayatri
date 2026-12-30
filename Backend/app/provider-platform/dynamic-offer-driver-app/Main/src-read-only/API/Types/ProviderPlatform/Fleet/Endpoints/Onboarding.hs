@@ -71,6 +71,7 @@ data DocumentCategory
 data DocumentFlowGrouping
   = COMMON
   | STANDARD
+  | IMAGE
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
