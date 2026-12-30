@@ -122,6 +122,7 @@ data Booking = Booking
     roundTrip :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     routeCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     searchTryId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.SearchTry.SearchTry),
+    selectedOfferId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     senderDetails :: Kernel.Prelude.Maybe Domain.Types.DeliveryPersonDetails.DeliveryPersonDetails,
     specialLocationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     specialLocationTag :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
