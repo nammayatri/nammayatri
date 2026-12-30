@@ -10,6 +10,7 @@ import qualified Data.HashMap.Strict as HashMap
 import qualified Data.List as DL
 import Data.Ord (Down (..))
 import qualified Data.Set as Set
+import Domain.Types.Common (DriverMode)
 import qualified Domain.Types.DriverBankAccount as Fields
 import qualified Domain.Types.DriverStats as DDriverStats
 import qualified Domain.Types.FleetDriverAssociation as DFDA
@@ -27,6 +28,7 @@ import SharedLogic.DriverPool.DriverPoolData
 import qualified SharedLogic.DriverPool.DriverPoolMigrations as Migrations
 import qualified SharedLogic.DriverPool.LTSDataSync as LTSSync
 import qualified SharedLogic.DriverPreferenceLocks as DPLocks
+import qualified SharedLogic.DriverSupplyCounter as DSC
 import qualified Storage.Queries.DriverBankAccount as QDBA
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverStats as QDriverStats
@@ -165,15 +167,22 @@ lockedOf = \case
 lockRetrySeconds :: NominalDiffTime
 lockRetrySeconds = 60
 
+-- | Called when a driver goes online: corrects an entry that differs from the DB, and builds the
+-- entry when there is none, so the first search or pooling that finds the driver doesn't have to.
+-- @previousMode@ is the driver's mode before this go-online.
 rebuildDriverPoolDataIfStale ::
-  ( MonadFlow m,
+  ( BeamFlow m r,
+    MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
     Redis.HedisLTSFlowEnv r
   ) =>
+  Bool ->
+  Bool ->
+  Maybe DriverMode ->
   Id Driver ->
   m ()
-rebuildDriverPoolDataIfStale driverId = do
+rebuildDriverPoolDataIfStale onlinePayment isPrepaidEnabled previousMode driverId = do
   let key = driverPoolDataKey driverId
   deploymentCloudType <- asks (.cloudType)
   Redis.withWaitAndLockRedisWithTimeout (LTSSync.driverPoolSyncLockKey driverId) 3 10 50000 $ do
@@ -197,6 +206,12 @@ rebuildDriverPoolDataIfStale driverId = do
           Redis.withLTSRedis $ Redis.del key
           void $ Redis.runOnAllPeerLTSRedis $ Redis.del key
           setDriverPoolDataByCloud deploymentCloudType latest {enabled = driverInfo.enabled, blocked = driverInfo.blocked, subscribed = driverInfo.subscribed, softBlockStiers = driverInfo.softBlockStiers, lastUpdatedAt = Just now}
+    when (null copies) $ do
+      built <- buildDriverPoolDataFromDB onlinePayment isPrepaidEnabled [driverId]
+      forM_ built $ \dpd -> do
+        setDriverPoolDataByCloud deploymentCloudType dpd
+        -- The mode update found no entry, so it didn't count this mode change.
+        DSC.recordDriverModeChange dpd.merchantOperatingCityId previousMode dpd.mode
 
 -- | Build DriverPoolData from DB tables for drivers that don't have a Redis key yet.
 -- Always fetches: driver_information, vehicle, person, fleet_driver_association

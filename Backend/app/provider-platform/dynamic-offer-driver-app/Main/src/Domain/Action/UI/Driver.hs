@@ -1131,6 +1131,7 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
         person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
         let driverId = cast personId
         driverInfo <- QDriverInformation.findById driverId >>= fromMaybeM DriverInfoNotFound
+        merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
         transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
         let isGoingOnline = isActive || (isJust mode && (mode == Just DriverInfo.SILENT || mode == Just DriverInfo.ONLINE))
         when isGoingOnline $ do
@@ -1138,7 +1139,6 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
             blockingDocs <- PolicyDoc.findBlockingUnacceptedPolicies person
             unless (null blockingDocs) $
               throwError $ UnacceptedMandatoryPolicies (map (.policyType) blockingDocs)
-          merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
           mbVehicle <- QVehicle.findById personId
           mbFinanceFleetOwnerId <- QFDA.findFinanceFleetOwnerIdByDriverId driverId
           let (ownerType, ownerId) = case mbFinanceFleetOwnerId of
@@ -1217,7 +1217,7 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
             FleetEngine.notifyDriverOnline merchantOpCityId personId
         when isGoingOnline $
           fork "setActivity:rebuildDriverPoolDataIfStale" $
-            DPDBuilder.rebuildDriverPoolDataIfStale driverId
+            DPDBuilder.rebuildDriverPoolDataIfStale merchant.onlinePayment (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled) driverInfo.mode driverId
         pure APISuccess.Success
     )
     ( do
