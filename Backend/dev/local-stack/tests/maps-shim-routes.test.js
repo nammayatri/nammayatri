@@ -191,6 +191,11 @@ function call(line) {
     }
   }
   if (golden.length !== REQUESTS.length) { failed += 1; console.log('  BAD  the golden file has a different number of requests'); }
+  // docs/logs.md: no words searched, no position, no name of a place.
+  const lines = log.split('\n').filter((l) => /^\[(autocomplete|geocode|country|details|labels|places|proxy)\]/.test(l));
+  const said = lines.filter((l) => /"|\d+\.\d{2,}|\d,-?\d|\?|marche|tfeila|zzz|boom\b(?!.*test)|Capitale|Didouche|Nouakchott/i.test(l));
+  console.log(`${lines.length > 12 && said.length === 0 ? '  ok  ' : '  BAD '} the log says what was done, not where or what (${lines.length} lines)`);
+  if (lines.length <= 12 || said.length) { failed += 1; console.log(`         ${said.slice(0, 5).join('\n         ')}`); }
   if (failed) console.log('\n--- shim log ---\n' + log.slice(-1500));
   console.log(failed ? `\nFAILED (${failed})` : `\nALL PASSED -- ${REQUESTS.length} requests answered exactly as recorded`);
   process.exit(failed ? 1 : 0);

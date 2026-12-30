@@ -189,7 +189,7 @@ async function countryAt(lat, lon) {
     return (rows[0] && COUNTRY_OF_REGION[rows[0].region]) || FALLBACK_COUNTRY;
   } catch (err) {
     // A label with the fallback country beats no label at all.
-    console.error(`[country] ${lat},${lon}: ${err.message}`);
+    console.error(`[country] ${err.message}`);
     return FALLBACK_COUNTRY;
   }
 }
@@ -239,7 +239,7 @@ async function autocomplete(query, res) {
       [input, centre[0], centre[1], SEARCH_LIMIT],
     ));
   } catch (err) {
-    console.error(`[autocomplete] "${input}": ${err.message}`);
+    console.error(`[autocomplete] ${input.length} letters: ${err.message}`);
     return send(res, 200, { status: 'UNKNOWN_ERROR', predictions: [] });
   }
 
@@ -251,11 +251,11 @@ async function autocomplete(query, res) {
   try {
     proposed = await approvedMatching(input, centre[0], centre[1], PROPOSALS_IN_SEARCH);
   } catch (err) {
-    console.error(`[autocomplete] proposed places, "${input}": ${err.message}`);
+    console.error(`[autocomplete] proposed places, ${input.length} letters: ${err.message}`);
   }
   rows = [...proposed, ...rows.slice(0, Math.max(SEARCH_LIMIT - proposed.length, 0))];
 
-  console.log(`[autocomplete] "${input}" -> ${rows.length}${proposed.length ? ` (${proposed.length} proposed)` : ''}`);
+  console.log(`[autocomplete] ${input.length} letters -> ${rows.length}${proposed.length ? ` (${proposed.length} proposed)` : ''}`);
   send(res, 200, {
     status: rows.length ? 'OK' : 'ZERO_RESULTS',
     predictions: rows.map((row) => ({
@@ -374,7 +374,7 @@ async function placeDetails(query, res) {
       ));
     }
   } catch (err) {
-    console.error(`[details] ${placeId}: ${err.message}`);
+    console.error(`[details] ${err.message}`);
     return send(res, 200, { status: 'UNKNOWN_ERROR' });
   }
 
@@ -422,7 +422,7 @@ async function reverseGeocode(query, res) {
       return send(res, 200, { status: 'INVALID_REQUEST', results: [] });
     }
   } catch (err) {
-    console.error(`[geocode] ${query.get('latlng') || placeId}: ${err.message}`);
+    console.error(`[geocode] ${at ? 'a point' : 'a place'}: ${err.message}`);
     return send(res, 200, { status: 'UNKNOWN_ERROR', results: [] });
   }
 
@@ -432,7 +432,7 @@ async function reverseGeocode(query, res) {
   // The country of the point asked about (the dropped pin), not of the feature
   // matched near it -- a pin by a border names the country it is standing in.
   const country = (!at && COUNTRY_OF_CODE[row.country]) || await countryAt(at ? at[0] : row.lat, at ? at[1] : row.lon);
-  console.log(`[geocode] ${at ? at.join(',') : placeId} -> ${row.display_name}, ${country.name}`);
+  console.log(`[geocode] ${at ? 'a point' : 'a place'} -> found, ${country.name}`);
   send(res, 200, {
     status: 'OK',
     results: [{

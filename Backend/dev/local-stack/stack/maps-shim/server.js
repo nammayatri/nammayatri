@@ -81,7 +81,9 @@ async function proxyToMockGoogle(req, res) {
   // Logged because the backend's Google client lives in shared-kernel, which is
   // not in this repo -- the only reliable way to learn which paths it actually
   // calls, and with what, is to watch them go past.
-  console.log(`[proxy] ${req.method} ${req.url}`);
+  // The path only: what follows the « ? » may be somebody's words or position.
+  const asked = req.url.split('?')[0];
+  console.log(`[proxy] ${req.method} ${asked}`);
   try {
     const upstream = await fetch(target, {
       method: req.method,
@@ -92,7 +94,7 @@ async function proxyToMockGoogle(req, res) {
     res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'application/json' });
     res.end(body);
   } catch (err) {
-    console.error(`[proxy] ${req.url} -> ${err.message}`);
+    console.error(`[proxy] ${asked} -> ${err.message}`);
     send(res, 502, { status: 'UNKNOWN_ERROR', error: 'mock-google unreachable' });
   }
 }

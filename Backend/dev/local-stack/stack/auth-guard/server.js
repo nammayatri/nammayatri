@@ -104,6 +104,7 @@ const {
 } = require('./gateway');
 const { loadCodes, codeMatches } = require('./personal-codes');
 const numberChangeRoute = require('./number-change');
+const { mask } = require('./mask');
 const { handleNumberChange } = numberChangeRoute;
 
 const PORT = Number(process.env.PORT || 8031);
@@ -576,7 +577,7 @@ async function handle(req, res) {
         { 'retry-after': String(Math.ceil(START_WINDOW_MS / 1000)) });
     }
     if (!trusted.check(number, parsed.deviceTrust)) {
-      console.warn(`[guard] ${route.name}: phone not trusted for ${number}`);
+      console.warn(`[guard] ${route.name}: phone not trusted for ${mask(number)}`);
       return send(res, 401, refusal('PHONE_NOT_TRUSTED'));
     }
 
@@ -609,7 +610,7 @@ async function handle(req, res) {
         res.writeHead(verified.status, { 'content-type': verified.type || 'application/json' });
         return res.end(verified.text);
       }
-      console.log(`[guard] ${route.name}: trusted phone signed in ${number}`);
+      console.log(`[guard] ${route.name}: trusted phone signed in ${mask(number)}`);
       let out = {};
       try { out = JSON.parse(verified.text); } catch { /* the backend said 200 */ }
       return send(res, 200, { ...out, deviceTrust: parsed.deviceTrust });
@@ -666,7 +667,7 @@ async function handle(req, res) {
     // Only when sign-up is closed. When it is open, an unenrolled driver goes on
     // to the SMS code below exactly like a passenger. See DRIVER_SIGNUP_OPEN.
     if (codes && number && !codes[number] && !DRIVER_SIGNUP_OPEN) {
-      console.warn(`[guard] ${route.name}: ${number} is not enrolled`);
+      console.warn(`[guard] ${route.name}: ${mask(number)} is not enrolled`);
       // Deliberately the same shape and status for "never approved" and
       // "approved but removed": the caller learns that this number cannot sign
       // in here, and not whether it is one the agency knows.
@@ -674,7 +675,7 @@ async function handle(req, res) {
     }
 
     if (number && tooManyStarts(key(number))) {
-      console.warn(`[guard] ${route.name}: throttled sign-ins for ${number}`);
+      console.warn(`[guard] ${route.name}: throttled sign-ins for ${mask(number)}`);
       return send(res, 429, refusal('TOO_MANY_REQUESTS'),
         { 'retry-after': String(Math.ceil(START_WINDOW_MS / 1000)) });
     }
@@ -746,7 +747,7 @@ async function handle(req, res) {
       if (s) {
         s.waCode = mkCode(6);
         const wa = whatsapp.expect(number, s.waCode);
-        console.log(`[guard] ${route.name}: WhatsApp sign-in started for ${number}`);
+        console.log(`[guard] ${route.name}: WhatsApp sign-in started for ${mask(number)}`);
         let upBody = {};
         try { upBody = JSON.parse(up.text); } catch { /* the authId was read above */ }
         return send(res, 200, { ...upBody, whatsapp: { code: s.waCode, ...wa } });
@@ -764,7 +765,7 @@ async function handle(req, res) {
       if (s) {
         s.smsInCode = mkCode(6);
         const sms = smsInbox.expect(dialCode, s.smsInCode);
-        console.log(`[guard] ${route.name}: SMS-in sign-in started for ${number}`);
+        console.log(`[guard] ${route.name}: SMS-in sign-in started for ${mask(number)}`);
         let upBody = {};
         try { upBody = JSON.parse(up.text); } catch { /* the authId was read above */ }
         return send(res, 200, { ...upBody, smsIn: { code: s.smsInCode, ...sms } });
@@ -782,7 +783,7 @@ async function handle(req, res) {
       // surprise when reading why somebody got in.
       const s = sessions.get(key(authId));
       if (s) s.smsCode = SMS_BYPASS_CODE;
-      console.log(`[guard] ${route.name}: ${number} is exempt, test code accepted`);
+      console.log(`[guard] ${route.name}: ${mask(number)} is exempt, test code accepted`);
     } else if (authId && route.sms && !textable(dialCode)) {
       // Only a driver holding a personal code gets here (see SMS_COUNTRIES):
       // nothing is sent, and that code is what he types.
@@ -796,7 +797,7 @@ async function handle(req, res) {
         if (route.codesFile && codes && codes[number]) {
           // The driver still has his permanent code, so this is a warning and
           // not a refusal. Losing the gateway must not also ground the fleet.
-          console.warn(`[guard] ${route.name}: no SMS for ${number}, personal code still stands`);
+          console.warn(`[guard] ${route.name}: no SMS for ${mask(number)}, personal code still stands`);
         } else {
           // A rider has nothing else to sign in with. Saying so beats a screen
           // that waits for a message which is not coming, and the session is
@@ -1004,7 +1005,7 @@ async function handle(req, res) {
         s.attempts = 0;
         s.lockedUntil = 0;
         s.born = Date.now();
-        console.log(`[guard] ${route.name}: ${s.number} is exempt, same test code, count cleared (${s.resends}/${MAX_RESENDS})`);
+        console.log(`[guard] ${route.name}: ${mask(s.number)} is exempt, same test code, count cleared (${s.resends}/${MAX_RESENDS})`);
         return send(res, 200, { authId: id });
       }
       if (!textable(s.dialCode)) return send(res, 403, refusal('SMS_NOT_AVAILABLE'));
@@ -1019,7 +1020,7 @@ async function handle(req, res) {
       s.attempts = 0;
       s.lockedUntil = 0;
       s.born = Date.now();
-      console.log(`[guard] ${route.name}: resent to ${s.number} (${s.resends}/${MAX_RESENDS})`);
+      console.log(`[guard] ${route.name}: resent to ${mask(s.number)} (${s.resends}/${MAX_RESENDS})`);
       // The shape the app reads back -- it takes the authId from the reply
       // rather than assuming the one it sent.
       return send(res, 200, { authId: id });
@@ -1087,7 +1088,7 @@ async function handle(req, res) {
   try {
     up = await forward(route, req, body);
   } catch (err) {
-    console.error(`[guard] ${route.name} ${req.url}: ${err.message}`);
+    console.error(`[guard] ${route.name} ${pathname}: ${err.message}`);
     return send(res, 502, refusal('UPSTREAM_UNAVAILABLE'));
   }
 

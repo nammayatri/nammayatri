@@ -71,8 +71,9 @@ rider's `/tmp/rider-app.log`; stdout, the part `docker logs` shows, is
 untouched. It takes effect when the container is recreated by a release
 (`ops/deploy.sh`), and a file already grown is emptied by hand once, without a
 restart: `docker exec ny-driver sh -c ': > /tmp/dynamic-offer-driver-app.log'`.
-Test: `tests/compose-logfiles.test.js`. Why it is not changed in dhall: dhall is
-in the image.
+Test: `tests/compose-logfiles.test.js`. Since 2026-12-30 our own copy of the
+setting also says `logToFile = False` ([logs.md](logs.md)); the `/dev/null` stays
+as the second lock.
 
 **GitHub switched CI off on this repository, and a push said nothing about
 it (found 2026-11-09).** The repository is a fork of upstream Namma Yatri, and

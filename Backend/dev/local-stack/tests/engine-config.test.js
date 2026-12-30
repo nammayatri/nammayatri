@@ -20,7 +20,10 @@ const CHANGED = {
   'common.dhall': {
     gone: ['let nsdlRegistryUrl = "https://pilot-gateway-1.beckn.nsdl.co.in/"',
       'let becknOneRegistryUrl = "https://beckn-one.succinct.in/subscribers"'],
-    was: ['maps.googleapis.com', 'roads.googleapis.com', 'www.googleapis.com'],
+    was: ['maps.googleapis.com', 'roads.googleapis.com', 'www.googleapis.com',
+      '//  { logToFile = True, logRawSql = True, prettyPrinting = True }'],
+    // The log: warnings and errors, no file (docs/logs.md).
+    log: ['//  { level = globalCommon.LogLevel.WARNING', ', logToFile = False', ', logRawSql = True', ', prettyPrinting = True', '}'],
   },
   'rider-app.dhall': { gone: [], was: ['gye1yw.api.infobip.com', 'st.in.webengage.com', 'exotelCfg = Some'] },
 };
@@ -38,6 +41,8 @@ for (const [file, want] of Object.entries(CHANGED)) {
   const added = b.filter((l) => !a.includes(l));
   const expected = (l) => want.gone.includes(l) || want.was.some((w) => l.includes(w));
   t.ok(left.length > 0 && left.every(expected), `only the outside services' lines are gone (${left.length})`, left.filter((l) => !expected(l)).join(' | '));
-  t.ok(added.every((l) => /nobody|None common\.ExotelCfg/.test(l)), `and what replaces them names nobody (${added.length})`, added.join(' | '));
+  const known = (l) => /nobody|None common\.ExotelCfg/.test(l) || (want.log || []).includes(l);
+  t.ok(added.every(known), `and what replaces them names nobody (${added.length})`, added.filter((l) => !known(l)).join(' | '));
+  t.ok((want.log || []).every((l) => b.includes(l)), 'and the log keeps to warnings and errors, in no file');
 }
 t.finish();

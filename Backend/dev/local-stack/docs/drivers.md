@@ -75,7 +75,8 @@ How it was found, in order, read-only, in about ten minutes. Use it again:
 
 1. **Did the search reach the provider, and what did its pool say?** The
    driver container's log, by transaction id: `calculateDriverPool took …`
-   then **`Search handler: driver pool []`**. (Don't judge by rows in
+   then **`Search handler: driver pool []`**. Since 2026-12-30 these lines are not
+   written unless the detail is switched on: [logs.md](logs.md). (Don't judge by rows in
    `atlas_driver_offer_bpp.search_request`: on 22 Nov its newest row was from
    19 Nov 22:27 while that day's searches were plainly handled, not yet
    explained. The gateway's `localhost:8000`

@@ -273,7 +273,7 @@ async function suggest(env, me, body, res) {
     locality = await env.geo.localityAt(lat, lon);
   } catch (err) {
     // A locality is the second line of a suggestion, not a reason to refuse.
-    console.error(`[places] locality ${lat},${lon}: ${err.message}`);
+    console.error(`[places] locality: ${err.message}`);
   }
 
   const key = normalise(name);
@@ -460,7 +460,7 @@ async function nearby(env, params, res) {
     }
     return send(res, 200, { type, radius, results });
   } catch (err) {
-    console.error(`[places] nearby ${type} ${lat},${lon}: ${err.message}`);
+    console.error(`[places] nearby ${type}: ${err.message}`);
     return send(res, 503, { error: 'unavailable' });
   }
 }

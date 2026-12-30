@@ -48,6 +48,7 @@
  * people's WhatsApp, and a log line is the one place nobody protects.
  */
 const crypto = require('crypto');
+const { mask } = require('./mask');
 
 const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || '';
 const APP_SECRET = process.env.WHATSAPP_APP_SECRET || '';
@@ -145,8 +146,6 @@ function signatureOk(raw, header) {
   const got = Buffer.from(header.slice(7), 'hex');
   return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
-
-const mask = (from) => `…${from.slice(-3)}`;
 
 /** GET: Meta's check of the URL. Returns [status, text]. */
 function handshake(url) {

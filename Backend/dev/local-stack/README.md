@@ -111,6 +111,7 @@ Comments in the code and in `CLAUDE.md` cite README sections by name ("README �
 | Push notifications — `./apply-fcm.sh` | [docs/push.md](docs/push.md#push-notifications--apply-fcmsh) |
 | The driver wallet — `driver-wallet.sql`, `maps-shim/wallet.js` | [docs/wallet.md](docs/wallet.md#the-driver-wallet--driver-walletsql-maps-shimwalletjs) |
 | **What leaves the server, and to whom** — `maps-shim/outgoing.js`, `engine-outgoing.sh` | [docs/outgoing.md](docs/outgoing.md#what-leaves-the-server-and-to-whom) |
+| **The logs** — what is in them, and what is not | [docs/logs.md](docs/logs.md#the-logs--what-is-in-them-and-what-is-not) |
 | Account deletion — `account-deletion.sql`, `maps-shim/deletion.js` | [docs/account-deletion.md](docs/account-deletion.md#account-deletion--account-deletionsql-maps-shimdeletionjs) |
 | The SMS gateway — Moorsyl, since 2026-09-06 | [docs/sign-in.md](docs/sign-in.md#the-sms-gateway--moorsyl-since-2026-09-06) |
 | WhatsApp — the webhook, since 2026-09-27 | [docs/sign-in.md](docs/sign-in.md#whatsapp--the-webhook-since-2026-09-27) |

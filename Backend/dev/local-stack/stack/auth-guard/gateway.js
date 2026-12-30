@@ -8,6 +8,7 @@
 
 const crypto = require('crypto');
 const { smsBudgetLeft, recordSms } = require('./limits');
+const { mask, maskNumbers } = require('./mask');
 
 /* ────────────────────────────────────────────────────────────────────────────
    The gateway
@@ -118,13 +119,13 @@ async function sendSms(number, code) {
     // A failure here is a rider watching a screen, so record which failure it
     // was rather than a bare "could not send".
     lastSmsError = `${err.name}: ${err.message}`;
-    console.error(`[guard] sms to ${number} failed -- ${lastSmsError}`);
+    console.error(`[guard] sms to ${mask(number)} failed -- ${lastSmsError}`);
     return { ok: false };
   }
 
   // The gateway quotes parts of a request it rejects. Nothing that echoes our
   // body reaches the log with the code still legible in it.
-  const safe = text.split(code).join('****').slice(0, 300);
+  const safe = maskNumbers(text.split(code).join('****')).slice(0, 300);
 
   let accepted = false;
   try {
@@ -133,13 +134,13 @@ async function sendSms(number, code) {
 
   if (!res.ok || !accepted) {
     lastSmsError = `HTTP ${res.status} ${safe}`;
-    console.error(`[guard] sms to ${number} refused -- ${lastSmsError}`);
+    console.error(`[guard] sms to ${mask(number)} refused -- ${lastSmsError}`);
     return { ok: false };
   }
 
   smsSent += 1;
   recordSms();
-  console.log(`[guard] sms to ${number} accepted by the gateway`);
+  console.log(`[guard] sms to ${mask(number)} accepted by the gateway`);
   return { ok: true };
 }
 
@@ -176,18 +177,18 @@ async function moorsyl(url, payload) {
 async function verifySend(number) {
   const r = await moorsyl(VERIFY_SEND_URL, { to: number });
   if (!r.reachable) {
-    console.error(`[guard] verify to ${number} failed -- ${lastSmsError}`);
+    console.error(`[guard] verify to ${mask(number)} failed -- ${lastSmsError}`);
     return { ok: false };
   }
   const id = r.json && r.json.verificationId;
   if (!r.ok || !id) {
-    lastSmsError = `HTTP ${r.status} ${String(r.text).slice(0, 300)}`;
-    console.error(`[guard] verify to ${number} refused -- ${lastSmsError}`);
+    lastSmsError = `HTTP ${r.status} ${maskNumbers(r.text).slice(0, 300)}`;
+    console.error(`[guard] verify to ${mask(number)} refused -- ${lastSmsError}`);
     return { ok: false };
   }
   smsSent += 1;
   recordSms();
-  console.log(`[guard] verify to ${number} accepted by the gateway`);
+  console.log(`[guard] verify to ${mask(number)} accepted by the gateway`);
   return { ok: true, verificationId: id };
 }
 
@@ -233,7 +234,7 @@ async function issueCode(route, s, number) {
   const budget = smsBudgetLeft();
   if (!budget.ok) {
     lastSmsError = `budget reached (${budget.reason})`;
-    console.error(`[guard] REFUSING to text ${number}: SMS budget reached -- ${budget.reason}. ` +
+    console.error(`[guard] REFUSING to text ${mask(number)}: SMS budget reached -- ${budget.reason}. ` +
       'Raise MAX_SMS_PER_HOUR / MAX_SMS_PER_DAY and restart if this is real traffic.');
     return { ok: false };
   }

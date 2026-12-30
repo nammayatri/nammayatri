@@ -416,6 +416,10 @@ rclone sees only what it uploaded since then; older backups are in Drive's
   container log is one JSON object per line and the useful message is inside a
   `"log"` field with escaped quotes. Three separate greps truncated the answer
   above at the first `\"` before it was found.
+- **The engine logs its warnings and errors only, since 2026-12-30** (`level` in
+  `stack/engine-config/common.dhall`), and no log holds a token, a whole number, a
+  search or a position. A new log line keeps to that: `auth-guard/mask.js` for a
+  number. How to get the detail back on a dev stack: `local-stack/docs/logs.md`.
 - **`npx prettier` is not part of the app project.** `package.json` has only
   `expo lint` and there is no prettier config, so prettier runs with its own
   defaults — double quotes, 80 columns — against a codebase written with single

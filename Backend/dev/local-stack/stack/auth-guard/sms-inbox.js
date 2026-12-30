@@ -44,6 +44,7 @@
  */
 const crypto = require('crypto');
 const { normal } = require('./whatsapp');
+const { mask } = require('./mask');
 
 const TOKEN = process.env.SMS_INBOX_TOKEN || '';
 
@@ -122,8 +123,6 @@ function tokenOk(header) {
   const h = (v) => crypto.createHash('sha256').update(v).digest();
   return crypto.timingSafeEqual(h(header.slice(7).trim()), h(TOKEN));
 }
-
-const mask = (from) => `…${from.slice(-3)}`;
 
 /** POST: a delivery from the phone. Returns [status, body]. */
 function deliver(raw, headers) {

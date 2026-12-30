@@ -227,6 +227,11 @@ const listen = (name, answer) => new Promise((r) => {
       console.log(`         want ${want.slice(0, 500)}\n         got  ${got.slice(0, 500)}`);
     }
   });
+  // docs/logs.md: three digits of a number, never the whole of it.
+  const whole = log.match(/\+?\d{8,}/g) || [];
+  const told = /verify to …\d{3} accepted/.test(log) && /SMS-in sign-in started for …\d{3}$/m.test(log) && /throttled sign-ins for …\d{3}$/m.test(log);
+  console.log(`${whole.length === 0 && told ? '  ok  ' : '  BAD '} the log names nobody in full`);
+  if (whole.length || !told) { failed += 1; console.log(`         ${whole.length} whole number(s)`); }
   if (failed) console.log('\n--- guard log ---\n' + log.slice(-1500));
   console.log(failed ? `\nFAILED (${failed})` : `\nALL PASSED -- ${results.length} requests answered exactly as recorded`);
   process.exit(failed ? 1 : 0);

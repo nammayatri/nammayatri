@@ -1,6 +1,8 @@
 -- Mova's copy of upstream's dev/common.dhall, mounted over it (docker-compose.yml).
--- The only difference: no address outside this server. A service Mova does not
--- use is pointed at a local port where nothing listens. docs/outgoing.md.
+-- Two differences. No address outside this server: a service Mova does not use
+-- is pointed at a local port where nothing listens (docs/outgoing.md). And the
+-- engine writes its warnings and errors only, to the container's log and to no
+-- file (docs/logs.md).
 let sec = ./secrets/common.dhall
 
 let nobody = "http://localhost:9/"
@@ -25,7 +27,11 @@ in  { smsSessionConfig = globalCommon.smsSessionConfig
     , autoMigrate = globalCommon.autoMigrate
     , loggerConfig =
             globalCommon.loggerConfig
-        //  { logToFile = True, logRawSql = True, prettyPrinting = True }
+        //  { level = globalCommon.LogLevel.WARNING
+            , logToFile = False
+            , logRawSql = True
+            , prettyPrinting = True
+            }
     , LogLevel = globalCommon.LogLevel
     , ExotelCfg = globalCommon.ExotelCfg
     , exotelCfg = sec.exotelCfg

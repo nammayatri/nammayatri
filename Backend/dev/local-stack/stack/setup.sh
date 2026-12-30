@@ -568,6 +568,7 @@ verify_connector() {
 
   echo "--- gateway ---";    docker logs --tail 15 ny-beckn-gateway 2>&1 | tail -5
   echo "--- driver-app ---"; docker logs --tail 40 ny-driver 2>&1 | grep -o 'driver pool \[\]' | tail -1 || true
+  echo "    (it writes its warnings and errors only; for the rest: docs/logs.md)"
   die "search returned a route but no price after 60s.
 
 The usual causes, in the order they bit us:

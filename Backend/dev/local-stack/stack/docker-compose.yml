@@ -279,6 +279,8 @@ services:
       - redis
     volumes:
       - ./2023/Backend/dhall-configs:/opt/app/dhall-configs:ro
+      # The rider's and driver's: same addresses, same log level (docs/logs.md).
+      - ./engine-config/common.dhall:/opt/app/dhall-configs/dev/common.dhall:ro
     restart: unless-stopped
 
   # The registry all three resolve subscribers through, and the reason
@@ -357,6 +359,9 @@ services:
     container_name: ny-osrm
     network_mode: host
     command: osrm-routed --algorithm mld --port 5000 /data/${MAP_COUNTRY:-algeria}-latest.osrm
+    environment:
+      # No line per request: each one is a journey's two ends. docs/logs.md.
+      DISABLE_ACCESS_LOGGING: "1"
     volumes:
       - ny-osrm-data:/data:ro
     restart: unless-stopped
