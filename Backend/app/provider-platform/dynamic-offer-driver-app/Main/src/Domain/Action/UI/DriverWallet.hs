@@ -981,8 +981,8 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
       autopayNotifications <- QNotification.findAllByDriverFeeIds autopayFeeIds
       payoutRequests <- QPayoutRequestExtra.findByIds payoutRequestIds
       -- Offer amounts are posted under the booking id.
-      let isOfferAmount e = e.referenceType == walletReferenceOfferAmount
-          bookingIds = nub [Id e.referenceId | e <- entries, isOfferAmount e]
+      let isRideOffer e = e.referenceType `elem` [walletReferenceOfferAmount, walletReferenceDiscounts]
+          bookingIds = nub [Id e.referenceId | e <- entries, isRideOffer e]
       rides <- if null bookingIds then pure [] else QRide.findRidesByBookingId bookingIds
       -- A booking can have several rides: the driver's own, else the latest.
       let preferRide new old
@@ -1005,7 +1005,7 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
       let mkItem e =
             let isTopup = e.referenceType == walletReferenceTopup
                 mbReason = e.metadataV2 >>= (.reason)
-                mbRide = if isOfferAmount e then Map.lookup e.referenceId rideByBookingId else Nothing
+                mbRide = if isRideOffer e then Map.lookup e.referenceId rideByBookingId else Nothing
                 paymentOrder =
                   if isTopup
                     then
@@ -1039,7 +1039,9 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
                       firstItem
                         { WalletTransactionHistoryItem.itemReference = key,
                           WalletTransactionHistoryItem.itemName = name,
-                          WalletTransactionHistoryItem.itemValue = sum (fmap ((.itemValue) . snd) parts)
+                          WalletTransactionHistoryItem.itemValue = sum (fmap ((.itemValue) . snd) parts),
+                          WalletTransactionHistoryItem.rideShortId = Kernel.Prelude.listToMaybe (mapMaybe ((.rideShortId) . snd) (NE.toList parts)),
+                          WalletTransactionHistoryItem.rideId = Kernel.Prelude.listToMaybe (mapMaybe ((.rideId) . snd) (NE.toList parts))
                         } ::
                         DriverWallet.WalletTransactionHistoryItem
                     )
@@ -1695,8 +1697,8 @@ postWalletTopup (mbPersonId, merchantId, mocId) = doWalletTopup mbPersonId merch
     --   have moved past INITIATED: a second row for one order makes the webhook's update fail and
     --   the credit never post, so an order that has a row (in any status) gets no new one.
     mirrorWalletTransaction driverId mId mocId0 amount orderId = do
-      rowsForOrder <- QWalletTransaction.findAllByPaymentOrderIds [orderId]
-      when (null rowsForOrder) $ do
+      orderHasRow <- QWalletTransaction.existsByPaymentOrderId orderId
+      unless orderHasRow $ do
         mbExisting <- QWalletTransaction.findByDriverIdAndStatus driverId DWT.INITIATED
         whenJust mbExisting $ \existing -> QWalletTransaction.updateStatusByPaymentOrderId DWT.EXPIRED existing.paymentOrderId
         walletTxnId <- generateGUID
@@ -1816,6 +1818,7 @@ mkDriverWalletFinanceCtx driverId merchantId mocId currency referenceId walletGa
         emitLedgerEntries = True,
         fromLocationAddress = Nothing,
         issuedToName = issuedToName,
+        invoiceIssuedById = Nothing,
         enableWalletGatedTierCheck = walletGateEnabled,
         buyerCounterpartyId = Nothing,
         initialSettlementStatus = Nothing

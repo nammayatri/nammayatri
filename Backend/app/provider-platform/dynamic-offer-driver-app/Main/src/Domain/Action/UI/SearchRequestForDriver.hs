@@ -19,7 +19,6 @@ import BecknV2.OnDemand.Settlement (chargeOn, offerDiscountForEstimate)
 import qualified BecknV2.OnDemand.Settlement as Fields
 import Control.Applicative ((<|>))
 import Data.Aeson.TH
-import qualified Data.Text as T
 import Domain.Types as DTC
 import qualified Domain.Types as DVST
 import qualified Domain.Types.BapMetadata as DSM
@@ -149,7 +148,7 @@ data SearchRequestForDriverAPIEntity = SearchRequestForDriverAPIEntity
     numberOfPassengers :: Maybe Int,
     -- Only present when at least one of the driver's own preferences applied to this request.
     preferenceMatchScore :: Maybe Double,
-    -- On a cash request whose fixed-price offer discount is paid by hand: what the driver collects from the customer, and the discount.
+    -- On a cash request with a fixed-price offer discount: what the driver collects from the customer, and the discount.
     offerCustomerAmount :: Maybe HighPrecMoney,
     offerDiscountAmount :: Maybe HighPrecMoney
   }
@@ -181,9 +180,9 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
       tollCharges' = netFare tollTaxConfig (Just DFP.TollChargesComponent) <$> tollCharges
       shownDistanceToPickup = fromMaybe nearbyReq.actualDistanceToPickup nearbyReq.displayDistanceToPickup
       estimateOffer = find ((== fromMaybe searchTry.estimateId nearbyReq.estimateId) . (.estimateId)) searchTry.estimateOfferDiscounts
-      handPaidOfferDiscount = do
+      fixedPriceOfferDiscount = do
         offer <- estimateOffer
-        guard $ FC.isManualOfferRedemption offer.fixedPriceIncludedCharges (readMaybe . T.unpack =<< offer.fixedPriceRedemptionMethod) offer.discountAmount
+        guard $ FC.hasFixedPriceOfferDiscount offer.fixedPriceIncludedCharges offer.discountAmount
         guard $ isNothing (mbFarePolicy >>= (.fareSettlementType))
         DMPM.Cash <- Just (fromMaybe DMPM.Cash searchTry.paymentInstrument)
         pure offer.discountAmount
@@ -237,8 +236,8 @@ makeSearchRequestForDriverAPIEntity nearbyReq searchRequest searchTry bapMetadat
             if fromMaybe False nearbyReq.hasApplicablePreferences
               then nearbyReq.preferenceMatchScore
               else Nothing,
-          offerCustomerAmount = handPaidOfferDiscount <&> \discount -> roundAmountByCurrency nearbyReq.currency (max 0 (rawBaseFare - discount)),
-          offerDiscountAmount = roundAmountByCurrency nearbyReq.currency <$> handPaidOfferDiscount,
+          offerCustomerAmount = fixedPriceOfferDiscount <&> \discount -> roundAmountByCurrency nearbyReq.currency (max 0 (rawBaseFare - discount)),
+          offerDiscountAmount = roundAmountByCurrency nearbyReq.currency <$> fixedPriceOfferDiscount,
           duration = searchRequest.estimatedDuration,
           pickupZone = nearbyReq.pickupZone,
           driverPickUpCharges = roundToIntegral <$> driverPickUpCharges',

@@ -28,6 +28,7 @@ import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Booking as SQB
 import qualified Storage.Queries.Person as QPerson
+import qualified Storage.Queries.Ride as QRide
 import Tools.Error
 import qualified Tools.Fields as Fields
 
@@ -41,7 +42,7 @@ postBookingStatus merchantShortId _opCity bookingId personId = do
   m <- findMerchantByShortId merchantShortId
   Domain.Action.UI.Booking.bookingStatus bookingId (personId, m.id) Nothing
 
--- Unauthenticated (public invoice page), so it only looks up by display or raw booking id.
+-- Unauthenticated (public invoice page), so it only looks up by ride short id.
 -- Phone and OTP lookups live behind dashboard auth in 'getBookingSearch'.
 getBookingBooking ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -52,7 +53,8 @@ getBookingBooking merchantShortId _opCity searchValue = do
   apiRateLimitOptions <- asks (.apiRateLimitOptions)
   checkSlidingWindowLimitWithOptions ("booking-search-" <> searchValue) apiRateLimitOptions
   m <- findMerchantByShortId merchantShortId
-  booking <- findByDisplayOrRawId searchValue
+  ride <- QRide.findRideByRideShortId (Kernel.Types.Id.ShortId searchValue) >>= fromMaybeM (BookingNotFound searchValue)
+  booking <- SQB.findById ride.bookingId >>= fromMaybeM (BookingNotFound searchValue)
   Domain.Action.UI.Booking.bookingStatus booking.id (booking.riderId, m.id) Nothing
 
 getBookingSearch ::

@@ -34,6 +34,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.JourneyModule.Utils as JourneyUtils
 import qualified Lib.Payment.Domain.Action as DPayment
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
@@ -41,6 +42,7 @@ import Lib.Payment.Storage.Beam.BeamFlow
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import SharedLogic.FRFSUtils
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
+import qualified SharedLogic.OnePass as OnePass
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as QMerch
 import Storage.ConfigPilot.Config.FRFSConfig (FRFSConfigDimensions (..))
@@ -78,7 +80,8 @@ validateRequest DOnInit {..} = do
   return (merchant, booking, quoteCategories)
 
 onInit ::
-  ( EsqDBReplicaFlow m r,
+  ( FinanceBeamFlow.BeamFlow m r,
+    EsqDBReplicaFlow m r,
     BeamFlow m r,
     EncFlow m r,
     ServiceFlow m r,
@@ -218,3 +221,4 @@ createPayments bookings merchantOperatingCityId merchantId amount person payment
       -- on_init on an already-confirmed booking would otherwise strand the trip.
       void $ markFRFSBookingStatus FTBooking.FAILED "on_init_order_creation_failed" booking
       void $ withTryCatch "onInit:releaseTrip" (FRFSPassOverride.releasePassOverrideTripOnFailure booking)
+      void $ withTryCatch "onInit:releaseRedemption" (OnePass.releaseRedemption booking "FRFS init was rejected")

@@ -96,6 +96,7 @@ recordPGFeeLedgerEntries feeType config merchantId merchantOpCityId referenceId 
             fromLocationAddress = Nothing,
             issuedToName = Nothing,
             initialSettlementStatus = Nothing,
+            invoiceIssuedById = Nothing,
             enableWalletGatedTierCheck = False, -- shared lib, no app-specific wallet-tier context here
             buyerCounterpartyId = Nothing
           }

@@ -428,9 +428,9 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
           Right mbOffer -> pure (offerId <$ mbOffer, mfilter (> 0) ((.discountAmount) . snd <$> mbOffer))
     let estimateIncludedCharges = offerIncludedCharges <* estimateOfferId
     QEstimate.updateSelectedOfferId estimateOfferId discount estimateIncludedCharges selectedEstimate.id
-    pure (selectedEstimate.bppEstimateId, discount, estimateIncludedCharges, offerRedemptionMethod)
+    pure (selectedEstimate.bppEstimateId, discount, estimateIncludedCharges, offerRedemptionMethod, estimateOfferId)
   -- A fixed price that saves nothing at select still goes to the driver side, so the driver side re-prices it at ride end.
-  let estimateOfferDiscounts = [PaymentCharge.EstimateOfferDiscount bppEstimateId.getId discount includedCharges (show <$> redemptionMethod) | (bppEstimateId, mbDiscount, includedCharges, redemptionMethod) <- selectedEstimateDiscounts, discount <- maybeToList (mbDiscount <|> (0 <$ includedCharges))]
+  let estimateOfferDiscounts = [PaymentCharge.EstimateOfferDiscount bppEstimateId.getId discount includedCharges (show <$> redemptionMethod) offerId | (bppEstimateId, mbDiscount, includedCharges, redemptionMethod, offerId) <- selectedEstimateDiscounts, discount <- maybeToList (mbDiscount <|> (0 <$ includedCharges))]
   QDOffer.updateStatus DDO.INACTIVE estimateId
   when (isJust mbCustomerExtraFee || isJust mbNegativeFareAdjustment || isJust req.paymentMethodId || isJust req.paymentInstrument) $ do
     void $ QSearchRequest.updateCustomerExtraFeeAndPaymentMethod searchRequest.id mbCustomerExtraFee mbNegativeFareAdjustment req.paymentMethodId req.paymentInstrument

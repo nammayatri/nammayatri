@@ -28,3 +28,4 @@ This project uses a **chunked documentation system**. All docs are in `docs/back
 3. **Project uses `-Werror`**: all GHC warnings are errors
 4. **ID generation**: `newId <- generateGUID`
 5. **Error handling**: `entity <- QEntity.findById id >>= fromMaybeM (EntityNotFound id.getId)`
+6. **Do not query `search_request` or `estimate` after a booking exists**: those tables are not replicated to Postgres. Use `booking`, `ride`, or another durable table. Rider special-location ids: `booking.pickupArea`. Driver: `booking.area`.

@@ -252,6 +252,7 @@ import qualified Lib.Queries.SpecialLocation as QSpecialLocation
 import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.AcUpgrade as SAcUpgrade
 import SharedLogic.Analytics as Analytics
 import SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.Booking as SBooking
@@ -1420,12 +1421,12 @@ postDriverFleetRemoveDriver merchantShortId opCity requestorId driverId mbFleetO
           Redis.withWaitAndLockRedis (driverAssociationC personId) 10 50000 $ do
             SGuard.withOnboardingAction transporterConfig (SGuard.ActorFleetAndDriver (Id entityId) personId) SGuard.UnlinkFromOperator (SGuard.TargetDriver personId) $ do
               -- Check if there's an active association before ending it (under the onboarding lock)
-              mbActiveAssociation <- DOV.findByDriverIdAndOperatorId personId (Id entityId) True
-              when (isNothing mbActiveAssociation) $
-                ensureRequestorHoldsDriver mbNewOperator personId . isJust =<< DOV.findByDriverIdAndOperatorId personId (Id entityId) False
+              hasActiveAssociation <- DOV.existsByDriverIdAndOperatorId personId entityId True
+              unless hasActiveAssociation $
+                ensureRequestorHoldsDriver mbNewOperator personId =<< DOV.existsByDriverIdAndOperatorId personId entityId False
               DOV.endOperatorDriverAssociation entityId personId
               whenJust mbNewOperator $ linkDriverToNewOperator merchant merchantOpCity transporterConfig personId
-              when (isJust mbActiveAssociation) $ adjustOperatorAnalytics transporterConfig personId entityId (-1)
+              when hasActiveAssociation $ adjustOperatorAnalytics transporterConfig personId entityId (-1)
               whenJust mbNewOperator $ \newOperator -> adjustOperatorAnalytics transporterConfig personId newOperator.id.getId 1
             whenJust mbNewOperator $ \newOperator -> DOR.reassignDriverReferredByOperator merchantOpCityId personId newOperator.id
     _ -> throwError (InvalidRequest "Invalid Data")
@@ -2561,15 +2562,13 @@ validateDriverAssociationWithOperator ::
   Id DP.Person ->
   Flow ()
 validateDriverAssociationWithOperator driverId operatorId = do
-  mbDirectAssoc <- B.runInReplica $ QDOAExtra.findByDriverIdAndOperatorId driverId operatorId True
-  case mbDirectAssoc of
-    Just _ -> pure ()
-    Nothing -> do
-      fleetAssocs <- B.runInReplica $ QFDAExtra.findAllByDriverId driverId True
-      let fleetOwnerIds = map (.fleetOwnerId) fleetAssocs
-      results <- mapM (checkFleetOperatorLink operatorId) fleetOwnerIds
-      unless (or results) $
-        throwError (InvalidRequest "Driver is not associated with this operator directly or through any fleet")
+  isLinkedDirectly <- B.runInReplica $ DOV.existsByDriverIdAndOperatorId driverId operatorId.getId True
+  unless isLinkedDirectly $ do
+    fleetAssocs <- B.runInReplica $ QFDAExtra.findAllByDriverId driverId True
+    let fleetOwnerIds = map (.fleetOwnerId) fleetAssocs
+    results <- mapM (checkFleetOperatorLink operatorId) fleetOwnerIds
+    unless (or results) $
+      throwError (InvalidRequest "Driver is not associated with this operator directly or through any fleet")
   where
     checkFleetOperatorLink opId foId = do
       mbFOA <- B.runInReplica $ QFleetOperatorAssociation.findByFleetOwnerIdAndOperatorId (Id foId) opId True
@@ -5460,6 +5459,8 @@ postDriverFleetScheduledBookingReassign merchantShortId _opCity fleetOwnerId Com
   RideCancelInternal.cancelRideTransaction oldBooking oldRide bookingCReason merchant DRide.FleetOwner transporterConfig oldDriver
 
   -- 6. Create new booking and quote (similar to performStaticOfferReallocation)
+  -- An AC fee was agreed with the old driver: the new driver's car may have no AC.
+  bookingToReassign <- SAcUpgrade.dropAcUpgradeForReallocation oldBooking
   newBookingId <- generateGUID
   newQuoteId <- generateGUID
   newFareParamsId <- generateGUID
@@ -5467,7 +5468,7 @@ postDriverFleetScheduledBookingReassign merchantShortId _opCity fleetOwnerId Com
   let newIsScheduled = oldBooking.isScheduled && transporterConfig.scheduleRideBufferTime `addUTCTime` now < searchReq.startTime
       newFareParams = quote.fareParams{DFareParams.id = newFareParamsId, DFareParams.updatedAt = now}
       newQuote = quote{DQuote.id = Id newQuoteId, DQuote.fareParams = newFareParams, DQuote.validTill = searchRequestExpirationSeconds `addUTCTime` now, DQuote.isScheduled = newIsScheduled}
-      newBooking = oldBooking{SRB.id = newBookingId, SRB.quoteId = newQuoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = max now oldBooking.startTime, SRB.createdAt = now, SRB.updatedAt = now}
+      newBooking = bookingToReassign{SRB.id = newBookingId, SRB.quoteId = newQuoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = max now oldBooking.startTime, SRB.createdAt = now, SRB.updatedAt = now}
 
   -- 7. Save new booking and quote
   QQuote.create newQuote

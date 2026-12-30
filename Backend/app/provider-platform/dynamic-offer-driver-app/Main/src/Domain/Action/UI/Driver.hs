@@ -1335,7 +1335,7 @@ activateGoHomeFeature (driverId, merchantId, merchantOpCityId) driverHomeLocatio
               dghInfo <- CQDGR.getDriverGoHomeRequestInfo driverId merchantOpCityId (Just goHomeConfig)
               unless (dghInfo.cnt > 0) $ throwError DriverGoHomeRequestDailyUsageLimitReached
               unlessM (checkIfGoToInDifferentGeometry merchant driverLocation homePos) $ throwError CannotEnableGoHomeForDifferentCity
-              whenM (fmap ((dghInfo.status == Just DDGR.ACTIVE) ||) (isJust <$> QDGR.findActive driverId)) $ throwError DriverGoHomeRequestAlreadyActive
+              whenM (fmap ((dghInfo.status == Just DDGR.ACTIVE) ||) (QDGR.existsByDriverIdAndStatus driverId DDGR.ACTIVE)) $ throwError DriverGoHomeRequestAlreadyActive
               activateDriverGoHomeRequest merchantId merchantOpCityId driverId driverHomeLocation goHomeConfig dghInfo
             pure ()
         )
@@ -2290,9 +2290,10 @@ respondQuote (driverId, merchantId, merchantOpCityId) clientId mbBundleVersion m
                 when (activeBooking.id.getId /= searchTry.messageId) $
                   throwError RideRequestAlreadyAccepted
             merchant <- CQM.findById searchReq.providerId >>= fromMaybeM (MerchantDoesNotExist searchReq.providerId.getId)
-            driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+            driverBeforeSave <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
             -- Saved on accept, before the ride exists, so a stop change on it sees what this app supports.
-            SClientFeatures.saveClientFeatures driver mbClientFeatures
+            SClientFeatures.saveClientFeatures driverBeforeSave mbClientFeatures
+            let driver = driverBeforeSave {DP.clientFeatures = (SClientFeatures.parseClientFeatures <$> mbClientFeatures) <|> driverBeforeSave.clientFeatures}
             driverInfo <- QDriverInformation.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound
             throwErrorOnRide transporterConfig.includeDriverCurrentlyOnRide driverInfo sReqFD.isForwardRequest
             when (sReqFD.response == Just Reject) $ do

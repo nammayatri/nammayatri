@@ -240,9 +240,6 @@ findAllByDriverId (Id driverId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay
     minDayTime date = toUtc (UTCTime date 0)
     maxDayTime date = toUtc (UTCTime (addDays 1 date) 0)
 
-findOneByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> m (Maybe Ride)
-findOneByDriverId (Id personId) = findAllWithOptionsKV [Se.Is BeamR.driverId $ Se.Eq personId] (Se.Desc BeamR.createdAt) (Just 1) Nothing <&> listToMaybe
-
 findOneCompletedOrInProgressANdCreatedWithinByDriverId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Person -> UTCTime -> m (Maybe Ride)
 findOneCompletedOrInProgressANdCreatedWithinByDriverId (Id personId) now = do
   let now6HrBefore = addUTCTime (- (6 * 60 * 60) :: NominalDiffTime) now
@@ -619,6 +616,16 @@ updateDestinationArrival rideId now = do
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
+-- | The ride's AC flag, set when the driver accepts an AC upgrade and cleared when the upgrade is dropped.
+updateIsAirConditioned :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Maybe Bool -> m ()
+updateIsAirConditioned rideId isAirConditioned = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.isAirConditioned isAirConditioned,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
 updateHasStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Maybe Bool -> m ()
 updateHasStops rideId hasStops = do
   now <- getCurrentTime
@@ -666,7 +673,8 @@ data RideItem = RideItem
     rideDriverId :: Maybe (Id Person),
     rideSosId :: Maybe (Id SafetySos.Sos),
     rideDriverDeviatedFromRoute :: Maybe Bool,
-    rideSafetyAlertTriggered :: Maybe Bool
+    rideSafetyAlertTriggered :: Maybe Bool,
+    isDashboardRequest :: Maybe Bool
   }
 
 data RideItemV2 = RideItemV2
@@ -1060,6 +1068,7 @@ findAllRideItems isDashboardRequest merchant opCities limitVal offsetVal mbBooki
               rideSosId = ride.sosId,
               rideDriverDeviatedFromRoute = ride.driverDeviatedFromRoute,
               rideSafetyAlertTriggered = Just ride.safetyAlertTriggered,
+              isDashboardRequest = Just booking.isDashboardRequest,
               ..
             }
 

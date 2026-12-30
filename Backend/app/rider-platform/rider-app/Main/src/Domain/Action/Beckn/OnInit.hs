@@ -36,6 +36,7 @@ import qualified Safety.Domain.Types.Common as SafetyCommon
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
+import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
 import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import qualified SharedLogic.RiderPayment.Wallet as Wallet
@@ -112,11 +113,11 @@ securedDepositAmount booking =
       pure $ if null holds then Nothing else Just amount
 
 createFareBreakup ::
-  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> [DCommon.DFareBreakup] -> m ()
-createFareBreakup booking fareParams = do
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> DRB.Booking -> [DCommon.DFareBreakup] -> m ()
+createFareBreakup timer booking fareParams = do
   fareBreakups' <- traverse (DCommon.buildFareBreakupV2 booking.id.getId DFareBreakup.INITIAL_BOOKING) fareParams
   fareBreakups <- traverse (DCommon.buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) fareParams
-  SFareBreakupInfo.setFareBreakupInfoFromFareBreakups (Just booking.merchantId) (Just booking.merchantOperatingCityId) (fareBreakups <> fareBreakups')
+  SFareBreakupInfo.setFareBreakupInfoFromFareBreakupsTimed timer (Just booking.merchantId) (Just booking.merchantOperatingCityId) (fareBreakups <> fareBreakups')
 
 onInit :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, HedisFlow m r, Metrics.HasBAPMetrics m r) => OnInitReq -> m (OnInitRes, DRB.Booking)
 onInit req = do
@@ -128,7 +129,7 @@ onInit req = do
   merchant <- CQM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
   person <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
   decRider <- decrypt person
-  createFareBreakup booking req.fareBreakups
+  createFareBreakup noStepTimer booking req.fareBreakups
   safetySettings <- Lib.findSafetySettingsWithFallback (cast booking.riderId) (Lib.getDefaultSafetySettings (cast booking.riderId) (Just $ SLP.riderPersonToSafetySettingsPersonDefaults person))
   let convertToPersonRideShareOptions :: SafetyCommon.RideShareOptions -> Person.RideShareOptions
       convertToPersonRideShareOptions = \case

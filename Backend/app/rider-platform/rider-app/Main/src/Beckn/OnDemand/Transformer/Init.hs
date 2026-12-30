@@ -78,9 +78,9 @@ tfOrderFulfillments uiConfirm isValueAddNP = do
   let fulfillmentCustomer_ = tfCustomer uiConfirm
   let fulfillmentId_ = Just uiConfirm.bppQuoteId
   let fulfillmentState_ = Nothing
-  -- ONDC v2.1.0: Include scheduled pickup time window for scheduled bookings
-  let mbScheduledPickupDuration = Beckn.OnDemand.Utils.Common.mkScheduledPickupDuration uiConfirm.booking.isScheduled
-  let fulfillmentStops_ = Beckn.OnDemand.Utils.Init.mkStops uiConfirm.fromLoc uiConfirm.toLoc Nothing Nothing uiConfirm.stops uiConfirm.booking.startTime mbScheduledPickupDuration
+  -- the pickup window of a scheduled ride is the provider's to say (its on_search, and every message of its own after);
+  -- the init carries the pickup time and no window of its own
+  let fulfillmentStops_ = Beckn.OnDemand.Utils.Init.mkStops uiConfirm.fromLoc uiConfirm.toLoc Nothing Nothing uiConfirm.stops uiConfirm.booking.startTime Nothing
   let fulfillmentTags_ = if isValueAddNP then Beckn.OnDemand.Utils.Init.mkFulfillmentTags uiConfirm.maxEstimatedDistance else Nothing
   let fulfillmentType_ = Utils.tripCategoryToFulfillmentType <$> uiConfirm.booking.tripCategory
   let fulfillmentVehicle_ = tfFulfillmentVehicle uiConfirm & Just

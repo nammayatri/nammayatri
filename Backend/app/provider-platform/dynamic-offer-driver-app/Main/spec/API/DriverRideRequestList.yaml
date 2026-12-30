@@ -1,0 +1,77 @@
+imports:
+  Currency: Kernel.Types.Common
+  Meters: Kernel.Types.Common
+  Seconds: Kernel.Types.Common
+  HighPrecMoney: Kernel.Types.Common
+  SearchRequestForDriver: Domain.Types.SearchRequestForDriver
+  ServiceTierType: Domain.Types.Common
+  TripCategory: Domain.Types.Trip
+
+module: DriverRideRequestList
+
+# Driver-app endpoint: the ride requests THIS driver (from the token) received, newest first. A
+# request is in the window when it was sent at or after `from` and before `to`; the window is at
+# most 30 days, and `from` at most 90 days old. An auto-accept that failed is left out, because the
+# driver never saw it. Read from ClickHouse, so a new request or answer
+# shows up after a short delay.
+apis:
+  - GET:
+      endpoint: /driver/rideRequests/list
+      auth: TokenAuth PROVIDER_TYPE
+      mandatoryQuery:
+        - from: UTCTime
+        - to: UTCTime
+      query:
+        # 1 to 100, 20 when omitted.
+        - limit: Int
+        # Requests to skip, 0 when omitted.
+        - offset: Int
+      response:
+        type: DriverRideRequestListResp
+
+types:
+  DriverRideRequestListResp:
+    - recordType: NewType
+    - requests: "[RideRequestEntity]"
+
+  RideRequestStatus:
+    # WITHDRAWN: another driver took it or the customer cancelled. PENDING: no answer yet, sent in
+    # the last 10 minutes. EXPIRED: no answer, sent before that.
+    - enum: "ACCEPTED, REJECTED, WITHDRAWN, PENDING, EXPIRED"
+
+  # Every Maybe field is empty when ClickHouse has no value for it.
+  RideRequestEntity:
+    - id: Id SearchRequestForDriver
+    - status: RideRequestStatus
+    # True for a WITHDRAWN request that was taken back while the app still kept it hidden, so the
+    # driver never saw it. A request the app dropped for another reason is not marked.
+    - notShown: Bool
+    - sentAt: UTCTime
+    - tripDistance: Maybe Meters
+    - tripDuration: Maybe Seconds
+    - distanceToPickup: Maybe Meters
+    # The full fare, before commission, payment charges and tax. The request popup shows the fare
+    # after them, so don't label this as the fare the driver was offered.
+    - baseFare: Maybe HighPrecMoney
+    - currency: Maybe Currency
+    - vehicleServiceTier: Maybe ServiceTierType
+    - vehicleServiceTierName: "Maybe !Text" # as configured for the city, not translated
+    - middleStopCount: Maybe Int
+    # The tolls are empty when the request popup shows none: for autos and bikes, for rental,
+    # intercity and ambulance trips, and when the vehicle or trip type is unknown.
+    - tollCharges: Maybe HighPrecMoney
+    - tollNames: "Maybe [!Text]"
+    - tripCategory: Maybe TripCategory
+    - roundTrip: Maybe Bool
+    - returnTime: Maybe UTCTime
+    - isScheduled: Maybe Bool
+    - specialLocationTag: "Maybe !Text"
+    - pickup: Maybe RideRequestLocation
+    - drop: Maybe RideRequestLocation
+
+  # For a request that wasn't accepted, address is made of area and city only.
+  RideRequestLocation:
+    # The address parts joined with commas.
+    - address: "Maybe !Text"
+    - area: "Maybe !Text"
+    - city: "Maybe !Text"

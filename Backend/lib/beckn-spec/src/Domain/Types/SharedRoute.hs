@@ -83,6 +83,12 @@ perSeatKey isSharedRun key transactionId = if isSharedRun then key <> ":" <> tra
 seatLeftCancellationReason :: Text
 seatLeftCancellationReason = "SHARED_RUN_SEAT_LEFT"
 
+-- | The cancellation reason a rider platform gives on the Beckn cancel of a run it drops to send again (another vehicle,
+-- changed stops, a trip restored): its seats end for replacements that follow, so no rider is told of a cancellation;
+-- each replacement names the seat it supersedes, and the rider's app follows it there.
+runReplacedCancellationReason :: Text
+runReplacedCancellationReason = "SHARED_RUN_REPLACED"
+
 sharedRunKey :: Text -> Text -> Day -> Text
 sharedRunKey routeCode tripId day =
   UUID.toText . UUIDV5.generateNamed UUID.nil . BS.unpack . TE.encodeUtf8 $

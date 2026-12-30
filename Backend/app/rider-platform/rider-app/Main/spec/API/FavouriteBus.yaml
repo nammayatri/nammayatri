@@ -1,6 +1,7 @@
 imports:
   Text: Data.Text
   APISuccess: Kernel.Types.APISuccess
+  ServiceTierType: BecknV2.FRFS.Enums
 
 module: FavouriteBus
 
@@ -13,6 +14,7 @@ types:
     riderGeoHash: "Maybe Text"
     reminderWindowMins: "Maybe Int"
     notifyOnce: "Maybe Bool"
+    serviceTiers: "Maybe [ServiceTierType]"
 
   FavouriteBusAPIEntity:
     routeCode: "!Text"
@@ -22,6 +24,8 @@ types:
     riderGeoHash: "Maybe !Text"
     reminderWindowMins: Int
     notifyOnce: Bool
+    notifyOnceDate: "Maybe UTCTime"
+    serviceTiers: "[ServiceTierType]"
 
   FavouriteBusListRes:
     list: "[FavouriteBusAPIEntity]"

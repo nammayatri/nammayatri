@@ -166,6 +166,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.DriverCoins.Types
 import qualified Lib.DriverCoins.Types as DCT
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
@@ -630,8 +631,8 @@ data RideAssignedNotificationData = RideAssignedNotificationData
   }
   deriving (Generic, ToJSON, Show)
 
--- | What the driver collects from the customer and from the booth on a cash ride whose fixed-price offer
--- discount is paid by hand, shown to the driver as an overlay when the ride is assigned.
+-- | What the driver collects from the customer and gets for the discount on a cash ride whose fixed-price offer
+-- has a discount, shown to the driver as an overlay when the ride is assigned.
 data OfferFareSplit = OfferFareSplit
   { title :: TranslatedText,
     subtitle :: TranslatedText,
@@ -639,6 +640,7 @@ data OfferFareSplit = OfferFareSplit
     customerLabel :: TranslatedText,
     boothAmount :: HighPrecMoney,
     boothLabel :: TranslatedText,
+    redemptionMethod :: DOffer.DriverRedemptionMethod,
     currency :: Currency
   }
   deriving (Generic, ToJSON, Show)

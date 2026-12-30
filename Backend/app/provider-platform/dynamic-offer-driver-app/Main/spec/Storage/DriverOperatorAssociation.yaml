@@ -27,6 +27,31 @@ DriverOperatorAssociation:
     driverId: text
 
   queries:
+    existsByDriverId:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - driverId
+          - isActive
+          - gt:
+              - associatedTill: (Just _now)|CIM
+    existsByDriverIdAndOperatorId:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - driverId
+          - operatorId
+          - isActive
+          - gt:
+              - associatedTill: (Just _now)|CIM
+    existsActiveByOperatorId:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - operatorId
+          - isActive: True|CB
+          - gt:
+              - associatedTill: (Just _now)|CIM
     deleteById:
       kvFunction: deleteWithKV
       where: id

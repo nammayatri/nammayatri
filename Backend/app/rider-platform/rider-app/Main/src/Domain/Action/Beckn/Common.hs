@@ -29,6 +29,8 @@ import Control.Monad.Extra (mapMaybeM)
 import Data.Either.Extra (eitherToMaybe)
 import qualified Data.Geohash as Geohash
 import qualified Data.HashMap.Strict as HM
+import Data.List (sortOn)
+import Data.Ord (Down (..))
 import qualified Data.Text as Text
 import Data.Time hiding (getCurrentTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
@@ -66,7 +68,7 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
-import qualified Domain.Types.SearchRequest as Fields
+import Domain.Types.SharedRoute (runReplacedCancellationReason)
 import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DV
@@ -108,6 +110,7 @@ import qualified Lib.Payment.Domain.Action as Payout
 import qualified Lib.Payment.Domain.Types.Common as DLP
 import qualified Lib.Payment.Domain.Types.PayoutOrder as Fields
 import Lib.SessionizerMetrics.Types.Event
+import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Tools.DebugLog as LYDL
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
@@ -118,6 +121,7 @@ import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
+import qualified SharedLogic.AcUpgradeLock as AcUpgradeLock
 import qualified SharedLogic.BehaviourManagement.CustomerCancellationRate as CCR
 import SharedLogic.Booking
 import qualified SharedLogic.CallBPP as CallBPP
@@ -132,6 +136,7 @@ import qualified SharedLogic.Insurance as SI
 import qualified SharedLogic.MerchantConfig as SMC
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import qualified SharedLogic.Offer as SOffer
+import SharedLogic.OneShotAssignTimer (OneShotTimerFlow, oneShotStepTimer, timeOneShotStep)
 import SharedLogic.Payment as SPayment
 import SharedLogic.PayoutStatusCheck (afterPayoutOrderCreated)
 import qualified SharedLogic.Person as SLP
@@ -176,7 +181,6 @@ import qualified Storage.Queries.QueriesExtra.RideLite as QRideLite
 import qualified Storage.Queries.RecentLocation as SQRL
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideExtra as QERIDE
-import qualified Storage.Queries.SearchRequest as QSearchRequest
 import System.Random (randomRIO)
 import Tools.Constants
 import Tools.Error
@@ -217,6 +221,8 @@ data BookingDetails = BookingDetails
     isTierUpgrade :: Bool,
     assignedServiceTierName :: Maybe Text,
     betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | The fee the provider says this driver can turn the AC on for (AC_UPGRADE_DETAILS); Nothing when it can't.
+    offeredAcUpgradeCharge :: Maybe HighPrecMoney,
     -- | Driver's per-person Twilio call identity (DRIVER_CALL_IDENTITY tag); Nothing for older BPPs.
     driverCallIdentity :: Maybe Text
   }
@@ -237,6 +243,9 @@ data RideAssignedReq = RideAssignedReq
     driverTrackingUrl :: Maybe BaseUrl,
     isSafetyPlus :: Bool,
     isScheduledRideActivated :: Bool,
+    -- | The BPP assigned the driver to a scheduled ride it holds UPCOMING (its SCHEDULED_RIDE_ASSIGNED), to be
+    -- activated by it before the pickup; False for a ride the driver is on their way to now.
+    isUpcoming :: Bool,
     bppInvoiceProviderFields :: QRBE.BPPInvoiceProviderFields
   }
 
@@ -270,7 +279,9 @@ data ValidatedRideAssignedReq = ValidatedRideAssignedReq
     -- corresponding writes here must be skipped. False on every Beckn path.
     bookingPrePersisted :: Bool,
     -- | The BPP activated this scheduled ride (its ride is NEW), so it is no longer upcoming.
-    isScheduledRideActivated :: Bool
+    isScheduledRideActivated :: Bool,
+    -- | The BPP holds the ride UPCOMING until it activates it (see 'RideAssignedReq').
+    isUpcoming :: Bool
   }
   deriving stock (Generic)
 
@@ -387,14 +398,14 @@ data ValidatedDriverArrivedReq = ValidatedDriverArrivedReq
     booking :: DRB.Booking
   }
 
-buildRide :: (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r, HasFlowEnv m r '["version" ::: DeploymentVersion], HasFlowEnv m r '["isMetroTestTransaction" ::: Bool], HasFlowEnv m r '["cloudType" ::: Maybe CloudType]) => ValidatedRideAssignedReq -> Maybe DMerchant.Merchant -> UTCTime -> DRide.RideStatus -> m DRide.Ride
+buildRide :: (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r, HasFlowEnv m r '["version" ::: DeploymentVersion], HasFlowEnv m r '["isMetroTestTransaction" ::: Bool], HasFlowEnv m r '["cloudType" ::: Maybe CloudType], OneShotTimerFlow m r) => ValidatedRideAssignedReq -> Maybe DMerchant.Merchant -> UTCTime -> DRide.RideStatus -> m DRide.Ride
 buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
   let BookingDetails {..} = bookingDetails
   guid <- generateGUID
   shortId <- generateShortId
   deploymentVersion <- asks (.version)
-  driverPhoneNumber <- mapM encrypt (Just bookingDetails.driverMobileNumber)
-  driverAlternateNumber <- mapM encrypt bookingDetails.driverAlternatePhoneNumber
+  driverPhoneNumber <- timeOneShotStep req.bookingPrePersisted "rideAssigned.buildRide.encryptPhone" $ mapM encrypt (Just bookingDetails.driverMobileNumber)
+  driverAlternateNumber <- timeOneShotStep req.bookingPrePersisted "rideAssigned.buildRide.encryptAlternatePhone" $ mapM encrypt bookingDetails.driverAlternatePhoneNumber
   let fromLocation = booking.fromLocation
       (toLocation, stops) = case booking.bookingDetails of
         DRB.OneWayDetails details -> (Just details.toLocation, DRB.ownStops booking.tripCategory details.stops)
@@ -413,6 +424,8 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
       allowedEditPickupLocationAttempts = Just $ maybe 0 (.numOfAllowedEditPickupLocationAttemptsThreshold) mbMerchant
       onlinePayment = SPayment.isOnlinePayment mbMerchant booking
   mfuPattern <- fromMaybeM (MerchantDoesNotExist ("BuildRide merchant:" <> booking.merchantId.getId)) (fmap DMerchant.mediaFileUrlPattern mbMerchant)
+  -- The rider sees the AC offer only where the city allows AC upgrades.
+  acUpgradeOffer <- acUpgradeOfferFor booking offeredAcUpgradeCharge
   let fileUrl =
         ( mfuPattern
             & Text.replace "<DOMAIN>" "driver/photo"
@@ -421,8 +434,8 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
           <$> bookingDetails.driverImage
   isMetroTestTransaction <- asks (.isMetroTestTransaction)
   cloudType <- asks (.cloudType)
-  mbSafetySettings <- QSafetySettings.findByPersonId (cast booking.riderId)
-  enableOtpLessRide <- Just <$> SLP.isOtpLessRide booking (mbSafetySettings >>= (.enableOtpLessRide))
+  mbSafetySettings <- timeOneShotStep req.bookingPrePersisted "rideAssigned.buildRide.safetySettings" $ QSafetySettings.findByPersonId (cast booking.riderId)
+  enableOtpLessRide <- timeOneShotStep req.bookingPrePersisted "rideAssigned.buildRide.otpLessRideConfig" $ Just <$> SLP.isOtpLessRide booking (mbSafetySettings >>= (.enableOtpLessRide))
   return
     DRide.Ride
       { id = guid,
@@ -504,6 +517,8 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         sosId = Nothing,
         isTierUpgrade = Just isTierUpgrade,
         assignedServiceTierName = assignedServiceTierName,
+        acUpgradeOffer,
+        acUpgradeCharge = Nothing,
         rideTags = Nothing,
         -- Collect-payment snapshot: set only by RIDE_FARE_UPDATED during the ride.
         collectedFare = Nothing,
@@ -512,6 +527,14 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         collectedFareDiscount = Nothing,
         ..
       }
+
+-- | The AC offer the rider sees: the provider's, only where the city allows AC upgrades.
+acUpgradeOfferFor :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DRB.Booking -> Maybe HighPrecMoney -> m (Maybe HighPrecMoney)
+acUpgradeOfferFor booking = \case
+  Nothing -> pure Nothing
+  Just charge -> do
+    mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+    pure $ if (mbRiderConfig >>= (.enableAcUpgrade)) == Just True then Just charge else Nothing
 
 rideAssignedReqHandler ::
   ( HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
@@ -535,7 +558,8 @@ rideAssignedReqHandler ::
     HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
     HasField "blackListedJobs" r [Text],
     FinanceBeamFlow.BeamFlow m r,
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    OneShotTimerFlow m r
   ) =>
   ValidatedRideAssignedReq ->
   m ()
@@ -560,19 +584,25 @@ rideAssignedReqHandler req = do
             DRB.issuedByTaxNo = bppInfo.issuedByTaxNo <|> req.booking.issuedByTaxNo,
             DRB.issuedByLogoUrl = bppInfo.issuedByLogoUrl <|> req.booking.issuedByLogoUrl
           }
-  mbMerchant <- CQM.findById booking.merchantId
+  mbMerchant <- timeOneShotStep req.bookingPrePersisted "rideAssigned.readMerchant" $ CQM.findById booking.merchantId
   now <- getCurrentTime
-  let rideStatus = case mbMerchant of
-        _ | req.isScheduledRideActivated -> DRide.NEW
-        Just merchant | (maybe True not booking.isMultimodalSearch) && diffUTCTime booking.startTime now > merchant.scheduleRideBufferTime -> DRide.UPCOMING
-        _ -> DRide.NEW
+  -- the ride is as the BPP holds it: upcoming until the BPP activates it (its scheduled ride buffer before the pickup,
+  -- a clock kept there alone), NEW from the activation on
+  let rideStatus
+        | req.isScheduledRideActivated = DRide.NEW
+        | req.isUpcoming = DRide.UPCOMING
+        | otherwise = DRide.NEW
   -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own.
   -- A run's assignment reaches every seat once per callback, and the driver platform can send two at once (scheduled,
-  -- then activated): a seat's ride is looked up and made under a lock of the seat's own on the BPP ride, so the second
+  -- then activated): a seat's ride is looked up and made under a lock of the seat's own, so the second
   -- finds the first's ride and updates it instead of making another. A plain booking is handled as it always was.
-  withSeatRideLock booking bppRideId $ do
-    mbRide <- listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
+  withSeatRideLock booking $ do
+    bookingRides <- timeOneShotStep req.bookingPrePersisted "rideAssigned.findExistingRide" $ QRide.findAllByRBId booking.id
+    let mbRide = find ((== bppRideId) . (.bppRideId)) bookingRides
+    -- the seat may have ended while this waited for the lock (Trips.cancelUnservedSeats): it is not brought back
+    seatEnded <- if Trip.hasSharedRouteTrip booking.tripCategory then maybe False ((`elem` DRB.terminalBookingStatus) . (.status)) <$> QRB.findById booking.id else pure False
     case mbRide of
+      _ | seatEnded -> logInfo $ "seat " <> booking.id.getId <> " has ended, assignment ignored"
       -- a shared-route seat that already holds this assignment: a repeat of the run's callback that passed the seat filter
       -- before the first one made the ride (the filter reads outside this lock). Only the activation moves the ride on.
       Just ride
@@ -581,6 +611,14 @@ rideAssignedReqHandler req = do
         | otherwise -> do
           QERIDE.updateStatus ride.id rideStatus
           QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
+          -- A scheduled ride is assigned as UPCOMING, usually too early for the AC offer: it comes with the activation.
+          mbAcUpgradeOffer <- acUpgradeOfferFor booking offeredAcUpgradeCharge
+          whenJust mbAcUpgradeOffer $ \offer ->
+            -- Only an offer: failing to save it must not fail the assignment.
+            void . withTryCatch "rideAssigned:saveAcUpgradeOffer" . AcUpgradeLock.withAcUpgradeLock booking.id $ do
+              rideNow <- QRide.findById ride.id
+              -- A ride that already has the AC fee isn't offered it again.
+              when (maybe False (isNothing . (.acUpgradeCharge)) rideNow) $ QRide.updateAcUpgradeById (Just offer) Nothing ride.id
           -- a real driver is assigned: close any silent reallocation window for this rider
           SilentRealloc.clearSilentReallocation booking.riderId
           unless isInitiatedByCronJob $ do
@@ -588,10 +626,17 @@ rideAssignedReqHandler req = do
             when req.isDriverBirthDay $
               Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
           withLongRetry $ CallBPP.callTrack booking ride
-      Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
+      Nothing -> do
+        -- A fleet owner's reassignment comes as a new ride, with no reallocation callback: an AC fee the last driver
+        -- agreed to goes with them, as it does on the provider side.
+        let ridesWithAcFee = filter (isJust . (.acUpgradeCharge)) bookingRides
+        bookingForRide <- case sortOn (Down . (.createdAt)) ridesWithAcFee of
+          (lastRide : _) | booking.isAirConditioned == Just True -> AcUpgradeLock.dropAcUpgradeOnReallocation booking lastRide
+          _ -> pure booking
+        assignRideUpdate (req & field' @"booking" .~ bookingForRide) mbMerchant rideStatus now
   where
     notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
-      rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
+      rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
       forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
     assignRideUpdate ::
       ( HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
@@ -614,7 +659,8 @@ rideAssignedReqHandler req = do
         HasFlowEnv m r '["isMetroTestTransaction" ::: Bool],
         HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl],
         HasField "blackListedJobs" r [Text],
-        FinanceBeamFlow.BeamFlow m r
+        FinanceBeamFlow.BeamFlow m r,
+        OneShotTimerFlow m r
       ) =>
       ValidatedRideAssignedReq ->
       Maybe DMerchant.Merchant ->
@@ -623,7 +669,7 @@ rideAssignedReqHandler req = do
       m ()
     assignRideUpdate req'@ValidatedRideAssignedReq {..} mbMerchant rideStatus now = do
       let BookingDetails {..} = req'.bookingDetails
-      ride <- buildRide req' mbMerchant now rideStatus
+      ride <- timeOneShotStep req'.bookingPrePersisted "rideAssigned.buildRide" $ buildRide req' mbMerchant now rideStatus
       -- One-shot runs this handler synchronously inside the BPP's callback — the BPP
       -- holds the connection (and its retry timer) until we answer, so every inline
       -- second here back-pressures the whole assignment path. Post-ride side effects
@@ -647,11 +693,11 @@ rideAssignedReqHandler req = do
       mbBookingOfferEntity <-
         if isNothing booking.selectedOfferId
           then pure Nothing
-          else QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
+          else timeOneShotStep req'.bookingPrePersisted "rideAssigned.readOffer" $ QOfferEntity.findByEntityIdAndEntityType booking.id.getId DOfferEntity.BOOKING
       -- The fare Charge: hold the estimated lines; online, authorize the shortfall on the saved card
       -- (SharedLogic.RiderPayment.Purpose.RideFare). A card the gateway will not capture cancels the booking.
       estimatedBreakups <- traverse (buildFareBreakupV2 booking.id.getId DFareBreakup.BOOKING) (fromMaybe [] req'.fareBreakups)
-      riderPerson <- QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+      riderPerson <- timeOneShotStep req'.bookingPrePersisted "rideAssigned.readPerson" $ QP.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
       let fareAssign =
             RideFare.authorizeAtAssign
               RideFare.AssignInput
@@ -668,7 +714,7 @@ rideAssignedReqHandler req = do
         Just _ -> fareAssign
         -- Cash: ~15 serial ledger/invoice DB ops whose failure was already swallowed inline, so forking loses nothing.
         Nothing -> deferPostAssignmentWork "assign:cashRideLedger" fareAssign
-      triggerRideCreatedEvent RideEventData {ride = ride, personId = booking.riderId, merchantId = booking.merchantId}
+      timeOneShotStep req'.bookingPrePersisted "rideAssigned.rideCreatedEvent" $ triggerRideCreatedEvent RideEventData {ride = ride, personId = booking.riderId, merchantId = booking.merchantId}
       fork "event_tracking: driver_assigned" $
         ET.trackEvent booking.merchantId booking.merchantOperatingCityId (ET.DriverAssigned (getId booking.riderId))
       let category = case booking.specialLocationTag of
@@ -679,7 +725,7 @@ rideAssignedReqHandler req = do
       -- goes through QRB.updateStatus — the only writer of the ACBL active-booking
       -- cache that getBookingList serves active rides from. Register it directly.
       if req'.bookingPrePersisted
-        then QRB.addActiveBookingAvailableInCache booking.riderId booking.id
+        then timeOneShotStep req'.bookingPrePersisted "rideAssigned.activeBookingCache" $ QRB.addActiveBookingAvailableInCacheTimed (oneShotStepTimer req'.bookingPrePersisted "rideAssigned.activeBookingCache") booking.riderId booking.id
         else QRB.updateStatus booking.riderId booking.id DRB.TRIP_ASSIGNED
       -- "find a better driver" rollout gate: rolled once per booking at assignment time and
       -- never re-rolled (Domain.Action.UI.BetterDriverSearch enforces the persisted value).
@@ -694,7 +740,7 @@ rideAssignedReqHandler req = do
         if isBetterDriverSwap || booking.isScheduled
           then pure False
           else do
-            riderConfigForBetterDriverSearch <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+            riderConfigForBetterDriverSearch <- timeOneShotStep req'.bookingPrePersisted "rideAssigned.readRiderConfig" $ getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
             let mbEnabledProbability = case riderConfigForBetterDriverSearch of
                   Just riderConfig'
                     | riderConfig'.betterDriverSearchEnabled == Just True,
@@ -706,10 +752,10 @@ rideAssignedReqHandler req = do
               Just probability -> do
                 draw <- randomRIO (0 :: Double, 1)
                 pure (draw < probability)
-      QRBE.updateEligibleForBetterDriverSearch booking.id eligibleForBetterDriverSearch now
-      whenJust betterDriverAbortRadiusMeters $ \radius -> QRBE.updateBetterDriverAbortRadiusMeters booking.id radius.getMeters
-      QRide.createRide ride
-      QPFS.clearCache booking.riderId
+      timeOneShotStep req'.bookingPrePersisted "rideAssigned.saveBetterDriverFlag" $ QRBE.updateEligibleForBetterDriverSearch booking.id eligibleForBetterDriverSearch now
+      whenJust betterDriverAbortRadiusMeters $ \radius -> timeOneShotStep req'.bookingPrePersisted "rideAssigned.saveAbortRadius" $ QRBE.updateBetterDriverAbortRadiusMeters booking.id radius.getMeters
+      timeOneShotStep req'.bookingPrePersisted "rideAssigned.insertRide" $ QRide.createRideTimed (oneShotStepTimer req'.bookingPrePersisted "rideAssigned.insertRide") ride
+      timeOneShotStep req'.bookingPrePersisted "rideAssigned.clearFlowStatus" $ QPFS.clearCache booking.riderId
       fork "Increment assigned count for customer cancellation rate" $ do
         windowSize <- CCR.getWindowSize booking.merchantOperatingCityId
         void $ CCR.incrementAssignedCount booking.riderId windowSize
@@ -824,7 +870,7 @@ rideStartedReqHandler ValidatedRideStartedReq {..} = withSeatRideOnce booking ri
   QPFS.clearCache booking.riderId
   when (updRideForStartReq.isInsured) $ fork "create insurance" $ SI.createInsurance updRideForStartReq
   now <- getCurrentTime
-  rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.START_TIME}) Nothing
+  rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.START_TIME}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updRideForStartReq (fromMaybe now rideStartTime))
   person <- QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
@@ -1079,7 +1125,7 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
       QRB.updateStatus booking.riderId booking.id DRB.COMPLETED
       QBPL.makeAllInactiveByBookingId booking.id
   now <- getCurrentTime
-  rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.END_TIME}) Nothing
+  rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.END_TIME}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updRide (fromMaybe now rideEndTime))
   recordPayment
   QRide.updateMultiple updRide.id updRide
@@ -1103,8 +1149,12 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
       hasJourneys <- SLJourney.hasAssignedJourneys person.id
       when hasJourneys $
         IJ.withJourneyEvalIdempotency IJ.RiderActor ride.id.getId $ do
-          mbSearchRequest <- B.runInReplica $ QSearchRequest.findById (Id booking.transactionId)
-          let earningsDelta = roundToIntegral totalFare.amount
+          -- search_request / estimate are not kept in Postgres after booking.
+          -- pickupArea is the Area string copied onto the booking at confirm.
+          let mbArea = booking.pickupArea >>= readMaybe . Text.unpack
+              mbPickupSpecialLocationId = mbArea >>= SL.pickupSpecialZoneIdFromArea
+              mbDropSpecialLocationId = mbArea >>= SL.dropSpecialZoneIdFromArea
+              earningsDelta = roundToIntegral totalFare.amount
               distanceDelta = maybe 0 (getMeters . distanceToMeters) updRide.chargeableDistance
               rideTimeDelta =
                 fromMaybe 0 $
@@ -1129,8 +1179,8 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
                 booking.merchantId
                 booking.merchantOperatingCityId
                 riderConfig.timeDiffFromUtc
-                (mbSearchRequest >>= (.fromSpecialLocationId))
-                (mbSearchRequest >>= (.toSpecialLocationId))
+                mbPickupSpecialLocationId
+                mbDropSpecialLocationId
                 timeBoundReferenceUtc
                 rideDeltas
   -- The tip rides in on the Beckn quote breakup as BUYER_ADDITIONAL_AMOUNT — the BPP emits that line
@@ -1435,9 +1485,8 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
       case mbRide of
         Just ride -> do
           now <- getCurrentTime
-          mbCallStatus <- QCallStatus.findOneByRideId (Just $ ride.id.getId)
-          let callAtemptByDriver = isJust mbCallStatus
-              currentTime = floor $ utcTimeToPOSIXSeconds now
+          callAtemptByDriver <- QCallStatus.existsByRideId (Just ride.id)
+          let currentTime = floor $ utcTimeToPOSIXSeconds now
               rideCreatedTime = floor $ utcTimeToPOSIXSeconds ride.createdAt
               bookingCreatedTime = floor $ utcTimeToPOSIXSeconds booking.createdAt
               driverArrivalTime = floor . utcTimeToPOSIXSeconds <$> ride.driverArrivalTime
@@ -1486,7 +1535,11 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
     else
       if isJust booking.supersededByBookingId
         then logInfo $ "Skipping cancel push for booking " <> booking.id.getId <> ": swapped out for a closer driver"
-        else Notify.notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParties
+        else -- a seat on a shared run dropped to be sent again: the seat replacing it follows and names this one
+
+          if mbReasonCode == Just runReplacedCancellationReason
+            then logInfo $ "Skipping cancel push for booking " <> booking.id.getId <> ": its shared run is replaced, the seat superseding it follows"
+            else Notify.notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParties
   when (booking.isDashboardRequest == Just True && riderConfig.autoSendBookingDetailsViaWhatsapp == Just True) $ do
     fork "Sending Dashboard Cancelled Ride Message" $ do
       sendBookingCancelledMessageViaWhatsapp booking.riderId riderConfig
@@ -1560,17 +1613,27 @@ validateRideAssignedReq RideAssignedReq {..} = do
       >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
   mbMerchant <- CQM.findById bookingRaw.merchantId
   isValueAddNP <- CQVAN.isValueAddNP bookingRaw.providerId
+  -- the BPP holds this ride upcoming, so the booking is a scheduled ride whatever its on_search said (a search its
+  -- provider answered without the pickup window, or answered after confirm): the booking follows the BPP, so the
+  -- activation to come is accepted (isAssignable) and the booking is read as scheduled from here on
+  bookingRaw' <-
+    if isUpcoming && not bookingRaw.isScheduled
+      then do
+        logInfo $ "booking " <> bookingRaw.id.getId <> " assigned as upcoming though not marked scheduled: marked now"
+        QRB.updateIsScheduled bookingRaw.id True
+        pure bookingRaw {DRB.isScheduled = True}
+      else pure bookingRaw
   -- Dynamic ad-hoc reallocation re-prices per driver, so the payment intent / ledger below bill the new
   -- driver's fare. Scheduled keeps the fare the rider already agreed to, and a non-value-add BPP reaches
   -- AWAITING_REASSIGNMENT through generic ONDC reallocation, which must not re-price either. A shared-route seat keeps
   -- its own fare too: the fare on the run's assignment is the run's, the driver's, not any seat's.
-  let repricedOnReassignment = isValueAddNP && not bookingRaw.isScheduled && not (Trip.hasSharedRouteTrip bookingRaw.tripCategory) && bookingRaw.status == DRB.AWAITING_REASSIGNMENT
+  let repricedOnReassignment = isValueAddNP && not bookingRaw'.isScheduled && not (Trip.hasSharedRouteTrip bookingRaw'.tripCategory) && bookingRaw'.status == DRB.AWAITING_REASSIGNMENT
   booking <- case mbUpdatedFare of
     Just updatedFare
-      | repricedOnReassignment && updatedFare.amount /= bookingRaw.estimatedFare.amount -> do
-        QRB.updateEstimatedFare bookingRaw.id updatedFare.amount
-        pure bookingRaw {DRB.estimatedFare = updatedFare, DRB.estimatedTotalFare = updatedFare}
-    _ -> pure bookingRaw
+      | repricedOnReassignment && updatedFare.amount /= bookingRaw'.estimatedFare.amount -> do
+        QRB.updateEstimatedFare bookingRaw'.id updatedFare.amount
+        pure bookingRaw' {DRB.estimatedFare = updatedFare, DRB.estimatedTotalFare = updatedFare}
+    _ -> pure bookingRaw'
   let isSynchronousOnUpdateProcessing =
         isValueAddNP
           && case booking.tripCategory of
@@ -2035,14 +2098,15 @@ updateAndNotifyDriverArrivalStatus booking ride newStatus =
 driverArrivalStatusLockKey :: Text -> Text
 driverArrivalStatusLockKey rideId = "Ride:DriverArrivalStatus:Lock:" <> rideId
 
--- | A shared-route seat's ride on a BPP ride is looked up and made under this lock ('rideAssignedReqHandler').
-seatRideLockKey :: Id DRB.Booking -> Id DRide.BPPRide -> Text
-seatRideLockKey bookingId bppRideId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId <> ":" <> bppRideId.getId
+-- | A shared-route seat's ride is looked up and made under this lock ('rideAssignedReqHandler'), and a seat no driver came
+-- for is cancelled under it (Trips.cancelUnservedSeats), which knows no BPP ride: it is the seat's alone.
+seatRideLockKey :: Id DRB.Booking -> Text
+seatRideLockKey bookingId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId
 
 -- | Runs the action under the seat's ride lock when the booking is a shared-route seat, otherwise as it is.
-withSeatRideLock :: (MonadFlow m, CacheFlow m r) => DRB.Booking -> Id DRide.BPPRide -> m a -> m a
-withSeatRideLock booking bppRideId action
-  | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id bppRideId) 60 50000 action
+withSeatRideLock :: (MonadFlow m, CacheFlow m r) => DRB.Booking -> m a -> m a
+withSeatRideLock booking action
+  | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id) 60 50000 action
   | otherwise = action
 
 -- | Under the seat's ride lock, runs the action once per step ("start", "complete") for a shared-route seat: a run's
@@ -2053,7 +2117,7 @@ withSeatRideLock booking bppRideId action
 -- status is one for which it is no longer valid (`isStale`). What a skipped repeat still has to record is `onRepeat`.
 withSeatRideOnce :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> DRide.Ride -> Text -> (DRide.RideStatus -> Bool) -> m () -> (DRide.Ride -> m ()) -> m ()
 withSeatRideOnce booking ride step isStale onRepeat action
-  | Trip.hasSharedRouteTrip booking.tripCategory = withSeatRideLock booking ride.bppRideId $ do
+  | Trip.hasSharedRouteTrip booking.tripCategory = withSeatRideLock booking $ do
     let doneKey = seatRideDoneKey step booking.id ride.bppRideId
     done :: Maybe Bool <- Redis.get doneKey
     current <- fromMaybe ride <$> QRide.findById ride.id

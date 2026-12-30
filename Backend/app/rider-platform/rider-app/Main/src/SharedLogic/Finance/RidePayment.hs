@@ -414,13 +414,17 @@ buildRiderFinanceCtx merchantId merchantOpCityId currency isOnline riderId refer
       fromLocationAddress = fromLocationAddress,
       issuedToName = Nothing,
       initialSettlementStatus = Nothing,
+      invoiceIssuedById = Nothing,
       enableWalletGatedTierCheck = False, -- driver-app-only concept; rider-app never reads this field
       buyerCounterpartyId = Nothing
     }
 
+-- | The provider's details, for the invoice only. The provider's merchant id must never become
+--   'merchantId': accounts are looked up by it, so the rider would get a second wallet that the
+--   cashback payout and the dues never read.
 applyBookingProviderFieldsToCtx :: DRB.Booking -> FinanceCtx -> FinanceCtx
 applyBookingProviderFieldsToCtx booking ctx =
-  ctx{FinanceM.merchantId = fromMaybe ctx.merchantId booking.issuedById,
+  ctx{FinanceM.invoiceIssuedById = booking.issuedById <|> ctx.invoiceIssuedById,
       FinanceM.merchantName = booking.issuedByName <|> ctx.merchantName,
       FinanceM.issuedByAddress = booking.issuedByAddress <|> ctx.issuedByAddress,
       FinanceM.supplierName = booking.supplierName <|> ctx.supplierName,
@@ -1116,7 +1120,7 @@ refundLegRefTypes =
     <> concatMap (\taxRef -> map taxRef taxRegimes) [ridePaymentRefRideFareRefundVAT, ridePaymentRefTollRefundVAT, ridePaymentRefParkingRefundVAT, ridePaymentRefCancellationFeeRefundVAT]
 
 getRefundLegEntries :: (BeamFlow.BeamFlow m r) => Text -> m [LE.LedgerEntry]
-getRefundLegEntries rideId = concat <$> mapM (`getEntriesByReference` rideId) refundLegRefTypes
+getRefundLegEntries = getEntriesByReferenceTypes refundLegRefTypes
 
 -- | Total SETTLED refund amount for a ride for one component (base + VAT legs) — the
 --   ledger-driven "already refunded" that the per-component cap check compares against.
@@ -1306,9 +1310,7 @@ findRidePaymentEntries ::
   (BeamFlow.BeamFlow m r) =>
   Text -> -- rideId
   m [LE.LedgerEntry]
-findRidePaymentEntries rideId = do
-  entries <- concat <$> mapM (\refType -> getEntriesByReference refType rideId) allRidePaymentRefTypes
-  pure entries
+findRidePaymentEntries = getEntriesByReferenceTypes allRidePaymentRefTypes
 
 findCashbackPayoutEntries ::
   (BeamFlow.BeamFlow m r) =>

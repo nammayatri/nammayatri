@@ -60,7 +60,6 @@ import Kernel.Prelude
 import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Lib.Finance.Account.Service (findAccountsByCounterparty)
 import qualified Lib.Finance.AccountConfig as Fields
 import qualified Lib.Finance.Balance as FinanceBalance
 import qualified Lib.Finance.Core.Types as Finance
@@ -70,6 +69,7 @@ import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import Lib.Finance.FinanceM (AccountRole (..), FinanceCtx (..), account, runFinance, transfer, transfer_)
 import qualified Lib.Finance.Ledger.Service as Ledger
 import qualified Lib.Finance.Storage.Beam.BeamFlow as BeamFlow
+import qualified Lib.Finance.Storage.Queries.Account as QAccount
 import Lib.Finance.Transfer.Inbound (AmountPortion (..), CreditLeg (..), CreditRecipe (..))
 import qualified SharedLogic.Finance.RidePayment as RidePayment
 import Storage.Beam.Payment ()
@@ -78,9 +78,12 @@ import Storage.Beam.Payment ()
 -- The account
 -- ---------------------------------------------------------------------------
 
--- | The rider's wallet account, if one exists. A rider who never loaded or earned money has none.
-findWalletAccount :: (BeamFlow.BeamFlow m r) => Id DP.Person -> m (Maybe Account)
-findWalletAccount riderId = findAccountsByCounterparty (Just RIDER) (Just riderId.getId) Liability
+-- | The rider's wallet account with this merchant (the rider app's own, never the provider's), if one
+--   exists: the same key 'ensureWalletAccount' creates it under. A rider who never loaded or earned
+--   money has none.
+findWalletAccount :: (BeamFlow.BeamFlow m r) => Id DM.Merchant -> Id DP.Person -> m (Maybe Account)
+findWalletAccount merchantId riderId =
+  QAccount.findByMerchantCounterpartyAndTypeAndSubLedger merchantId.getId (Just RIDER) (Just riderId.getId) Liability Nothing
 
 -- | The rider's wallet account, created when missing. Nothing = the kernel could not resolve it.
 ensureWalletAccount :: (BeamFlow.BeamFlow m r, Finance.HasActorInfo m r) => FinanceCtx -> m (Maybe Account)
@@ -118,9 +121,9 @@ data BalanceView = BalanceView
 
 -- | The wallet as the kernel sees it in the given city (the city's class config applies). A rider
 --   with no account has an all-zero view.
-balanceView :: (BeamFlow.BeamFlow m r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> m BalanceView
-balanceView merchantOpCityId riderId =
-  findWalletAccount riderId >>= \case
+balanceView :: (BeamFlow.BeamFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> m BalanceView
+balanceView merchantId merchantOpCityId riderId =
+  findWalletAccount merchantId riderId >>= \case
     Nothing -> pure (BalanceView 0 0 0 0 False)
     Just acc -> do
       breakdown <- FinanceBalance.getBalanceAmountsWith [] merchantOpCityId.getId acc []
@@ -133,12 +136,12 @@ balanceView merchantOpCityId riderId =
             enforcesMinimum = breakdown.config.enforceMinBalance
           }
 
-availableBalance :: (BeamFlow.BeamFlow m r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> m HighPrecMoney
-availableBalance merchantOpCityId riderId = (.available) <$> balanceView merchantOpCityId riderId
+availableBalance :: (BeamFlow.BeamFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> m HighPrecMoney
+availableBalance merchantId merchantOpCityId riderId = (.available) <$> balanceView merchantId merchantOpCityId riderId
 
 -- | The rider's dues: the negative part of the wallet balance, nothing else.
-dues :: (BeamFlow.BeamFlow m r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> m HighPrecMoney
-dues merchantOpCityId riderId = (.owed) <$> balanceView merchantOpCityId riderId
+dues :: (BeamFlow.BeamFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> m HighPrecMoney
+dues merchantId merchantOpCityId riderId = (.owed) <$> balanceView merchantId merchantOpCityId riderId
 
 -- | A balance below zero by less than half a cent is not dues: the ledger sums fractional lines
 --   (a 6.2 fee cleared by a 6.2 top-up can leave 1.8e-16 behind) and nothing can collect it.
@@ -149,9 +152,9 @@ duesOf ledgerBalance =
 
 -- | The dues that stop the rider from booking, when the wallet class enforces its minimum. Nothing =
 --   the rider may book (no dues, or a city whose rider wallet may stay negative between rides).
-duesBlock :: (BeamFlow.BeamFlow m r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> m (Maybe HighPrecMoney)
-duesBlock merchantOpCityId riderId = do
-  view <- balanceView merchantOpCityId riderId
+duesBlock :: (BeamFlow.BeamFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> m (Maybe HighPrecMoney)
+duesBlock merchantId merchantOpCityId riderId = do
+  view <- balanceView merchantId merchantOpCityId riderId
   pure $ if view.enforcesMinimum && view.owed > 0 then Just view.owed else Nothing
 
 -- | What the dues are made of: the most recent settled debits whose sum covers the negative balance,
@@ -166,12 +169,12 @@ data DuesBreakdown = DuesBreakdown
   }
   deriving (Show, Generic)
 
-duesBreakdown :: (BeamFlow.BeamFlow m r) => Id DMOC.MerchantOperatingCity -> Id DP.Person -> m DuesBreakdown
-duesBreakdown merchantOpCityId riderId =
-  findWalletAccount riderId >>= \case
+duesBreakdown :: (BeamFlow.BeamFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id DP.Person -> m DuesBreakdown
+duesBreakdown merchantId merchantOpCityId riderId =
+  findWalletAccount merchantId riderId >>= \case
     Nothing -> pure (duesBreakdownFrom 0 [])
     Just acc -> do
-      view <- balanceView merchantOpCityId riderId
+      view <- balanceView merchantId merchantOpCityId riderId
       if view.owed <= 0
         then pure (duesBreakdownFrom 0 [])
         else do
@@ -263,8 +266,8 @@ hasCreditFor refType refId = not . null <$> Ledger.getEntriesByReference refType
 -- | The kernel's balance lock on the rider's wallet account: every hold, release and credit of one
 --   rider runs under it, across the API server and the scheduler. A rider with no account yet has
 --   nothing to serialise.
-withRiderWalletLock :: (BeamFlow.BeamFlow m r, CacheFlow m r, MonadFlow m) => Id DP.Person -> m a -> m a
-withRiderWalletLock riderId action =
-  findWalletAccount riderId >>= \case
+withRiderWalletLock :: (BeamFlow.BeamFlow m r, CacheFlow m r, MonadFlow m) => Id DM.Merchant -> Id DP.Person -> m a -> m a
+withRiderWalletLock merchantId riderId action =
+  findWalletAccount merchantId riderId >>= \case
     Nothing -> action
     Just acc -> FinanceBalance.withAccountBalanceLock acc.id 10 action

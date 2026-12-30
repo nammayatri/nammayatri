@@ -78,7 +78,7 @@ checkDriverMembership driverId merchantOpCityId serviceName mbSubscriptionConfig
     Just cfg -> return (Just cfg)
     Nothing -> CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing serviceName
   if maybe False (.enableOffersForMembers) subscriptionConfig
-    then Just . not . null <$> QStclMembership.findByDriverIdAndStatus driverId StclMembership.SUBMITTED
+    then Just <$> QStclMembership.existsByDriverIdAndStatus driverId StclMembership.SUBMITTED
     else return Nothing
 
 applyPseudoClientId :: Maybe Text -> CreateOrderResp -> CreateOrderResp

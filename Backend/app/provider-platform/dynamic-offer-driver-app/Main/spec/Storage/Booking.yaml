@@ -141,6 +141,7 @@ Booking:
     discountAmount: Maybe HighPrecMoney
     fixedPriceIncludedCharges: Maybe [Text]
     fixedPriceRedemptionMethod: Maybe DriverRedemptionMethod
+    selectedOfferId: Maybe Text # The rider's offer, sent at select, so its texts can be fetched before the rider has a booking
     displayBookingId: Maybe Text
     searchTryId: Maybe (Id SearchTry)
     dqDurationToPickup: Maybe Seconds
@@ -317,6 +318,12 @@ Booking:
     bookingType: "'NormalBooking'"
 
   queries:
+    existsByTransactionIdAndStatuses:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - transactionId
+          - in: [status]
     updateEstimatedDistanceAndFare:
       kvFunction: updateOneWithKV
       params: [estimatedFare, estimatedDistance]

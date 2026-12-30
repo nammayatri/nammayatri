@@ -19,3 +19,9 @@ ALTER TABLE atlas_app.recurring_trip ADD COLUMN status text NOT NULL;
 ALTER TABLE atlas_app.recurring_trip ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
 ALTER TABLE atlas_app.recurring_trip ADD COLUMN vehicle_preference text ;
 ALTER TABLE atlas_app.recurring_trip ADD PRIMARY KEY ( id);
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.recurring_trip ADD COLUMN discontinue_reason text ;

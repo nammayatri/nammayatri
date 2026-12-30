@@ -12,7 +12,26 @@
  the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 -}
 
-module Tools.Auth.Common (verifyPerson, cacheVerifiedToken, cacheSeconds, cleanCachedTokens, cleanCachedToken, clearTokenCache, filterActiveTokens, AuthFlow, authTokenCacheKey, tokenActivityCacheKey, checkPasswordExpiry, checkForcedPasswordChange) where
+module Tools.Auth.Common
+  ( verifyPerson,
+    VerifiedSession (..),
+    Rotation (..),
+    currentSuccessor,
+    seedTokenActivity,
+    cacheVerifiedToken,
+    cacheSeconds,
+    cleanCachedTokens,
+    cleanCachedToken,
+    clearTokenCache,
+    filterActiveTokens,
+    AuthFlow,
+    SessionPolicyFlow,
+    authTokenCacheKey,
+    tokenActivityCacheKey,
+    checkPasswordExpiry,
+    checkForcedPasswordChange,
+  )
+where
 
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.RegistrationToken as DR
@@ -22,70 +41,185 @@ import Kernel.Types.App
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import qualified Kernel.Utils.Common as Utils
 import Storage.Beam.BeamFlow
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.RegistrationToken as QR
+import Tools.Auth.SessionPolicy
 import Tools.Error
 
 type AuthFlow m r =
   ( BeamFlow m r,
-    HasFlowEnv m r ["authTokenCacheExpiry" ::: Seconds, "registrationTokenExpiry" ::: Days, "registrationTokenInactivityTimeout" ::: Maybe Seconds],
+    SessionPolicyFlow m r,
+    HasFlowEnv m r '["authTokenCacheExpiry" ::: Seconds]
+  )
+
+-- | What decides whether a session token is still accepted.
+type SessionPolicyFlow m r =
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r ["registrationTokenExpiry" ::: Days, "registrationTokenInactivityTimeout" ::: Maybe Seconds, "dashboardSessionRotation" ::: Maybe SessionRotationConfig],
     HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
   )
+
+-- | A verified session, by the token it holds now. That is not the token the request presented when this request
+-- replaced it, or when the presented one was replaced moments ago: whatever reads or ends the session by token
+-- (its fleet selection, logout) must use this one.
+data VerifiedSession = VerifiedSession
+  { personId :: Id DP.Person,
+    token :: RegToken
+  }
+
+-- | Whether the request can hand a replacement token back to the browser. Only a direct-dashboard request carrying
+-- its token in the @token@ header can ('Tools.Auth.RotatedToken'). A replacement nobody hands back would end the
+-- session once its grace period passes and the browser presents the replaced token again.
+data Rotation = MayRotate | NeverRotate
 
 -- | One token per person: the token resolves to a person id only. Merchant and
 -- city are no longer carried by the token -- they arrive with each request (URL
 -- for direct-dashboard, body/param for the legacy management endpoints) and are
 -- authorized against the person's merchant_access set there.
 --
--- The auth cache now stores just the person id. Entries written by the previous
--- (personId, merchantId, city) format simply fail to decode as an 'Id Person'
--- and fall through to a DB verify -- one extra read per stale entry during
--- rollout, no incorrect result.
+-- Rotation replaces a login's token on its row and keeps the token it replaced ('DR.PreviousToken'). Presented within
+-- the grace period, that previous token stands for the current one. Presented after it, it is a stolen or leaked copy,
+-- or the browser lost the replacement: either way the login ends. Every server sharing the table reads this from the
+-- row, whichever of them rotated the token.
 verifyPerson ::
-  (AuthFlow m r, Redis.HedisFlow m r) =>
+  AuthFlow m r =>
+  Rotation ->
   RegToken ->
-  m (Id DP.Person)
-verifyPerson token = do
+  m VerifiedSession
+verifyPerson rotation presented = do
+  -- Rotated on this server within its grace period: its Redis already names the current token.
+  token <- fromMaybe presented <$> currentSuccessor presented
   key <- authTokenCacheKey token
-  authTokenCacheExpiry <- getSeconds <$> asks (.authTokenCacheExpiry)
-  currentTime <- getCurrentTime
-
-  -- First check if token exists in cache
-  mbPersonId <- getKeyRedis key
-  case mbPersonId of
+  Redis.get key >>= \case
     Just personId -> do
-      -- For cached tokens, check activity in Redis
-      checkTokenActivityInRedis token currentTime
-      return personId
-    Nothing -> do
-      -- For tokens not in cache, verify from DB
-      -- Use catchAny to handle errors and clean up activity keys
-      sr <-
-        catchAny
-          (verifyToken token)
-          ( \e -> do
-              -- Clean up any activity keys if verification fails
-              mbInactivityTimeout <- asks (.registrationTokenInactivityTimeout)
-              whenJust mbInactivityTimeout $ \_ -> do
-                activityKey <- tokenActivityCacheKey token
-                Redis.del activityKey
-              throwM e
-          )
-      let personId = sr.personId
-      checkTokenActivityInRedis token currentTime
-      registrationTokenExpiry <- asks (.registrationTokenExpiry)
-      let tokenExpiresAt = addUTCTime (realToFrac $ daysToSeconds registrationTokenExpiry) sr.createdAt
-      -- Add token back to Redis with fresh expiry
-      cacheVerifiedToken token personId $ cacheSeconds authTokenCacheExpiry (diffUTCTime tokenExpiresAt currentTime)
-      return personId
-  where
-    getKeyRedis :: Redis.HedisFlow m r => Text -> m (Maybe (Id DP.Person))
-    getKeyRedis = Redis.get
+      checkTokenActivity token
+      pure VerifiedSession {personId, token}
+    Nothing -> verifyFromDb rotation presented
 
--- | How long a verified token stays cached: never past the token's own expiry, so the cache cannot
--- accept a token the DB would reject.
+verifyFromDb ::
+  AuthFlow m r =>
+  Rotation ->
+  RegToken ->
+  m VerifiedSession
+verifyFromDb rotation presented = do
+  regToken <- QR.findByTokenOrPrevious presented >>= fromMaybeM (InvalidToken presented)
+  when (regToken.token /= presented) $ previousTokenPresented presented regToken
+  let token = regToken.token
+  unless regToken.enabled $ throwError UserDisabled
+  -- No merchant/city check here: the token is identity-only. Whether the person may act on a given merchant/city is
+  -- decided per request against merchant_access.
+  checkTokenActivity token
+  now <- getCurrentTime
+  registrationTokenExpiry <- asks (.registrationTokenExpiry)
+  mbRotation <- asks (.dashboardSessionRotation)
+  let current = VerifiedSession {personId = regToken.personId, token}
+  case tokenVerdict registrationTokenExpiry mbRotation now regToken of
+    TokenLive deadline -> do
+      authTokenCacheExpiry <- getSeconds <$> asks (.authTokenCacheExpiry)
+      cacheVerifiedToken token regToken.personId $ cacheSeconds authTokenCacheExpiry (diffUTCTime deadline now)
+      pure current
+    TokenDueForRotation
+      | MayRotate <- rotation,
+        Just rotationCfg <- mbRotation -> do
+        successor <- rotateToken rotationCfg regToken
+        pure current {token = successor}
+      -- Not cached, so the next request that can rotate it does.
+      | otherwise -> pure current
+    TokenLifetimeOver -> do
+      endLogin regToken
+      throwError TokenExpired
+    SessionOver -> do
+      endLogin regToken
+      throwError TokenExpired
+
+-- | A request presented the token its login's current one replaced.
+previousTokenPresented :: AuthFlow m r => RegToken -> DR.RegistrationToken -> m ()
+previousTokenPresented presented regToken = do
+  now <- getCurrentTime
+  mbRotation <- asks (.dashboardSessionRotation)
+  case replacedVerdict mbRotation now <$> regToken.previous of
+    Just (ReplacedWithinGrace secondsLeft) -> do
+      -- So this server hands the current token back too ('Tools.Auth.RotatedToken'), whichever server rotated it.
+      rotatedKey <- tokenRotatedKey presented
+      void $ Redis.setNxExpire rotatedKey secondsLeft regToken.token
+    _ -> do
+      logWarning $ "Replaced dashboard token presented after its grace period; ending login " <> regToken.id.getId
+      endLogin regToken
+      throwError $ InvalidToken presented
+
+-- | Replace a login's token. Requests racing on the same token all end up with one replacement: on one server the
+-- first to claim it in Redis wins; across servers, the row says which replacement stands.
+rotateToken ::
+  AuthFlow m r =>
+  SessionRotationConfig ->
+  DR.RegistrationToken ->
+  m RegToken
+rotateToken rotationCfg old = do
+  successor <- generateGUID
+  now <- getCurrentTime
+  let gracePeriod = getSeconds rotationCfg.gracePeriod
+  rotatedKey <- tokenRotatedKey old.token
+  won <- Redis.setNxExpire rotatedKey gracePeriod successor
+  if won
+    then do
+      QR.rotateToken old.token successor now
+      current <- maybe successor (.token) <$> QR.findById old.id
+      when (current /= successor) $ Redis.setExp rotatedKey current gracePeriod
+      seedTokenActivity current
+      cleanCachedToken old.token
+      pure current
+    else awaitRotation (20 :: Int) old.id =<< (Redis.get rotatedKey >>= fromMaybeM (InvalidToken old.token))
+
+-- | The winner of a rotation claim writes the row just after claiming. Wait for it, so that a request that lost the
+-- claim goes on with a token the row already holds.
+awaitRotation :: BeamFlow m r => Int -> Id DR.RegistrationToken -> RegToken -> m RegToken
+awaitRotation attempts rowId successor = do
+  rotated <- maybe True ((== successor) . (.token)) <$> QR.findById rowId
+  if rotated || attempts <= 0
+    then pure successor
+    else do
+      threadDelayMilliSec 50
+      awaitRotation (attempts - 1) rowId successor
+
+-- | End a login: its row, and this server's cache of its token.
+endLogin ::
+  ( BeamFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  DR.RegistrationToken ->
+  m ()
+endLogin regToken = do
+  cleanCachedToken regToken.token
+  QR.deleteById regToken.id
+
+-- | The token that replaced this one on this server, following replacements made within their grace periods.
+currentSuccessor ::
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  RegToken ->
+  m (Maybe RegToken)
+currentSuccessor = followReplacements (3 :: Int) Nothing
+
+followReplacements ::
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  Int ->
+  Maybe RegToken ->
+  RegToken ->
+  m (Maybe RegToken)
+followReplacements 0 found _ = pure found
+followReplacements hops found token = do
+  rotatedKey <- tokenRotatedKey token
+  Redis.get rotatedKey >>= \case
+    Nothing -> pure found
+    Just successor -> followReplacements (hops - 1) (Just successor) successor
+
+-- | How long a verified token stays cached: never past the token's own next deadline, so the cache cannot
+-- accept a token the DB would reject or skip a rotation that is due.
 cacheSeconds :: Int -> NominalDiffTime -> Int
 cacheSeconds authTokenCacheExpiry untilTokenExpires = max 1 $ min authTokenCacheExpiry (floor untilTokenExpires)
 
@@ -111,122 +245,109 @@ authTokenCacheKey ::
   HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text] =>
   RegToken ->
   m Text
-authTokenCacheKey regToken = do
-  authTokenCacheKeyPrefix <- asks (.authTokenCacheKeyPrefix)
-  pure $ authTokenCacheKeyPrefix <> regToken
+authTokenCacheKey = prefixedKey ""
 
 tokenActivityCacheKey ::
   HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text] =>
   RegToken ->
   m Text
-tokenActivityCacheKey regToken = do
-  authTokenCacheKeyPrefix <- asks (.authTokenCacheKeyPrefix)
-  pure $ authTokenCacheKeyPrefix <> "activity:" <> regToken
+tokenActivityCacheKey = prefixedKey "activity:"
 
 tokenRevokedKey ::
   HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text] =>
   RegToken ->
   m Text
-tokenRevokedKey regToken = do
+tokenRevokedKey = prefixedKey "revoked:"
+
+-- | Set when a token is replaced, for its grace period: the token that replaced it.
+tokenRotatedKey ::
+  HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text] =>
+  RegToken ->
+  m Text
+tokenRotatedKey = prefixedKey "rotated:"
+
+prefixedKey ::
+  HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text] =>
+  Text ->
+  RegToken ->
+  m Text
+prefixedKey kind regToken = do
   authTokenCacheKeyPrefix <- asks (.authTokenCacheKeyPrefix)
-  pure $ authTokenCacheKeyPrefix <> "revoked:" <> regToken
+  pure $ authTokenCacheKeyPrefix <> kind <> regToken
 
 -- | Has to outlast any request that read the token from the DB before it was revoked.
 tokenRevokedMarkerSecs :: Int
 tokenRevokedMarkerSecs = 300
 
--- Check if token has been inactive for too long
-checkTokenActivityInRedis ::
-  (AuthFlow m r, Redis.HedisFlow m r) =>
+-- | With an inactivity timeout, each request records when the token was last used, and a token unused for longer
+-- than the timeout ends its session.
+checkTokenActivity ::
+  AuthFlow m r =>
   RegToken ->
-  UTCTime ->
   m ()
-checkTokenActivityInRedis token currentTime = do
+checkTokenActivity token = do
+  now <- getCurrentTime
+  idle <- tokenIdle now token
+  when idle $ do
+    QR.findByToken token >>= traverse_ endLogin
+    cleanCachedToken token
+    throwError TokenExpired
+  seedTokenActivity token
+
+-- | Record that a token is in use now. Nothing to do without an inactivity timeout.
+--
+-- The record outlives the token, so a token left idle is still seen as idle when it comes back.
+seedTokenActivity ::
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r ["registrationTokenExpiry" ::: Days, "registrationTokenInactivityTimeout" ::: Maybe Seconds],
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
+  RegToken ->
+  m ()
+seedTokenActivity token = do
   mbInactivityTimeout <- asks (.registrationTokenInactivityTimeout)
-  -- Skip activity tracking completely when timeout is not configured
-  whenJust mbInactivityTimeout $ \inactivityTimeout -> do
+  whenJust mbInactivityTimeout $ \_ -> do
+    now <- getCurrentTime
+    registrationTokenExpiry <- asks (.registrationTokenExpiry)
     key <- tokenActivityCacheKey token
-    mbLastActivity <- Redis.get key
+    Redis.setExp key now (fromIntegral $ daysToSeconds registrationTokenExpiry + 86400)
 
-    -- Check inactivity timeout with Redis data if we have previous activity
-    whenJust mbLastActivity $ \lastActivity -> do
-      let timeDiff = diffUTCTime currentTime lastActivity
-      when (timeDiff > fromIntegral (getSeconds inactivityTimeout)) $ do
-        -- When token is expired due to inactivity, delete it from database first
-        mbToken <- QR.findByToken token
-        whenJust mbToken $ \regToken ->
-          QR.deleteById regToken.id
-
-        -- Clean up Redis keys (common for both cases)
-        cleanCachedToken token
-        -- Throw token expired error
-        Utils.throwError TokenExpired
-
-    -- Update activity timestamp (happens for both new and existing activities)
-    updateTokenActivityInRedis token currentTime
-
--- Update token activity timestamp in Redis
-updateTokenActivityInRedis ::
-  (AuthFlow m r, Redis.HedisFlow m r) =>
-  RegToken ->
+-- | Whether a token went unused for longer than the inactivity timeout. A token with no record is not idle: each
+-- server keeps its own record, and a token in use on another server has none here yet.
+tokenIdle ::
+  ( Redis.HedisFlow m r,
+    HasFlowEnv m r '["registrationTokenInactivityTimeout" ::: Maybe Seconds],
+    HasFlowEnv m r '["authTokenCacheKeyPrefix" ::: Text]
+  ) =>
   UTCTime ->
-  m ()
-updateTokenActivityInRedis token currentTime = do
-  key <- tokenActivityCacheKey token
-  -- Set activity with a TTL slightly longer than token expiry to ensure cleanup
-  registrationTokenExpiry <- asks (.registrationTokenExpiry)
-  let ttl = daysToSeconds registrationTokenExpiry + 86400 -- Add 1 day buffer
-  Redis.setExp key currentTime (fromIntegral ttl)
-
-verifyToken ::
-  ( BeamFlow m r,
-    HasFlowEnv m r '["registrationTokenExpiry" ::: Days]
-  ) =>
   RegToken ->
-  m DR.RegistrationToken
-verifyToken regToken = do
-  QR.findByToken regToken
-    >>= Utils.fromMaybeM (InvalidToken regToken)
-    >>= validateToken
-
-validateToken ::
-  ( BeamFlow m r,
-    HasFlowEnv m r '["registrationTokenExpiry" ::: Days]
-  ) =>
-  DR.RegistrationToken ->
-  m DR.RegistrationToken
-validateToken sr = do
-  unless (sr.enabled) $ Utils.throwError UserDisabled
-  registrationTokenExpiry <- asks (.registrationTokenExpiry)
-  let nominal = realToFrac . daysToSeconds $ registrationTokenExpiry
-  expired <- Utils.isExpired nominal sr.createdAt
-  when expired $ do
-    QR.deleteById sr.id
-    Utils.throwError TokenExpired
-  -- No merchant/city check here any more: the token is identity-only. Whether
-  -- the person may act on a given merchant/city is decided per request against
-  -- merchant_access (handler entry for direct-dashboard; verifyDashboard and the
-  -- management handlers for the legacy tree).
-  return sr
+  m Bool
+tokenIdle now token =
+  asks (.registrationTokenInactivityTimeout) >>= \case
+    Nothing -> pure False
+    Just inactivityTimeout -> do
+      mbLastUsed <- Redis.get @UTCTime =<< tokenActivityCacheKey token
+      pure $ maybe False (\lastUsed -> diffUTCTime now lastUsed > fromIntegral (getSeconds inactivityTimeout)) mbLastUsed
 
 -- | The sessions that would still be accepted on their next request. Expired rows stay in the table
 -- until their token is used again, so a row alone does not mean the person is logged in.
 filterActiveTokens ::
-  (AuthFlow m r, Redis.HedisFlow m r) =>
+  SessionPolicyFlow m r =>
   [DR.RegistrationToken] ->
   m [DR.RegistrationToken]
 filterActiveTokens regTokens = do
   now <- getCurrentTime
   registrationTokenExpiry <- asks (.registrationTokenExpiry)
-  mbInactivityTimeout <- asks (.registrationTokenInactivityTimeout)
+  mbRotation <- asks (.dashboardSessionRotation)
   flip filterM regTokens $ \regToken -> do
-    expired <- Utils.isExpired (realToFrac $ daysToSeconds registrationTokenExpiry) regToken.createdAt
-    inactive <- case mbInactivityTimeout of
-      Nothing -> pure False
-      Just inactivityTimeout -> do
-        mbLastActivity <- Redis.get =<< tokenActivityCacheKey regToken.token
-        pure $ maybe False (\lastActivity -> diffUTCTime now lastActivity > fromIntegral (getSeconds inactivityTimeout)) mbLastActivity
-    pure $ regToken.enabled && not expired && not inactive
+    idle <- tokenIdle now regToken.token
+    pure $ regToken.enabled && not idle && accepted (tokenVerdict registrationTokenExpiry mbRotation now regToken)
+  where
+    accepted = \case
+      TokenLive _ -> True
+      TokenDueForRotation -> True
+      TokenLifetimeOver -> False
+      SessionOver -> False
 
 cleanCachedTokens ::
   ( BeamFlow m r,

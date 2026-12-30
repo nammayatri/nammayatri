@@ -113,6 +113,7 @@ data BecknTagGroup
   | BPP_INVOICE_INFO
   | BOOKING_DEPOSIT_INFO
   | CHANGE_SERVICE_TIER_DETAILS
+  | AC_UPGRADE_DETAILS -- on-us: a rider's AC upgrade on a ride whose tier is non-AC (at ride assignment and in its on_update)
   | LOCATION_ADDRESS
   | -- v2.1.0 tag groups
     FEATURE_LIST -- item features (AC, etc.)
@@ -690,6 +691,9 @@ data BecknTag
   | SUPPLIER_ID -- BPP_INVOICE_INFO: supplier (fleet owner / merchant) id
   | -- Change service tier tags
     NEW_VEHICLE_SERVICE_TIER -- CHANGE_SERVICE_TIER_DETAILS: target tier type
+  | -- AC upgrade tags
+    AC_UPGRADE_AVAILABLE -- AC_UPGRADE_DETAILS: "true" when the rider may ask this driver to turn the AC on (sent at ride assignment)
+  | AC_UPGRADE_CHARGE -- AC_UPGRADE_DETAILS: the fee; at ride assignment the fee for the booked distance, in on_update the fee asked or applied
   | -- Tier upgrade tags (within-family, post-assignment upgrade signal at on_update / ride_assigned)
     IS_TIER_UPGRADE -- GENERAL_INFO: "true" iff assigned tier ranks above booked tier
   | ASSIGNED_SERVICE_TIER_TYPE -- GENERAL_INFO: assigned tier enum (e.g. "SEDAN")
@@ -977,6 +981,8 @@ instance CompleteTag BecknTag where
     INITIATED_AS -> DELIVERY
     -- Change service tier tags
     NEW_VEHICLE_SERVICE_TIER -> CHANGE_SERVICE_TIER_DETAILS
+    AC_UPGRADE_AVAILABLE -> AC_UPGRADE_DETAILS
+    AC_UPGRADE_CHARGE -> AC_UPGRADE_DETAILS
     -- Tier upgrade tags
     IS_TIER_UPGRADE -> GENERAL_INFO
     ASSIGNED_SERVICE_TIER_TYPE -> GENERAL_INFO

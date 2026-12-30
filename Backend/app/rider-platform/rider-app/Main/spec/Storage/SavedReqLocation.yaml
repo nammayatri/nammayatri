@@ -25,10 +25,13 @@ SavedReqLocation:
       ward: Maybe Text
       locationName : Maybe Text
       preferredServiceTierType: Maybe ServiceTierType
+      kind: Maybe SavedReqLocationKind
+      routeCode: Maybe Text
+      fromStopCode: Maybe Text
       derive': Generic,FromJSON,ToJSON,Show,ToSchema
     SavedReqLocationKind:
-      enum: "PLACE,BUS_ROUTE"
-      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema"
+      enum: "PLACE,BUS_ROUTE,FAVOURITE_BUS"
+      derive': "Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema"
   fields:
     id: Id SavedReqLocation
     lat: Double
@@ -63,7 +66,9 @@ SavedReqLocation:
     reminderScheduleVersion: Maybe Int
     reminderWindowMins: Maybe Int
     notifyOnce: Maybe Bool
+    notifyOnceDate: Maybe UTCTime
     liveShard: Maybe Int
+    reminderServiceTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
 
   default:
     kind: "'PLACE'"
@@ -91,9 +96,12 @@ SavedReqLocation:
     merchantId: character varying(36)
     merchantOperatingCityId: character varying(36)
     activityPushToken: text
+    reminderServiceTiers: text[]
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <SavedReqLocationKind>
+    - Custom Kernel.Utils.TH.mkFromHttpInstanceForEnum <SavedReqLocationKind>
+    - Custom Kernel.Utils.TH.mkToHttpInstanceForEnum <SavedReqLocationKind>
 
   constraints:
     id: PrimaryKey
@@ -103,6 +111,12 @@ SavedReqLocation:
     - findByPrimaryKey
     - updateByPrimaryKey
   queries:
+    existsByRiderIdAndTag:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - riderId
+          - tag
     deleteAllByRiderId:
       kvFunction: deleteWithKV
       where: riderId

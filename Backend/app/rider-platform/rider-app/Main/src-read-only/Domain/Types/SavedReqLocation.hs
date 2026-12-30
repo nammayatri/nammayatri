@@ -3,6 +3,7 @@
 
 module Domain.Types.SavedReqLocation where
 
+import qualified BecknV2.FRFS.Enums
 import Data.Aeson
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -11,6 +12,7 @@ import qualified Domain.Types.ServiceTierType
 import qualified Kernel.Beam.Lib.UtilsTH
 import Kernel.Prelude
 import qualified Kernel.Types.Id
+import qualified Kernel.Utils.TH
 import qualified Tools.Beam.UtilsTH
 
 data SavedReqLocation = SavedReqLocation
@@ -34,10 +36,12 @@ data SavedReqLocation = SavedReqLocation
     merchantId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Merchant.Merchant),
     merchantOperatingCityId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity),
     notifyOnce :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    notifyOnceDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     placeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     preferredServiceTierType :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
     recurrenceRuleDays :: Kernel.Prelude.Maybe [Kernel.Prelude.Int],
     reminderScheduleVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    reminderServiceTiers :: Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType],
     reminderTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     reminderWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     riderGeoHash :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -58,11 +62,14 @@ data SavedReqLocationAPIEntity = SavedReqLocationAPIEntity
     city :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     country :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     door :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fromStopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    kind :: Kernel.Prelude.Maybe Domain.Types.SavedReqLocation.SavedReqLocationKind,
     lat :: Kernel.Prelude.Double,
     locationName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     lon :: Kernel.Prelude.Double,
     placeId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     preferredServiceTierType :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
+    routeCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     state :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     street :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     tag :: Kernel.Prelude.Text,
@@ -73,6 +80,11 @@ data SavedReqLocationAPIEntity = SavedReqLocationAPIEntity
 data SavedReqLocationKind
   = PLACE
   | BUS_ROUTE
-  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema)
+  | FAVOURITE_BUS
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList ''SavedReqLocationKind)
+
+$(Kernel.Utils.TH.mkFromHttpInstanceForEnum ''SavedReqLocationKind)
+
+$(Kernel.Utils.TH.mkToHttpInstanceForEnum ''SavedReqLocationKind)

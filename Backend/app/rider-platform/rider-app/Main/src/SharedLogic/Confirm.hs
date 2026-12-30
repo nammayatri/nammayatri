@@ -70,14 +70,13 @@ import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Payment.Domain.Action as Fields
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
-import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DisplayBookingId as DBI
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
-import SharedLogic.JobScheduler
 import SharedLogic.MerchantPaymentMethod
 import qualified SharedLogic.Offer as SOffer
+import SharedLogic.OneShotAssignTimer (OneShotTimerFlow, StepTimer, oneShotStepTimer, timeOneShotStep)
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
@@ -223,16 +222,18 @@ confirm ::
     HasField "schedulerType" r SchedulerType,
     HasField "jobInfoMap" r (M.Map Text Bool),
     HasField "blackListedJobs" r [Text],
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    OneShotTimerFlow m r
   ) =>
   DConfirmReq ->
   m DConfirmRes
 confirm DConfirmReq {..} = do
+  let isOneShot = isJust mbOneShotDetails
   now <- getCurrentTime
   when (quote.validTill < now) $ throwError (InvalidRequest $ "Quote expired " <> show quote.id) -- init validation check
-  (bppQuoteId, mbEsimateId) <- getBppQuoteId now quote.quoteDetails
-  searchRequest <- QSReq.findById quote.requestId >>= fromMaybeM (SearchRequestNotFound quote.requestId.getId)
-  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  (bppQuoteId, mbEsimateId) <- timeOneShotStep isOneShot "createBooking.readEstimate" $ getBppQuoteId now quote.quoteDetails
+  searchRequest <- timeOneShotStep isOneShot "createBooking.readSearchRequest" $ QSReq.findById quote.requestId >>= fromMaybeM (SearchRequestNotFound quote.requestId.getId)
+  person <- timeOneShotStep isOneShot "createBooking.readPerson" $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   when (merchant.onlinePayment && paymentInstrument `notElem` [Just DMPM.Cash, Just DMPM.BoothOnline]) $ do
     when (isNothing paymentMethodId) $ throwError PaymentMethodRequired
     whenJust paymentMethodId $ \pmId ->
@@ -248,13 +249,13 @@ confirm DConfirmReq {..} = do
     SReschedule.validateRescheduleAccept personId merchant searchRequest oldBooking quote.providerId quote.vehicleServiceTierType quote.tripCategory
     SReschedule.acquireRescheduleLock searchRequest oldBooking
   let mbReplacedBooking = mbBetterDriverSwapDetails <|> ((\oldBooking -> BetterDriverSwapDetails {oldBookingId = oldBooking.id}) <$> mbRescheduleSource)
-  activeBooking <- QRideB.findLatestSelfAndPartyBookingByRiderId personId --This query also checks for booking parties
+  activeBooking <- timeOneShotStep isOneShot "createBooking.activeBookingCheck" $ QRideB.findLatestSelfAndPartyBookingByRiderIdTimed (oneShotStepTimer isOneShot "createBooking.activeBookingCheck") personId --This query also checks for booking parties
   case activeBooking of
     -- a seat on a shared-route run is a standing commute next to the rider's rides, never the one active booking
     Just booking | isNothing mbReplacedBooking && not (isMeterRide quote.quoteDetails) && not (isSharedRouteQuote quote) -> DQuote.processActiveBooking booking searchRequest.isDashboardRequest OnConfirm
     _ -> pure ()
 
-  existingBookingForQuote <- QRideB.findByQuoteId (Just quote.id)
+  existingBookingForQuote <- timeOneShotStep isOneShot "createBooking.existingBookingForQuote" $ QRideB.findByQuoteId (Just quote.id)
   whenJust existingBookingForQuote $ \existingBooking ->
     unless (existingBooking.status `elem` DRB.terminalBookingStatus) $
       throwError $ InvalidRequest ("Booking already exists for quoteId: " <> quote.id.getId)
@@ -264,9 +265,10 @@ confirm DConfirmReq {..} = do
   let fromLocation = searchRequest.fromLocation
       mbToLocation = searchRequest.toLocation
   let merchantOperatingCityId = searchRequest.merchantOperatingCityId
-  city <- CQMOC.findById merchantOperatingCityId >>= fmap (.city) . fromMaybeM (MerchantOperatingCityNotFound merchantOperatingCityId.getId)
-  exophone <- findRandomExophone merchantOperatingCityId
-  let isScheduled = (maybe False not searchRequest.isMultimodalSearch) && merchant.scheduleRideBufferTime `addUTCTime` now < searchRequest.startTime
+  city <- timeOneShotStep isOneShot "createBooking.readCity" $ CQMOC.findById merchantOperatingCityId >>= fmap (.city) . fromMaybeM (MerchantOperatingCityNotFound merchantOperatingCityId.getId)
+  exophone <- timeOneShotStep isOneShot "createBooking.findExophone" $ findRandomExophone (oneShotStepTimer isOneShot "createBooking.findExophone") merchantOperatingCityId
+  -- the driver platform decides what is a scheduled ride (its buffer before the pickup); it said so in its on_search
+  let isScheduled = searchRequest.isScheduled == Just True
   let driverPreference = extractDriverPreference person.customerNammaTags
   -- A quote confirm carries the counts itself; an estimate booking has them from select.
   let searchRequestWithLuggage =
@@ -277,18 +279,18 @@ confirm DConfirmReq {..} = do
           }
   -- requiresPaymentBeforeConfirm and the deposit amount are decided below, once the row exists, by the
   -- Charges the city's policy times BeforeConfirm (SharedLogic.RiderPayment.BeforeConfirm)
-  (builtBooking, bookingParties) <- buildBooking merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId False driverPreference mbOneShotDetails Nothing
+  (builtBooking, bookingParties) <- timeOneShotStep isOneShot "createBooking.buildBooking" $ buildBooking (oneShotStepTimer isOneShot "createBooking.buildBooking") merchant personId searchRequestWithLuggage bppQuoteId quote fromLocation mbToLocation exophone now Nothing paymentMethodId paymentInstrument isScheduled searchRequest.disabilityTag searchRequest.configInExperimentVersions person.paymentMode dashboardAgentId False driverPreference mbOneShotDetails Nothing
   let booking0 = maybe builtBooking (`SReschedule.forReplacementOf` builtBooking) mbRescheduleSource
-  mbFixedPriceTerms <- maybe (pure Nothing) SOffer.fixedPriceTerms booking0.selectedOfferId
+  mbFixedPriceTerms <- timeOneShotStep isOneShot "createBooking.offerTerms" $ maybe (pure Nothing) SOffer.fixedPriceTerms booking0.selectedOfferId
   mbBookingOfferEntity <-
     case booking0.selectedOfferId of
       Just offerId -> do
-        fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback quote.id.getId DFareBreakup.QUOTE (pure [])
+        fareBreakups <- timeOneShotStep isOneShot "createBooking.offerFareBreakup" $ SFareBreakupInfo.getFareBreakupsWithFallback quote.id.getId DFareBreakup.QUOTE (pure [])
         let (fareCtx, offerBaseAmount) = SOffer.offerFareCtx booking0.fareSettlementType booking0.estimatedTotalFare.amount fareBreakups
             offerBasePrice = mkPrice (Just booking0.estimatedTotalFare.currency) offerBaseAmount
         -- A list pinned at select keeps the terms select sent to the driver side; the offer's list is used only when none was pinned.
         let includedCharges = quote.fixedPriceIncludedCharges <|> ((.includedCharges) <$> mbFixedPriceTerms)
-        mbOfferDetails <- SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId person.id merchantOperatingCityId DOrder.RideHailing (show quote.vehicleServiceTierType) offerBasePrice offerId includedCharges fareCtx Nothing (Just booking0) (Just searchRequest)
+        mbOfferDetails <- timeOneShotStep isOneShot "createBooking.offerDetails" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId person.id merchantOperatingCityId DOrder.RideHailing (show quote.vehicleServiceTierType) offerBasePrice offerId includedCharges fareCtx Nothing (Just booking0) (Just searchRequest)
         case mbOfferDetails of
           Just (offerDetails, computed) -> do
             bookingOfferId <- generateGUID
@@ -330,18 +332,18 @@ confirm DConfirmReq {..} = do
           Nothing -> return Nothing
       Nothing -> return Nothing
   -- check also for the booking parties
-  checkIfActiveRidePresentForParties bookingParties
-  void $ QRideB.createBooking booking0
-  void $ QBPL.createMany bookingParties
+  timeOneShotStep isOneShot "createBooking.partiesActiveCheck" $ checkIfActiveRidePresentForParties bookingParties
+  timeOneShotStep isOneShot "createBooking.insertBooking" $ QRideB.createBookingTimed (oneShotStepTimer isOneShot "createBooking.insertBooking") booking0
+  timeOneShotStep isOneShot "createBooking.saveParties" $ void $ QBPL.createMany bookingParties
   whenJust mbReplacedBooking $ \swapDetails ->
-    QRideB.updateSupersededByBookingId swapDetails.oldBookingId (Just booking0.id)
+    timeOneShotStep isOneShot "createBooking.supersedeOldBooking" $ QRideB.updateSupersededByBookingId swapDetails.oldBookingId (Just booking0.id)
   -- Every Charge the city's policy collects before confirm (a deposit, a booth rider's prepaid fare) is
   -- planned and reserved now; the confirm is withheld while any of them waits for money. A reschedule
   -- plans nothing: the old booking's Charges move onto this one at on_confirm.
   planned <-
     if isJust mbRescheduleSource
       then pure BeforeConfirm.PlanOutcome {awaitingFunds = False, depositAmount = Nothing, payWindowSeconds = 0}
-      else BeforeConfirm.planAtConfirm booking0 quote supportsBookingDeposit
+      else timeOneShotStep isOneShot "createBooking.planBeforeConfirm" $ BeforeConfirm.planAtConfirm (oneShotStepTimer isOneShot "createBooking.planBeforeConfirm") booking0 quote supportsBookingDeposit
   let booking =
         booking0
           { DRB.requiresPaymentBeforeConfirm = planned.awaitingFunds,
@@ -351,17 +353,10 @@ confirm DConfirmReq {..} = do
     QRideB.updateRequiresPaymentBeforeConfirm booking.id True
   whenJust planned.depositAmount $ \amount ->
     QRideB.updateBookingDepositAmount booking.id (Just amount)
-  when isScheduled $ do
-    let scheduledRideReminderTime = addUTCTime (- (merchant.scheduleRideBufferTime + 10 * 60)) booking.startTime
-    let scheduleAfter = diffUTCTime scheduledRideReminderTime now
-    when (scheduleAfter > 0) $ do
-      let dfCalculationJobTs = max 2 scheduleAfter
-          scheduledRidePopupToRiderJobData = ScheduledRidePopupToRiderJobData {bookingId = booking.id}
-      createJobIn @_ @'ScheduledRidePopupToRider (Just searchRequest.merchantId) (Just merchantOperatingCityId) dfCalculationJobTs (scheduledRidePopupToRiderJobData :: ScheduledRidePopupToRiderJobData)
-  riderPhone <- confirmRiderPhone searchRequest person booking
-  triggerBookingCreatedEvent BookingEventData {booking = booking}
+  riderPhone <- timeOneShotStep isOneShot "createBooking.riderPhone" $ confirmRiderPhone (oneShotStepTimer isOneShot "createBooking.riderPhone") searchRequest person booking
+  timeOneShotStep isOneShot "createBooking.bookingCreatedEvent" $ triggerBookingCreatedEvent BookingEventData {booking = booking}
   whenJust mbBookingOfferEntity $ \bookingOfferEntity -> do
-    QOfferEntity.create bookingOfferEntity
+    timeOneShotStep isOneShot "createBooking.saveOffer" $ QOfferEntity.create bookingOfferEntity
   if planned.awaitingFunds
     then
       void $
@@ -376,14 +371,14 @@ confirm DConfirmReq {..} = do
           (planned.payWindowSeconds + 60)
     else
       unless isScheduled $
-        void $ QPFS.updateStatus personId DPFS.WAITING_FOR_DRIVER_ASSIGNMENT {bookingId = booking.id, validTill = searchRequest.validTill, fareProductType = Just (QTB.getFareProductType booking.bookingDetails), tripCategory = booking.tripCategory}
-  whenJust mbEsimateId $ QEstimate.updateStatus DEstimate.COMPLETED
+        timeOneShotStep isOneShot "createBooking.updateFlowStatus" $ void $ QPFS.updateStatus personId DPFS.WAITING_FOR_DRIVER_ASSIGNMENT {bookingId = booking.id, validTill = searchRequest.validTill, fareProductType = Just (QTB.getFareProductType booking.bookingDetails), tripCategory = booking.tripCategory}
+  timeOneShotStep isOneShot "createBooking.completeEstimate" $ whenJust mbEsimateId $ QEstimate.updateStatus DEstimate.COMPLETED
   confirmResDetails <- case quote.tripCategory of
     Just (Trip.Delivery _) -> Just <$> makeDeliveryDetails booking bookingParties
     _ -> return Nothing
 
   -- FIXME Currently paymentMethodId used in two different ways. Find better way to differentiate between these two
-  (paymentMethodInfo, isStripe) <- case paymentMethodId of
+  (paymentMethodInfo, isStripe) <- timeOneShotStep isOneShot "createBooking.paymentMethod" $ case paymentMethodId of
     Nothing -> pure (Nothing, False)
     Just paymentMethodId' -> do
       getOneConfig (MerchantPaymentMethodDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, configId = Just paymentMethodId'}) (Just (maybeToList <$> QMPM.findById (Id paymentMethodId'))) >>= \case
@@ -396,7 +391,7 @@ confirm DConfirmReq {..} = do
             then pure (Nothing, True)
             else pure (Nothing, False)
 
-  paymentChargeDetails <- Settlement.resolvePaymentChargeDetails merchantOperatingCityId paymentInstrument
+  paymentChargeDetails <- timeOneShotStep isOneShot "createBooking.paymentCharge" $ Settlement.resolvePaymentChargeDetails merchantOperatingCityId paymentInstrument
   pure $ mkDConfirmRes merchant person searchRequest quote booking bppQuoteId city riderPhone ConfirmPayment {..} confirmResDetails mbBookingOfferEntity (mbFixedPriceTerms >>= (.driverRedemptionMethod)) planned.awaitingFunds (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags) Nothing
   where
     isSharedRouteQuote q = Trip.hasSharedRouteTrip q.tripCategory
@@ -516,12 +511,12 @@ mkDConfirmRes merchant person searchRequest quote booking bppQuoteId city riderP
 
 -- | The rider's number as the BPP may have it: the real one for a value-add partner (a dashboard booking without one
 -- gets a placeholder), else the booking's exophone.
-confirmRiderPhone :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r) => DSReq.SearchRequest -> DP.Person -> DRB.Booking -> m (Maybe Text)
-confirmRiderPhone searchRequest person booking = do
-  isValueAddNP <- CQVAN.isValueAddNP booking.providerId
+confirmRiderPhone :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r) => StepTimer m -> DSReq.SearchRequest -> DP.Person -> DRB.Booking -> m (Maybe Text)
+confirmRiderPhone timer searchRequest person booking = do
+  isValueAddNP <- timer "valueAddCheck" $ CQVAN.isValueAddNP booking.providerId
   if isValueAddNP
     then do
-      mbDecrypted <- mapM decrypt person.mobileNumber
+      mbDecrypted <- timer "decrypt" $ mapM decrypt person.mobileNumber
       pure $ case mbDecrypted of
         Just _ -> mbDecrypted
         Nothing | searchRequest.isDashboardRequest == Just True -> Just "1111111111"
@@ -534,6 +529,7 @@ buildBooking ::
     CacheFlow m r,
     HasFlowEnv m r '["version" ::: DeploymentVersion]
   ) =>
+  StepTimer m ->
   DM.Merchant ->
   Id DP.Person ->
   DSReq.SearchRequest ->
@@ -558,21 +554,21 @@ buildBooking ::
   -- | the deposit this booking carries; Nothing at confirm, set once the city's before-confirm Charges are planned
   Maybe HighPrecMoney ->
   m (DRB.Booking, [DBPL.BookingPartiesLink])
-buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exophone now otpCode paymentMethodId paymentInstrument isScheduled disabilityTag configInExperimentVersions paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails bookingDepositAmount = do
+buildBooking timer merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exophone now otpCode paymentMethodId paymentInstrument isScheduled disabilityTag configInExperimentVersions paymentMode dashboardAgentId requiresPaymentBeforeConfirm driverPreference mbOneShotDetails bookingDepositAmount = do
   id <- generateGUID
   let bookingId = Id id
-  displayBookingId <- Just <$> DBI.generateDisplayBookingId merchant.shortId bookingId now
-  bookingDetails <- buildBookingDetails
-  bookingParties <- buildPartiesLinks id
+  displayBookingId <- timer "displayId" $ Just <$> DBI.generateDisplayBookingId merchant.shortId bookingId now
+  bookingDetails <- timer "details" buildBookingDetails
+  bookingParties <- timer "parties" $ buildPartiesLinks id
   deploymentVersion <- asks (.version)
-  (isInsured, insuredAmount, driverInsuredAmount) <- isBookingInsured
+  (isInsured, insuredAmount, driverInsuredAmount) <- timer "insuranceConfig" isBookingInsured
   -- rider's original pickup/drop from the parent search (This is related to walk and save feature)
   mbParentSearchRequestLocationInfo <- case searchRequest.parentSearchRequestId of
     Nothing -> do
       logDebug $ "SharedLogic.Confirm.buildBooking: no parent search request for search request " <> searchRequest.id.getId
       pure Nothing
     Just parentSearchRequestId -> do
-      mbParentSearchRequest <- QSReq.findById parentSearchRequestId
+      mbParentSearchRequest <- timer "parentSearchRequest" $ QSReq.findById parentSearchRequestId
       case mbParentSearchRequest of
         Nothing -> do
           logDebug $ "SharedLogic.Confirm.buildBooking: parent search request " <> parentSearchRequestId.getId <> " not found for shadow " <> searchRequest.id.getId
@@ -691,6 +687,9 @@ buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exo
           -- Both are filled in later, once a driver is assigned (eligibility roll / swap link).
           eligibleForBetterDriverSearch = Nothing,
           supersededByBookingId = Nothing,
+          -- a corporate shuttle seat's trip (SharedLogic.CorporateShuttle.Trips) sets these on the booking it builds
+          routeCode = Nothing,
+          slotTime = Nothing,
           betterDriverAbortRadiusMeters = Nothing,
           ..
         },
@@ -810,10 +809,10 @@ extractDriverPreference mbTags = do
     _ : value : _ -> Just $ filter (not . T.null) (T.splitOn "&" value)
     _ -> Nothing
 
-findRandomExophone :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m DExophone.Exophone
-findRandomExophone merchantOperatingCityId = do
-  merchantServiceUsageConfig <- getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (MerchantServiceUsageConfigNotFound $ "merchantOperatingCityId:- " <> merchantOperatingCityId.getId)
-  exophones <- getConfig (ExophoneDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, phoneNumber = Nothing, callService = Just merchantServiceUsageConfig.getExophone}) (Just (CQExophone.findByMerchantOperatingCityIdAndService merchantOperatingCityId merchantServiceUsageConfig.getExophone))
+findRandomExophone :: (CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Id DMOC.MerchantOperatingCity -> m DExophone.Exophone
+findRandomExophone timer merchantOperatingCityId = do
+  merchantServiceUsageConfig <- timer "usageConfig" $ getConfig (MerchantServiceUsageConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (MerchantServiceUsageConfigNotFound $ "merchantOperatingCityId:- " <> merchantOperatingCityId.getId)
+  exophones <- timer "exophones" $ getConfig (ExophoneDimensions {merchantOperatingCityId = merchantOperatingCityId.getId, phoneNumber = Nothing, callService = Just merchantServiceUsageConfig.getExophone}) (Just (CQExophone.findByMerchantOperatingCityIdAndService merchantOperatingCityId merchantServiceUsageConfig.getExophone))
   nonEmptyExophones <- case exophones of
     [] -> throwError $ ExophoneNotFound merchantOperatingCityId.getId
     e : es -> pure $ e :| es

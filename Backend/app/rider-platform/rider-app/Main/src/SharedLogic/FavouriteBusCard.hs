@@ -32,12 +32,18 @@ module SharedLogic.FavouriteBusCard
     pushContent,
     arrivingBuses,
     arrivingPushParams,
+    sortUniqueTiers,
+    tiersFromStored,
+    tiersToStored,
+    allowedBuses,
+    tierText,
+    chosenTierNames,
   )
 where
 
 import BecknV2.FRFS.Enums (ServiceTierType)
 import Data.Aeson (Options (..), defaultOptions)
-import Data.List (elemIndex, nubBy, sort, sortOn)
+import Data.List (elemIndex, nub, nubBy, sort, sortOn)
 import qualified Data.Text as T
 import Data.Time (addUTCTime, defaultTimeLocale, formatTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
@@ -49,7 +55,7 @@ data StopEta = StopEta
     etaSeconds :: Maybe Integer,
     arrivalUnix :: Integer
   }
-  deriving (Show, Eq)
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
 data CandidateBus = CandidateBus
   { vehicleNumber :: Text,
@@ -58,7 +64,7 @@ data CandidateBus = CandidateBus
     serviceTierType :: Maybe ServiceTierType,
     serviceTierName :: Maybe Text
   }
-  deriving (Show, Eq)
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
 data CardBus = CardBus
   { vehicleNumber :: Text,
@@ -104,10 +110,8 @@ visibleKey state = (state.mode, sort [(b.vehicleNumber, minutes <$> b.etaSeconds
 cardKey :: CardState -> Text
 cardKey = show . visibleKey
 
-isUrgent :: CardState -> Bool
-isUrgent state = state.mode == LIVE && any (maybe False (< urgentEtaSeconds) . (.etaSeconds)) (take 1 state.buses)
-  where
-    urgentEtaSeconds = 120
+isUrgent :: Integer -> CardState -> Bool
+isUrgent urgentEtaSeconds state = state.mode == LIVE && any (maybe False (< urgentEtaSeconds) . (.etaSeconds)) (take 1 state.buses)
 
 maxCardBuses :: Int
 maxCardBuses = 2
@@ -167,6 +171,38 @@ pickScheduledBuses nowUnix stop thresholdSecs routeStops buses =
     positionOf :: Text -> Int
     positionOf code = fromMaybe (-1) (elemIndex code routeStops)
 
+-- | One order without repeats, so riders with the same choice share a card.
+sortUniqueTiers :: [ServiceTierType] -> [ServiceTierType]
+sortUniqueTiers = sort . nub
+
+tiersFromStored :: Maybe [ServiceTierType] -> [ServiceTierType]
+tiersFromStored = sortUniqueTiers . fromMaybe []
+
+tiersToStored :: [ServiceTierType] -> Maybe [ServiceTierType]
+tiersToStored tiers
+  | null tiers = Nothing
+  | otherwise = Just (sortUniqueTiers tiers)
+
+-- | Drops the city's excluded tiers, then keeps the chosen ones (no choice means all). A bus of unknown type
+-- stays only when nothing is chosen. Runs before any limit, so other tiers never take a slot.
+allowedBuses :: [ServiceTierType] -> [ServiceTierType] -> (a -> CandidateBus) -> [a] -> [a]
+allowedBuses excluded chosen busOf = filter (maybe (null chosen) isAllowed . tierOf . busOf)
+  where
+    tierOf :: CandidateBus -> Maybe ServiceTierType
+    tierOf bus = bus.serviceTierType
+    isAllowed tier = tier `notElem` excluded && (null chosen || tier `elem` chosen)
+
+-- | Fills the "no bus" text's tier slot. The trailing space is part of it, so an empty slot leaves no gap.
+-- More than two names would make the line too long, so none are shown.
+tierText :: [Text] -> Text
+tierText names
+  | null names || length names > 2 = ""
+  | otherwise = T.intercalate " / " names <> " "
+
+-- | The names of the chosen tiers, none if any has no name: a partial list would misstate the choice.
+chosenTierNames :: [(ServiceTierType, Text)] -> [ServiceTierType] -> [Text]
+chosenTierNames names = fromMaybe [] . traverse (`lookup` names)
+
 -- | A live bus has an ETA, a scheduled one an arrival time.
 toCardBus :: CandidateBus -> Maybe Integer -> Maybe Integer -> CardBus
 toCardBus bus etaSeconds arrivalUnix =
@@ -190,13 +226,13 @@ data PushKind = PushLive | PushScheduled | PushNoBus
   deriving (Show, Eq)
 
 -- | etaText is English ("3 mins, 5 mins"); etaMinutes is bare numbers ("3, 5") for other languages' templates.
-pushContent :: Seconds -> CardAttributes -> CardState -> (PushKind, [(Text, Text)])
-pushContent timeDiffFromUtc attributes state = case state.mode of
+pushContent :: Seconds -> CardAttributes -> [Text] -> CardState -> (PushKind, [(Text, Text)])
+pushContent timeDiffFromUtc attributes tierNames state = case state.mode of
   LIVE | not (null etas) -> (PushLive, base <> [("etaText", T.intercalate ", " (map minutesText etas)), ("etaMinutes", T.intercalate ", " (map (show . minutesOf) etas))])
   SCHEDULED | not (null arrivals) -> (PushScheduled, base <> [("timeText", T.intercalate ", " (map timeText arrivals))])
   _ -> (PushNoBus, base)
   where
-    base = [("routeName", attributes.routeShortName), ("stopName", attributes.stopName)]
+    base = [("routeName", attributes.routeShortName), ("stopName", attributes.stopName), ("serviceTiers", tierText tierNames)]
     etas = mapMaybe (.etaSeconds) state.buses
     arrivals = mapMaybe (.arrivalUnix) state.buses
     minutesOf secs = max 1 ((secs + 59) `div` 60)

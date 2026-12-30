@@ -193,7 +193,7 @@ authorizeAtAssign input = do
   policy <- policyFor input.mbMerchant input.booking
   -- a wallet-funded fare needs somewhere to send the money: without the driver's account it is cash
   let fundingMode = if policy.fundingMode == RC.ViaWallet && isJust input.driverAccountId then RC.ViaWallet else RC.Cash
-      effectivePolicy = policy {fundingMode}
+      effectivePolicy = Policy.withFundingMode fundingMode policy
       isOnline = fundingMode == RC.ViaWallet
       booking = input.booking
       ride = input.ride
@@ -264,7 +264,7 @@ settleAtRideEnd input = do
       ride = input.ride
       isOnline = ride.onlinePayment
       fundingMode = if isOnline then RC.ViaWallet else RC.Cash
-      effectivePolicy = policy {fundingMode}
+      effectivePolicy = Policy.withFundingMode fundingMode policy
       rideDiscountAmount = maybe 0 (.discountAmount) input.rideOfferEntity
       ridePayoutAmount = maybe 0 (.payoutAmount) input.rideOfferEntity
       ledgerCtx = fareCtx booking ride input.rider input.totalFare.currency isOnline
@@ -350,7 +350,7 @@ executeSettle ride booking rider = do
           else case mbOrder of
             Just order | order.status == Payment.CHARGED -> do
               -- captured earlier (a webhook, a retry): the credit may still be owed
-              Wallet.withRiderWalletLock booking.riderId $ TopUp.creditCharged booking.riderId booking.merchantId booking.merchantOperatingCityId order
+              Wallet.withRiderWalletLock booking.merchantId booking.riderId $ TopUp.creditCharged booking.riderId booking.merchantId booking.merchantOperatingCityId order
               pure True
             Just order | order.status == Payment.CANCELLED -> do
               logError $ "ride fare: intent already cancelled for ride " <> ride.id.getId <> "; the shortfall becomes dues"
@@ -396,7 +396,7 @@ executeSettle ride booking rider = do
           pure False
         Right Nothing -> pure True -- an offer covers it
         Right (Just resp) ->
-          withTryCatch "rideFare:captureShortfall:capture" (TopUp.captureIntoWallet (Wallet.withRiderWalletLock booking.riderId) booking rider resp ride.id) >>= \case
+          withTryCatch "rideFare:captureShortfall:capture" (TopUp.captureIntoWallet (Wallet.withRiderWalletLock booking.merchantId booking.riderId) booking rider resp ride.id) >>= \case
             Right captured -> pure captured
             Left err -> False <$ logError ("ride fare: capture threw for ride " <> ride.id.getId <> ": " <> show err)
 
@@ -421,7 +421,7 @@ onIntentCharged order rideIdText = do
     booking <- QBooking.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
     rider <- QPerson.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
     pendingEntries <- RidePaymentFinance.findUnsettledRidePaymentEntries rideIdText
-    Wallet.withRiderWalletLock booking.riderId $ TopUp.creditCharged booking.riderId booking.merchantId booking.merchantOperatingCityId order
+    Wallet.withRiderWalletLock booking.merchantId booking.riderId $ TopUp.creditCharged booking.riderId booking.merchantId booking.merchantOperatingCityId order
     unless (null pendingEntries) $ do
       mbCharge <- chargeFor booking ride
       let ledgerCtx = fareCtx booking ride rider (fromMaybe INR ((.currency) <$> listToMaybe pendingEntries)) True

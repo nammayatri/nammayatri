@@ -44,6 +44,9 @@ data BAPMetricsContainer = BAPMetricsContainer
     busScannerCounter :: BusScannetCounterMetric,
     fleetRouteMapMissingCounter :: FleetRouteMapMissingCounterMetric,
     vehicleNoEtaCounter :: VehicleNoEtaCounterMetric,
+    favBusPushSentCounter :: FavBusPushSentCounterMetric,
+    favBusRouteTickCounter :: FavBusRouteTickCounterMetric,
+    favBusRouteTickSecondsCounter :: FavBusRouteTickSecondsCounterMetric,
     emptyVehiclesCounter :: EmptyVehiclesCounterMetric,
     vehicleHistoricCounter :: VehicleHistoricCounterMetric,
     vehicleScheduleBasedActiveTripCounter :: VehicleScheduleBasedActiveTripCounterMetric,
@@ -71,6 +74,12 @@ type SearchDurationMetric = (P.Vector P.Label2 P.Histogram, P.Vector P.Label2 P.
 type DurationMetric = (P.Vector P.Label3 P.Histogram, P.Vector P.Label3 P.Counter)
 
 type VehicleNoEtaCounterMetric = P.Vector P.Label4 P.Counter
+
+type FavBusPushSentCounterMetric = P.Vector P.Label4 P.Counter
+
+type FavBusRouteTickCounterMetric = P.Vector P.Label5 P.Counter
+
+type FavBusRouteTickSecondsCounterMetric = P.Vector P.Label4 P.Counter
 
 type BusScanSearchRequestCounterMetric = P.Vector P.Label3 P.Counter
 
@@ -106,6 +115,9 @@ registerBAPMetricsContainer searchDurationTimeout = do
   busScannerCounter <- registerBusScannetCounterMetric
   fleetRouteMapMissingCounter <- registerFleetRouteMapMissingCounterMetric
   vehicleNoEtaCounter <- registerVehicleNoEtaCounterMetric
+  favBusPushSentCounter <- registerFavBusPushSentCounterMetric
+  favBusRouteTickCounter <- registerFavBusRouteTickCounterMetric
+  favBusRouteTickSecondsCounter <- registerFavBusRouteTickSecondsCounterMetric
   busScanSearchRequestCounter <- registerBusScanSearchRequestCounterMetric
   rideCreatedCounter <- registerRideCreatedCounterMetric
   emptyVehiclesCounter <- registerEmptyVehiclesCounterMetric
@@ -139,6 +151,15 @@ registerBusScannetCounterMetric = P.register $ P.vector ("merchant_name", "versi
 
 registerFleetRouteMapMissingCounterMetric :: IO FleetRouteMapMissingCounterMetric
 registerFleetRouteMapMissingCounterMetric = P.register $ P.vector ("merchant_name", "version", "merchantOperatingCityId", "vehicle_number") $ P.counter $ P.Info "fleet_route_map_missing_counter" ""
+
+registerFavBusPushSentCounterMetric :: IO FavBusPushSentCounterMetric
+registerFavBusPushSentCounterMetric = P.register $ P.vector ("version", "merchantOperatingCityId", "platform", "kind") $ P.counter $ P.Info "fav_bus_pushes_sent_total" ""
+
+registerFavBusRouteTickCounterMetric :: IO FavBusRouteTickCounterMetric
+registerFavBusRouteTickCounterMetric = P.register $ P.vector ("version", "merchantOperatingCityId", "route", "shard", "outcome") $ P.counter $ P.Info "fav_bus_route_ticks_total" ""
+
+registerFavBusRouteTickSecondsCounterMetric :: IO FavBusRouteTickSecondsCounterMetric
+registerFavBusRouteTickSecondsCounterMetric = P.register $ P.vector ("version", "merchantOperatingCityId", "route", "shard") $ P.counter $ P.Info "fav_bus_route_tick_seconds_total" ""
 
 registerVehicleNoEtaCounterMetric :: IO VehicleNoEtaCounterMetric
 registerVehicleNoEtaCounterMetric = P.register $ P.vector ("merchant_name", "version", "merchantOperatingCityId", "source") $ P.counter $ P.Info "vehicle_no_eta_count" ""

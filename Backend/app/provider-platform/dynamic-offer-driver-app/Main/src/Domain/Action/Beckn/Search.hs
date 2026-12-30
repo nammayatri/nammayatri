@@ -278,7 +278,11 @@ data DSearchRes = DSearchRes
     estimates :: [(DEst.Estimate, DVST.VehicleServiceTier, Maybe NearestDriverInfo, Maybe BaseUrl)],
     transporterConfig :: DTMT.TransporterConfig,
     bapId :: Text,
-    isMultimodalSearch :: Maybe Bool
+    isMultimodalSearch :: Maybe Bool,
+    -- | A scheduled ride, as decided once for the search (ValidatedDSearchReq.possibleTripOption): its on_search says so
+    -- (a pickup window on the start stop), and the booking made from it is scheduled here. The BAP takes this, deciding
+    -- nothing of its own.
+    isScheduled :: Bool
   }
 
 data NearestDriverInfo = NearestDriverInfo
@@ -567,6 +571,7 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
         DSearchRes
           { provider = merchant,
             bapId = sReq.bapId,
+            isScheduled = possibleTripOption.isScheduled,
             reservedTime = interCityReservedTime startTime sReq.returnTime <$> mbEstimatedDuration,
             ..
           }
@@ -928,6 +933,7 @@ buildQuote merchantOpCityId searchRequest transporterId pickupTime isScheduled r
           addOnCharges = Nothing,
           negotiatedFareDelta = Nothing,
           rideEditCharge = Nothing,
+          acUpgradeCharge = Nothing,
           nightShiftCharge = Nothing,
           estimatedCongestionCharge = Nothing,
           isScheduled = isScheduled,
@@ -1050,6 +1056,7 @@ buildEstimate merchantId merchantOperatingCityId currency distanceUnit mbSearchR
               addOnCharges = Nothing,
               negotiatedFareDelta = Nothing,
               rideEditCharge = Nothing,
+              acUpgradeCharge = Nothing,
               nightShiftCharge = Nothing,
               customerCancellationDues = mbSearchReq >>= (.customerCancellationDues),
               customerCancellationDuesTaxBreakup = mbSearchReq >>= (.customerCancellationDuesTaxBreakup),
@@ -1192,15 +1199,15 @@ validateRequest merchant sReq = do
   let stopsForIntercityCheck = if sReq.riderPreferredOption == DRPO.Rental then map (.gps) sReq.stops else []
   (isInterCity, isCrossCity, destinationTravelCityName, interStateDestination) <- checkForIntercityOrCrossCity transporterConfig sReq.dropLocation stopsForIntercityCheck sReq.toSpecialLocationId sourceCity merchant
   now <- getCurrentTime
+  -- the one decision of whether this search is a scheduled ride (isScheduledForSearch), read from here by everything
+  -- downstream (the search request, estimates and quotes, the on_search's pickup window); never made again. The lead
+  -- time window was checked before the ACK (API.Beckn.Search, validateScheduledBookingWindowForSearch), where the BAP
+  -- hears of it; not again here, where it would fail in silence.
   let possibleTripOption = getPossibleTripOption now transporterConfig sReq isInterCity isCrossCity destinationTravelCityName
       isMeterRideSearch = sReq.isMeterRideSearch
       isReserveRide = sReq.isReserveRide
       reserveRideEstimate = sReq.reserveRideEstimate
       numberOfLuggages = sReq.numberOfLuggages
-  when possibleTripOption.isScheduled $
-    case SWV.validateScheduledBookingWindow transporterConfig.scheduledRideConfig.minLeadTime transporterConfig.scheduledRideConfig.maxLeadTime now sReq.pickupTime of
-      Left err -> throwError err
-      Right () -> pure ()
   whenJust numberOfLuggages $ \n ->
     when (n < 0) $ throwError (InvalidRequest "Number of luggages must be non-negative")
   whenJust numberOfLuggages $ \n ->

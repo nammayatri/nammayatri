@@ -80,14 +80,6 @@ mkStopInstructions mInstructions =
         descriptorShortDesc = Nothing
       }
 
--- | Compute an ISO 8601 duration string for the scheduled pickup window.
---   Returns Nothing for immediate rides.
-mkScheduledPickupDuration :: Bool -> Maybe Text
-mkScheduledPickupDuration isScheduled =
-  if isScheduled
-    then Just (formatTimeDifference 600) -- 10-minute pickup window
-    else Nothing
-
 maskNumber :: Text -> Text
 maskNumber billingNumber = do
   let startingDigitLen = 2

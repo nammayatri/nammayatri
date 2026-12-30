@@ -107,6 +107,7 @@ instance (JobProcessor t) => FromJSON (AnyJob t) where
     currErrors <- obj .: "currErrors"
     status <- obj .: "status"
     parentJobId <- obj .: "parentJobId"
+    revivalCount <- obj .:? "revivalCount" .!= 0
     merchantId <- obj .:? "merchantId"
     merchantOperatingCityId <- obj .:? "merchantOperatingCityId"
     return (AnyJob (Job {..}))
@@ -126,6 +127,7 @@ instance (JobProcessor t) => ToJSON (AnyJob t) where
         "currErrors" .= currErrors,
         "status" .= status,
         "parentJobId" .= parentJobId,
+        "revivalCount" .= revivalCount,
         "merchantId" .= merchantId,
         "merchantOperatingCityId" .= merchantOperatingCityId
       ]
@@ -142,6 +144,7 @@ data Job (e :: t) = JobFlow t e =>
     currErrors :: Int,
     status :: JobStatus,
     parentJobId :: Id AnyJob,
+    revivalCount :: Int,
     merchantId :: Maybe (Id (MerchantType t)),
     merchantOperatingCityId :: Maybe (Id (MerchantOperatingCityType t))
   }

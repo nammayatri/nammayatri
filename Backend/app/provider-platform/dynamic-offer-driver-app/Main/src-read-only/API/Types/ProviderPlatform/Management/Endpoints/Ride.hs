@@ -326,6 +326,7 @@ data FareBreakUp = FareBreakUp
     rideEditChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     fareRoundOffWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
     minimumFareAdditionWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    acUpgradeChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     cardChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     paymentProcessingFeeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     paymentProcessingFeeTaxWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
@@ -799,7 +800,8 @@ data RideListItem = RideListItem
     sosStatus :: Kernel.Prelude.Maybe Safety.Domain.Types.Sos.SosStatus,
     safetyAlertTriggered :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     gstAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
-    tdsAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney
+    tdsAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
+    isDashboardRequest :: Kernel.Prelude.Maybe Kernel.Prelude.Bool
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

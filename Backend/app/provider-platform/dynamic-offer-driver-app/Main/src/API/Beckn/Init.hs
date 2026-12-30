@@ -116,7 +116,9 @@ init transporterId (SignatureAuthResult _ subscriber) reqV2 = withFlowHandlerBec
         run <- Run.ensureRunFromInit transporter runMoc (Run.RunOrigin {bapId = dInitReq'.bapId, bapUri = dInitReq'.bapUri}) runSpec
         pure dInitReq' {DInit.fulfillmentId = DInit.QuoteId (Id run.quoteId)}
     let txnId = Just transactionId
-        initFulfillmentId = DInit.initLockScope dInitReq'' transactionId
+        -- a run's seat is told apart by its message (the seat's booking id): a rider who left the run and joins it again
+        -- has the same transaction, and their new seat's init is not the old one's repeated
+        initFulfillmentId = DInit.initLockScope dInitReq'' (if isJust dInitReq''.sharedRun then msgId else transactionId)
     Redis.whenWithLockRedis (initLockKey initFulfillmentId) 60 $ do
       mbProcessed :: Maybe Text <- Redis.withMasterRedis $ Redis.get (initProcessedKey initFulfillmentId)
       unless (isJust mbProcessed) $ do

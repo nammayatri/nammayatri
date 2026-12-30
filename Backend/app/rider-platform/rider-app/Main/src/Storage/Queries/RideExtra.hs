@@ -41,6 +41,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Getter (OwnershipCheckEnabledKey (..), PersonIdKey (..), ValidatedEntityKey (..))
 import qualified Sequelize as Se
 import qualified SharedLogic.LocationMapping as SLM
+import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
 import SharedLogic.Ownership (isOwnershipCheckEnabled)
 import qualified Storage.Beam.Booking as BeamB
 import qualified Storage.Beam.Common as BeamCommon
@@ -54,20 +55,23 @@ import Storage.Queries.OrphanInstances.Ride ()
 import Storage.Queries.Person ()
 import Tools.Metrics (CoreMetrics)
 
-createRide' :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, HasField "storeRidesTimeLimit" r Int) => Ride -> m ()
-createRide' ride = createWithKV ride >> appendByDriverPhoneNumber ride
+createRide' :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, HasField "storeRidesTimeLimit" r Int) => StepTimer m -> Ride -> m ()
+createRide' timer ride = timer "row" (createWithKV ride) >> timer "driverPhoneIndex" (appendByDriverPhoneNumber ride)
 
 createRide :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, HasField "storeRidesTimeLimit" r Int) => Ride -> m ()
-createRide ride = do
-  processSingleLocation ride.fromLocation SLM.buildPickUpLocationMapping
-  when (notNull ride.stops) $ processMultipleLocations ride.stops
-  whenJust ride.toLocation $ \toLocation -> processSingleLocation toLocation SLM.buildDropLocationMapping
-  createRide' ride
+createRide = createRideTimed noStepTimer
+
+createRideTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, HasField "storeRidesTimeLimit" r Int) => StepTimer m -> Ride -> m ()
+createRideTimed timer ride = do
+  processSingleLocation "pickup" ride.fromLocation SLM.buildPickUpLocationMapping
+  when (notNull ride.stops) $ timer "stops" $ processMultipleLocations ride.stops
+  whenJust ride.toLocation $ \toLocation -> processSingleLocation "drop" toLocation (SLM.buildDropLocationMappingTimed $ \step -> timer ("drop.buildMapping." <> step))
+  createRide' timer ride
   where
-    processSingleLocation location locationMappingCreator = do
-      locationMap <- locationMappingCreator location.id ride.id.getId DLM.RIDE ride.merchantId ride.merchantOperatingCityId
-      QLM.create locationMap
-      whenNothingM_ (QL.findById location.id) $ do QL.create location
+    processSingleLocation name location locationMappingCreator = do
+      locationMap <- timer (name <> ".buildMapping") $ locationMappingCreator location.id ride.id.getId DLM.RIDE ride.merchantId ride.merchantOperatingCityId
+      timer (name <> ".saveMapping") $ QLM.create locationMap
+      whenNothingM_ (timer (name <> ".findLocation") $ QL.findById location.id) $ do timer (name <> ".saveLocation") $ QL.create location
 
     processMultipleLocations locations = do
       locationMappings <- SLM.buildStopsLocationMapping locations ride.id.getId DLM.RIDE ride.merchantId ride.merchantOperatingCityId
@@ -233,7 +237,9 @@ data RideItem = RideItem
     bookingStatus :: Common.BookingStatus,
     bookingDetails :: BookingDetails,
     rideScheduledAt :: UTCTime,
-    tripCategory :: Maybe TripCategory
+    tripCategory :: Maybe TripCategory,
+    isDashboardRequest :: Maybe Bool,
+    dashboardAgentId :: Maybe Text
   }
 
 instance BeamBackend.BeamSqlBackend be => B.HasSqlEqualityCheck be Common.BookingStatus
@@ -421,6 +427,8 @@ findAllRideItems merchantID limitVal offsetVal mbBookingStatus mbRideShortId mbC
           rideScheduledAt = booking.startTime,
           bookingDetails = booking.bookingDetails,
           tripCategory = booking.tripCategory,
+          isDashboardRequest = booking.isDashboardRequest,
+          dashboardAgentId = booking.dashboardAgentId,
           ..
         }
 

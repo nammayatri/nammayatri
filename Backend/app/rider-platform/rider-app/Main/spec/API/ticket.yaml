@@ -39,19 +39,19 @@ types:
     id: Id TicketService
     placesId: Id TicketPlace
     subPlaceId: Maybe (Id TicketSubPlace)
-    name: Text
+    name: "!Text"
     maxVerification: Int
     allowFutureBooking: Bool
     expiry: ExpiryType
     businessHours: [BusinessHourResp]
-    shortDesc: Maybe Text
-    serviceDetails: "Maybe [Text]"
+    shortDesc: "Maybe !Text"
+    serviceDetails: "Maybe [!Text]"
     allowCancellation: Bool
-    noteInfo: Maybe Text
+    noteInfo: "Maybe !Text"
     priority: Maybe Int
     lat: Maybe Double # parking zone only, here and below
     lon: Maybe Double
-    geomGeoJson: Maybe Text
+    geomGeoJson: "Maybe !Text"
     maxDurationMinutes: Maybe Int
 
   BusinessHourResp:
@@ -59,31 +59,32 @@ types:
     slot: Maybe TimeOfDay
     startTime: Maybe TimeOfDay
     endTime: Maybe TimeOfDay
-    specialDayDescription: Maybe Text
+    specialDayDescription: "Maybe !Text"
     specialDayType: Maybe SpecialDayType
-    operationalDays: [Text]
+    operationalDays: "[!Text]"
     operationalDate: Maybe OperationalDate
     categories: [CategoriesResp]
 
   CategoriesResp:
-    name: Text
+    name: "!Text"
     id: Id ServiceCategory
     availableSeats: Maybe Int
     allowedSeats: Maybe Int
     bookedSeats: Int
     maxSelection: Maybe Int
     isClosed: Bool
-    inclusionPoints: "Maybe [Text]"
+    inclusionPoints: "Maybe [!Text]"
     peopleCategories: [PeopleCategoriesResp]
+    vehicleType: "Maybe !Text" # parking only
 
   PeopleCategoriesResp:
     id: Id ServicePeopleCategory
-    name: Text
+    name: "!Text"
     pricePerUnit: HighPrecMoney
     pricePerUnitWithCurrency: PriceAPIEntity
-    description: Text
+    description: "!Text"
     cancellationCharges: "Maybe [CancellationCharge]"
-    iconUrl: Maybe Text
+    iconUrl: "Maybe !Text"
     durationTariff: Maybe Value # parking only
 
   TicketBookingReq:
@@ -114,6 +115,7 @@ types:
     durationMinutes: Maybe Int # TimeWindow services only
     vehicleNumber: Maybe Text # TimeWindow services only
     extendsBookingServiceId: Maybe (Id TicketBookingService) # TimeWindow: extends this paid booking; start = its current end
+    anySlot: Maybe Bool # TimeWindow: book the first free bay with the category's vehicle type and tariff instead of that category itself
 
   TicketBookingCategoryReq:
     categoryId: Id ServiceCategory
@@ -124,26 +126,26 @@ types:
     numberOfUnits: Int
 
   TicketBookingAPIEntity:
-    ticketShortId: Text
-    ticketPlaceId: Text
-    ticketSubPlaceId: Maybe Text
-    ticketPlaceName: Text
+    ticketShortId: "!Text"
+    ticketPlaceId: "!Text"
+    ticketSubPlaceId: "Maybe !Text"
+    ticketPlaceName: "!Text"
     placeType: PlaceType
-    iconUrl: Maybe Text
-    personId: Text
+    iconUrl: "Maybe !Text"
+    personId: "!Text"
     amount: HighPrecMoney
     amountWithCurrency: PriceAPIEntity
     visitDate: Day
     status: BookingStatus
 
   TicketBookingAPIEntityV2:
-    ticketShortId: Text
-    ticketPlaceId: Text
-    ticketSubPlaceId: Maybe Text
-    ticketPlaceName: Text
+    ticketShortId: "!Text"
+    ticketPlaceId: "!Text"
+    ticketSubPlaceId: "Maybe !Text"
+    ticketPlaceName: "!Text"
     placeType: PlaceType
-    iconUrl: Maybe Text
-    personId: Text
+    iconUrl: "Maybe !Text"
+    personId: "!Text"
     amount: HighPrecMoney
     amountWithCurrency: PriceAPIEntity
     visitDate: Day
@@ -152,13 +154,13 @@ types:
     parkingStays: "Maybe [API.Types.UI.ParkingBooking.ParkingStayResp]" # parking only
 
   TicketBookingDetails:
-    ticketShortId: Text
-    ticketPlaceId: Text
-    ticketPlaceName: Text
-    ticketSubPlaceId: Maybe Text
-    personId: Text
-    customerName: Maybe Text
-    customerPhoneNumber: Maybe Text
+    ticketShortId: "!Text"
+    ticketPlaceId: "!Text"
+    ticketPlaceName: "!Text"
+    ticketSubPlaceId: "Maybe !Text"
+    personId: "!Text"
+    customerName: "Maybe !Text"
+    customerPhoneNumber: "Maybe !Text"
     amount: HighPrecMoney
     amountWithCurrency: PriceAPIEntity
     visitDate: Day
@@ -169,8 +171,8 @@ types:
     refundDetails: [Refunds]
 
   TicketBookingServiceDetails:
-    ticketServiceShortId: Text
-    ticketServiceName: Text
+    ticketServiceShortId: "!Text"
+    ticketServiceName: "!Text"
     amount : HighPrecMoney
     allowCancellation: Bool
     amountWithCurrency: PriceAPIEntity
@@ -180,27 +182,28 @@ types:
     slot: Maybe TimeOfDay
     expiryDate : Maybe UTCTime
     categories : [TicketBookingCategoryDetails]
-    noteInfo: Maybe Text
+    noteInfo: "Maybe !Text"
     # parking only (Nothing for every other kind of place): the stay behind this row
-    vehicleNumber: Maybe Text
-    vehicleType: Maybe Text
+    vehicleNumber: "Maybe !Text"
+    vehicleType: "Maybe !Text"
+    categoryName: "Maybe !Text" # the booked category, e.g. the bay
     startTime: Maybe UTCTime
     paymentMethod: Maybe PaymentMethod
 
   TicketBookingCategoryDetails:
     id : Id TicketBookingServiceCategory
-    name : Text
+    name: "!Text"
     bookedSeats: Int
     cancelledSeats: Maybe Int
     amount: HighPrecMoney
     amountToRefund: Maybe HighPrecMoney
     amountWithCurrency: PriceAPIEntity
-    serviceCategoryId: Maybe (Text)
+    serviceCategoryId: "Maybe (!Text)"
     peopleCategories : [TicketBookingPeopleCategoryDetails]
 
   TicketBookingPeopleCategoryDetails:
     id : Id TicketBookingPeopleCategory
-    name : Text
+    name: "!Text"
     pricePerUnit : HighPrecMoney
     pricePerUnitWithCurrency: PriceAPIEntity
     numberOfUnits : Int
@@ -246,20 +249,20 @@ types:
     vehicleNumber: Maybe Text # parking: optional. When sent (the plate the marshal sees) it must match the booked one; when omitted the ticket is verified by its id alone. Ignored by other services
 
   TicketServiceVerificationResp:
-    ticketServiceName: Maybe Text
+    ticketServiceName: "Maybe !Text"
     visitDate: Maybe Day
     validTill: Maybe UTCTime
-    ticketServiceShortId: Maybe Text
-    message: Text
+    ticketServiceShortId: "Maybe !Text"
+    message: "!Text"
     status: TicketVerificationStatus
     amount: Maybe HighPrecMoney
-    bookingShortId: Maybe Text
+    bookingShortId: "Maybe !Text"
     amountWithCurrency: Maybe PriceAPIEntity
     verificationCount: Maybe Int
     startTime: Maybe TimeOfDay
     endTime: Maybe TimeOfDay
     categories: [TicketBookingCategoryDetails]
-    vehicleNumber: Maybe Text # parking: the marshal compares this with the parked car
+    vehicleNumber: "Maybe !Text" # parking: the marshal compares this with the parked car
 
   TicketVerificationStatus:
     enum: "BookingSuccess,BookingExpired,BookingFuture,BookingAlreadyVerified,DifferentService,PaymentPending,InvalidBooking,CancelledBooking,VehicleMismatch"
@@ -276,13 +279,13 @@ types:
 
 
   TicketFleetVehicleResp:
-    fleetOwnerId: Text
-    fleetOwnerName: Text
-    vehicleNo: Maybe Text
-    rcId: Text
-    vehicleType: Maybe Text
-    driverId: Maybe Text
-    driverName: Maybe Text
+    fleetOwnerId: "!Text"
+    fleetOwnerName: "!Text"
+    vehicleNo: "Maybe !Text"
+    rcId: "!Text"
+    vehicleType: "Maybe !Text"
+    driverId: "Maybe !Text"
+    driverName: "Maybe !Text"
     isActive: Bool
 
   TicketPlaceResp:
@@ -292,11 +295,11 @@ types:
 
   ParkingZonePin:
     serviceId: Id TicketService
-    name: Text
+    name: "!Text"
     lat: Double
     lon: Double
     distanceMeters: Maybe Int
-    geomGeoJson: Maybe Text
+    geomGeoJson: "Maybe !Text"
 
   TicketPlaceBookingList:
     - bookings: [API.Types.UI.TicketService.TicketBookingDetails]

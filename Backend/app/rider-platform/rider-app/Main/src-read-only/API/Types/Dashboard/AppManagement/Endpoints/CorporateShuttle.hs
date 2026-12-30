@@ -132,7 +132,7 @@ data ShuttleLeave = ShuttleLeave {fromDate :: Data.Time.Day, personId :: Kernel.
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data ShuttleManualRider = ShuttleManualRider {mobileNumber :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text}
+data ShuttleManualRider = ShuttleManualRider {mobileNumber :: Kernel.Prelude.Text, name :: Kernel.Prelude.Text, personId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person)}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -148,7 +148,8 @@ data ShuttleManualRoute = ShuttleManualRoute
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleManualRunsReq = ShuttleManualRunsReq
-  { officeLat :: Kernel.Prelude.Double,
+  { moveRiders :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    officeLat :: Kernel.Prelude.Double,
     officeLon :: Kernel.Prelude.Double,
     officeName :: Kernel.Prelude.Text,
     routes :: [ShuttleManualRoute],
@@ -170,6 +171,10 @@ data ShuttleManualStop = ShuttleManualStop {lat :: Kernel.Prelude.Double, lon ::
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleManualTrip = ShuttleManualTrip {driverName :: Kernel.Prelude.Text, riders :: Kernel.Prelude.Int, routeCode :: Kernel.Prelude.Text, tripId :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleMovedRider = ShuttleMovedRider {personId :: Kernel.Types.Id.Id Domain.Types.Person.Person, stopCode :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -286,8 +291,11 @@ data ShuttlePublishedTripInfo = ShuttlePublishedTripInfo
   { days :: [Kernel.Prelude.Text],
     departure :: Kernel.Prelude.Text,
     direction :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    movedRiders :: Kernel.Prelude.Maybe [ShuttleMovedRider],
     riders :: Kernel.Prelude.Int,
+    runStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     slot :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    tripCancelled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     tripId :: Kernel.Prelude.Text
   }
   deriving stock (Generic)
@@ -323,6 +331,8 @@ data ShuttleRideChangesReq = ShuttleRideChangesReq
     offDays :: [ShuttleOffDay],
     placements :: [ShuttleTripPlacement],
     reschedules :: [ShuttleTripReschedule],
+    restores :: Kernel.Prelude.Maybe [ShuttleTripRestore],
+    routes :: Kernel.Prelude.Maybe [ShuttleRoutePlan],
     serviceDate :: Data.Time.Day,
     session :: Domain.Types.ShuttleTrip.ShuttleSession,
     vehicles :: Kernel.Prelude.Maybe [ShuttleRouteVehicle]
@@ -421,7 +431,8 @@ data ShuttleStopGimsCheckItem = ShuttleStopGimsCheckItem
     personId :: Kernel.Types.Id.Id Domain.Types.Person.Person,
     reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     routes :: [ShuttleStopGimsRoute],
-    served :: Kernel.Prelude.Bool
+    served :: Kernel.Prelude.Bool,
+    waysLeft :: Kernel.Prelude.Maybe [Domain.Types.ShuttleTrip.ShuttleSession]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -532,6 +543,10 @@ data ShuttleTripPlacement = ShuttleTripPlacement
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleTripReschedule = ShuttleTripReschedule {firstPickup :: Kernel.Prelude.Text, routeCode :: Kernel.Prelude.Text, slot :: Kernel.Prelude.Maybe Kernel.Prelude.Text, tripId :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleTripRestore = ShuttleTripRestore {routeCode :: Kernel.Prelude.Text, tripId :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

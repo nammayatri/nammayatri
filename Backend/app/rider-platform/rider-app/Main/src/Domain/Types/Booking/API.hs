@@ -26,6 +26,7 @@ import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import qualified BecknV2.OnDemand.Settlement as PaymentCharge
 import Data.Aeson (eitherDecode, encode)
 import qualified Data.HashMap.Strict as HM
+import Data.Hashable (hash)
 import Data.OpenApi (ToSchema (..), genericDeclareNamedSchema)
 import qualified Data.Text as T
 import Data.Time.Calendar (Day)
@@ -42,7 +43,7 @@ import qualified Domain.Types.BppDetails as DBppDetails
 import Domain.Types.CancellationReason
 import qualified Domain.Types.Exophone as DExophone
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
-import Domain.Types.Extra.Ride (CollectedFareAPIEntity (..), RideAPIEntity (..))
+import Domain.Types.Extra.Ride (AcUpgradeAPIEntity (..), CollectedFareAPIEntity (..), RideAPIEntity (..))
 import qualified Domain.Types.Extra.RiderCharge as RC
 import Domain.Types.FareBreakup as DFareBreakup
 import qualified Domain.Types.Journey as DJourney
@@ -884,6 +885,9 @@ getCurrentRentalStops booking ride = do
 bookingStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Booking -> m (Maybe Int)
 bookingStopsVersion booking = case booking.bookingDetails of
   RentalDetails _ -> getRentalStopsVersion booking.id
+  -- a seat on a shared-route run: the run's stops as listed now, so a stop taken off the run (its only rider left) or
+  -- added to it (a rider joined there) changes the version the app's status poll compares
+  OneWayDetails details | hasSharedRouteTrip booking.tripCategory -> pure (Just (hash (map (.id.getId) details.stops)))
   _ -> pure Nothing
 
 getRentalStopsVersion :: (MonadFlow m, Redis.HedisFlow m r) => Id Booking -> m (Maybe Int)
@@ -1040,7 +1044,8 @@ mkBookingOffersResp booking offerEntity =
 acceptedEditDiscount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Id Booking -> m (Maybe HighPrecMoney)
 acceptedEditDiscount bookingId = do
   requests <- QBUR.findAllByBookingId bookingId
-  let accepted = filter ((== Just DBUR.DRIVER_ACCEPTED) . (.bppStatus)) requests
+  -- An AC upgrade leaves the discount as it was and stores none: only an edit re-prices it.
+  let accepted = filter (\r -> r.bppStatus == Just DBUR.DRIVER_ACCEPTED && r.changeType /= Just DBUR.AC_UPGRADE) requests
   pure $ fromMaybe 0 . (.discountAmount) <$> listToMaybe (reverse (sortOn (.createdAt) accepted))
 
 buildRideAPIEntity ::
@@ -1092,7 +1097,11 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
           else pure Nothing
       let withEditDiscount entity = case mbEditDiscount of
             Just discount -> entity {DOfferEntity.discountAmount = discount, DOfferEntity.amountSaved = discount, DOfferEntity.postOfferAmount = booking.estimatedFare.amount - discount}
-            Nothing -> entity
+            Nothing
+              -- An accepted AC fee changes the fare and keeps the discount: the price after it is worked out again.
+              | status `notElem` [DRide.COMPLETED, DRide.CANCELLED] && isJust acUpgradeCharge ->
+                entity {DOfferEntity.postOfferAmount = booking.estimatedFare.amount - entity.discountAmount}
+              | otherwise -> entity
       case withEditDiscount <$> mbOfferEntity of
         Just offerEntity -> do
           let estimatedOfferEntity = maybe offerEntity withEditDiscount mbBookingOfferEntity
@@ -1175,6 +1184,11 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
         isInsured = Just isInsured,
         tipAmount = mkPriceAPIEntity <$> tipAmount,
         collectedFareDetails,
+        acUpgrade =
+          let toPrice = mkPriceAPIEntity . mkPrice (Just booking.estimatedFare.currency)
+              acOffer = if status `elem` [DRide.NEW, DRide.INPROGRESS] && isNothing acUpgradeCharge then toPrice <$> acUpgradeOffer else Nothing
+              acCharge = toPrice <$> acUpgradeCharge
+           in if isNothing acOffer && isNothing acCharge then Nothing else Just AcUpgradeAPIEntity {offer = acOffer, charge = acCharge},
         ..
       }
 

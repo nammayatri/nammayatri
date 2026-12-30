@@ -300,7 +300,7 @@ search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfi
     --BEGIN
     whenJust merchant.stuckRideAutoCancellationBuffer $ \stuckRideAutoCancellationBuffer -> do
       mbSReq <- QSearchRequestLite.findLastSearchRequestInKVLite personId
-      shouldCancelPrevSearch <- maybe (return False) (checkValidSearchReq merchant.scheduleRideBufferTime) mbSReq
+      shouldCancelPrevSearch <- maybe (return False) checkValidSearchReq mbSReq
       when shouldCancelPrevSearch $ do
         fork "handle multiple search request issue" $ do
           case mbSReq of
@@ -335,9 +335,10 @@ search' (personId, merchantId) req mbBundleVersion mbClientVersion mbClientConfi
   where
     -- TODO : remove this code after multiple search req issue get fixed from frontend
     --BEGIN
-    checkValidSearchReq scheduleRideBufferTime sReq = do
+    checkValidSearchReq sReq = do
       now <- getCurrentTime
-      let isNonScheduled = diffUTCTime sReq.startTime sReq.createdAt < scheduleRideBufferTime
+      -- scheduled as the provider sold it (its on_search); a search not answered yet is not scheduled
+      let isNonScheduled = sReq.isScheduled /= Just True
           isValid = sReq.validTill > now
       return $ isNonScheduled && isValid
 
@@ -1332,7 +1333,7 @@ searchTrigger' (personId, merchantId) req mbBundleVersion mbClientVersion mbClie
   --BEGIN
   whenJust merchant.stuckRideAutoCancellationBuffer $ \stuckRideAutoCancellationBuffer -> do
     mbSReq <- QSearchRequestLite.findLastSearchRequestInKVLite personId
-    shouldCancelPrevSearch <- maybe (return False) (checkValidSearchReq merchant.scheduleRideBufferTime) mbSReq
+    shouldCancelPrevSearch <- maybe (return False) checkValidSearchReq mbSReq
     when shouldCancelPrevSearch $ do
       fork "handle multiple search request issue" $ do
         case mbSReq of
@@ -1370,9 +1371,10 @@ searchTrigger' (personId, merchantId) req mbBundleVersion mbClientVersion mbClie
   where
     -- TODO : remove this code after multiple search req issue get fixed from frontend
     --BEGIN
-    checkValidSearchReq scheduleRideBufferTime sReq = do
+    checkValidSearchReq sReq = do
       now <- getCurrentTime
-      let isNonScheduled = diffUTCTime sReq.startTime sReq.createdAt < scheduleRideBufferTime
+      -- scheduled as the provider sold it (its on_search); a search not answered yet is not scheduled
+      let isNonScheduled = sReq.isScheduled /= Just True
           isValid = sReq.validTill > now
       return $ isNonScheduled && isValid
 

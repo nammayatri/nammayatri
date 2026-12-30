@@ -98,7 +98,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.Fleet as SFleet
 import SharedLogic.Merchant (findMerchantByShortId)
-import qualified Storage.Queries.DriverOperatorAssociationExtra as QDOAExtra
+import qualified Storage.Queries.DriverOperatorAssociation as QDOAExtra
 import qualified Storage.Queries.DriverRCAssociationExtra as QDRCAExtra
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDAExtra
 import qualified Storage.Queries.FleetOperatorAssociationExtra as QFOAExtra
@@ -395,7 +395,7 @@ assertOperatorOwnsFleet user fleetId = unlessM (operatorOperatesFleet user fleet
 
 operatorLinkedDirectly :: DashboardUser -> Id DP.Person -> Flow Bool
 operatorLinkedDirectly user driverId =
-  isJust <$> QDOAExtra.findByDriverIdAndOperatorId driverId (Id (dashboardRequestorId user)) True
+  QDOAExtra.existsByDriverIdAndOperatorId driverId (dashboardRequestorId user) True
 
 -- | How an operator reaches a driver.
 data OperatorDriverReach = LinkedDirectly | ThroughFleet Text

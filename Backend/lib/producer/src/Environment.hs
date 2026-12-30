@@ -14,6 +14,7 @@
 
 module Environment where
 
+import qualified Data.Map as M
 import qualified Data.Text as T
 import EulerHS.Prelude hiding (maybe)
 import Kernel.Storage.Esqueleto.Config
@@ -61,10 +62,15 @@ data AppCfg = AppCfg
     schedulerType :: SchedulerType,
     kvConfigUpdateFrequency :: Int,
     runReviver :: Bool,
+    runFavBusWatcher :: Bool,
+    favBusWatcherIntervalSecs :: Int,
+    favBusWatcherBatch :: Int,
     kafkaProducerCfg :: KafkaProducerCfg,
     secondaryKafkaProducerCfg :: Maybe KafkaProducerCfg,
     inMemConfig :: CF.InMemConfig,
-    blackListedJobs :: [Text]
+    blackListedJobs :: [Text],
+    defaultMaxRevivals :: Int,
+    maxRevivalsByJobType :: M.Map Text Int
   }
   deriving (Generic, FromDhall)
 
@@ -98,6 +104,9 @@ data AppEnv = AppEnv
     reviverInterval :: Minutes,
     reviveThreshold :: Seconds,
     runReviver :: Bool,
+    runFavBusWatcher :: Bool,
+    favBusWatcherIntervalSecs :: Int,
+    favBusWatcherBatch :: Int,
     kafkaProducerTools :: KafkaProducerTools,
     requestId :: Maybe Text,
     shouldLogRequestId :: Bool,
@@ -105,7 +114,9 @@ data AppEnv = AppEnv
     kafkaProducerForART :: Maybe KafkaProducerTools,
     inMemEnv :: CF.InMemEnv,
     url :: Maybe Text,
-    blackListedJobs :: [Text]
+    blackListedJobs :: [Text],
+    defaultMaxRevivals :: Int,
+    maxRevivalsByJobType :: M.Map Text Int
   }
   deriving (Generic)
 

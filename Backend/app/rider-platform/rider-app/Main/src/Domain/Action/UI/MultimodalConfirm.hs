@@ -51,6 +51,7 @@ module Domain.Action.UI.MultimodalConfirm
     postMultimodalUpdateBusLocation,
     postStoreTowerInfo,
     getMultimodalTrackStopRoutes,
+    postMultimodalFavouriteBusUpcoming,
   )
 where
 
@@ -85,6 +86,7 @@ import qualified Domain.Action.UI.Feedback as DFeedback
 import qualified Domain.Action.UI.ParkingBooking as ParkingBooking
 import qualified Domain.Action.UI.Pass as Pass
 import qualified Domain.Action.UI.Person as Fields
+import qualified Domain.Action.UI.SavedReqLocation as DSavedReqLocation
 import qualified Domain.Types.CancellationReason as SCR
 import qualified Domain.Types.Common as DTrip
 import qualified Domain.Types.DepotManager as Fields
@@ -113,6 +115,7 @@ import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.RouteDetails as RD
 import qualified Domain.Types.RouteStopMapping as DRSM
 import Domain.Types.RouteStopTimeTable (SourceType (..))
+import qualified Domain.Types.SavedReqLocation as DSRL
 import qualified Domain.Types.Station as DStation
 import qualified Domain.Types.VehicleActionHistory
 import qualified Domain.Types.VehicleSeatLayoutMapping as Fields
@@ -136,6 +139,8 @@ import Kernel.Streaming.Kafka.Producer.Types
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Id
+import qualified Kernel.Types.TimeBound as DTB
+import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
 import Kernel.Utils.TH
@@ -193,6 +198,7 @@ import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.QueriesExtra.SearchRequestLite as QSearchRequestLite
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RouteDetails as QRouteDetails
+import qualified Storage.Queries.SavedReqLocation as QSavedReqLocation
 import qualified Storage.Queries.VehicleActionHistory as QVAH
 import System.Environment (lookupEnv)
 import System.IO.Unsafe (unsafePerformIO)
@@ -213,18 +219,31 @@ $(deriveJSONOmitNothing ''API.Types.UI.MultimodalConfirm.TransportStation)
 $(deriveJSONOmitNothing ''API.Types.UI.MultimodalConfirm.TransportRouteStopMapping)
 $(deriveJSONOmitNothing ''API.Types.UI.MultimodalConfirm.PublicTransportData)
 
-runAction :: Id Domain.Types.Journey.Journey -> Environment.Flow ApiTypes.JourneyInfoResp -> Environment.Flow ApiTypes.JourneyInfoResp
-runAction journeyId action = do
+runAction :: Id Domain.Types.Journey.Journey -> Environment.Flow a -> Environment.Flow a
+runAction = runActionOn "infoLock-" 10
+
+-- | A longer, leg-count-scaled lease than 'runAction''s flat 10s default (each leg can run its own
+-- 60s-budgeted BPP confirm), and its own lock key so a slow confirm doesn't block info/initiate polling.
+runMultimodalConfirmAction :: Int -> Id Domain.Types.Journey.Journey -> Environment.Flow a -> Environment.Flow a
+runMultimodalConfirmAction = runActionOn "confirmLock-"
+
+-- | Floored for a short journey's own margin, capped so a pathological leg count can't hold the
+-- lock indefinitely.
+multimodalConfirmLockTtlSec :: Int -> Int
+multimodalConfirmLockTtlSec legCount = min 600 (max 120 (legCount * 70))
+
+runActionOn :: Text -> Int -> Id Domain.Types.Journey.Journey -> Environment.Flow a -> Environment.Flow a
+runActionOn lockKeyPrefix ttlSec journeyId action = do
   if journeyId.getId == ""
     then action
     else do
       JMU.measureLatency
-        ( Redis.withWaitAndLockRedis lockKey 10 5000 $
+        ( Redis.withWaitAndLockRedis lockKey ttlSec 5000 $
             action
         )
         ("runAction withWaitAndLockRedis journeyId: " <> journeyId.getId)
   where
-    lockKey = "infoLock-" <> journeyId.getId
+    lockKey = lockKeyPrefix <> journeyId.getId
 
 postMultimodalInitiate ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -281,51 +300,55 @@ postMultimodalConfirm ::
   )
 postMultimodalConfirm (mbPersonId, _merchantId) journeyId forcedBookLegOrder mbIsMockPayment mbSkipCreateOrderCall journeyConfirmReq =
   withTimeAPI "multimodalConfirm" "total" $ do
-    journey <- JM.getJourney journeyId
-    checkJourneyOwner mbPersonId journey
-    legs <- QJourneyLeg.getJourneyLegs journey.id
-    let confirmElements = journeyConfirmReq.journeyConfirmReqElements
-        isMockPayment = fromMaybe False mbIsMockPayment
-        skipCreateOrderCall = fromMaybe False mbSkipCreateOrderCall
-    when (journey.skipCreateOrderCall /= Just skipCreateOrderCall) $
-      QJourney.updateSkipCreateOrderCall (Just skipCreateOrderCall) journeyId
+    -- Only to size the lock below (each leg can run its own up-to-60s BPP confirm); the confirm
+    -- logic re-reads journey/legs inside the lock rather than acting on a pre-lock snapshot.
+    legCountForLockSizing <- length <$> QJourneyLeg.getJourneyLegs journeyId
+    runMultimodalConfirmAction (multimodalConfirmLockTtlSec legCountForLockSizing) journeyId $ do
+      journey <- JM.getJourney journeyId
+      checkJourneyOwner mbPersonId journey
+      legs <- QJourneyLeg.getJourneyLegs journey.id
+      let confirmElements = journeyConfirmReq.journeyConfirmReqElements
+          isMockPayment = fromMaybe False mbIsMockPayment
+          skipCreateOrderCall = fromMaybe False mbSkipCreateOrderCall
+      when (journey.skipCreateOrderCall /= Just skipCreateOrderCall) $
+        QJourney.updateSkipCreateOrderCall (Just skipCreateOrderCall) journeyId
 
-    void $ JM.startJourney journey.riderId confirmElements forcedBookLegOrder journey journeyConfirmReq.enableOffer (Just isMockPayment)
-    -- If all FRFS legs are skipped, update journey status to INPROGRESS. Otherwise, update journey status to CONFIRMED and it would be marked as INPROGRESS on Payment Success in `markJourneyPaymentSuccess`, unless the trip departs later, in which case it stays CONFIRMED until the rider checks in.
-    -- Note: INPROGRESS journey status indicates that the tracking has started.
-    if isAllFRFSLegSkipped legs confirmElements
-      then do
-        JM.updateJourneyStatus journey Domain.Types.Journey.INPROGRESS
-        fork "Analytics - Journey Skip Without Booking Update" $ QJourney.updateHasStartedTrackingWithoutBooking (Just True) journeyId
-      else JM.updateJourneyStatus journey Domain.Types.Journey.CONFIRMED
-    fork "Caching recent location" $ JLU.createRecentLocationForMultimodal journey
-    updatedJourney <- JM.getJourney journeyId
-    journeyFrfsBookings <- mapMaybeM (QFRFSTicketBooking.findBySearchId . Id) (mapMaybe (.legSearchId) legs)
-    paymentGateWayId <- getJourneyGatewayReferenceId journey.merchantId journey.merchantOperatingCityId journeyFrfsBookings
-    (sdkPayload, orderCreationReq) <-
-      case updatedJourney.paymentOrderShortId of
-        Just paymentOrderShortId -> do
-          QOrder.findByShortId paymentOrderShortId
-            >>= \case
-              Just paymentOrder -> do
-                person <- QP.findById journey.riderId >>= fromMaybeM (InvalidRequest "Person not found")
-                let isSingleMode = fromMaybe False journey.isSingleMode
-                let frfsLegs = filter (\leg -> leg.mode `elem` [DTrip.Bus, DTrip.Metro, DTrip.Subway]) legs
-                    mbQuoteId
-                      | isSingleMode = case frfsLegs of
-                        [leg] -> Id <$> leg.legPricingId
-                        _ -> Nothing
-                      | otherwise = Nothing
-                if paymentOrder.isExternalOrder == Just True
-                  then do
-                    orderCreationReq' <- JMU.buildExternalOrderCreationReq paymentOrder journeyFrfsBookings person Payment.FRFSMultiModalBooking journeyConfirmReq.enableOffer
-                    return (Nothing, Just orderCreationReq')
-                  else do
-                    mbSdkPayload <- buildCreateOrderResp paymentOrder journey.riderId journey.merchantOperatingCityId person Payment.FRFSMultiModalBooking isSingleMode mbQuoteId
-                    return (mbSdkPayload, Nothing)
-              Nothing -> return (Nothing, Nothing)
-        Nothing -> return (Nothing, Nothing)
-    pure ApiTypes.JourneyConfirmResp {ApiTypes.orderSdkPayload = sdkPayload, ApiTypes.gatewayReferenceId = paymentGateWayId, ApiTypes.orderCreationReq = orderCreationReq, result = "Success"}
+      void $ JM.startJourney journey.riderId confirmElements forcedBookLegOrder journey journeyConfirmReq.enableOffer (Just isMockPayment)
+      -- If all FRFS legs are skipped, update journey status to INPROGRESS. Otherwise, update journey status to CONFIRMED and it would be marked as INPROGRESS on Payment Success in `markJourneyPaymentSuccess`, unless the trip departs later, in which case it stays CONFIRMED until the rider checks in.
+      -- Note: INPROGRESS journey status indicates that the tracking has started.
+      if isAllFRFSLegSkipped legs confirmElements
+        then do
+          JM.updateJourneyStatus journey Domain.Types.Journey.INPROGRESS
+          fork "Analytics - Journey Skip Without Booking Update" $ QJourney.updateHasStartedTrackingWithoutBooking (Just True) journeyId
+        else JM.updateJourneyStatus journey Domain.Types.Journey.CONFIRMED
+      fork "Caching recent location" $ JLU.createRecentLocationForMultimodal journey
+      updatedJourney <- JM.getJourney journeyId
+      journeyFrfsBookings <- mapMaybeM (QFRFSTicketBooking.findBySearchId . Id) (mapMaybe (.legSearchId) legs)
+      paymentGateWayId <- getJourneyGatewayReferenceId journey.merchantId journey.merchantOperatingCityId journeyFrfsBookings
+      (sdkPayload, orderCreationReq) <-
+        case updatedJourney.paymentOrderShortId of
+          Just paymentOrderShortId -> do
+            QOrder.findByShortId paymentOrderShortId
+              >>= \case
+                Just paymentOrder -> do
+                  person <- QP.findById journey.riderId >>= fromMaybeM (InvalidRequest "Person not found")
+                  let isSingleMode = fromMaybe False journey.isSingleMode
+                  let frfsLegs = filter (\leg -> leg.mode `elem` [DTrip.Bus, DTrip.Metro, DTrip.Subway]) legs
+                      mbQuoteId
+                        | isSingleMode = case frfsLegs of
+                          [leg] -> Id <$> leg.legPricingId
+                          _ -> Nothing
+                        | otherwise = Nothing
+                  if paymentOrder.isExternalOrder == Just True
+                    then do
+                      orderCreationReq' <- JMU.buildExternalOrderCreationReq paymentOrder journeyFrfsBookings person Payment.FRFSMultiModalBooking journeyConfirmReq.enableOffer
+                      return (Nothing, Just orderCreationReq')
+                    else do
+                      mbSdkPayload <- buildCreateOrderResp paymentOrder journey.riderId journey.merchantOperatingCityId person Payment.FRFSMultiModalBooking isSingleMode mbQuoteId
+                      return (mbSdkPayload, Nothing)
+                Nothing -> return (Nothing, Nothing)
+          Nothing -> return (Nothing, Nothing)
+      pure ApiTypes.JourneyConfirmResp {ApiTypes.orderSdkPayload = sdkPayload, ApiTypes.gatewayReferenceId = paymentGateWayId, ApiTypes.orderCreationReq = orderCreationReq, result = "Success"}
   where
     isAllFRFSLegSkipped legs journeyConfirmReqElements =
       all
@@ -3764,3 +3787,61 @@ getMultimodalTrackStopRoutes (mbPersonId, _merchantId) stopCode mbAllowClusters 
             serviceTierName = (.shortName) <$> lookup serviceTier frfsTierMap,
             eta = enrichedEta
           }
+
+postMultimodalFavouriteBusUpcoming ::
+  ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  ApiTypes.FavouriteBusUpcomingReq ->
+  Environment.Flow [ApiTypes.FavouriteBusUpcomingResp]
+postMultimodalFavouriteBusUpcoming (mbPersonId, _merchantId) req = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
+  favourites <- take (DSavedReqLocation.maxFavouriteRoutesOf riderConfig) <$> QSavedReqLocation.findAllFavouriteBusByRiderId personId
+  integratedBPPConfig <-
+    fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe
+      =<< SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  now <- getCurrentTime
+  let nowUnix = floor (utcTimeToPOSIXSeconds now) :: Integer
+      userPos = LatLong req.userLat req.userLon
+      firstEtaAt stopCode etaEntries = listToMaybe (sortOn (.arrivalTimeUnix) (filter (\etaEntry -> etaEntry.stopCode == stopCode && etaEntry.arrivalTimeUnix >= nowUnix) etaEntries))
+      awaitEta label etaFork = L.await Nothing etaFork >>= either (\err -> logError ("FAV_BUS_UPCOMING_" <> label <> "_FAILED err=" <> show err) >> pure Nothing) pure
+  flip mapConcurrently [(favRouteCode, favourite.fromStopCode) | favourite <- (favourites :: [DSRL.SavedReqLocation]), Just favRouteCode <- [favourite.routeCode]] $ \(favRouteCode, mbSavedStopCode) -> do
+    mbStop <-
+      withTryCatch "FavouriteBusUpcoming:stops" (pickFavouriteRouteStop mbSavedStopCode req.stopCode userPos now <$> OTPRest.getRouteStopMappingByRouteCode favRouteCode integratedBPPConfig)
+        >>= either (\err -> logError ("FAV_BUS_UPCOMING_STOPS_FAILED route=" <> favRouteCode <> " err=" <> show err) >> pure Nothing) pure
+    mbEta <- case mbStop of
+      Nothing -> pure Nothing
+      Just stop -> do
+        liveFork <-
+          awaitableFork "postMultimodalFavouriteBusUpcoming->live" $ do
+            busesForRoutes <- CQMMB.getBusesForRoutes [favRouteCode] integratedBPPConfig
+            pure $ firstEtaAt stop.stopCode [etaEntry | routeWithBuses <- busesForRoutes, bus <- routeWithBuses.buses, etaEntry <- fromMaybe [] bus.busData.eta_data]
+        scheduleFork <-
+          awaitableFork "postMultimodalFavouriteBusUpcoming->schedules" $
+            firstEtaAt stop.stopCode . concatMap (.eta) <$> OTPRest.getRouteBusSchedule favRouteCode Nothing integratedBPPConfig
+        mbLive <- awaitEta ("LIVE route=" <> favRouteCode) liveFork
+        mbSchedule <- awaitEta ("SCHEDULE route=" <> favRouteCode) scheduleFork
+        pure $ ((,True) <$> mbLive) <|> ((,False) <$> mbSchedule)
+    pure
+      ApiTypes.FavouriteBusUpcomingResp
+        { routeCode = favRouteCode,
+          stopCode = (.stopCode) <$> mbStop,
+          stopName = (.stopName) <$> mbStop,
+          eta = (\(etaEntry, _) -> fromInteger (etaEntry.arrivalTimeUnix - nowUnix)) <$> mbEta,
+          isLive = snd <$> mbEta
+        }
+
+pickFavouriteRouteStop :: Maybe Text -> Maybe Text -> LatLong -> UTCTime -> [DRSM.RouteStopMapping] -> Maybe DRSM.RouteStopMapping
+pickFavouriteRouteStop mbSavedStopCode mbRequestStopCode userPos now routeStops =
+  find (\stop -> Just stop.stopCode == mbSavedStopCode && stop.unserviceable /= Just True) stops
+    <|> find (\stop -> Just stop.stopCode == mbRequestStopCode) stops
+    <|> nearestStop
+  where
+    stops = DTB.findBoundedDomain routeStops now ++ filter (\stop -> stop.timeBounds == DTB.Unbounded) routeStops
+    pickable = zip [0 :: Int ..] (sortOn (.sequenceNum) (filter (\stop -> stop.unserviceable /= Just True) stops))
+    lastIdx = length pickable - 1
+    nearestStop = do
+      (nearestIdx, nearest) <- listToMaybe (sortOn (distanceBetweenInMeters userPos . (.stopPoint) . snd) pickable)
+      if nearestIdx == lastIdx && lastIdx > 0 then lookup (lastIdx - 1) pickable else Just nearest

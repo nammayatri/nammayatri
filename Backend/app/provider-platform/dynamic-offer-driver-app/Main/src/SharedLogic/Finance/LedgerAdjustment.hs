@@ -1299,6 +1299,7 @@ mkFinanceContextWithoutInvoice transporterConfig adjustmentRequest person =
           emitLedgerEntries = maybe True (.emitLedgerEntries) transporterConfig.invoiceConfig,
           fromLocationAddress = Nothing,
           issuedToName = Nothing,
+          invoiceIssuedById = Nothing,
           enableWalletGatedTierCheck = fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck,
           initialSettlementStatus = Nothing,
           buyerCounterpartyId = Nothing

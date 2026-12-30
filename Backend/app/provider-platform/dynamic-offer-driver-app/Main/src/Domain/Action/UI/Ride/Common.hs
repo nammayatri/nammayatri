@@ -31,6 +31,7 @@ module Domain.Action.UI.Ride.Common
     getCurrentRentalStops,
     withRideStopsLock,
     waitForRideStopsLock,
+    whenWithRideStopsLock,
     getRentalStopsVersion,
     setRentalStopsVersion,
     makeStop,
@@ -108,10 +109,11 @@ import Kernel.Beam.Functions (runInReplica)
 import Kernel.External.Encryption (decrypt)
 import qualified Kernel.External.Maps as Maps
 import qualified Kernel.External.Types as KET
-import Kernel.Prelude (MonadMask, asks, finally, readMaybe, roundToIntegral, safeInit, threadDelay)
+import Kernel.Prelude (HasField, MonadMask, asks, finally, readMaybe, roundToIntegral, safeInit, threadDelay)
 import qualified Kernel.Storage.Esqueleto as Esq
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Storage.InMem as IM
+import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
 import qualified Kernel.Types.Beckn.Domain as Domain
 import Kernel.Types.CacheFlow (CacheFlow)
 import Kernel.Types.Common (BaseUrl, Centesimal, Distance, EncFlow, EsqDBFlow, HighPrecMeters, Meters, Minutes, MonadFlow, Months, Seconds, convertHighPrecMetersToDistance, convertMetersToDistance)
@@ -120,7 +122,7 @@ import qualified Kernel.Types.Distance as Fields
 import Kernel.Types.Id
 import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
-import Kernel.Utils.Common (Log, fromMaybeM, logError, logWarning, throwError, withTryCatch)
+import Kernel.Utils.Common (HasFlowEnv, HasRequestId, Log, fromMaybeM, logError, logWarning, throwError, withTryCatch, type (:::))
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
@@ -134,10 +136,11 @@ import qualified Numeric
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.CancellationDues as SCD
 import qualified SharedLogic.FareBreakup as SFB
-import SharedLogic.FareCalculator (fareSum, isManualOfferRedemption)
+import SharedLogic.FareCalculator (fareSum)
 import qualified SharedLogic.FarePolicy as SFP
 import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoiceId)
 import SharedLogic.ManualTollCharge (isManualTollChargeEnabled)
+import qualified SharedLogic.Ride as SRide
 import qualified SharedLogic.RideFootnotes as RFN
 import SharedLogic.Settlement (driverTaxRates, netTaxExclusive, netTaxInclusive, netTotalTaxInclusive)
 import SharedLogic.Type (BillingCategory)
@@ -161,6 +164,7 @@ import qualified Storage.Queries.StopInformation as QSI
 import Tools.DynamicLogic (getAppDynamicLogic)
 import Tools.Error (GenericError (InvalidRequest), LocationMappingError (..), VehicleError (VehicleNotFound))
 import qualified Tools.Fields as Fields
+import qualified Tools.Notifications as Notify
 import qualified Tools.Utils as Tools
 import Prelude hiding (id)
 
@@ -322,6 +326,8 @@ data DriverRideRes = DriverRideRes
     amountToBeSettledOnlineWithCurrency :: Maybe PriceAPIEntity,
     offerRedemptionMessage :: Maybe TranslatedText,
     offerCustomerAmount :: Maybe HighPrecMoney,
+    offerRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
+    offerFareSplitTexts :: Maybe OfferFareSplitTexts,
     rideEarnings :: Maybe RideEarnings,
     customerLanguage :: Maybe Maps.Language,
     driverCancellationNotAllowed :: Maybe Bool,
@@ -338,6 +344,17 @@ data DriverRideRes = DriverRideRes
       Maybe Text -- finance invoice id (booking.financeInvoiceId); the client fetches the PDF on demand via /finance/invoice/pdf (kept out of the hot list path — no per-row presign)
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+data OfferFareSplitTexts = OfferFareSplitTexts
+  { title :: TranslatedText,
+    subtitle :: TranslatedText,
+    customerLabel :: TranslatedText,
+    boothLabel :: TranslatedText
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+offerFareSplitTextsOf :: Notify.OfferFareSplit -> OfferFareSplitTexts
+offerFareSplitTextsOf split = OfferFareSplitTexts {title = split.title, subtitle = split.subtitle, customerLabel = split.customerLabel, boothLabel = split.boothLabel}
 
 data UiTranslationRaw
   = UiTrPlain Text
@@ -829,7 +846,11 @@ mkDriverRideRes ::
   ( EncFlow m r,
     LYBF.BeamFlow m r,
     Esq.EsqDBReplicaFlow m r,
-    CacheFlow m r
+    CacheFlow m r,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasField "appBackendBapInternal" r CallBAPInternal.AppBackendBapInternal,
+    HasRequestId r
   ) =>
   KET.Language ->
   Maybe EarningsLabels ->
@@ -847,8 +868,10 @@ mkDriverRideRes ::
   Maybe Bool ->
   Maybe Bool ->
   Maybe [CallBAPInternal.SharedRunPassenger] ->
+  -- | The driver's saved client features.
+  Maybe [Text] ->
   m DriverRideRes
-mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers =
+mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId driverInfo isValueAddNP stopsInfo resolvedCalling showRoutePerRequest enableManualArrival mbSharedRunPassengers clientFeatures =
   roundPriceByCurrency ride.currency <$> do
     let estimatedFareParams = booking.fareParams
         (customerBearsCharge, driverBearsCharge) = paymentChargeBearers ride.paymentChargeBearer
@@ -918,6 +941,13 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
       Nothing -> pure Nothing
     tierName <- translatedTierName (Just language) booking
     offerRedemptionMessage <- fixedPriceOfferMessage language booking ride
+    mbOfferFareSplit <-
+      if ride.status `elem` [DRide.NEW, DRide.INPROGRESS] && SRide.offerFareSplitSupported clientFeatures booking
+        then
+          withTryCatch "offerFareSplit" (SRide.mkOfferFareSplit language booking ride.discountAmount) >>= \case
+            Right split -> pure split
+            Left err -> logWarning ("Offer fare split left out of the ride: " <> T.pack (show err)) >> pure Nothing
+        else pure Nothing
 
     return $
       DriverRideRes
@@ -1050,14 +1080,9 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           amountToCollectInCashWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> mbAmountToCollectInCash,
           amountToBeSettledOnlineWithCurrency = (\amt -> PriceAPIEntity (roundAmountByCurrency ride.currency amt) ride.currency) <$> mbAmountToBeSettledOnline,
           offerRedemptionMessage,
-          offerCustomerAmount = case ride.discountAmount of
-            Just discount
-              | ride.status `elem` [DRide.NEW, DRide.INPROGRESS],
-                isManualOfferRedemption booking.fixedPriceIncludedCharges booking.fixedPriceRedemptionMethod discount,
-                isNothing booking.fareSettlementType,
-                DMPM.Cash <- fromMaybe DMPM.Cash booking.paymentInstrument ->
-                Just (roundAmountByCurrency booking.currency (max 0 (booking.estimatedFare - discount)))
-            _ -> Nothing,
+          offerCustomerAmount = (.customerAmount) <$> mbOfferFareSplit,
+          offerRedemptionMethod = (.redemptionMethod) <$> mbOfferFareSplit,
+          offerFareSplitTexts = offerFareSplitTextsOf <$> mbOfferFareSplit,
           rideEarnings = mbRideEarningsVal,
           customerLanguage = booking.customerLanguage,
           isAutoAccepted = booking.isAutoAccepted,
@@ -1094,16 +1119,20 @@ pickSlabBy threshold value slabs = do
     slab : _ -> slab
     [] -> NE.head sorted
 
--- | The run's passengers for the driver's ride response: those of a shared-route run assigned or under way, when the
--- caller wants them (the active rides, not the history list). A passenger's number goes to the app, which dials it
--- directly, under the city's calling option and the rider's own choice to share it (the rider app's setting, as for
--- an ordinary ride's rider, 'mayDialDirectly'); otherwise the number stays on this side for the masked call
--- (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
+-- | The run's passengers for the driver's ride response: those of a shared-route run assigned, under way or completed,
+-- when the caller wants them (the active rides and one ride by id, not the history list). A completed run's passengers
+-- let the app compare the driver's last run of a route with today's at ride start; they come without numbers, as
+-- nobody is called after the ride. A passenger's number goes to the app, which dials it directly, under the city's
+-- calling option and the rider's own choice to share it (the rider app's setting, as for an ordinary ride's rider,
+-- 'mayDialDirectly'); otherwise the number stays on this side for the masked call (Domain.Action.UI.Call, the ordinary
+-- customer call with the seat's booking id).
 runPassengersFor :: Bool -> DTConf.CallingOption -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
 runPassengersFor wanted callingOption ride booking
   | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.UPCOMING, DRide.NEW, DRide.INPROGRESS] = Just . map numberIfShared <$> fetchSharedRunPassengers ride.id
+  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status == DRide.COMPLETED = Just . map withoutNumber <$> fetchSharedRunPassengers ride.id
   | otherwise = pure Nothing
   where
+    withoutNumber CallBAPInternal.SharedRunPassenger {..} = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
     -- a run has no booking-time consent snapshot of its own: each seat's consent stands in for both
     dialsDirectly consent = mayDialDirectly callingOption consent consent
     -- rebuilt rather than updated: the field names are shared with OneShotDriverDetails
@@ -1183,6 +1212,12 @@ waitForRideStopsLock :: (MonadFlow m, Redis.HedisFlow m r, MonadMask m) => Id DR
 waitForRideStopsLock rideId action = do
   isLocked <- fromRight False <$> withTryCatch "ride stops lock" (tryRideStopsLock 10 rideId)
   if isLocked then finally action (unlockRideStops rideId) else action
+
+-- | Runs the action only if the lock is free within the attempts: Nothing if it isn't.
+whenWithRideStopsLock :: (MonadFlow m, Redis.HedisFlow m r, MonadMask m) => Int -> Id DRide.Ride -> m a -> m (Maybe a)
+whenWithRideStopsLock attempts rideId action = do
+  isLocked <- tryRideStopsLock attempts rideId
+  if isLocked then Just <$> finally action (unlockRideStops rideId) else pure Nothing
 
 tryRideStopsLock :: (MonadFlow m, Redis.HedisFlow m r) => Int -> Id DRide.Ride -> m Bool
 tryRideStopsLock attemptsLeft rideId = do
@@ -1312,6 +1347,8 @@ resolveCallingNumber booking ride option exoPhone = do
 
 buildDriverRideResItem ::
   Bool ->
+  -- | The driver's saved client features.
+  Maybe [Text] ->
   Id DP.Person ->
   DI.DriverInformation ->
   KET.Language ->
@@ -1319,7 +1356,7 @@ buildDriverRideResItem ::
   Maybe DTConf.TransporterConfig ->
   (DRide.Ride, DRB.Booking) ->
   Flow DriverRideRes
-buildDriverRideResItem fetchPassengers driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking) = do
+buildDriverRideResItem fetchPassengers clientFeatures driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking) = do
   rideDetail <- runInReplica $ QRD.findById ride.id >>= fromMaybeM (VehicleNotFound driverId.getId)
   rideRating <- runInReplica $ QR.findRatingForRide ride.id
   driverNumber <- RD.getDriverNumber rideDetail
@@ -1335,4 +1372,4 @@ buildDriverRideResItem fetchPassengers driverId driverInfo driverLanguage mbEarn
       then pure transporterConfig
       else getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
   passengers <- runPassengersFor fetchPassengers callingOption ride booking
-  mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTConf.showRoutePerRequest) (bookingCityConfig >>= DTConf.enableManualArrival) passengers
+  mkDriverRideRes driverLanguage mbEarningsLabels rideDetail driverNumber rideRating mbExophone (ride, booking) bapMetadata goHomeReqId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling (transporterConfig >>= DTConf.showRoutePerRequest) (bookingCityConfig >>= DTConf.enableManualArrival) passengers clientFeatures

@@ -11,6 +11,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow)
 import qualified Sequelize as Se
+import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
 import qualified Storage.Beam.DriverOffer as BeamDO
 import qualified Storage.Beam.Quote as BeamQ
 import qualified Storage.Queries.DriverOffer as QueryDO
@@ -37,16 +38,16 @@ createDetails = \case
   -- payload as RentalDetails (reused table, see Quote.yaml) — persist it the same way.
   EasyBookingDetails rentalDetails -> QueryRD.create rentalDetails
 
-createQuote' :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Quote -> m ()
-createQuote' quote = do
-  _ <- createDetails (quote.quoteDetails)
-  createQuote quote
+createQuote' :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => StepTimer m -> Quote -> m ()
+createQuote' timer quote = do
+  _ <- timer "details" $ createDetails (quote.quoteDetails)
+  timer "row" $ createQuote quote
 
 -- | Parallel insert. See note on 'Storage.Queries.EstimateExtra.createMany' —
 -- errors from individual concurrent writes are swallowed by the helper, so
 -- this trades strict write fidelity for response-path latency.
 createMany :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Forkable m) => [Quote] -> m ()
-createMany = void . mapConcurrently createQuote'
+createMany = void . mapConcurrently (createQuote' noStepTimer)
 
 findByBppIdAndBPPQuoteId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Text -> Text -> m (Maybe Quote)
 findByBppIdAndBPPQuoteId bppId bppQuoteId = do

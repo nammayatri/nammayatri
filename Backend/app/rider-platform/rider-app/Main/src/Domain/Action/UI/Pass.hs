@@ -8,6 +8,7 @@ module Domain.Action.UI.Pass
     getMultimodalPassListUtil,
     postMultimodalPassVerify,
     passOrderStatusHandler,
+    grantOnePassPointsIfApplicable,
     postMultimodalPassSwitchDeviceId,
     postMultimodalPassResetDeviceSwitchCount,
     getMultimodalPassTransactions,
@@ -32,6 +33,7 @@ module Domain.Action.UI.Pass
     passEntityType,
     isEnabledCategory,
     isEnabledPassType,
+    passRuleKey,
   )
 where
 
@@ -46,12 +48,14 @@ import Control.Monad.Extra (mapMaybeM, whenJustM)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as AKey
 import qualified Data.Aeson.KeyMap as AKeyMap
+import Data.Char (isAlphaNum, isSpace)
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, partition, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down (..))
 import qualified Data.Text as T
 import qualified Data.Time as DT
+import qualified Domain.Types.DisplayTag as DDisplayTag
 import qualified Domain.Types.EntityValueLog as DEntityValueLog
 import qualified Domain.Types.FRFSPassTicketStatistics as Fields
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
@@ -70,7 +74,7 @@ import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
 import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.Station as Fields
-import Domain.Types.TranslationKey (storedText, textAsReceived)
+import Domain.Types.TranslationKey (optionalTranslatedText, textAsReceived, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import Domain.Utils (mapConcurrently)
 import qualified Environment
@@ -102,6 +106,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
 import qualified Lib.Finance.Core.Types as Finance
+import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.JourneyLeg.Common.FRFSJourneyUtils as FRFSJourneyUtils
 import qualified Lib.JourneyModule.Utils as JLU
 import qualified Lib.Payment.Domain.Action as DPayment
@@ -113,9 +118,11 @@ import qualified Lib.Payment.Storage.Queries.Refunds as QRefunds
 import Lib.SessionizerMetrics.Types.Event (EventStreamFlow)
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.CorporateMembership as SCorporate
+import qualified SharedLogic.DisplayTag as SDisplayTag
 import qualified SharedLogic.External.Nandi.Types
 import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import qualified SharedLogic.FRFSUtils as FRFSUtils
+import qualified SharedLogic.Finance.PassPoints as PassPoints
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import SharedLogic.Offer as SOffer
@@ -139,10 +146,12 @@ import qualified Storage.CachedQueries.PassType as CQPassType
 import qualified Storage.CachedQueries.Translations as QT
 import Storage.ConfigPilot.Config.PassCategory (PassCategoryDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
-import qualified Storage.Queries.EntityValueLog as QEntityValueLog
-import qualified Storage.Queries.FRFSPassTicketStatistics as QFRFSPassTicketStatistics
 -- Storage.Queries.Pass re-exports Storage.Queries.PassExtra, so this alias covers
 -- both the generated CRUD and the hand-written Extra queries.
+
+import qualified Storage.Queries.DisplayTag as QDisplayTag
+import qualified Storage.Queries.EntityValueLog as QEntityValueLog
+import qualified Storage.Queries.FRFSPassTicketStatistics as QFRFSPassTicketStatistics
 import qualified Storage.Queries.Pass as QPass
 import qualified Storage.Queries.PassCategoryExtra as QPassCategory
 import qualified Storage.Queries.PassDetails as QPassDetails
@@ -263,7 +272,13 @@ postMultimodalPassSelectUtil isDashboard (mbPersonId, merchantId) passId mbDevic
       else pure Nothing
   when (pass.frfsPriceOverrideApplicable == Just True && isNothing mbOverrideEntry) $
     throwError (InvalidRequest "This pass is not available right now")
-  let selection = fromMaybe (RoutePassPricing.PassPurchaseSelection Nothing Nothing Nothing Nothing Nothing) mbSelection
+  let selection = fromMaybe (RoutePassPricing.PassPurchaseSelection Nothing Nothing Nothing Nothing Nothing Nothing) mbSelection
+  -- A purse's purchaseAmount is otherwise the catalog's fixed pass.amount; a chosen top-up amount
+  -- overrides it for this one purchase, same role mbRouteTerm plays for a route pass. The grant
+  -- itself is never a separate value -- always this amount plus the pass's own bonusPercentage.
+  mbTopUpAmount <- case mbOverrideEntry of
+    Just (FRFSPassOverride.PointsBenefit _) -> FRFSPassOverride.validateTopUpAmount selection.topUpAmount
+    _ -> pure Nothing
   mbRouteTerm <- case mbOverrideEntry of
     Just (FRFSPassOverride.PassTicketBenefit config) -> Just <$> RoutePassPricing.resolveRoutePassTerm person pass config selection
     _ -> pure Nothing
@@ -273,7 +288,7 @@ postMultimodalPassSelectUtil isDashboard (mbPersonId, merchantId) passId mbDevic
 
   -- Use Redis lock to prevent race condition when purchasing pass
   let lockKey = mkPassPurchaseLockKey personId pass.passTypeId
-  Redis.whenWithLockRedisAndReturnValue lockKey 60 (purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm validityDays) >>= \case
+  Redis.whenWithLockRedisAndReturnValue lockKey 60 (purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm mbTopUpAmount validityDays) >>= \case
     Left _ -> do
       logError $ "Pass purchase already in progress for personId: " <> personId.getId <> " and passTypeId: " <> pass.passTypeId.getId
       throwError (InvalidRequest "Pass purchase already in progress, please try again")
@@ -303,9 +318,11 @@ purchasePassWithPayment ::
   Bool ->
   Maybe FRFSPassOverride.OverrideBenefitEntry ->
   Maybe RoutePassPricing.RoutePassTerm ->
+  -- | One Pass only: the rider-chosen top-up amount, validated by 'FRFSPassOverride.validateTopUpAmount'.
+  Maybe HighPrecMoney ->
   Maybe Int ->
   m PassAPI.PassSelectionAPIEntity
-purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm validityDays = do
+purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay mbDeviceId mbProfilePicture mbPassPhotoMediaId isMockPayment mbOverrideEntry mbRouteTerm mbTopUpAmount validityDays = do
   -- Check if pass is already purchased and active
   now <- getCurrentTime
   purchasedPassPaymentId <- generateGUID
@@ -319,7 +336,7 @@ purchasePassWithPayment isDashboard person pass merchantId personId mbStartDay m
   passNumber <- getNextPassNumber
   let startDate = fromMaybe (DT.utctDay istTime) mbStartDay
       endDate = calculatePassEndDate startDate validityDays
-      purchaseAmount = maybe pass.amount (.amount) mbRouteTerm
+      purchaseAmount = maybe (fromMaybe pass.amount mbTopUpAmount) (.amount) mbRouteTerm
 
   let (benefitType, benefitValue) = case pass.benefit of
         Nothing -> (Nothing, Nothing)
@@ -565,7 +582,8 @@ postMultimodalPassV2Select (mbPersonId, merchantId) passId mbIsMockPayment req =
           destinationStopCode = req.destinationStopCode,
           tripCount = req.tripCount,
           validityDays = req.validityDays,
-          roundTrip = req.roundTrip
+          roundTrip = req.roundTrip,
+          topUpAmount = req.topUpAmount
         }
 
 -- Generate Redis lock key for pass purchase
@@ -649,19 +667,19 @@ buildPassCategoryAPIEntity :: DPassCategory.PassCategory -> PassAPI.PassCategory
 buildPassCategoryAPIEntity category =
   PassAPI.PassCategoryAPIEntity
     { id = category.id,
-      name = category.name,
-      description = category.description
+      name = textAsReceived category.name,
+      description = textAsReceived category.description
     }
 
 buildPassTypeAPIEntity :: DPassType.PassType -> PassAPI.PassTypeAPIEntity
 buildPassTypeAPIEntity passType =
   PassAPI.PassTypeAPIEntity
     { id = passType.id,
-      name = passType.name,
-      catchline = passType.catchline,
-      title = passType.title,
+      name = textAsReceived <$> passType.name,
+      catchline = textAsReceived <$> passType.catchline,
+      title = textAsReceived passType.title,
       passEnum = passType.passEnum,
-      description = passType.description
+      description = textAsReceived <$> passType.description
     }
 
 -- Pass catalog CRUD. Dashboard-authored, but the logic lives here with the rest
@@ -719,7 +737,10 @@ mkPassCatalogItem passType mbCategoryName passRow =
       timeOverlappingFrfsBookingsLimit = passRow.timeOverlappingFrfsBookingsLimit,
       dynamicDayCount = passRow.dynamicDayCount,
       dayCountRecommendations = passRow.dayCountRecommendations,
-      passOrganizationId = passRow.passOrganizationId
+      passOrganizationId = passRow.passOrganizationId,
+      tags = passRow.tags,
+      rules = map (\rule -> PassAPI.PassRuleAPIEntity {key = rule.key, title = textAsReceived rule.title, description = textAsReceived rule.description}) <$> passRow.rules,
+      termsUrl = passRow.termsUrl
     }
 
 getPassCatalog :: Id.ShortId DM.Merchant -> Context.City -> Id.Id DPass.Pass -> Environment.Flow DashPass.PassCatalogItem
@@ -741,6 +762,9 @@ createPassCatalog merchantShortId opCity req = do
     throwError (InvalidRequest $ "Pass type " <> req.passTypeId.getId <> " does not belong to city " <> show opCity)
   assertPassCodeFree req.code merchantOperatingCity.id
   mbOverrideConfig <- mapM parseOverrideBenefitConfig req.overrideBenefitConfigJson
+  rules <- mapM validatePassRules req.rules
+  tags <- mapM (validatePassTags merchantOperatingCity.id) req.tags
+  termsUrl <- mapM validatePassTermsUrl req.termsUrl
   when (req.frfsPriceOverrideApplicable == Just True && isNothing mbOverrideConfig) $
     throwError (InvalidRequest "overrideBenefitConfigJson is required when frfsPriceOverrideApplicable is true")
   passId <- generateGUID
@@ -775,6 +799,9 @@ createPassCatalog merchantShortId opCity req = do
             dynamicDayCount = req.dynamicDayCount,
             dayCountRecommendations = req.dayCountRecommendations,
             passOrganizationId = req.passOrganizationId,
+            tags,
+            rules,
+            termsUrl = join termsUrl,
             purchaseEligibilityJsonLogic = [],
             redeemEligibilityJsonLogic = [],
             frfsCancelLimit = req.frfsCancelLimit,
@@ -807,6 +834,9 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
   whenJust (mfilter (/= passRow.code) req.code) $ \newCode ->
     assertPassCodeFree newCode merchantOperatingCity.id
   mbOverrideConfig <- mapM parseOverrideBenefitConfig req.overrideBenefitConfigJson
+  mbRules <- mapM validatePassRules req.rules
+  mbTags <- mapM (validatePassTags merchantOperatingCity.id) req.tags
+  mbTermsUrl <- mapM validatePassTermsUrl req.termsUrl
   let overrideApplicable = req.frfsPriceOverrideApplicable <|> passRow.frfsPriceOverrideApplicable
       hasOverrideConfig = isJust (mbOverrideConfig <|> passRow.overrideBenefitConfigJson)
   when ((isJust req.frfsPriceOverrideApplicable || isJust req.overrideBenefitConfigJson) && overrideApplicable == Just True && not hasOverrideConfig) $
@@ -844,6 +874,9 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
             DPass.dynamicDayCount = req.dynamicDayCount <|> passRow.dynamicDayCount,
             DPass.dayCountRecommendations = req.dayCountRecommendations <|> passRow.dayCountRecommendations,
             DPass.passOrganizationId = req.passOrganizationId <|> passRow.passOrganizationId,
+            DPass.tags = mbTags <|> passRow.tags,
+            DPass.rules = mbRules <|> passRow.rules,
+            DPass.termsUrl = fromMaybe passRow.termsUrl mbTermsUrl,
             DPass.updatedAt = now
           }
   validateValidityDays updatedPass
@@ -941,8 +974,44 @@ mkFrfsOverrideConfig benefit =
       maxTicketQuantityPerOverride = benefit.maxTicketQuantityPerOverride,
       enforceStopPair = benefit.enforceStopPair,
       allowRoundTrip = benefit.allowRoundTrip,
-      allowCheaperStopPairs = benefit.allowCheaperStopPairs
+      allowCheaperStopPairs = benefit.allowCheaperStopPairs,
+      breakoffTripCount = FRFSPassOverride.breakoffTripCountFor benefit
     }
+
+buildPassRuleAPIEntities ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id.Id DMOC.MerchantOperatingCity ->
+  Lang.Language ->
+  Id.Id DPass.Pass ->
+  Maybe [DPass.PassRule] ->
+  m (Maybe [PassAPI.PassRuleAPIEntity])
+buildPassRuleAPIEntities moid language passId =
+  mapM $ \rules ->
+    forM rules $ \rule -> do
+      let ruleKey field = mkPassMessageKey passId ("rules." <> passRuleKey rule <> "." <> field)
+      title <- translatedTextWithFallback rule.title <$> QT.findTextByKey moid (Just language) (Untyped_Key (ruleKey "title"))
+      description <- translatedTextWithFallback rule.description <$> QT.findTextByKey moid (Just language) (Untyped_Key (ruleKey "description"))
+      pure PassAPI.PassRuleAPIEntity {key = rule.key, title, description}
+
+buildPassTagAPIEntities ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id.Id DMOC.MerchantOperatingCity ->
+  Lang.Language ->
+  Maybe [Text] ->
+  m (Maybe [PassAPI.PassTagAPIEntity])
+buildPassTagAPIEntities moid language =
+  mapM $ \tags -> do
+    displayTags <- SDisplayTag.findDisplayTagsByTags moid DDisplayTag.PassEntity tags
+    forM displayTags $ \displayTag -> do
+      label <- translatedTextWithFallback displayTag.label <$> QT.findTextByKey moid (Just language) (Untyped_Key (SDisplayTag.displayTagMessageKey displayTag.entityType displayTag.tag))
+      pure
+        PassAPI.PassTagAPIEntity
+          { tag = displayTag.tag,
+            label,
+            backgroundColor = displayTag.style >>= (.light.backgroundColor),
+            textColor = displayTag.style >>= (.light.textColor),
+            style = displayTag.style
+          }
 
 findMerchantOperatingCity :: Id.ShortId DM.Merchant -> Context.City -> Environment.Flow DMOC.MerchantOperatingCity
 findMerchantOperatingCity merchantShortId opCity =
@@ -986,6 +1055,63 @@ validateValidityDays passRow = do
       throwError (InvalidRequest "dayCountRecommendations need dynamicDayCount to be true")
     unless (all (\days -> days >= 1 && maybe False (days <=) passRow.maxValidDays) recommendations) $
       throwError (InvalidRequest "dayCountRecommendations must be between 1 and maxValidDays")
+
+validatePassRules :: [DPass.PassRule] -> Environment.Flow [DPass.PassRule]
+validatePassRules rules = do
+  when (any (\rule -> T.null (T.strip rule.title) || T.null (T.strip rule.description)) rules) $
+    throwError (InvalidRequest "Every pass rule needs a title and a description")
+  when (length rules > maxPassRules) $
+    throwError (InvalidRequest $ "A pass can have at most " <> show maxPassRules <> " rules")
+  when (any (\rule -> T.length rule.title > maxPassRuleTitleLength || T.length rule.description > maxPassRuleDescriptionLength) rules) $
+    throwError (InvalidRequest $ "Pass rule titles can be at most " <> show maxPassRuleTitleLength <> " characters and descriptions " <> show maxPassRuleDescriptionLength)
+  let keyedRules = map (\rule -> rule {DPass.key = Just (passRuleKey rule)}) rules
+      ruleKeys = map (fromMaybe T.empty . (.key)) keyedRules
+      lettersAndDigits = T.filter isAlphaNum
+  whenJust (find (T.null . fromMaybe T.empty . (.key)) keyedRules) $ \rule ->
+    throwError (InvalidRequest $ "Pass rule " <> rule.title <> " needs a key, or a title when it has no key, with at least one letter or digit")
+  whenJust (find (\key -> length (filter ((== lettersAndDigits key) . lettersAndDigits) ruleKeys) > 1) ruleKeys) $ \key ->
+    throwError (InvalidRequest $ "Pass rule keys must differ in their letters and digits, more than one reads as " <> key)
+  pure keyedRules
+
+maxPassRules :: Int
+maxPassRules = 10
+
+maxPassRuleTitleLength :: Int
+maxPassRuleTitleLength = 60
+
+maxPassRuleDescriptionLength :: Int
+maxPassRuleDescriptionLength = 200
+
+passRuleKey :: DPass.PassRule -> Text
+passRuleKey rule = T.intercalate "-" . T.words . T.toLower $ T.map (\c -> if isAlphaNum c then c else ' ') (fromMaybe rule.title (rule.key >>= SDisplayTag.nonBlank))
+
+maxPassTags :: Int
+maxPassTags = 2
+
+validatePassTags :: Id.Id DMOC.MerchantOperatingCity -> [Text] -> Environment.Flow [Text]
+validatePassTags merchantOperatingCityId rawTags = do
+  let tags = nub (mapMaybe SDisplayTag.normalizeDisplayTag rawTags)
+  when (length tags > maxPassTags) $
+    throwError (InvalidRequest $ "A pass can have at most " <> show maxPassTags <> " tags")
+  displayTags <- QDisplayTag.findAllByMerchantOperatingCityIdAndEntityType merchantOperatingCityId DDisplayTag.PassEntity
+  whenJust (find (`notElem` map (.tag) displayTags) tags) $ \unknownTag ->
+    throwError (InvalidRequest $ "Display tag " <> unknownTag <> " does not exist in this city")
+  pure tags
+
+maxPassTermsUrlLength :: Int
+maxPassTermsUrlLength = 500
+
+validatePassTermsUrl :: Text -> Environment.Flow (Maybe Text)
+validatePassTermsUrl rawUrl = forM (SDisplayTag.nonBlank rawUrl) $ \url -> do
+  let lowerUrl = T.toLower url
+      afterScheme = T.stripPrefix "https://" lowerUrl <|> T.stripPrefix "http://" lowerUrl
+      authority = T.takeWhile (`notElem` ("/?#" :: String)) <$> afterScheme
+      host = T.takeWhile (/= ':') . snd . T.breakOnEnd "@" <$> authority
+  when (T.length url > maxPassTermsUrlLength) $
+    throwError (InvalidRequest $ "Terms url can be at most " <> show maxPassTermsUrlLength <> " characters")
+  unless (maybe False (not . T.null) host && not (T.any isSpace url)) $
+    throwError (InvalidRequest "Terms url must be a full http(s) url like https://example.com/terms")
+  pure url
 
 findPassInCity :: Id.Id DPass.Pass -> Id.Id DMOC.MerchantOperatingCity -> Context.City -> Environment.Flow DPass.Pass
 findPassInCity passId merchantOperatingCityId opCity = do
@@ -1054,12 +1180,12 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
   let moid = person.merchantOperatingCityId
-  nameTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "name"))
-  benefitTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "benefitDescription"))
-  descriptionTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "description"))
-  let name = nameTranslation <|> pass.name
-  let benefitDescription = fromMaybe pass.benefitDescription benefitTranslation
-  let description = descriptionTranslation <|> pass.description
+  name <- optionalTranslatedText pass.name <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "name"))
+  benefitDescription <- translatedTextWithFallback pass.benefitDescription <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "benefitDescription"))
+  description <- optionalTranslatedText pass.description <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey pass.id "description"))
+  rules <- buildPassRuleAPIEntities moid language pass.id pass.rules
+  tags <- buildPassTagAPIEntities moid language pass.tags
+  maxSwitchCount <- getMaxSwitchCount pass.passTypeId
 
   offer <-
     withTryCatch
@@ -1085,6 +1211,7 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
       else pure Nothing
   let mbFrfsOverrideConfig = mkFrfsOverrideConfig . DPassOverrideConfig.entryBenefit <$> mbOverrideEntry
       mbRoutePassConfig = mkRoutePassConfig <$> (mbOverrideEntry >>= DPassOverrideConfig.entryPricing)
+      mbPointsConfig = mbOverrideEntry >>= DPassOverrideConfig.entryPoints
 
   return $
     PassAPI.PassAPIEntity
@@ -1117,7 +1244,14 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
         timeOverlappingFrfsBookingsLimit = pass.timeOverlappingFrfsBookingsLimit,
         dynamicDayCount = pass.dynamicDayCount,
         dayCountRecommendations = pass.dayCountRecommendations,
-        routePassConfig = mbRoutePassConfig
+        routePassConfig = mbRoutePassConfig,
+        passTypeId = Just pass.passTypeId,
+        tags,
+        rules,
+        termsUrl = pass.termsUrl,
+        maxSwitchCount = Just maxSwitchCount,
+        topUpRecommendations = mbPointsConfig >>= (.topUpRecommendations),
+        bonusPercentage = mbPointsConfig >>= (.bonusPercentage)
       }
 
 -- Build Pass API Entity from PurchasedPass snapshot (for viewing purchased passes)
@@ -1126,9 +1260,11 @@ buildPassAPIEntityFromPurchasedPass ::
   Maybe Lang.Language ->
   Id.Id DP.Person ->
   DPurchasedPass.PurchasedPass ->
+  Int ->
   Maybe DPurchasedPassPayment.PurchasedPassPayment ->
+  Maybe (Id.Id DPass.Pass) ->
   m PassAPI.PassAPIEntity
-buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment = do
+buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass maxSwitchCount mbPayment mbPassId = do
   -- Reconstruct Pass.Benefit from flattened benefitType and benefitValue
   let benefit = case (purchasedPass.benefitType, purchasedPass.benefitValue) of
         (Nothing, _) -> Nothing
@@ -1138,15 +1274,11 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
         _ -> Nothing
 
   let language = fromMaybe Lang.ENGLISH mbLanguage
-  let passId = Id.cast purchasedPass.id :: Id.Id DPass.Pass
+  let passId = fromMaybe (Id.cast purchasedPass.id) mbPassId
   let moid = purchasedPass.merchantOperatingCityId
-  nameTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "name"))
-  benefitTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "benefitDescription"))
-  descriptionTranslation <- storedText <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "description"))
-
-  let name = nameTranslation <|> purchasedPass.passName
-  let benefitDescription = fromMaybe purchasedPass.benefitDescription benefitTranslation
-  let description = descriptionTranslation <|> purchasedPass.passDescription
+  name <- optionalTranslatedText purchasedPass.passName <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "name"))
+  benefitDescription <- translatedTextWithFallback purchasedPass.benefitDescription <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "benefitDescription"))
+  description <- optionalTranslatedText purchasedPass.passDescription <$> QT.findTextByKey moid (Just language) (Untyped_Key (mkPassMessageKey passId "description"))
   let routeOriginalAmount = do
         payment <- mbPayment
         farePerTicket <- payment.maximumOverrideableFarePerTicket
@@ -1191,12 +1323,20 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass mbPayment
         timeOverlappingFrfsBookingsLimit = Nothing,
         dynamicDayCount = Nothing,
         dayCountRecommendations = Nothing,
-        routePassConfig = Nothing
+        routePassConfig = Nothing,
+        passTypeId = Just purchasedPass.passTypeId,
+        tags = Nothing,
+        rules = Nothing,
+        termsUrl = Nothing,
+        maxSwitchCount = Just maxSwitchCount,
+        -- Catalog-only: the app reads these from availablePasses, not from a purchased pass.
+        topUpRecommendations = Nothing,
+        bonusPercentage = Nothing
       }
 
 -- Build PurchasedPass API Entity
 buildPurchasedPassAPIEntity ::
-  (MonadFlow m, Forkable m, EsqDBFlow m r, CacheFlow m r, IssueManagement.Storage.BeamFlow.BeamFlow m r, CoreMetrics m, HasShortDurationRetryCfg r c) =>
+  (MonadFlow m, Forkable m, EsqDBFlow m r, CacheFlow m r, IssueManagement.Storage.BeamFlow.BeamFlow m r, CoreMetrics m, HasShortDurationRetryCfg r c, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r) =>
   Maybe Lang.Language ->
   DP.Person ->
   Maybe Text ->
@@ -1207,11 +1347,13 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
   let deviceMismatch = maybe False (\deviceId -> purchasedPass.deviceId /= deviceId && purchasedPass.deviceId /= defaultDashboardDeviceId) mbDeviceId -- Nothing only for dashboard
   passType <- B.runInReplica $ QPassType.findById purchasedPass.passTypeId >>= fromMaybeM (PassTypeNotFound purchasedPass.passTypeId.getId)
   passCategory <- getOneConfig (PassCategoryDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId, configId = Just passType.passCategoryId.getId}) (Just (maybeToList <$> B.runInReplica (QPassCategory.findById passType.passCategoryId))) >>= fromMaybeM (PassCategoryNotFound passType.passCategoryId.getId)
-  futureRenewals <- QPurchasedPassPayment.findAllByPurchasedPassIdAndStatusStartDateGreaterThan Nothing Nothing purchasedPass.id DPurchasedPass.PreBooked purchasedPass.endDate
-  mbActivePayment <-
-    if purchasedPass.status == DPurchasedPass.Active
-      then listToMaybe <$> QPurchasedPassPayment.findAllByPurchasedPassIdAndStatus (Just 1) (Just 0) purchasedPass.id [DPurchasedPass.Active] today
-      else pure Nothing
+  -- One read of the pass's payments: a purse gains a payment on every top-up, and each list below is a view of it.
+  allPayments <- QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+  let paymentsByStartDate = sortOn (.startDate) allPayments
+      futureRenewals = filter (\p -> p.status == DPurchasedPass.PreBooked && p.startDate >= purchasedPass.endDate) paymentsByStartDate
+      mbActivePayment
+        | purchasedPass.status == DPurchasedPass.Active = find (\p -> p.status == DPurchasedPass.Active && p.endDate >= today) paymentsByStartDate
+        | otherwise = Nothing
   let mbReUploadWindow = if purchasedPass.status == DPurchasedPass.Active then passType.photoReUploadTimeLimit else Nothing
   let tripsLeft = case purchasedPass.maxValidTrips of
         Just maxTrips -> Just $ max 0 (maxTrips - fromMaybe 0 purchasedPass.usedTripCount)
@@ -1226,12 +1368,12 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         [DPurchasedPass.Active, DPurchasedPass.PreBooked]
         today
   let mbLivePayment = listToMaybe liveTerms
-  mbPayment <-
+  (mbPayment, mbLatestPayment) <-
     case mbLivePayment of
-      Just live -> pure (Just live)
-      Nothing ->
-        listToMaybe . sortOn (Down . (.endDate)) . filter ((== DPurchasedPass.Expired) . (.status))
-          <$> QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+      Just live -> pure (Just live, Just live)
+      Nothing -> do
+        payments <- sortOn (Down . (.endDate)) <$> QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id
+        pure (find ((== DPurchasedPass.Expired) . (.status)) payments, listToMaybe payments)
   mbOverridePass <- maybe (pure Nothing) CQPass.findById (mbPayment >>= (.passId))
   mbBenefit <- case (mbPayment, mbOverridePass) of
     (Just payment, Just overridePass) -> FRFSPassOverride.benefitForPayment payment overridePass
@@ -1242,7 +1384,8 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
   let unlimitedTripCount = maybe False FRFSPassOverride.isUnlimitedBenefit mbBenefit
   mbRoutePass <- maybe (pure Nothing) (buildRoutePassAPIEntity mbOverridePass) mbPayment
 
-  passAPIEntity <- buildPassAPIEntityFromPurchasedPass mbLanguage person.id purchasedPass mbPayment
+  maxSwitchCount <- getMaxSwitchCount purchasedPass.passTypeId
+  passAPIEntity <- buildPassAPIEntityFromPurchasedPass mbLanguage person.id purchasedPass maxSwitchCount mbPayment ((mbPayment >>= (.passId)) <|> (mbLatestPayment >>= (.passId)))
   let passDetailsEntity =
         PassAPI.PassDetailsAPIEntity
           { category = buildPassCategoryAPIEntity passCategory,
@@ -1250,23 +1393,29 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
             passDetails = passAPIEntity {PassAPI.frfsOverrideConfig = mkFrfsOverrideConfig <$> mbBenefit, PassAPI.maxDays = (mbPayment >>= (.validityDays)) <|> purchasedPass.maxValidDays}
           }
 
-  let daysToExpire = fromIntegral $ DT.diffDays purchasedPass.endDate today
-
   let reUploadValidTill = do
         reUploadWindow <- mbReUploadWindow
         activatedAt <- purchasedPass.activatedAt
         pure $ DT.addUTCTime (secondsToNominalDiffTime reUploadWindow) activatedAt
 
-  maxSwitchCount <- getMaxSwitchCount purchasedPass.passTypeId
   mbLastVerified <- QPassVerifyTransaction.findLastVerifiedVehicleNumberByPurchasePassId purchasedPass.id
   let lastVerifiedVehicleNumber = fmap fst mbLastVerified
   let isAutoVerified = (mbLastVerified >>= snd) == Just True
-  futureRenewalEntities <- buildPurchasedPassPaymentAPIEntities futureRenewals
-  let overlappingTerms = case mbLivePayment of
-        Nothing -> []
-        Just primary ->
-          filter (\t -> hasDateOverlap (t.startDate, t.endDate) (primary.startDate, primary.endDate)) (drop 1 liveTerms)
+  -- A One Pass purse never "renews" or "overlaps": several live top-up terms funding the same
+  -- wallet are normal, not the anomaly these two lists exist to surface for a trip-metered pass.
+  isPointsBased <- maybe (pure False) (fmap isJust . FRFSPassOverride.pointsConfigForPayment) mbPayment
+  futureRenewalEntities <- if isPointsBased then pure [] else buildPurchasedPassPaymentAPIEntities futureRenewals
+  -- A purse's top-ups are live together, so it lasts until the last of them ends.
+  let expiryDate = if isPointsBased then maximum (purchasedPass.endDate : map (.endDate) liveTerms) else purchasedPass.endDate
+      daysToExpire = fromIntegral $ DT.diffDays expiryDate today
+  let overlappingTerms
+        | isPointsBased = []
+        | otherwise = case mbLivePayment of
+          Nothing -> []
+          Just primary ->
+            filter (\t -> hasDateOverlap (t.startDate, t.endDate) (primary.startDate, primary.endDate)) (drop 1 liveTerms)
   overlappingPassEntities <- buildPurchasedPassPaymentAPIEntities overlappingTerms
+  mbOnePass <- buildOnePassAPIEntity purchasedPass allPayments
   return $
     PassAPI.PurchasedPassAPIEntity
       { id = purchasedPass.id,
@@ -1286,14 +1435,15 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         passPhotoMediaId = purchasedPass.passPhotoMediaId,
         daysToExpire = daysToExpire,
         purchaseDate = DT.utctDay purchasedPass.createdAt,
-        expiryDate = purchasedPass.endDate,
+        expiryDate,
         isPreferredSourceAndDestinationSet = isJust purchasedPass.preferredDestination && isJust purchasedPass.preferredSource,
         futureRenewals = futureRenewalEntities,
         overlappingPasses = overlappingPassEntities,
         photoUploadTimeLimit = reUploadValidTill,
         photoChangedCount = mbActivePayment >>= (.passPhotoChangeCount),
         maxPhotoChangeConfigCount = passType.maxPhotoChangeLimit,
-        routePass = mbRoutePass
+        routePass = mbRoutePass,
+        onePass = mbOnePass
       }
 
 passTypeLabel :: Maybe DPassType.PassEnum -> Text
@@ -1301,7 +1451,7 @@ passTypeLabel = maybe "UNKNOWN" show
 
 -- Webhook Handler for Pass Payment Status Updates
 passOrderStatusHandler ::
-  (HasFlowEnv m r '["smsCfg" ::: SmsConfig, "kafkaProducerTools" ::: KafkaProducerTools], MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, Redis.HedisFlow m r, HasBAPMetrics m r) =>
+  (HasFlowEnv m r '["smsCfg" ::: SmsConfig, "kafkaProducerTools" ::: KafkaProducerTools], MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, Redis.HedisFlow m r, HasBAPMetrics m r, FinanceBeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
   Id.Id DOrder.PaymentOrder ->
   Id.Id DM.Merchant ->
   Payment.TransactionStatus ->
@@ -1397,6 +1547,11 @@ passOrderStatusHandler paymentOrderId _merchantId status = do
             when (passStatus `elem` activeLikeStatuses) $ do
               when (isJust purchasedPassPayment.profilePicture) $ QPurchasedPass.updateProfilePictureById purchasedPassPayment.profilePicture purchasedPass.id
               void $ withTryCatch "passOrderStatusHandler:registerHasPass" (FRFSPassOverride.registerHasPass purchasedPass.personId purchasedPassPayment.endDate)
+              -- Active only: the purse is shared across every term of this pass, so crediting a term
+              -- that has not started would let today's term spend next month's allowance. A pre-booked
+              -- term is granted when DailyPassStatusUpdate activates it.
+              when (passStatus == DPurchasedPass.Active) $
+                void $ withTryCatch "passOrderStatusHandler:grantOnePassPoints" (grantOnePassPointsIfApplicable purchasedPassPayment)
               -- Don't touch passPhotoMediaId here: the async upload writes it to the payment row,
               -- and the pass-list reconcile (updatePurchasedPass) is the single owner that projects
               -- it onto the pass at each transition — so the webhook never races the upload for it.
@@ -1445,6 +1600,27 @@ passOrderStatusHandler paymentOrderId _merchantId status = do
           buildSmsReq <- MessageBuilder.buildPassSuccessMessage merchantOpCityId person.language $ MessageBuilder.BuildPassSuccessMessage {passName}
           Sms.sendSMS merchantId merchantOpCityId (buildSmsReq phoneNumberWithCountryCode)
             >>= Sms.checkSmsResult
+
+-- | Credit a One Pass purse for a term that has just become usable; a no-op for any other pass.
+-- Idempotent on the term id, so the purchase webhook and the daily activation job can both call it.
+-- Nothing retries a grant that failed here.
+grantOnePassPointsIfApplicable ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    Redis.HedisFlow m r,
+    FinanceBeamFlow.BeamFlow m r,
+    Finance.HasActorInfo m r
+  ) =>
+  DPurchasedPassPayment.PurchasedPassPayment ->
+  m ()
+grantOnePassPointsIfApplicable term =
+  FRFSPassOverride.pointsConfigForPayment term >>= \case
+    Nothing -> pure ()
+    Just pointsConfig ->
+      PassPoints.grantPoints term (DPassOverrideConfig.bonusPercentage pointsConfig) >>= \case
+        Left err -> logError $ "Pass: One Pass grant refused termId=" <> term.id.getId <> " err=" <> show err
+        Right _ -> pure ()
 
 updatePurchasedPass ::
   ( MonadFlow m,
@@ -2091,14 +2267,18 @@ buildRoutePassAPIEntity mbPass payment
         PassAPI.RoutePassAPIEntity
           { sourceStopCode = payment.sourceStopCode,
             destinationStopCode = payment.destinationStopCode,
-            sourceStopName,
-            destinationStopName
+            sourceStopName = sourceStopName,
+            destinationStopName = destinationStopName
           }
 
 -- A live overlapping payment stops blocking a fresh purchase once its remaining trips fall to
 -- the pass's `minTripsAllowingOverlap` threshold (absent = 0, i.e. only a fully spent term lets
 -- an overlap through). Only FRFS override passes carry a per-payment trip ledger, so anything
 -- else keeps blocking, as does an unlimited benefit -- `remainingTrips` returns Nothing there.
+--
+-- A One Pass purse is exactly that unlimited-benefit case, but it isn't "overlapping" in the first
+-- place: a top-up funds the same wallet, it doesn't compete with it for a validity window. It is
+-- carved out before the trip-count check, which doesn't apply to a purse at all.
 --
 -- Every date-overlap gate must agree on this predicate. The purchase gate, the CHARGED webhook's
 -- duplicate-payment check and the activation/reschedule gate each guard the same invariant at a
@@ -2114,11 +2294,14 @@ allowsOverlappingPurchase payment =
       -- Guarded before benefitFromPass: that logs an error for a pass with no override config,
       -- and every gate runs this over passes that legitimately have none.
       | pass.frfsPriceOverrideApplicable == Just True ->
-        FRFSPassOverride.benefitForPayment payment pass >>= \case
-          Nothing -> pure False
-          Just benefit -> do
-            mbRemaining <- FRFSPassOverride.remainingTrips payment benefit
-            pure $ maybe False (<= fromMaybe 0 pass.minTripsAllowingOverlap) mbRemaining
+        FRFSPassOverride.pointsConfigForPayment payment >>= \case
+          Just _ -> pure True
+          Nothing ->
+            FRFSPassOverride.benefitForPayment payment pass >>= \case
+              Nothing -> pure False
+              Just benefit -> do
+                mbRemaining <- FRFSPassOverride.remainingTrips payment benefit
+                pure $ maybe False (<= fromMaybe 0 pass.minTripsAllowingOverlap) mbRemaining
     _ -> pure False
 
 mkPurchasedPassPaymentAPIEntity ::
@@ -2140,7 +2323,7 @@ mkPurchasedPassPaymentAPIEntity refundMap availableTripCount mbBenefit routePass
           endDate = purchasedPassPayment.endDate,
           status = computedStatus,
           amount = purchasedPassPayment.amount,
-          passName = purchasedPassPayment.passName,
+          passName = textAsReceived <$> purchasedPassPayment.passName,
           passCode = purchasedPassPayment.passCode,
           passType = purchasedPassPayment.passEnum,
           createdAt = purchasedPassPayment.createdAt,
@@ -2520,7 +2703,8 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
           destinationStopCode = Just req.destinationStopCode,
           tripCount = req.tripCount,
           validityDays = req.validityDays,
-          roundTrip = req.roundTrip
+          roundTrip = req.roundTrip,
+          topUpAmount = Nothing
         }
   pure
     PassAPI.PassCalculateFareResp
@@ -2532,3 +2716,68 @@ postMultimodalPassCalculateFare (mbPersonId, merchantId) passId req = do
         validityDays = routeTerm.validityDays,
         serviceTier = routeTerm.serviceTier
       }
+
+-- ---------------------------------------------------------------------------
+-- One Pass: the purse view
+-- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- The purse view
+-- ---------------------------------------------------------------------------
+
+-- | What a One Pass purse holds and its per-booking limits. 'Nothing' for any other kind of pass. Rides along on 'PurchasedPassAPIEntity.onePass'
+-- rather than a separate endpoint.
+buildOnePassAPIEntity ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r) =>
+  DPurchasedPass.PurchasedPass ->
+  -- | Every payment of this pass, which the caller has already read.
+  [DPurchasedPassPayment.PurchasedPassPayment] ->
+  m (Maybe PassAPI.OnePassAPIEntity)
+buildOnePassAPIEntity purchasedPass allTerms = do
+  mbConfig <- onePassConfigFromPayments allTerms
+  case mbConfig of
+    Nothing -> pure Nothing
+    Just config -> do
+      availablePoints <- fromMaybe 0 <$> PassPoints.purseAvailable purchasedPass.merchantId.getId purchasedPass.personId purchasedPass.merchantOperatingCityId purchasedPass.id
+      -- Off the ledger's own posted grants, not recomputed from today's bonus config: a term's
+      -- config can change after it was granted (a backfill, an edited bonus, ...), and only the
+      -- ledger still knows what actually landed.
+      -- Only unpaid terms are skipped: a term that left Active (refund pending or failed) still has
+      -- its points in the purse until the grant is reversed.
+      let neverGrantedStatuses = [DPurchasedPass.Pending, DPurchasedPass.Failed]
+      grantedPoints <-
+        PassPoints.grantedPointsTotal
+          purchasedPass.merchantId.getId
+          purchasedPass.personId
+          purchasedPass.id
+          (map (.id) (filter (\term -> term.status `notElem` neverGrantedStatuses) allTerms))
+      pure . Just $
+        PassAPI.OnePassAPIEntity
+          { availablePoints = availablePoints,
+            grantedPoints = grantedPoints,
+            maxFarePerTicket = config.maxFarePerTicket,
+            maxTicketsPerBooking = config.maxTicketsPerBooking,
+            applicableVehicleTypes = config.applicableVehicleTypes
+          }
+
+-- ---------------------------------------------------------------------------
+-- Shared
+-- ---------------------------------------------------------------------------
+
+-- | The One Pass config of a pass, given its payments, if it is one.
+onePassConfigFromPayments ::
+  (CacheFlow m r, EsqDBFlow m r) =>
+  [DPurchasedPassPayment.PurchasedPassPayment] ->
+  m (Maybe FRFSPassOverride.PointsBenefitConfig)
+onePassConfigFromPayments payments =
+  -- The same canonical ordering the booking/quote path resolves a purse's config through, so the
+  -- two can't disagree when several terms (a renewal, a top-up) carry different config snapshots.
+  -- Every status stays eligible here, because this also answers "is this a One Pass" for an
+  -- expired pass, where 'canonicalPointsTerm' alone would already have picked the right term.
+  firstConfig (maybeToList (FRFSPassOverride.canonicalPointsTerm payments) <> payments)
+  where
+    firstConfig [] = pure Nothing
+    firstConfig (payment : rest) =
+      FRFSPassOverride.pointsConfigForPayment payment >>= \case
+        Just config -> pure (Just config)
+        Nothing -> firstConfig rest

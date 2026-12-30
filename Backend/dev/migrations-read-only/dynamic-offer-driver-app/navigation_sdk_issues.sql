@@ -1,0 +1,20 @@
+CREATE TABLE atlas_driver_offer_bpp.navigation_sdk_issues ();
+
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN created_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN description text ;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN driver_id character varying(36) NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN id character varying(36) NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN issue_type text NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN lat double precision ;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN lon double precision ;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN merchant_id character varying(36) NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN merchant_operating_city_id character varying(36) NOT NULL;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN ride_id character varying(36) ;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN road_name text ;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN route_geometry text ;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN segments text[] ;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN status text NOT NULL default 'OPEN';
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD COLUMN updated_at timestamp with time zone NOT NULL default CURRENT_TIMESTAMP;
+ALTER TABLE atlas_driver_offer_bpp.navigation_sdk_issues ADD PRIMARY KEY ( id);
+CREATE INDEX CONCURRENTLY navigation_sdk_issues_idx_merchant_operating_city_id_status ON atlas_driver_offer_bpp.navigation_sdk_issues USING btree (merchant_operating_city_id, status);
+CREATE INDEX CONCURRENTLY navigation_sdk_issues_idx_driver_id ON atlas_driver_offer_bpp.navigation_sdk_issues USING btree (driver_id);

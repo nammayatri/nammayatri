@@ -112,10 +112,6 @@ mkStopInstructions = BUtils.mkStopInstructions
 replaceEmpty :: Maybe Text -> Maybe Text
 replaceEmpty string = if string == Just "" then Nothing else string
 
--- | Re-export from shared library for backward compatibility
-mkScheduledPickupDuration :: Bool -> Maybe T.Text
-mkScheduledPickupDuration = BUtils.mkScheduledPickupDuration
-
 mkPaymentTags :: Maybe [Spec.TagGroup]
 mkPaymentTags =
   Just

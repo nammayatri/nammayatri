@@ -141,6 +141,10 @@ SearchRequest:
     # cancel it once the new ride is placed. Untyped: a typed Booking id would make
     # Booking -> Quote -> SearchRequest -> Booking an import cycle.
     rescheduledFromBookingId: Maybe Text
+    # Whether the driver platform sells this search as a scheduled ride: its on_search carries a pickup window on the
+    # start stop (Beckn.OnDemand.Transformer.OnSearch). Decided there, by its own buffer, never here: the booking made
+    # from the search is scheduled when this is, and its ride starts UPCOMING when the assignment says so.
+    isScheduled: Maybe Bool
 
 
   default:
@@ -273,6 +277,11 @@ SearchRequest:
       kvFunction: updateOneWithKV
       where: id
       params: [isAdvanceBookingEnabled]
+
+    updateIsScheduled:
+      kvFunction: updateOneWithKV
+      where: id
+      params: [isScheduled]
 
     updateRiderPreferredOption:
       kvFunction: updateOneWithKV

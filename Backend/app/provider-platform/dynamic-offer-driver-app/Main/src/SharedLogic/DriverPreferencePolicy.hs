@@ -23,6 +23,7 @@ module SharedLogic.DriverPreferencePolicy
     saveDriverPrefLock,
     validatePreferencePolicy,
     validateCampaignPolicy,
+    splitCampaignPolicy,
     defaultCampaignLockPriority,
     withDriverTierLock,
     applyFleetPolicy,
@@ -316,14 +317,14 @@ saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
               updatedAt = now
             }
     maybe (QDPL.create row) (const (QDPL.updateByPrimaryKey row)) mbExisting
-  -- The locker's drivers have their pool data marked stale, so their next read works their locks out again. A
-  -- campaign's are marked once more 90 s later: other pods cache its controls for 60 s, so a read in between may
-  -- still have used the old ones.
-  fork "saveDriverPrefLock:markDriversStale" $ do
-    markDriversStale
-    when (lockerType /= DPL.Fleet) $ do
-      liftIO $ threadDelay (90 * 1000000)
+    -- The locker's drivers have their pool data marked stale, so their next read works their locks out again. A
+    -- campaign's are marked once more 90 s later: other pods cache its controls for 60 s, so a read in between may
+    -- still have used the old ones. Nothing written, nothing to mark.
+    fork "saveDriverPrefLock:markDriversStale" $ do
       markDriversStale
+      when (lockerType == DPL.Campaign) $ do
+        liftIO $ threadDelay (90 * 1000000)
+        markDriversStale
   where
     campaignMembers =
       map (\(member :: DUCM.UserCohortMapping) -> cast member.userId) <$> QUCM.findAllByCohortMappingId (Id lockerId)
@@ -331,7 +332,8 @@ saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
       driverIds <- case lockerType of
         DPL.Fleet -> map cast <$> QFDA.getActiveDriverIdsByFleetOwnerId lockerId
         DPL.Campaign -> campaignMembers
-        DPL.CampaignAutoAssign -> campaignMembers
+        -- Written just before its Campaign row, whose write marks the members: once per campaign save.
+        DPL.CampaignAutoAssign -> pure []
       forM_ driverIds $ \driverId ->
         LTSSync.syncDriverPoolDataToLTS driverId LTSSync.emptyUpdate {LTSSync.locksOutdated = LTSSync.Set (Just True)}
 
@@ -380,6 +382,14 @@ validatePreferencePolicy policy =
         | Just tier <- duplicateTier perTier -> Just ("Duplicate perTier entry for " <> show tier)
       _ -> Nothing
     duplicateTier settings = listToMaybe [tier | (tier : _ : _) <- DL.group (DL.sort (map (.tier) settings))]
+
+-- | A campaign's policy as its two lock rows: the Campaign row (applied in its preference hours) and, when it has an
+-- AutoAssignTiers rule, the CampaignAutoAssign row with it (applied in its auto-assign hours, as silent assign is).
+splitCampaignPolicy :: PreferencePolicy -> (PreferencePolicy, Maybe PreferencePolicy)
+splitCampaignPolicy policy =
+  (PreferencePolicy policy.hidden rest, if null autoAssign then Nothing else Just (PreferencePolicy [] autoAssign))
+  where
+    (autoAssign, rest) = DL.partition ((== Just AutoAssignTiers) . (.value)) policy.rules
 
 -- | The policy a campaign's controls carry, with the rules only a campaign has.
 -- | The campaign's lock and its priority: an optional @priority@ next to the policy's rules, 100 when left out. Higher

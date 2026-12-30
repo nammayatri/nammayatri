@@ -267,9 +267,9 @@ endFavouriteBusCard ::
   ) =>
   Person ->
   DSRL.SavedReqLocation ->
-  m ()
+  m Bool
 endFavouriteBusCard person savedLocation =
-  whenJust (savedLocation.activityStartedAt >> savedLocation.activityPushToken) $ \cardToken -> do
+  fmap (fromMaybe False) . forM (savedLocation.activityStartedAt >> savedLocation.activityPushToken) $ \cardToken -> do
     nowUnix <- floor . utcTimeToPOSIXSeconds <$> KUC.getCurrentTime
     let endReq =
           FCMType.LiveActivityReq
@@ -284,13 +284,14 @@ endFavouriteBusCard person savedLocation =
               liveActivityDismissalDate = Just nowUnix,
               liveActivityAlertTitle = Nothing,
               liveActivityAlertBody = Nothing,
+              liveActivityAlertSound = Nothing,
               liveActivityApnsPriority = "10"
             }
     result <- try @_ @SomeException $ sendLiveActivityToPerson person.merchantId person.merchantOperatingCityId person.id person.deviceToken endReq
     case result of
-      Right FCMType.LiveActivitySent -> logInfo $ "FAV_BUS_CARD_ENDED riderId=" <> person.id.getId <> " tag=" <> savedLocation.tag
-      Right other -> logError $ "FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " result=" <> show other
-      Left err -> logError $ "FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " err=" <> show err
+      Right FCMType.LiveActivitySent -> logInfo ("FAV_BUS_CARD_ENDED riderId=" <> person.id.getId <> " tag=" <> savedLocation.tag) >> pure True
+      Right other -> logError ("FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " result=" <> show other) >> pure False
+      Left err -> logError ("FAV_BUS_CARD_END_FAILED riderId=" <> person.id.getId <> " err=" <> show err) >> pure False
 
 clearDeviceToken :: (MonadFlow m, EsqDBFlow m r) => Id Person -> m ()
 clearDeviceToken = Person.clearDeviceTokenByPersonId
@@ -445,6 +446,7 @@ notifyOnRideSearchExpired searchReq = do
               liveActivityDismissalDate = Nothing,
               liveActivityAlertTitle = Just "LIVE",
               liveActivityAlertBody = Nothing,
+              liveActivityAlertSound = Nothing,
               liveActivityApnsPriority = "10"
             }
       dynamicNotifyPerson
@@ -581,6 +583,7 @@ notifyOnDriverAssignedWith category pushKey booking ride = do
                   liveActivityDismissalDate = Nothing,
                   liveActivityAlertTitle = Just "LIVE",
                   liveActivityAlertBody = Nothing,
+                  liveActivityAlertSound = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -657,6 +660,7 @@ notifyOtpRideConfirmed booking otp = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -814,6 +818,7 @@ notifyOnRideStarted booking ride = do
                   liveActivityDismissalDate = Nothing,
                   liveActivityAlertTitle = Just "LIVE",
                   liveActivityAlertBody = Nothing,
+                  liveActivityAlertSound = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -923,6 +928,7 @@ notifyOnRideCompleted booking ride otherParties rideDiscountAmount = do
                   liveActivityDismissalDate = Nothing,
                   liveActivityAlertTitle = Just "LIVE",
                   liveActivityAlertBody = Nothing,
+                  liveActivityAlertSound = Nothing,
                   liveActivityApnsPriority = "10"
                 }
           _ -> Nothing
@@ -1110,6 +1116,7 @@ notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParti
           liveActivityDismissalDate = Nothing,
           liveActivityAlertTitle = Just "LIVE",
           liveActivityAlertBody = Nothing,
+          liveActivityAlertSound = Nothing,
           liveActivityApnsPriority = "10"
         }
   forM_ (person : otherParties) $ \person' -> do
@@ -1304,6 +1311,7 @@ notifyOnEstOrQuoteReallocated cancellationSource booking estOrQuoteId = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1448,6 +1456,7 @@ notifyDriverOnTheWay personId tripCategory ride = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1529,6 +1538,7 @@ notifyDriverHasReached personId tripCategory ride = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -1599,6 +1609,7 @@ notifyDriverReaching personId tripCategory ride = do
                 liveActivityDismissalDate = Nothing,
                 liveActivityAlertTitle = Just "LIVE",
                 liveActivityAlertBody = Nothing,
+                liveActivityAlertSound = Nothing,
                 liveActivityApnsPriority = "10"
               }
         _ -> Nothing
@@ -2039,15 +2050,23 @@ notifyToAllBookingParties persons tripCategory notikey =
         Nothing
         Nothing
 
--- | The title and body for an edit-destination error the BPP sent: the code's row in the rider's
--- language, else the English title for the code with the BPP's message as the body. A code this
--- build does not know (an older BPP sends the title itself) is shown as received.
-editDestErrorContent :: (CacheFlow m r, EsqDBFlow m r) => Person.Person -> Text -> Text -> m (Text, Text)
-editDestErrorContent person errorCode errorMessage =
-  case readMaybe (T.unpack errorCode) of
-    Just code -> buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language (RiderPush_Ride_EditDestError code) [] (fallbackTitle code, errorMessage)
-    Nothing -> pure (errorCode, errorMessage)
+-- | The title and body for an error the BPP sent on a trip update: the code's row in the rider's
+-- language, else the English title for the code with the BPP's message as the body. An AC upgrade
+-- reads its own codes ('BecknEnums.AcUpgradeError') first, an edit the edit-destination ones. A code
+-- this build does not know (an older BPP sends the title itself) is shown as received.
+editDestErrorContent :: (CacheFlow m r, EsqDBFlow m r) => Bool -> Person.Person -> Text -> Text -> m (Text, Text)
+editDestErrorContent isAcUpgrade person errorCode errorMessage =
+  case (readMaybe (T.unpack errorCode), readMaybe (T.unpack errorCode)) of
+    (Just acCode, _) | isAcUpgrade -> acContent acCode
+    (_, Just code) -> buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language (RiderPush_Ride_EditDestError code) [] (fallbackTitle code, errorMessage)
+    (Just acCode, Nothing) -> acContent acCode
+    (Nothing, Nothing) -> pure (errorCode, errorMessage)
   where
+    acContent acCode = buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language (RiderPush_AcUpgrade_Error acCode) [] (acFallbackTitle acCode, errorMessage)
+    acFallbackTitle = \case
+      BecknEnums.AC_DECLINED_BY_DRIVER -> "AC Request Declined"
+      BecknEnums.AC_UNANSWERED_BY_DRIVER -> "AC Request Unanswered"
+      _ -> "AC Request Not Available"
     fallbackTitle = \case
       BecknEnums.DECLINED_BY_DRIVER -> "Trip Update Request Declined"
       BecknEnums.UNANSWERED_BY_DRIVER -> "Trip Update Request Unanswered"
@@ -2057,7 +2076,8 @@ notifyOnTripUpdate ::
   (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
   SRB.Booking ->
   Maybe SRide.Ride ->
-  Maybe (Text, Text) ->
+  -- | An error the BPP sent: whether the update is an AC upgrade, its code and its message.
+  Maybe (Bool, Text, Text) ->
   m ()
 notifyOnTripUpdate booking mbRide err = do
   let personId = booking.riderId
@@ -2065,7 +2085,7 @@ notifyOnTripUpdate booking mbRide err = do
   person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let merchantOperatingCityId = person.merchantOperatingCityId
   (title, body) <- case err of
-    Just (errorCode, errorMessage) -> editDestErrorContent person errorCode errorMessage
+    Just (isAcUpgrade, errorCode, errorMessage) -> editDestErrorContent isAcUpgrade person errorCode errorMessage
     Nothing -> do
       mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId RiderPush_Trip_Updated booking.tripCategory Nothing person.language (Just booking.configInExperimentVersions) >>= fromMaybeM (InternalError "Trip update merchant push notification not found")
       return (mbMerchantPN.title, mbMerchantPN.body)
@@ -2123,6 +2143,7 @@ notifyOnTripUpdate booking mbRide err = do
                     liveActivityDismissalDate = Nothing,
                     liveActivityAlertTitle = Just "LIVE",
                     liveActivityAlertBody = Nothing,
+                    liveActivityAlertSound = Nothing,
                     liveActivityApnsPriority = "10"
                   }
             _ -> Nothing
@@ -2935,6 +2956,16 @@ notifyShuttleTripPlanned person serviceDate session tripId stopName boardingAt b
             overlayNotificationData = Nothing
           }
   notifyPerson person.merchantId merchantOperatingCityId person.id Nothing notificationData Nothing
+
+-- | The corporate shuttle's daily trip details on WhatsApp, for a city that sends them there too
+-- (corporateShuttleConfig.sendTripPlannedViaWhatsapp): the WHATSAPP_SHUTTLE_TRIP_PLANNED template with the rider's
+-- name, the stop they board at and when (the city's local date and time). Riders opted in only; never throws.
+whatsappShuttleTripPlanned :: ServiceFlow m r => Person -> Text -> UTCTime -> m ()
+whatsappShuttleTripPlanned person stopName boardingAt = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+  riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist merchantOperatingCityId.getId)
+  let riderName = fromMaybe "Rider" person.firstName
+  sendWhatsAppTemplateIfOptedIn person DMM.WHATSAPP_SHUTTLE_TRIP_PLANNED [Just riderName, Just stopName, Just (showLocalTime riderConfig.timeDiffFromUtc boardingAt)]
 
 -- | What the app gets with the corporate shuttle's stop-review push: it tells approved (SHUTTLE_STOP_APPROVED) from
 -- rejected (SHUTTLE_STOP_REJECTED) by notificationKey and opens the shuttle preference page. stopCode and stopName: the

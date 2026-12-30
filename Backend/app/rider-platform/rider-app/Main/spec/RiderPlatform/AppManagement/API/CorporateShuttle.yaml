@@ -39,6 +39,10 @@ types:
     personId: Id Person
     meters: Int
 
+  ShuttleMovedRider:
+    personId: Id Person
+    stopCode: "!Text"
+
   # A published trip on the day asked for (or on every day it runs, when no day is asked for).
   ShuttlePublishedTripInfo:
     tripId: "!Text"
@@ -47,6 +51,9 @@ types:
     riders: Int # employees planned on it (on the asked day; else the most on any day)
     slot: "Maybe !Text" # HH:MM the employees on it asked for (their pickup time to the office, their leaving time home)
     direction: "Maybe !Text" # TO_OFFICE or FROM_OFFICE (a loop route runs both)
+    tripCancelled: Maybe Bool # of a date and session: ops cancelled it (session/replan's restores bring it back)
+    movedRiders: "Maybe [ShuttleMovedRider]" # of a cancelled trip: who ops moved to other trips as they cancelled it, with the stop they had here
+    runStatus: "Maybe !Text" # of a date and session: its driver's ride (NEW, INPROGRESS, COMPLETED, CANCELLED), once a driver has it
 
   ShuttlePublishedRoute:
     routeCode: "!Text" # CORP-<ORG>-<n>
@@ -320,6 +327,7 @@ types:
     reason: "Maybe !Text"
     detail: "Maybe !Text"
     options: "[ShuttleStopGimsOption]" # not served: the routes there are they could go on, with what that takes
+    waysLeft: "Maybe [ShuttleSession]" # not served: the ways they have no place yet
   # A route the city's limits keep a rider off, and what it takes (up to the city's caps): each value given is one to
   # change for them: the walk to the stop (walkMeters), the extra ride share (extraRidePercent), the route's vehicle (one that seats riders), or
   # their time at the office (time, HH:MM: the route's trip). None given: it fits as it is.
@@ -375,6 +383,7 @@ types:
     officeLat: Double
     officeLon: Double
     routes: "[ShuttleManualRoute]"
+    moveRiders: Maybe Bool # riders on another trip of the session leave it for this run; else the run is refused
     derive: "'HideSecrets"
 
   ShuttleManualRoute:
@@ -394,7 +403,8 @@ types:
 
   ShuttleManualRider:
     name: "!Text"
-    mobileNumber: "!Text" # a number with no rider app account gets one, under this name
+    personId: "Maybe (Id Person)" # the rider, picked from the requests; without it they are found by their number
+    mobileNumber: "!Text" # empty with a personId
 
   ShuttleManualRunsResp:
     trips: "[ShuttleManualTrip]"
@@ -468,6 +478,10 @@ types:
   # cancellations: a trip not run (its riders' trips are cancelled); offDays: a company's day off ('' = everyone: no trip
   # runs); vehicles: a route's trips that session run with another vehicle (enough seats for the riders on each). A trip is
   # named by its route and trip id (or slot, HH:MM, when it has no trip id). notify: tell the riders whose trip changed.
+  # routes: a route as it is to run that session only, the base unchanged: all its stops in order (also those nobody uses
+  # that day) with the riders to board at each; a stop with no code is a new one. A route with no code is made, under a code
+  # of its own. A rider of the route who is not named stays at their stop. restores: trips cancelled by ops that run after
+  # all, with the riders who were on them and are on no other trip since.
   ShuttleRideChangesReq:
     serviceDate: Day
     session: ShuttleSession
@@ -479,8 +493,14 @@ types:
     cancellations: "[ShuttleTripCancellation]"
     offDays: "[ShuttleOffDay]"
     vehicles: "Maybe [ShuttleRouteVehicle]"
+    routes: "Maybe [ShuttleRoutePlan]"
+    restores: "Maybe [ShuttleTripRestore]"
     notify: Bool
     derive: "'HideSecrets"
+
+  ShuttleTripRestore:
+    routeCode: Text
+    tripId: Text
 
   ShuttleTripReschedule:
     routeCode: Text

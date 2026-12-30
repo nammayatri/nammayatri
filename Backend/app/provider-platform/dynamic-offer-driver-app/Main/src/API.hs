@@ -104,9 +104,11 @@ type MainAPI =
     :<|> HyperVergeWebhook.HyperVergeVerificationWebhookAPI
     :<|> DigiLockerCallback.DigiLockerCallbackAPI
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
+             :> CCP.CloudIdentifier ('CCP.IdInBody '["info", "merchantOrderId"]) 'CCP.ResolveTagged
              :> JuspayPayout.JuspayPayoutWebhookAPI
          )
     :<|> ( Capture "merchantId" (ShortId DM.Merchant)
+             :> CCP.CloudIdentifier ('CCP.IdInBody '["info", "merchantOrderId"]) 'CCP.ResolveTagged
              :> QueryParam "city" Context.City
              :> QueryParam "serviceName" Plan.ServiceNames
              :> "v2"

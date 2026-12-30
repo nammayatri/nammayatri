@@ -17,6 +17,9 @@ module SharedLogic.RecurringTrip.Store
     riderApproved,
     riderRequest,
     endedByOps,
+    awaitsOps,
+    withdrawn,
+    reviewable,
     legIn,
     ownPlace,
     hubPlace,
@@ -27,6 +30,7 @@ module SharedLogic.RecurringTrip.Store
     pausedOn,
     startedOn,
     inForceOn,
+    sameRequest,
     request,
     approve,
     reject,
@@ -34,7 +38,9 @@ module SharedLogic.RecurringTrip.Store
     commit,
     pause,
     resume,
-    end,
+    Discontinue (..),
+    discontinuing,
+    discontinue,
     endByOps,
     setDays,
     setVehiclePreference,
@@ -64,6 +70,7 @@ import qualified Domain.Utils as DU
 import Environment
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Storage.Queries.Location as QL
@@ -152,6 +159,18 @@ riderRequest versions =
 endedByOps :: [Trip] -> Maybe Trip
 endedByOps versions = listToMaybe [t | t <- take 1 versions, t.trip.status == DRT.ENDED, isJust t.trip.reviewNote]
 
+-- | The request is with ops, waiting for their review. One the rider withdrew is not.
+awaitsOps :: DRT.RecurringTrip -> Bool
+awaitsOps t = t.status == DRT.REQUESTED && not (withdrawn t)
+
+-- | A first request the rider withdrew: a pause on the request itself (a change's pause is on the version in force).
+withdrawn :: DRT.RecurringTrip -> Bool
+withdrawn t = t.status `elem` [DRT.REQUESTED, DRT.REJECTED] && isJust t.pausedFrom
+
+-- | Ops can approve or reject it: it waits for them, or they rejected it, and the rider has not withdrawn it.
+reviewable :: DRT.RecurringTrip -> Bool
+reviewable t = t.status `elem` [DRT.REQUESTED, DRT.REJECTED] && not (withdrawn t)
+
 legIn :: DRTL.LegDirection -> Trip -> Maybe Leg
 legIn direction t = find ((== Just direction) . (.leg.direction)) t.legs
 
@@ -210,6 +229,30 @@ legInputOf l =
 
 -- Writes -----------------------------------------------------------------------------------------------------------------
 
+-- | The writes of a rider's trip go one at a time: the rider and ops can both be changing it.
+withRiderLock :: Id DP.Person -> Flow a -> Flow a
+withRiderLock riderId = Redis.withWaitAndLockRedis ("RecurringTrip:Rider:Lock:" <> riderId.getId) 60 50000
+
+-- | Changes the trip as it is now, not as the caller read it (another write may have come between), when it still allows it.
+changeTrip :: Trip -> (DRT.RecurringTrip -> Bool) -> (UTCTime -> DRT.RecurringTrip -> DRT.RecurringTrip) -> Flow ()
+changeTrip t allowed change = withRiderLock t.trip.riderId $ do
+  row <- QRT.findByPrimaryKey t.trip.id >>= fromMaybeM changedMeanwhile
+  unless (allowed row) $ throwError changedMeanwhile
+  now <- getCurrentTime
+  QRT.updateByPrimaryKey (change now row) {DRT.updatedAt = now}
+
+changedMeanwhile :: GenericError
+changedMeanwhile = InvalidRequest "This recurring trip has just been changed: refresh and try again"
+
+inForceNow, openOrInForce :: DRT.RecurringTrip -> Bool
+inForceNow row = row.status == DRT.APPROVED
+openOrInForce row = row.status `elem` [DRT.APPROVED, DRT.REQUESTED, DRT.REJECTED]
+
+supersede :: Trip -> Flow ()
+supersede t = do
+  now <- getCurrentTime
+  QRT.updateByPrimaryKey t.trip {DRT.status = DRT.SUPERSEDED, DRT.updatedAt = now}
+
 -- | What ops review on a trip: its legs (places, time, stop), days and vehicle. Two versions with the same key are the
 -- same request. A stop is compared by its code whoever set it: the planner's stop sent back is the same stop.
 data Key = Key [(Maybe DRTL.LegDirection, (Double, Double), (Double, Double), TimeOfDay, Maybe Text)] [Int] (Maybe DVST.ServiceTierType)
@@ -218,27 +261,45 @@ data Key = Key [(Maybe DRTL.LegDirection, (Double, Double), (Double, Double), Ti
 keyOf :: Trip -> Key
 keyOf t = Key (sort [(l.leg.direction, (l.origin.lat, l.origin.lon), (l.destination.lat, l.destination.lon), l.leg.departAt, l.leg.stopCode) | l <- t.legs]) (sort (nubOrd (map fromEnum t.trip.daysOfWeek))) t.trip.vehiclePreference
 
-inputKey :: [LegInput] -> [DayOfWeek] -> Maybe DVST.ServiceTierType -> Key
-inputKey legs days vehicle = Key (sort [(l.direction, (l.origin.lat, l.origin.lon), (l.destination.lat, l.destination.lon), l.departAt, (.code) <$> l.stop) | l <- legs]) (sort (nubOrd (map fromEnum days))) vehicle
+inputKey :: Maybe Trip -> [LegInput] -> [DayOfWeek] -> Maybe DVST.ServiceTierType -> Key
+inputKey approved legs days = Key (sort [(l.direction, (l.origin.lat, l.origin.lon), (l.destination.lat, l.destination.lon), l.departAt, stopCodeOf l) | l <- legs]) (sort (nubOrd (map fromEnum days)))
+  where
+    stopCodeOf l = (keptPlannedStop approved l >>= (.leg.stopCode)) <|> ((.code) <$> l.stop)
+
+-- | Whether what the rider sends is this version as it stands, given their trip in force (if any).
+sameRequest :: Maybe Trip -> [LegInput] -> [DayOfWeek] -> Maybe DVST.ServiceTierType -> Trip -> Bool
+sameRequest approved legs days vehicle version = keyOf version == inputKey approved legs days vehicle
+
+-- | The leg of the version in force that way, when the rider's place on it is the same.
+keptLeg :: Maybe Trip -> LegInput -> Maybe Leg
+keptLeg approved li = mfilter (\l -> ownPlace l == li.origin || ownPlace l == li.destination) (approved >>= maybe (const Nothing) legIn li.direction)
+
+-- | That leg when its stop stays as it is: the planner's or the one ops made, sent back unchanged or not sent (a rider at
+-- their own location sends none, and the place is the same). Another stop the rider picks is a change.
+keptPlannedStop :: Maybe Trip -> LegInput -> Maybe Leg
+keptPlannedStop approved li = mfilter (\l -> (isPlanned l || isOpsMade l) && maybe True ((== l.leg.stopCode) . Just . (.code)) li.stop) (keptLeg approved li)
+  where
+    isPlanned l = l.leg.stopSource == Just DRTL.PLANNED
+    isOpsMade l = isJust l.leg.opsStopCode && l.leg.stopCode == l.leg.opsStopCode
 
 -- | The rider's request: their first trip, or a change to the one in force, which stays in force until ops approve the
--- change. A request waiting for ops or rejected is replaced by the new one. Sending the version in force again withdraws
--- the pending change; sending the pending request again changes nothing. Gives the version the request left current:
+-- change. An open request (waiting for ops, rejected, or a first one the rider withdrew) is replaced by the new one: it
+-- is superseded, so ops can no longer review it. Sending the version in force again withdraws
+-- the pending change; sending the pending request again changes nothing, unless they withdrew it (it is asked anew). Gives the version the request left current:
 -- the new request, or the one in force when it was a withdrawal.
 request :: DP.Person -> Maybe (Id DPassOrganization.PassOrganization) -> [LegInput] -> [DayOfWeek] -> Maybe DVST.ServiceTierType -> Flow Trip
-request person programId legsIn days vehicle = do
+request person programId legsIn days vehicle = withRiderLock person.id $ do
   versions <- riderTrips person.id
   now <- getCurrentTime
   let approved = find ((== DRT.APPROVED) . (.trip.status)) versions
       pending = riderRequest versions
-      key = inputKey legsIn days vehicle
-      supersede t = QRT.updateByPrimaryKey t.trip {DRT.status = DRT.SUPERSEDED, DRT.updatedAt = now}
+      isSame = sameRequest approved legsIn days vehicle
   case (approved, pending) of
-    (Just a, _) | keyOf a == key -> do
+    (Just a, _) | isSame a -> do
       -- withdrawing the change: the version in force is the request again
       forM_ pending supersede
       pure a
-    (_, Just p) | keyOf p == key && p.trip.status == DRT.REQUESTED -> pure p
+    (_, Just p) | isSame p && awaitsOps p.trip -> pure p
     _ -> do
       forM_ pending supersede
       tripId <- generateGUID
@@ -247,10 +308,8 @@ request person programId legsIn days vehicle = do
         destination <- newLocation person now li.destination
         legId <- generateGUID
         -- a leg at the same place as the version in force keeps where ops and the base put it
-        let kept = mfilter (\l -> ownPlace l == li.origin || ownPlace l == li.destination) (approved >>= maybe (const Nothing) legIn li.direction)
-            -- the planner's stop stays the planner's: sent back unchanged, or not sent (the place is the same); the stop ops
-            -- made stays with ops' placement at it
-            keptStop = mfilter (\l -> (l.leg.stopSource == Just DRTL.PLANNED && maybe True ((== l.leg.stopCode) . Just . (.code)) li.stop) || (isJust l.leg.opsStopCode && l.leg.stopCode == l.leg.opsStopCode)) kept
+        let kept = keptLeg approved li
+            keptStop = keptPlannedStop approved li
         pure
           DRTL.RecurringTripLeg
             { id = Id legId,
@@ -284,6 +343,7 @@ request person programId legsIn days vehicle = do
                 daysOfWeek = nubOrd days,
                 vehiclePreference = vehicle,
                 status = DRT.REQUESTED,
+                discontinueReason = Nothing,
                 replaces = (.trip.id) <$> approved,
                 reviewNote = Nothing,
                 reviewedAt = Nothing,
@@ -319,13 +379,17 @@ newLocation person now place = do
   pure location
 
 -- | Ops approve a request: it is the version in force from now on; the one it replaces is superseded and hands over the
--- rider's commitment and pause.
+-- rider's commitment and pause, and where each leg at the same place rides now (ops or the base may have moved it since).
+-- Refused when the rider withdrew or replaced it since ops read it, or discontinued the trip it changes.
 approve :: Trip -> Maybe Text -> Flow Trip
-approve t note = do
+approve asked note = withRiderLock asked.trip.riderId $ do
   now <- getCurrentTime
-  versions <- riderTrips t.trip.riderId
+  versions <- riderTrips asked.trip.riderId
+  t <- find ((== asked.trip.id) . (.trip.id)) versions & fromMaybeM changedMeanwhile
+  let changesDiscontinued = any (\v -> v.trip.status == DRT.DISCONTINUED && t.trip.replaces == Just v.trip.id) versions
+  unless (reviewable t.trip && not changesDiscontinued) $ throwError changedMeanwhile
   let old = find (\v -> v.trip.status == DRT.APPROVED && v.trip.id /= t.trip.id) versions
-  forM_ old $ \o -> QRT.updateByPrimaryKey o.trip {DRT.status = DRT.SUPERSEDED, DRT.updatedAt = now}
+  forM_ old supersede
   let row =
         t.trip
           { DRT.status = DRT.APPROVED,
@@ -338,60 +402,90 @@ approve t note = do
             DRT.pausedUntil = old >>= (.trip.pausedUntil),
             DRT.updatedAt = now
           }
+  forM_ t.legs $ \l -> whenJust (old >>= find (\o -> o.leg.direction == l.leg.direction && ownPlace o == ownPlace l) . (.legs)) $ \o -> do
+    setBasePlacement l ((,,) <$> o.leg.baseRouteCode <*> o.leg.baseTripId <*> o.leg.baseStopCode)
+    setOpsPlacement l ((,) <$> o.leg.opsRouteCode <*> o.leg.opsStopCode)
   QRT.updateByPrimaryKey row
   pure t {trip = row}
 
 reject :: Trip -> Text -> Flow ()
-reject t note = do
-  now <- getCurrentTime
-  QRT.updateByPrimaryKey t.trip {DRT.status = DRT.REJECTED, DRT.reviewNote = Just note, DRT.reviewedAt = Just now, DRT.updatedAt = now}
+reject t note = changeTrip t reviewable $ \now row -> row {DRT.status = DRT.REJECTED, DRT.reviewNote = Just note, DRT.reviewedAt = Just now}
 
 -- | A rejection (or an end by ops) taken back: the trip waits for ops again.
 reconsider :: Trip -> Flow ()
-reconsider t = do
-  now <- getCurrentTime
-  QRT.updateByPrimaryKey t.trip {DRT.status = DRT.REQUESTED, DRT.reviewNote = Nothing, DRT.reviewedAt = Nothing, DRT.updatedAt = now}
+reconsider t = changeTrip t (\row -> row.status `elem` [DRT.REJECTED, DRT.ENDED]) $ \_ row -> row {DRT.status = DRT.REQUESTED, DRT.reviewNote = Nothing, DRT.reviewedAt = Nothing}
 
 -- | The rider accepts the offer and rides from the date; a stop (a pause with no end) ends with it.
 commit :: Trip -> Day -> Flow ()
-commit t from = do
-  now <- getCurrentTime
-  let stopped = isJust t.trip.pausedFrom && isNothing t.trip.pausedUntil
-  QRT.updateByPrimaryKey t.trip {DRT.committedAt = Just now, DRT.activeFrom = Just from, DRT.pausedFrom = if stopped then Nothing else t.trip.pausedFrom, DRT.updatedAt = now}
+commit t from = changeTrip t inForceNow $ \now row ->
+  let stopped = isJust row.pausedFrom && isNothing row.pausedUntil
+   in row {DRT.committedAt = Just now, DRT.activeFrom = Just from, DRT.pausedFrom = if stopped then Nothing else row.pausedFrom}
 
 -- | Paused from a date through another, or stopped (no end) until resumed. Stopping ends the commitment: committing
 -- again sets a new start.
 pause :: Trip -> Day -> Maybe Day -> Flow ()
-pause t from mbUntil = do
-  now <- getCurrentTime
+pause t from mbUntil = changeTrip t openOrInForce $ \_ row ->
   let stopping = isNothing mbUntil
-  QRT.updateByPrimaryKey t.trip {DRT.pausedFrom = Just from, DRT.pausedUntil = mbUntil, DRT.committedAt = if stopping then Nothing else t.trip.committedAt, DRT.activeFrom = if stopping then Nothing else t.trip.activeFrom, DRT.updatedAt = now}
+   in row {DRT.pausedFrom = Just from, DRT.pausedUntil = mbUntil, DRT.committedAt = if stopping then Nothing else row.committedAt, DRT.activeFrom = if stopping then Nothing else row.activeFrom}
 
 resume :: Trip -> Flow ()
-resume t = do
-  now <- getCurrentTime
-  QRT.updateByPrimaryKey t.trip {DRT.pausedFrom = Nothing, DRT.pausedUntil = Nothing, DRT.updatedAt = now}
+resume t = changeTrip t openOrInForce $ \_ row -> row {DRT.pausedFrom = Nothing, DRT.pausedUntil = Nothing}
 
-end :: Trip -> Flow ()
-end t = do
+-- | What a rider's discontinue comes to.
+data Discontinue = Discontinue
+  { -- | the trip it ends; Nothing: an earlier call ended it, and this repeat finishes what that call left
+    ends :: Maybe Trip,
+    -- | the open change to that trip, which goes with it: left open, it would be a first request for ops to approve
+    change :: Maybe Trip,
+    -- | the rider's booked rides are the trip's, and go too: not for a request (ops gave the rider any seat by hand), nor
+    -- for a late repeat once they asked for another trip
+    cancelsRides :: Bool,
+    -- | when the trip ended: only the seats made by then are its own; Nothing: this call is to end it (discontinue sets it)
+    endedAt :: Maybe UTCTime
+  }
+  deriving (Generic, Show)
+
+-- | The discontinue of the trip the rider was shown (an app that does not say which: their trip in force, else their
+-- request, else the one discontinued last), on their versions, newest first. Nothing: there is no such trip to end.
+discontinuing :: Maybe (Id DRT.RecurringTrip) -> [Trip] -> Maybe Discontinue
+discontinuing mbTripId versions = do
+  t <- maybe (approved <|> open <|> withStatus DRT.DISCONTINUED) (\tripId -> find ((== tripId) . (.trip.id)) versions) mbTripId
+  let changeOfIt = mfilter ((== Just t.trip.id) . (.trip.replaces)) open
+  case t.trip.status of
+    DRT.APPROVED -> Just Discontinue {ends = Just t, change = open, cancelsRides = True, endedAt = Nothing}
+    -- once a trip was in force it has its review; discontinue leaves a request none
+    DRT.DISCONTINUED -> Just Discontinue {ends = Nothing, change = changeOfIt, cancelsRides = isJust t.trip.reviewedAt && isNothing approved && (isNothing open || isJust changeOfIt), endedAt = Just t.trip.updatedAt}
+    status | status `elem` [DRT.REQUESTED, DRT.REJECTED] -> Just Discontinue {ends = Just t, change = Nothing, cancelsRides = False, endedAt = Nothing}
+    _ -> Nothing
+  where
+    withStatus status = find ((== status) . (.trip.status)) versions
+    approved = withStatus DRT.APPROVED
+    open = riderRequest versions
+
+-- | The rider discontinues their trip, saying why. The trip ends before the open change to it goes, so a call that stops in
+-- between is finished by its repeat (the change cannot be approved meanwhile, see approve).
+discontinue :: Id DP.Person -> Maybe (Id DRT.RecurringTrip) -> Text -> Flow Discontinue
+discontinue riderId mbTripId reason = withRiderLock riderId $ do
+  versions <- riderTrips riderId
+  when (null versions) $ throwError (InvalidRequest "You have no recurring trip yet")
+  plan <- discontinuing mbTripId versions & fromMaybeM changedMeanwhile
   now <- getCurrentTime
-  QRT.updateByPrimaryKey t.trip {DRT.status = DRT.ENDED, DRT.updatedAt = now}
+  ended <- forM plan.ends $ \t -> do
+    QRT.updateByPrimaryKey t.trip {DRT.status = DRT.DISCONTINUED, DRT.discontinueReason = Just reason, DRT.reviewedAt = guard (t.trip.status == DRT.APPROVED) *> t.trip.reviewedAt, DRT.updatedAt = now}
+    -- the write sets a time of its own, the one a repeat goes by
+    QRT.findByPrimaryKey t.trip.id
+  forM_ plan.change supersede
+  pure plan {endedAt = plan.endedAt <|> ((.updatedAt) <$> join ended) <|> Just now}
 
 -- | Ops take a rider off the programme: their trip in force ends, with the note the rider sees (as a rejection's).
 endByOps :: Trip -> Text -> Flow ()
-endByOps t note = do
-  now <- getCurrentTime
-  QRT.updateByPrimaryKey t.trip {DRT.status = DRT.ENDED, DRT.reviewNote = Just note, DRT.reviewedAt = Just now, DRT.updatedAt = now}
+endByOps t note = changeTrip t inForceNow $ \now row -> row {DRT.status = DRT.ENDED, DRT.reviewNote = Just note, DRT.reviewedAt = Just now}
 
 setDays :: Trip -> [DayOfWeek] -> Flow ()
-setDays t days = do
-  now <- getCurrentTime
-  QRT.updateByPrimaryKey t.trip {DRT.daysOfWeek = nubOrd days, DRT.updatedAt = now}
+setDays t days = changeTrip t inForceNow $ \_ row -> row {DRT.daysOfWeek = nubOrd days}
 
 setVehiclePreference :: Trip -> Maybe DVST.ServiceTierType -> Flow ()
-setVehiclePreference t vehicle = do
-  now <- getCurrentTime
-  QRT.updateByPrimaryKey t.trip {DRT.vehiclePreference = vehicle, DRT.updatedAt = now}
+setVehiclePreference t vehicle = changeTrip t inForceNow $ \_ row -> row {DRT.vehiclePreference = vehicle}
 
 setLegTime :: Leg -> TimeOfDay -> Flow ()
 setLegTime l time = QRTL.updateDepartAtById time l.leg.id

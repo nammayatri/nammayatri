@@ -119,7 +119,9 @@ data DOnSearchReq = DOnSearchReq
     providerInfo :: ProviderInfo,
     estimatesInfo :: [EstimateInfo],
     quotesInfo :: [QuoteInfo],
-    paymentMethodsInfo :: [DMPM.PaymentMethodInfo]
+    paymentMethodsInfo :: [DMPM.PaymentMethodInfo],
+    -- | The provider sells this search as a scheduled ride (a pickup window on its start stop).
+    isScheduled :: Bool
   }
 
 data ValidatedOnSearchReq = ValidatedOnSearchReq
@@ -129,7 +131,8 @@ data ValidatedOnSearchReq = ValidatedOnSearchReq
     quotesInfo :: [QuoteInfo],
     searchRequest :: SearchRequest,
     merchant :: DMerchant.Merchant,
-    paymentMethodsInfo :: [DMPM.PaymentMethodInfo]
+    paymentMethodsInfo :: [DMPM.PaymentMethodInfo],
+    isScheduled :: Bool
   }
 
 -- | In-memory snapshot returned by onSearch so a sync caller can synthesize a
@@ -351,6 +354,10 @@ onSearch ::
   Flow (Maybe OnSearchResult)
 onSearch transactionId ValidatedOnSearchReq {..} = do
   now <- getCurrentTime
+  -- the provider sells the search as a scheduled ride: Confirm marks the booking by it (SharedLogic.Confirm), and
+  -- reschedule refuses a new time no provider sells as scheduled. Set, never cleared: another provider's on_search to
+  -- the same search (ONDC) says nothing against it.
+  when isScheduled $ QSearchReq.updateIsScheduled (Just True) searchRequest.id
 
   mkBppDetails >>= CQBppDetails.createIfNotPresent
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing

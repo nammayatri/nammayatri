@@ -189,6 +189,9 @@ PurchasedPassPayment:
     purchasedPassId: SecondaryKey
     personId: "!SecondaryKey"
 
+  extraIndexes:
+    - columns: [personId]
+
   queries:
     findOneByPaymentOrderId:
         kvFunction: findOneWithKV
@@ -325,6 +328,8 @@ PurchasedPassPayment:
 
   extraOperations:
     - EXTRA_QUERY_FILE
+    - GENERATE_INDEXES
+    - NO_DEFAULT_INDEXES
 
 PassVerifyTransaction:
   tableName: pass_verify_transaction

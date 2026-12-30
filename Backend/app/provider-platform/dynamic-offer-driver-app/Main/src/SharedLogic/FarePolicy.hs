@@ -584,6 +584,7 @@ calculateFareParametersForFarePolicy fullFarePolicy mbDistance mbDuration mercha
             addOnCharges = Nothing,
             negotiatedFareDelta = Nothing,
             rideEditCharge = Nothing,
+            acUpgradeCharge = Nothing,
             shouldApplyBusinessDiscount = False,
             shouldApplyPersonalDiscount = True,
             tollCharges = Nothing, ------fix it in future

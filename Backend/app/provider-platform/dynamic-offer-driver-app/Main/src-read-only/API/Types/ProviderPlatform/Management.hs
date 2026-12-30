@@ -51,6 +51,7 @@ import qualified API.Types.ProviderPlatform.Management.Translation
 import qualified API.Types.ProviderPlatform.Management.Vehicle
 import qualified API.Types.ProviderPlatform.Management.VehicleDetails
 import qualified API.Types.ProviderPlatform.Management.VehicleInfo
+import qualified API.Types.ProviderPlatform.Management.VehicleRouteMapping
 import qualified API.Types.ProviderPlatform.Management.Volunteer
 import qualified API.Types.ProviderPlatform.Management.ZoneLiveBookings
 import qualified Data.List
@@ -109,6 +110,7 @@ data ManagementUserActionType
   | VEHICLE API.Types.ProviderPlatform.Management.Vehicle.VehicleUserActionType
   | VEHICLE_DETAILS API.Types.ProviderPlatform.Management.VehicleDetails.VehicleDetailsUserActionType
   | VEHICLE_INFO API.Types.ProviderPlatform.Management.VehicleInfo.VehicleInfoUserActionType
+  | VEHICLE_ROUTE_MAPPING API.Types.ProviderPlatform.Management.VehicleRouteMapping.VehicleRouteMappingUserActionType
   | VOLUNTEER API.Types.ProviderPlatform.Management.Volunteer.VolunteerUserActionType
   | ZONE_LIVE_BOOKINGS API.Types.ProviderPlatform.Management.ZoneLiveBookings.ZoneLiveBookingsUserActionType
   deriving stock (Generic, Eq, Ord)
@@ -164,6 +166,7 @@ instance Text.Show.Show ManagementUserActionType where
     VEHICLE e -> "VEHICLE/" <> show e
     VEHICLE_DETAILS e -> "VEHICLE_DETAILS/" <> show e
     VEHICLE_INFO e -> "VEHICLE_INFO/" <> show e
+    VEHICLE_ROUTE_MAPPING e -> "VEHICLE_ROUTE_MAPPING/" <> show e
     VOLUNTEER e -> "VOLUNTEER/" <> show e
     ZONE_LIVE_BOOKINGS e -> "ZONE_LIVE_BOOKINGS/" <> show e
 
@@ -588,6 +591,15 @@ instance Text.Read.Read ManagementUserActionType where
                    r2
                  )
                  | r1 <- stripPrefix "VEHICLE_INFO/" r,
+                   ( v1,
+                     r2
+                     ) <-
+                     Text.Read.readsPrec (app_prec + 1) r1
+               ]
+            ++ [ ( VEHICLE_ROUTE_MAPPING v1,
+                   r2
+                 )
+                 | r1 <- stripPrefix "VEHICLE_ROUTE_MAPPING/" r,
                    ( v1,
                      r2
                      ) <-

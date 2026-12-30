@@ -1,0 +1,24 @@
+imports: {}
+
+module: VehicleRouteMapping
+
+# Binds a driver's vehicle to a route (vehicle_route_mapping): a shared run of the route with no driver named is then
+# handed to that driver (SharedLogic.SharedRoute.Run.boundVehicleDrivers).
+apis:
+  - POST: # VehicleRouteMappingAssignAPI
+      endpoint: /assign
+      name: PostVehicleRouteMappingAssign
+      auth: ApiAuthV2
+      request:
+        type: VehicleRouteMappingAssignReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: city-operations.scheduled-bookings.write
+
+types:
+  VehicleRouteMappingAssignReq:
+    - routeCode: Text
+    - driverMobileNumber: Text
+    - driverMobileCountryCode: Maybe Text
+    - derive: "'HideSecrets"

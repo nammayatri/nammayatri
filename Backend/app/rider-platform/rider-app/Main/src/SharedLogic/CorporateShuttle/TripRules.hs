@@ -7,17 +7,25 @@ module SharedLogic.CorporateShuttle.TripRules
   ( configProblems,
     finaliseAt,
     sessionOver,
+    boardingLongPast,
+    seatLapsed,
+    seatOfEndedTrip,
+    eveningMinutes,
+    boardingFrom,
     freeSeats,
     takeVehicle,
     localDay,
     localMidnightUtc,
     departureAt,
+    runRemade,
+    nextOwnCode,
   )
 where
 
 import Control.Applicative ((<|>))
 import Data.Containers.ListUtils (nubOrd)
 import Data.List (sortOn)
+import qualified Data.Text as T
 import Data.Time (Day, addUTCTime)
 import qualified Data.Time as DT
 import qualified Domain.Types.RiderConfig as DRC
@@ -51,6 +59,29 @@ finaliseAt cfg = before cfg.finaliseBeforeSec
 sessionOver :: Seconds -> UTCTime -> Day -> UTCTime -> Bool
 sessionOver timeDiff now date departure = departure <= now && localDay timeDiff now > date
 
+-- | Whether a boarding time was more than 3 hours ago: a seat nobody drove by then has no shuttle coming for it.
+boardingLongPast :: UTCTime -> UTCTime -> Bool
+boardingLongPast now boardAt = boardAt < before (3 * 3600) now
+
+-- | Whether no shuttle is coming for a seat any more, by its boarding time. A seat not on a trip has none (its booking
+-- starts at the session's start for want of one): it is by the session's end.
+seatLapsed :: UTCTime -> UTCTime -> Maybe UTCTime -> Bool
+seatLapsed now sessionEnd = boardingLongPast now . fromMaybe sessionEnd
+
+-- | Whether a seat is one of the recurring trip that ended then, by when the seat was made and put on its shuttle: one made
+-- later is of a trip the rider asked for since. One ops gave by hand can be a row made before, so it goes by when they did.
+seatOfEndedTrip :: UTCTime -> Bool -> UTCTime -> UTCTime -> Bool
+seatOfEndedTrip endedAt byHand madeAt placedAt = (if byHand then placedAt else madeAt) <= endedAt
+
+-- | An evening time in minutes after the service day's midnight: one earlier on the clock than noon is past midnight.
+eveningMinutes :: Int -> Int
+eveningMinutes minutes = if minutes < 720 then minutes + 1440 else minutes
+
+-- | A seat's boarding time by its session's start: seats made before eveningMinutes have one past midnight on the service
+-- day itself, so before their session. It is the next day.
+boardingFrom :: UTCTime -> UTCTime -> UTCTime
+boardingFrom sessionStart boardAt = if boardAt < sessionStart then addUTCTime (24 * 3600) boardAt else boardAt
+
 -- | Seats left on a trip of a vehicle with this many seats and this many riders.
 freeSeats :: Int -> Int -> Int
 freeSeats seats riders = max 0 (seats - riders)
@@ -77,3 +108,18 @@ localMidnightUtc timeDiff day = addUTCTime (negate $ fromIntegral timeDiff.getSe
 -- | GTFS departure: seconds after local midnight of the service day (may exceed 24h for a late trip).
 departureAt :: Seconds -> Day -> Int -> UTCTime
 departureAt timeDiff day secondsAfterMidnight = addUTCTime (fromIntegral secondsAfterMidnight) (localMidnightUtc timeDiff day)
+
+-- | Whether a run already with the driver platform has to be made again for its route's new stops: it starts elsewhere or
+-- at another time, or its stops come in another order or by another name. Only stops with riders count (before, after: each
+-- one's code, name and time), as only those are the driver's; a stop taken off, or one more on the way, joins the run as it is.
+runRemade :: [(Text, Text, Int)] -> [(Text, Text, Int)] -> Int -> Int -> Bool
+runRemade before' after startBefore startAfter
+  | null before' || null after = False
+  | otherwise = startBefore /= startAfter || shared before' (codes after) /= shared after (codes before')
+  where
+    codes stops = [code | (code, _, _) <- stops]
+    shared stops others = [(code, name) | (code, name, _) <- stops, code `elem` others]
+
+-- | A code of its own under the prefix: one past the highest number any of the codes has, so never one in use.
+nextOwnCode :: Text -> [Text] -> Text
+nextOwnCode prefix codes = prefix <> show (1 + maximum (0 : mapMaybe (\code -> T.stripPrefix prefix code >>= readMaybe . T.unpack) codes) :: Int)

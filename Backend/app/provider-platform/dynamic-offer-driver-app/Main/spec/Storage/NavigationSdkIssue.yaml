@@ -1,0 +1,54 @@
+imports:
+  Person: Domain.Types.Person
+  Ride: Domain.Types.Ride
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  UTCTime: Kernel.Prelude
+  Text: Data.Text
+
+# What a driver reports from the in-app navigation: a road issue (one tap while navigating, with where they were and
+# the route ahead, to check and block the road) or written feedback (the text at arrival). Read by the dashboard.
+NavigationSdkIssue:
+  tableName: navigation_sdk_issues
+  derives: "Generic,Show,FromJSON,ToJSON"
+
+  types:
+    NavigationSdkIssueType:
+      enum: "ROAD_ISSUE,WRITTEN_FEEDBACK"
+    NavigationSdkIssueStatus:
+      enum: "OPEN,RESOLVED,BLOCKED"
+
+  fields:
+    id: Id NavigationSdkIssue
+    driverId: Id Person
+    rideId: Maybe (Id Ride)
+    issueType: NavigationSdkIssueType
+    description: Maybe Text
+    roadName: Maybe Text
+    lat: Maybe Double
+    lon: Maybe Double
+    segments: Maybe [Text]
+    routeGeometry: Maybe Text
+    status: NavigationSdkIssueStatus
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  default:
+    status: "'OPEN'"
+
+  constraints:
+    id: PrimaryKey
+
+  # The generator writes an index's columns in alphabetical order, so these are chosen to lead with what is filtered
+  # on: a city's reports by status (the dashboard list, sorted by time over those few rows), and a driver's reports.
+  extraIndexes:
+    - columns: [merchantOperatingCityId, status]
+    - columns: [driverId]
+
+  queries: {}
+
+  extraOperations:
+    - GENERATE_INDEXES
+    - NO_DEFAULT_INDEXES

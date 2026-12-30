@@ -301,6 +301,7 @@ library
       Domain.Action.Dashboard.Management.Vehicle
       Domain.Action.Dashboard.Management.VehicleDetails
       Domain.Action.Dashboard.Management.VehicleInfo
+      Domain.Action.Dashboard.Management.VehicleRouteMapping
       Domain.Action.Dashboard.Management.Volunteer
       Domain.Action.Dashboard.Management.ZoneLiveBookings
       Domain.Action.Dashboard.Operator.Driver
@@ -442,6 +443,8 @@ library
       Domain.Action.UI.DriverProfileQuestions
       Domain.Action.UI.DriverProfileSummary
       Domain.Action.UI.DriverReferral
+      Domain.Action.UI.DriverRideRequestList
+      Domain.Action.UI.DriverRideRequestStats
       Domain.Action.UI.DriverSafetySettings
       Domain.Action.UI.DriverTag
       Domain.Action.UI.DriverWallet
@@ -620,6 +623,8 @@ library
       Lib.LocationUpdates
       Lib.Schema
       SharedLogic.ActiveDriversList
+      SharedLogic.AcUpgrade
+      SharedLogic.AcUpgradeFlow
       SharedLogic.AddOn
       SharedLogic.AirportEntryFee
       SharedLogic.Allocator
@@ -1077,6 +1082,7 @@ library
       Storage.Clickhouse.Ride
       Storage.Clickhouse.RideDetails
       Storage.Clickhouse.SearchRequest
+      Storage.Clickhouse.SearchRequestDetails
       Storage.Clickhouse.SearchRequestForDriver
       Storage.Clickhouse.SubscriptionPurchase
       Storage.Clickhouse.Vehicle
@@ -1119,6 +1125,7 @@ library
       Storage.Queries.Booking.Internal
       Storage.Queries.BookingCancellationReasonExtra
       Storage.Queries.BookingExtra
+      Storage.Queries.BookingUpdateRequestExtra
       Storage.Queries.BusinessEventExtra
       Storage.Queries.BusinessLicenseExtra
       Storage.Queries.CallStatusExtra
@@ -1427,6 +1434,7 @@ library
       API.Action.DashboardAuth.Management.Vehicle
       API.Action.DashboardAuth.Management.VehicleDetails
       API.Action.DashboardAuth.Management.VehicleInfo
+      API.Action.DashboardAuth.Management.VehicleRouteMapping
       API.Action.DashboardAuth.Management.Volunteer
       API.Action.DashboardAuth.Management.ZoneLiveBookings
       API.Action.DashboardAuth.Operator
@@ -1458,6 +1466,8 @@ library
       API.Action.UI.DriverOnboardingV2
       API.Action.UI.DriverProfile
       API.Action.UI.DriverProfileQuestions
+      API.Action.UI.DriverRideRequestList
+      API.Action.UI.DriverRideRequestStats
       API.Action.UI.DriverSafetySettings
       API.Action.UI.DriverTag
       API.Action.UI.DriverWallet
@@ -1615,6 +1625,7 @@ library
       API.Types.ProviderPlatform.Management.Endpoints.Vehicle
       API.Types.ProviderPlatform.Management.Endpoints.VehicleDetails
       API.Types.ProviderPlatform.Management.Endpoints.VehicleInfo
+      API.Types.ProviderPlatform.Management.Endpoints.VehicleRouteMapping
       API.Types.ProviderPlatform.Management.Endpoints.Volunteer
       API.Types.ProviderPlatform.Management.Endpoints.ZoneLiveBookings
       API.Types.ProviderPlatform.Management.EntityInfo
@@ -1650,6 +1661,7 @@ library
       API.Types.ProviderPlatform.Management.Vehicle
       API.Types.ProviderPlatform.Management.VehicleDetails
       API.Types.ProviderPlatform.Management.VehicleInfo
+      API.Types.ProviderPlatform.Management.VehicleRouteMapping
       API.Types.ProviderPlatform.Management.Volunteer
       API.Types.ProviderPlatform.Management.ZoneLiveBookings
       API.Types.ProviderPlatform.Operator
@@ -1675,6 +1687,8 @@ library
       API.Types.UI.DriverOnboardingV2
       API.Types.UI.DriverProfile
       API.Types.UI.DriverProfileQuestions
+      API.Types.UI.DriverRideRequestList
+      API.Types.UI.DriverRideRequestStats
       API.Types.UI.DriverSafetySettings
       API.Types.UI.DriverTag
       API.Types.UI.DriverWallet
@@ -1860,6 +1874,7 @@ library
       Domain.Types.ModuleCompletionInformation
       Domain.Types.MonetaryRewardConfig
       Domain.Types.MorthVerification
+      Domain.Types.NavigationSdkIssue
       Domain.Types.Notification
       Domain.Types.OperationHub
       Domain.Types.OperationHubRequests
@@ -2083,6 +2098,7 @@ library
       Storage.Beam.ModuleCompletionInformation
       Storage.Beam.MonetaryRewardConfig
       Storage.Beam.MorthVerification
+      Storage.Beam.NavigationSdkIssue
       Storage.Beam.Notification
       Storage.Beam.OperationHub
       Storage.Beam.OperationHubRequests
@@ -2312,6 +2328,7 @@ library
       Storage.Queries.ModuleCompletionInformation
       Storage.Queries.MonetaryRewardConfig
       Storage.Queries.MorthVerification
+      Storage.Queries.NavigationSdkIssue
       Storage.Queries.Notification
       Storage.Queries.OperationHub
       Storage.Queries.OperationHubRequests
@@ -2320,6 +2337,7 @@ library
       Storage.Queries.OrphanInstances.BecknConfig
       Storage.Queries.OrphanInstances.Booking
       Storage.Queries.OrphanInstances.BookingCancellationReason
+      Storage.Queries.OrphanInstances.BookingUpdateRequest
       Storage.Queries.OrphanInstances.BusinessEvent
       Storage.Queries.OrphanInstances.CallStatus
       Storage.Queries.OrphanInstances.CancellationDuesDetails
@@ -2797,12 +2815,15 @@ test-suite driver-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      AcUpgradeTests
+      CampaignAutoAssignHoursTests
       ClientFeaturesTests
       CollectPaymentTests
       EmergencyContactAddedTests
       FinanceAccountConfigRulesTests
       GstBreakdownTests
       MgMetricsTimeWindowTests
+      NavigationIssueTests
       NavigationRouteChecksTests
       NavigationTilesTests
       OnlineHoursTests
