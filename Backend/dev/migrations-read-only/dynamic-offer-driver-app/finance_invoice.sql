@@ -118,3 +118,8 @@ ALTER TABLE atlas_driver_offer_bpp.finance_invoice ADD COLUMN unsigned_qr_code t
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.finance_invoice ADD COLUMN issued_to_gstin text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.finance_invoice ADD COLUMN unverified_pdf_s3_path text ;

@@ -1235,6 +1235,7 @@ TransporterConfig:
       invoiceSellerTradeName: Maybe Text
       invoiceAppName: Maybe Text
       enableInvoicePdfS3Storage: Maybe Bool # Nothing/False = render PDF on demand per request; True = eagerly render + store in S3 after invoice creation
+      enableInvoiceDigitalSign: Maybe Bool # Nothing/False = store the rendered PDF as-is; True = store unsigned PDF in the unverified folder, digitally sign it, then publish the signed PDF
       # GST-compliant tax-invoice fields (rendered by the invoice template when set).
       # ECO = e-commerce operator (MSIL) issuing the invoice on behalf of the driver/FO supplier.
       ecoName: Maybe Text # Name of ECO under GST (e.g. MSIL)

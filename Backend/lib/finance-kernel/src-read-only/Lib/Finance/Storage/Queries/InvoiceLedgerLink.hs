@@ -17,26 +17,28 @@ import qualified Lib.Finance.Storage.Beam.BeamFlow
 import qualified Lib.Finance.Storage.Beam.InvoiceLedgerLink as Beam
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink] -> m ()
 createMany = traverse_ create
 
-findByInvoice :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m [Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink])
+findByInvoice :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m [Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink]
 findByInvoice invoiceId = do findAllWithKV [Se.Is Beam.invoiceId $ Se.Eq (Kernel.Types.Id.getId invoiceId)]
 
 findByLedgerEntry ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> m (Maybe Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry ->
+  m (Maybe Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink)
 findByLedgerEntry ledgerEntryId = do findOneWithKV [Se.Is Beam.ledgerEntryId $ Se.Eq (Kernel.Types.Id.getId ledgerEntryId)]
 
 findByPrimaryKey ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Types.Id.Id Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink -> m (Maybe Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink))
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink ->
+  m (Maybe Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.InvoiceLedgerLink.InvoiceLedgerLink {..}) = do
   _now <- getCurrentTime
   updateWithKV

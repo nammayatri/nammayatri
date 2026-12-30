@@ -586,6 +586,7 @@ data InvoiceConfig = InvoiceConfig
     emitLedgerEntries :: Kernel.Prelude.Bool,
     enableB2CUnsignedQR :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableDriverInvoice :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    enableInvoiceDigitalSign :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableInvoicePdfS3Storage :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enablePostpaidFeeInvoice :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     hsnSacCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

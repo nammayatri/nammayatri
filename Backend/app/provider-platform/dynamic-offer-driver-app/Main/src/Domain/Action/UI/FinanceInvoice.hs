@@ -225,7 +225,9 @@ getFinanceInvoicePdf (mbDriverId, _, merchantOpCityId) mbFrom mbInvoiceType mbLi
   -- Read path: return the stored artifact if present, else render on demand.
   -- Write-through: when the merchant opts into PDF storage, persist the freshly
   -- rendered PDF so subsequent reads (and ONDC sharing) are served from S3.
-  let storePdf = fromMaybe False (mbTransporterConfig >>= (.invoiceConfig) >>= (.enableInvoicePdfS3Storage))
+  let storePdf =
+        fromMaybe False (mbTransporterConfig >>= (.invoiceConfig) >>= (.enableInvoicePdfS3Storage))
+          || fromMaybe False (mbTransporterConfig >>= (.invoiceConfig) >>= (.enableInvoiceDigitalSign))
       renderPdf invoice linkedInvoices = do
         pdfBase64 <- InvoiceDocument.getInvoicePdfBase64 storePdf invoice
         pure API.FinanceInvoicePdfResp {pdfBase64, invoiceNumber = invoice.invoiceNumber, linkedInvoices}

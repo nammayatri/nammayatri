@@ -2037,7 +2037,11 @@ getFinanceManagementFinanceInvoicePdf merchantShortId opCity mbFleetOwnerOrDrive
   -- A language with no template of its own gets the whole PDF in English, labels included.
   mbTemplate <- CQIT.findByMerchantOpCityIdInvoiceTypeAndLanguage (Id chosenInv.merchantOperatingCityId) (Just chosenInv.invoiceType) lang Nothing
   let pdfLang = if isJust mbTemplate then lang else ENGLISH
-  mbStoredPdf <- if pdfLang == ENGLISH then InvoiceDocument.getStoredInvoicePdfBase64 chosenInv else pure Nothing
+  signingEnabled <- InvoiceDocument.isInvoiceDigitalSignEnabled chosenInv
+  mbStoredPdf <-
+    if signingEnabled
+      then Just <$> InvoiceDocument.getInvoicePdfBase64 True chosenInv
+      else if pdfLang == ENGLISH then InvoiceDocument.getStoredInvoicePdfBase64 chosenInv else pure Nothing
   pdfBase64 <- case mbStoredPdf of
     Just storedPdf -> pure storedPdf
     Nothing -> do

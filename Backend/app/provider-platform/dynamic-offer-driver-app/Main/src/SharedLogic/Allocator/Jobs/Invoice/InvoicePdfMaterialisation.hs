@@ -27,9 +27,11 @@ import qualified SharedLogic.CallBAP as CallBAP
 import SharedLogic.Finance.InvoiceDocument (InvoicePdfFlow, materialiseInvoicePdf)
 import qualified SharedLogic.SyncRide as SyncRide
 
--- | Render + store an invoice PDF in S3 (stamping 'pdfS3Path'). Scheduled right
---   after the invoice is created and fully stamped (place of supply, QR), so the
---   stored PDF is final. Idempotent — an already-stored invoice is skipped.
+-- | Render + store an invoice PDF in S3 (stamping 'pdfS3Path'). For signing
+--   merchants the unsigned PDF is stored in the unverified folder, signed, then
+--   published. Scheduled right after the invoice is created and fully stamped
+--   (place of supply, QR), so the stored PDF is final. Idempotent — an
+--   already-published invoice is skipped. Signing failures retry.
 runGenerateInvoicePdfJob ::
   ( InvoicePdfFlow m r,
     CallBAP.StoredInvoiceOnStatusFlow m r c

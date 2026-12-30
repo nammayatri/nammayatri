@@ -936,8 +936,11 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
             B2CQRCode.generateB2CQRForInvoice transporterConfig invId
             -- Render + store the PDF off the ride-end path, after the place-of-supply and
             -- QR stamps above (a stored PDF is final), so ONDC on_status can attach it.
-            when (fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))) $
-              createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+            when
+              ( fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))
+                  || fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoiceDigitalSign))
+              )
+              $ createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
                 GenerateInvoicePdfJobData {invoiceId = invId.getId}
           QRB.updateFinanceInvoiceId booking.id ((.getId) <$> mbInvoiceId)
 

@@ -169,6 +169,7 @@ getConfigJSON = \case
   Domain.JuspayPayoutEncryptionServiceConfig cfg -> toJSON cfg
   Domain.AppAttestationServiceConfig cfg -> toJSON cfg
   Domain.CaptchaServiceConfig cfg -> toJSON cfg
+  Domain.InvoiceDigitalSignServiceConfig cfg -> toJSON cfg
 
 getServiceName :: Domain.ServiceConfig -> Domain.ServiceName
 getServiceName = \case
@@ -274,6 +275,7 @@ getServiceName = \case
   Domain.JuspayPayoutEncryptionServiceConfig _ -> Domain.JuspayPayoutEncryptionService
   Domain.AppAttestationServiceConfig _ -> Domain.AppAttestationService AppAttestation.PlayIntegrity
   Domain.CaptchaServiceConfig _ -> Domain.CaptchaService AppAttestation.SiteVerify
+  Domain.InvoiceDigitalSignServiceConfig _ -> Domain.InvoiceDigitalSignService
 
 getPaymentServiceConfigJson :: Payment.PaymentServiceConfig -> Payment.PaymentService
 getPaymentServiceConfigJson = \case
@@ -393,6 +395,7 @@ mkServiceConfig configJSON serviceName = either (\err -> throwError $ InternalEr
   Domain.JuspayPayoutEncryptionService -> Domain.JuspayPayoutEncryptionServiceConfig <$> eitherValue configJSON
   Domain.AppAttestationService AppAttestation.PlayIntegrity -> Domain.AppAttestationServiceConfig <$> eitherValue configJSON
   Domain.CaptchaService AppAttestation.SiteVerify -> Domain.CaptchaServiceConfig <$> eitherValue configJSON
+  Domain.InvoiceDigitalSignService -> Domain.InvoiceDigitalSignServiceConfig <$> eitherValue configJSON
 
 eitherValue :: FromJSON a => A.Value -> Either Text a
 eitherValue value = case A.fromJSON value of

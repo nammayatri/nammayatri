@@ -58,6 +58,7 @@ data InvoiceT f = InvoiceT
     taxBreakdown :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     totalAmount :: B.C f Kernel.Types.Common.HighPrecMoney,
     unsignedQRCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    unverifiedPdfS3Path :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     updatedBy :: B.C f (Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType),
     updatedById :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     updatedAt :: B.C f Kernel.Prelude.UTCTime
