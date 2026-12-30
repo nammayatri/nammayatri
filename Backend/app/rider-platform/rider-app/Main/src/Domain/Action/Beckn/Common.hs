@@ -66,7 +66,6 @@ import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
-import qualified Domain.Types.SearchRequest as Fields
 import Domain.Types.SharedRoute (runReplacedCancellationReason)
 import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Domain.Types.Trip as Trip
@@ -109,6 +108,7 @@ import qualified Lib.Payment.Domain.Action as Payout
 import qualified Lib.Payment.Domain.Types.Common as DLP
 import qualified Lib.Payment.Domain.Types.PayoutOrder as Fields
 import Lib.SessionizerMetrics.Types.Event
+import qualified Lib.Types.SpecialLocation as SL
 import qualified Lib.Yudhishthira.Tools.DebugLog as LYDL
 import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
@@ -178,7 +178,6 @@ import qualified Storage.Queries.QueriesExtra.RideLite as QRideLite
 import qualified Storage.Queries.RecentLocation as SQRL
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideExtra as QERIDE
-import qualified Storage.Queries.SearchRequest as QSearchRequest
 import System.Random (randomRIO)
 import Tools.Constants
 import Tools.Error
@@ -1110,8 +1109,12 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
       hasJourneys <- SLJourney.hasAssignedJourneys person.id
       when hasJourneys $
         IJ.withJourneyEvalIdempotency IJ.RiderActor ride.id.getId $ do
-          mbSearchRequest <- B.runInReplica $ QSearchRequest.findById (Id booking.transactionId)
-          let earningsDelta = roundToIntegral totalFare.amount
+          -- search_request / estimate are not kept in Postgres after booking.
+          -- pickupArea is the Area string copied onto the booking at confirm.
+          let mbArea = booking.pickupArea >>= readMaybe . Text.unpack
+              mbPickupSpecialLocationId = mbArea >>= SL.pickupSpecialZoneIdFromArea
+              mbDropSpecialLocationId = mbArea >>= SL.dropSpecialZoneIdFromArea
+              earningsDelta = roundToIntegral totalFare.amount
               distanceDelta = maybe 0 (getMeters . distanceToMeters) updRide.chargeableDistance
               rideTimeDelta =
                 fromMaybe 0 $
@@ -1136,8 +1139,8 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
                 booking.merchantId
                 booking.merchantOperatingCityId
                 riderConfig.timeDiffFromUtc
-                (mbSearchRequest >>= (.fromSpecialLocationId))
-                (mbSearchRequest >>= (.toSpecialLocationId))
+                mbPickupSpecialLocationId
+                mbDropSpecialLocationId
                 timeBoundReferenceUtc
                 rideDeltas
   -- The tip rides in on the Beckn quote breakup as BUYER_ADDITIONAL_AMOUNT — the BPP emits that line
