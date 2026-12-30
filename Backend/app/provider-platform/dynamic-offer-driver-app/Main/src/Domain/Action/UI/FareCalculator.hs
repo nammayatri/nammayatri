@@ -26,14 +26,17 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.FareAdjustment as SFA
 import qualified SharedLogic.FarePolicy as FP
 import SharedLogic.Merchant (withCityCurrencyRounding)
 import Storage.Beam.Toll ()
+import qualified Storage.CachedQueries.FareAdjustment as CQFA
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMM
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Merchant as QM
 import qualified Toll.SharedLogic.TollsDetector as TD
+import Tools.DynamicLogic (getAppDynamicLogic)
 import Tools.Error
 import qualified Tools.Fields as Fields
 import qualified Tools.Maps as Maps
@@ -50,14 +53,19 @@ getCalculateFare ::
   )
 getCalculateFare (_, merchantId, merchanOperatingCityId) distanceWeightage dropLatLong pickupLatlong = withCityCurrencyRounding merchanOperatingCityId $ do
   (_, mbDistance, mbDuration, mbRoute, _) <- calculateDistanceAndRoutes merchantId merchanOperatingCityId distanceWeightage [pickupLatlong, dropLatLong] -----------------if you want congestionCharges to be considered then pass geohash imstead of nothing
-  calculateFareUtil merchantId merchanOperatingCityId (Just dropLatLong) pickupLatlong mbDistance mbDuration mbRoute (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) Nothing [] Nothing
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchanOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchanOperatingCityId.getId)
+  inputs <- resolveSearchlessInputs merchanOperatingCityId transporterConfig.timeDiffFromUtc mbDuration mbRoute
+  calculateFareUtil merchantId merchanOperatingCityId (Just dropLatLong) pickupLatlong mbDistance mbDuration mbRoute (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) Nothing [] Nothing inputs
 
 data CalculateFareReq = CalculateFareReq
   { dropLatLong :: Maybe Kernel.External.Maps.Types.LatLong,
     pickupLatLong :: Kernel.External.Maps.Types.LatLong,
     mbDistance :: Maybe Meters,
     mbDuration :: Maybe Seconds,
-    mbTripCategory :: Maybe DTC.TripCategory
+    mbTripCategory :: Maybe DTC.TripCategory,
+    -- | Look the route up even when distance and duration are sent, for tolls and ATC.
+    -- Absent (older callers) means no: they keep pricing on their own numbers.
+    mbWithRoute :: Maybe Bool
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -67,7 +75,7 @@ calculateFare merchantId merchantCity apiKey CalculateFareReq {..} = do
   unless (Just merchant.internalApiKey == apiKey) $
     throwError $ AuthBlocked "Invalid BPP internal api key"
   merchantOperatingCity <- CQMM.findByMerchantIdAndCity merchantId merchantCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show merchantCity)
-  runFareCalculation merchant merchantOperatingCity pickupLatLong dropLatLong mbDistance mbDuration mbTripCategory
+  runFareCalculation merchant merchantOperatingCity pickupLatLong dropLatLong mbDistance mbDuration mbTripCategory (fromMaybe False mbWithRoute)
 
 -- | Shared fare-calculation entry point: resolves cross-city / inter-city candidate trip categories
 -- from the pickup/drop pair and invokes 'calculateFareUtil' per category, concatenating the estimates.
@@ -80,44 +88,126 @@ runFareCalculation ::
   Maybe Meters ->
   Maybe Seconds ->
   Maybe DTC.TripCategory ->
+  -- | look the route up even when distance and duration were sent
+  Bool ->
   Environment.Flow API.Types.UI.FareCalculator.FareResponse
-runFareCalculation merchant merchantOperatingCity pickupLatLong mbDropLatLong mbDistance mbDuration mbTripCategory = do
+runFareCalculation merchant merchantOperatingCity pickupLatLong mbDropLatLong mbDistance mbDuration mbTripCategory withRoute = do
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOperatingCity.id.getId)
-  -- Coordinates-only callers don't pre-compute distance / duration. Resolve them via the
-  -- merchant's configured maps provider (MerchantServiceUsageConfig picks OSRM vs Google)
-  -- so the fare reflects the actual route instead of collapsing to base-only.
-  (mbDistance', mbDuration', mbRoute) <- case (mbDistance, mbDuration, mbDropLatLong) of
-    (Just _, Just _, _) -> pure (mbDistance, mbDuration, Nothing)
-    (_, _, Just dropLL) -> do
+  -- Price on the route, as a real search does, whenever there is a drop: the merchant's
+  -- maps provider (MerchantServiceUsageConfig picks OSRM vs Google) gives the distance and
+  -- duration coordinates-only callers lack, the points tolls are detected on, and the
+  -- traffic-free duration ATC (TrafficDelayDuration per-min sections) is charged against.
+  -- Distance / duration the caller sent still win. A caller that sent both is not looked
+  -- up (no extra maps call, so no tolls or ATC, as before) unless it asks with 'withRoute';
+  -- then a failed lookup only costs tolls and ATC, so it prices without the route.
+  (mbDistance', mbDuration', mbRoute) <- case mbDropLatLong of
+    Nothing -> pure (mbDistance, mbDuration, Nothing)
+    Just dropLL -> do
       let distanceWeightage = fromMaybe 20 transporterConfig.distanceWeightage
-      (_, d, t, r, _) <- calculateDistanceAndRoutes merchant.id merchantOperatingCity.id distanceWeightage [pickupLatLong, dropLL]
-      pure (mbDistance <|> d, mbDuration <|> t, r)
-    _ -> pure (mbDistance, mbDuration, Nothing)
+          fetchRoute = calculateDistanceAndRoutes merchant.id merchantOperatingCity.id distanceWeightage [pickupLatLong, dropLL]
+      mbFetched <- case routeLookup True mbDistance mbDuration withRoute of
+        NoRouteLookup -> pure Nothing
+        RouteLookupBestEffort ->
+          withTryCatch "runFareCalculation:getRoutes" fetchRoute >>= \case
+            Right fetched -> pure (Just fetched)
+            Left err -> do
+              logWarning $ "fare calculation: route lookup failed, pricing without tolls or ATC: " <> show err
+              pure Nothing
+        RouteLookupRequired -> Just <$> fetchRoute
+      pure $ case mbFetched of
+        Just (_, d, t, r, _) -> (mbDistance <|> d, mbDuration <|> t, r)
+        Nothing -> (mbDistance, mbDuration, Nothing)
+  -- once per request: every trip category below is priced on the same version and spikes
+  inputs <- resolveSearchlessInputs merchantOperatingCity.id transporterConfig.timeDiffFromUtc mbDuration' mbRoute
   DBS.NearestOperatingAndSourceCity {sourceCity} <- DBS.getNearestOperatingAndSourceCity merchant pickupLatLong
   (isInterCity, isCrossCity, destinationTravelCityName, mbInterStateDestination) <- DBS.checkForIntercityOrCrossCity transporterConfig mbDropLatLong [] Nothing sourceCity merchant
-  -- Mirrors the OneWay-preference, non-scheduled branch of Search.getTripCategories:
-  -- cross-city / inter-city drops expand to all three sub-variants; local drops to
-  -- RideOtp + OnDemandDynamicOffer. A caller-supplied tripCategory short-circuits.
-  let candidateCategories = case mbTripCategory of
-        Just tc -> [tc]
-        Nothing ->
-          nub $
-            if isInterCity
-              then
-                if isCrossCity
-                  then
-                    [ DTC.CrossCity DTC.OneWayOnDemandStaticOffer destinationTravelCityName,
-                      DTC.CrossCity DTC.OneWayRideOtp destinationTravelCityName,
-                      DTC.CrossCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName
-                    ]
-                  else
-                    [ DTC.InterCity DTC.OneWayOnDemandStaticOffer destinationTravelCityName,
-                      DTC.InterCity DTC.OneWayRideOtp destinationTravelCityName,
-                      DTC.InterCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName
-                    ]
-              else [DTC.OneWay DTC.OneWayRideOtp, DTC.OneWay DTC.OneWayOnDemandDynamicOffer]
-  responses <- mapM (\tc -> calculateFareUtil merchant.id merchantOperatingCity.id mbDropLatLong pickupLatLong mbDistance' mbDuration' mbRoute tc Nothing [] mbInterStateDestination) candidateCategories
+  let candidateCategories = candidateTripCategories mbTripCategory isInterCity isCrossCity destinationTravelCityName
+  responses <- mapM (\tc -> calculateFareUtil merchant.id merchantOperatingCity.id mbDropLatLong pickupLatLong mbDistance' mbDuration' mbRoute tc Nothing [] mbInterStateDestination inputs) candidateCategories
   pure $ API.Types.UI.FareCalculator.FareResponse {estimatedFares = [est | r <- responses, est <- r.estimatedFares]}
+
+-- | Mirrors the OneWay-preference, non-scheduled branch of Search.getTripCategories:
+-- cross-city / inter-city drops expand to all three sub-variants; local drops to
+-- RideOtp + OnDemandDynamicOffer. A caller-supplied tripCategory short-circuits.
+candidateTripCategories :: Maybe DTC.TripCategory -> Bool -> Bool -> Maybe Text -> [DTC.TripCategory]
+candidateTripCategories mbTripCategory isInterCity isCrossCity destinationTravelCityName = case mbTripCategory of
+  Just tc -> [tc]
+  Nothing ->
+    nub $
+      if isInterCity
+        then
+          if isCrossCity
+            then
+              [ DTC.CrossCity DTC.OneWayOnDemandStaticOffer destinationTravelCityName,
+                DTC.CrossCity DTC.OneWayRideOtp destinationTravelCityName,
+                DTC.CrossCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName
+              ]
+            else
+              [ DTC.InterCity DTC.OneWayOnDemandStaticOffer destinationTravelCityName,
+                DTC.InterCity DTC.OneWayRideOtp destinationTravelCityName,
+                DTC.InterCity DTC.OneWayOnDemandDynamicOffer destinationTravelCityName
+              ]
+        else [DTC.OneWay DTC.OneWayRideOtp, DTC.OneWay DTC.OneWayOnDemandDynamicOffer]
+
+-- | Whether calculateFare looks the route up.
+data RouteLookup
+  = -- | no drop, or both distance and duration sent without asking for the route: no maps call
+    NoRouteLookup
+  | -- | both sent and the route asked for: a failed lookup only costs tolls and ATC
+    RouteLookupBestEffort
+  | -- | distance or duration missing: the route supplies them, so a failed lookup fails the call (as before)
+    RouteLookupRequired
+  deriving (Eq, Show)
+
+routeLookup :: Bool -> Maybe Meters -> Maybe Seconds -> Bool -> RouteLookup
+routeLookup hasDrop mbDistance mbDuration withRoute
+  | not hasDrop = NoRouteLookup
+  | isJust mbDistance && isJust mbDuration = if withRoute then RouteLookupBestEffort else NoRouteLookup
+  | otherwise = RouteLookupRequired
+
+-- | What a real search knows that pricing without one has to be told. Resolved once per
+-- request ('resolveSearchlessInputs') and shared by every trip category priced in it.
+data SearchlessInputs = SearchlessInputs
+  { -- | traffic-free duration of the route, so ATC (TrafficDelayDuration per-min sections) charges the delay
+    mbStaticDuration :: Maybe Seconds,
+    -- | the city's dynamic-pricing logic version (DYNAMIC_PRICING_UNIFIED), selected the way a
+    -- search selects it: one toss, here once per request (there is no transaction to keep it
+    -- sticky to). Nothing: the dynamic-pricing JSON logic is skipped and the fare policy's own
+    -- static congestion charge applies.
+    mbPricingLogicVersion :: Maybe Int,
+    -- | the spikes live now, as a new search would apply them (experiments stay control).
+    -- Nothing: no adjustments.
+    mbSpikePins :: Maybe [SFA.PinnedFareAdjustment]
+  }
+
+-- | For recomputing a ride's fare (meter rides, price breakup): no traffic-free duration,
+-- no pricing-logic version (static congestion charge), no spikes.
+noSearchlessInputs :: SearchlessInputs
+noSearchlessInputs = SearchlessInputs {mbStaticDuration = Nothing, mbPricingLogicVersion = Nothing, mbSpikePins = Nothing}
+
+-- | Reads only: the spikes come from the city's active-adjustment cache (filled, and elapsed
+-- spikes marked EXPIRED, on a miss, exactly as a search's read does); no pin is written.
+resolveSearchlessInputs :: Id DMOC.MerchantOperatingCity -> Seconds -> Maybe Seconds -> Maybe Utils.RouteInfo -> Environment.Flow SearchlessInputs
+resolveSearchlessInputs merchantOpCityId timeDiffFromUtc mbDuration mbRoute = do
+  now <- getCurrentTime
+  spikePins <- SFA.liveSpikePins now <$> CQFA.findActiveByMerchantOperatingCityId merchantOpCityId
+  localTime <- getLocalCurrentTime timeDiffFromUtc
+  (_, mbVersion) <- getAppDynamicLogic (cast merchantOpCityId) LYT.DYNAMIC_PRICING_UNIFIED localTime Nothing Nothing
+  pure
+    SearchlessInputs
+      { mbStaticDuration = trafficFreeDuration mbDuration ((.duration) =<< mbRoute) ((.staticDuration) =<< mbRoute),
+        mbPricingLogicVersion = mbVersion,
+        mbSpikePins = Just spikePins
+      }
+
+-- | The traffic-free duration to price ATC on. ATC charges @estimated - static@, so this
+-- carries the route's own traffic delay over to the duration actually priced: the
+-- caller's when they sent one, else the route's (then it is just the route's static).
+trafficFreeDuration :: Maybe Seconds -> Maybe Seconds -> Maybe Seconds -> Maybe Seconds
+trafficFreeDuration mbEstimated mbRouteDuration mbRouteStatic = do
+  Seconds estimated <- mbEstimated
+  Seconds routeDuration <- mbRouteDuration
+  Seconds routeStatic <- mbRouteStatic
+  pure . Seconds $ max 0 (estimated - max 0 (routeDuration - routeStatic))
 
 calculateFareUtil ::
   Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
@@ -131,13 +221,15 @@ calculateFareUtil ::
   Maybe DVST.ServiceTierType ->
   [LYT.ConfigVersionMap] ->
   Maybe Context.IndianState ->
+  SearchlessInputs ->
   Environment.Flow API.Types.UI.FareCalculator.FareResponse
-calculateFareUtil merchantId merchanOperatingCityId mbDropLatLong pickupLatlong mbDistance mbDuration mbRoute tripCategory mbVehicleServiceTier configsInExperimentVersions mbPrecomputedInterStateDestination = do
+calculateFareUtil merchantId merchanOperatingCityId mbDropLatLong pickupLatlong mbDistance mbDuration mbRoute tripCategory mbVehicleServiceTier configsInExperimentVersions mbPrecomputedInterStateDestination inputs = do
   now <- getCurrentTime
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchanOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchanOperatingCityId.getId)
   let mbFromLocGeohash = T.pack <$> Geohash.encode (fromMaybe 5 transporterConfig.dpGeoHashPercision) (pickupLatlong.lat, pickupLatlong.lon)
   let mbToLocGeohash = T.pack <$> ((\dropLatLong -> Geohash.encode (fromMaybe 5 transporterConfig.dpGeoHashPercision) (dropLatLong.lat, dropLatLong.lon)) =<< mbDropLatLong)
-  fareProducts <- FP.getAllFarePoliciesProduct Nothing merchantId merchanOperatingCityId False pickupLatlong mbDropLatLong Nothing Nothing Nothing mbFromLocGeohash mbToLocGeohash mbDistance mbDuration Nothing tripCategory configsInExperimentVersions Nothing
+  -- no search, so no pin: the live spikes and the pricing-logic version come resolved in 'inputs'
+  fareProducts <- FP.getAllFarePoliciesProduct Nothing merchantId merchanOperatingCityId False pickupLatlong mbDropLatLong Nothing Nothing Nothing inputs.mbSpikePins mbFromLocGeohash mbToLocGeohash mbDistance mbDuration inputs.mbPricingLogicVersion tripCategory configsInExperimentVersions Nothing
   mbTollChargesAndNames <- TD.getTollInfoOnRoute merchanOperatingCityId.getId Nothing Nothing (maybe [] (\x -> x.points) mbRoute)
   let mbIsAutoRickshawAllowed = (.isAutoRickshawAllowed) <$> mbTollChargesAndNames
   let mbIsTwoWheelerAllowed = join ((.isTwoWheelerAllowed) <$> mbTollChargesAndNames)
@@ -154,7 +246,7 @@ calculateFareUtil merchantId merchanOperatingCityId mbDropLatLong pickupLatlong 
       CQVST.findByServiceTierTypeAndCityIdInRideFlow fp.vehicleServiceTier merchanOperatingCityId Nothing
         >>= \case
           Just vehicleServiceTierItem -> do
-            estimate <- DBS.buildEstimate merchantId merchanOperatingCityId currency Meter Nothing now False Nothing False mbDistance Nothing Nothing mbTollChargesAndNames Nothing Nothing 0 mbDuration tConfig mempty False vehicleServiceTierItem fp
+            estimate <- DBS.buildEstimate merchantId merchanOperatingCityId currency Meter Nothing now False Nothing False mbDistance Nothing Nothing mbTollChargesAndNames Nothing Nothing 0 mbDuration inputs.mbStaticDuration tConfig mempty False vehicleServiceTierItem fp
             return $ Just estimate
           Nothing -> return Nothing
 
