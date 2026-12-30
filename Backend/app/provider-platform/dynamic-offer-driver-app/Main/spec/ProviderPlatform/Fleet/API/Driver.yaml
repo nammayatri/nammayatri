@@ -1740,7 +1740,6 @@ types:
   UpdateCashRideReq:
     - enableCashRide: Bool
     - targetIds: Maybe [Text]
-    - derive: "'HideSecrets"
   AddRidePayoutAccountNumberReq:
     - driverMobileNumber: Text
     - driverMobileNumberCountryCode: Text
@@ -1751,7 +1750,7 @@ types:
     - vehicleRegistrationNumber: Text
     - vehicleBalance: Maybe HighPrecMoney
     - vehicleBalanceAdjustmentPercentage: Maybe Centesimal
-    - derive: "'HideSecrets"
+    - hideSecrets: [driverMobileNumber, driverName, accountNumber, ifscCode]
   EstimatedRouteDetails:
     - polyline: "Maybe !Text"
     - duration: Maybe Seconds
@@ -1763,15 +1762,12 @@ types:
     - driverId: Id Driver
     - approve: Maybe Bool
     - reason: Maybe Text
-    - derive: "'HideSecrets"
   OnboardingLinkConsentReq:
     - driverId: Id Driver
     - code: Text
-    - derive: "'HideSecrets"
   ChangeFleetOwnerReq:
     - newFleetOwnerId: Text
     - reason: Maybe Text
-    - derive: "'HideSecrets"
 
   UpdateDriverReq:
     - firstName: Maybe Text
@@ -1794,19 +1790,18 @@ types:
     - addressState: Maybe IndianState
     - onboardingAs: Maybe OnboardingAs
     - onboardingType: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [firstName, lastName, mobileNo, email, address, stripeAddress, stripeIdNumber, nomineeName]
   DriverDetailsRes:
     - driverId: Id Driver
     - firstName: "!Text"
     - lastName: "Maybe !Text"
     - dob: Maybe Day
     - email: "Maybe !Text"
-    - derive: "'HideSecrets"
+    - hideSecrets: [firstName, lastName, email]
   NearbyDriverReq:
     - point: LatLong
     - radius: Int
     - vehicleVariantList: Maybe [VehicleVariant]
-    - derive: "'HideSecrets"
   NearbyDriverResp:
     - drivers: [DriverInfo]
   NearbyDriverRespT:
@@ -1859,9 +1854,11 @@ types:
     - endAddress: Maybe Address
     - tripType: Maybe TripType
     - estimatedRouteDetails: Maybe EstimatedRouteDetails
+    - hideSecrets: [startAddress, endAddress]
   Address:
     - point: LatLong
     - address: "Maybe !Text"
+    - hideSecrets: [address]
   TripPlannerReq:
     - driverId: Id Driver
     - badgeName: Maybe Text # TODO :: To be deprecated, and replaced with driverBadgeName
@@ -1870,7 +1867,7 @@ types:
     - pilotBadgeName: Maybe Text
     - vehicleNumber: Text
     - trips: [TripDetails]
-    - derive: "'HideSecrets"
+    - hideSecrets: [vehicleNumber]
   FleetOwnerListRes:
     - recordType: NewType
     - ownersList: [FleetOwnerListAPIEntity]
@@ -1941,7 +1938,6 @@ types:
   TripTransactionWaypointsRes:
     - waypoints: [ActualRoute]
     - estimatedRouteDetails: Maybe EstimatedRouteDetails
-    - derive: "'HideSecrets"
   AddVehicleReq:
     - registrationNo: Text
     - vehicleClass: Text
@@ -1965,7 +1961,7 @@ types:
     - skipFleetChecks: Maybe Bool
     - udinNumber: Maybe Text
     - previousRcNumber: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [driverName]
   ListVehicleResT:
     - recordType: NewType
     - vehicles: [VehicleAPIEntityT]
@@ -2125,7 +2121,25 @@ types:
     - enum: "COMPLETED_RIDES, CANCELLED_RIDES"
     - derive: "HttpInstance"
   FleetDriverListStatsSortOn:
-    - enum: "TOTAL_RATING_COUNT, TOTAL_RATING_SCORE, DRIVER_FIRST_SUBSCRIPTION, INSPECTION_COMPLETED, REJECTED_REQUEST_COUNT, PULLED_REQUEST_COUNT, ACCEPTATION_REQUEST_COUNT, TOTAL_REQUEST_COUNT, CUSTOMER_CANCELLATION_COUNT, DRIVER_CANCELLATION_COUNT, TOTAL_DISTANCE, TOTAL_COMPLETED_RIDES, ONLINE_TOTAL_EARNING, CASH_TOTAL_EARNING, CASH_PLATFORM_FEES, ONLINE_PLATFORM_FEES, ONLINE_DURATION, RIDE_DURATION"
+    - enum:
+        - TOTAL_RATING_COUNT
+        - TOTAL_RATING_SCORE
+        - DRIVER_FIRST_SUBSCRIPTION
+        - INSPECTION_COMPLETED
+        - REJECTED_REQUEST_COUNT
+        - PULLED_REQUEST_COUNT
+        - ACCEPTATION_REQUEST_COUNT
+        - TOTAL_REQUEST_COUNT
+        - CUSTOMER_CANCELLATION_COUNT
+        - DRIVER_CANCELLATION_COUNT
+        - TOTAL_DISTANCE
+        - TOTAL_COMPLETED_RIDES
+        - ONLINE_TOTAL_EARNING
+        - CASH_TOTAL_EARNING
+        - CASH_PLATFORM_FEES
+        - ONLINE_PLATFORM_FEES
+        - ONLINE_DURATION
+        - RIDE_DURATION
     - derive: "HttpInstance"
   FleetEarningRes:
     - totalRides: Int
@@ -2160,7 +2174,6 @@ types:
     - isActivate: Bool
     - serviceName: Maybe ServiceNames
     - planToAssociate: Maybe Text
-    - derive: "'HideSecrets"
   DriveVehicleAssociationListItem:
     - driverId: "Maybe !Text"
     - vehicleNo: "Maybe !Text"
@@ -2233,7 +2246,7 @@ types:
     - color: Maybe Text
     - year: Maybe Int
     - certificateNumber: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [certificateNumber]
   VerificationDocsStatus:
     - vehicleRegistrationCertificate: Maybe VerificationStatus
     - vehiclePermit: Maybe VerificationStatus
@@ -2278,16 +2291,14 @@ types:
     - contactMobileNo: Maybe Text # who the fleet itself can be reached on; empty leaves it as it is
     - contactMobileCountryCode: Maybe Text
     - contactEmail: Maybe Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [firstName, lastName, mobileNo, email, stripeAddress, stripeIdNumber, businessLicenseNumber, contactMobileNo, contactEmail]
   CreateDriversReq:
     - file: FilePath
     - fleetOwnerId: Maybe Text
-    - derive: "'HideSecrets"
   CreateVehiclesReq:
     - file: FilePath
     - fleetOwnerId: Maybe Text
     - requestorId: Maybe Text
-    - derive: "'HideSecrets"
   FleetOwnerInfoRes:
     - id: "!Text"
     - name: "Maybe !Text"
@@ -2342,7 +2353,7 @@ types:
     - approved: Maybe Bool
     - enableCashRide: Maybe Bool
     - companyOwnership: Maybe DriverCompanyOwnership
-    - derive: "'HideSecrets"
+    - hideSecrets: [firstName, lastName, mobileNo, email, gstNumber, panNumber, aadhaarNumber, businessLicenseNumber, vatNumber, stripeAddress, stripeIdNumber, bankAccountNumber, bankIfsc, address]
   FleetConfig:
     - allowAutomaticRoundTripAssignment: Bool
     - allowEndingMidRoute: Bool
@@ -2354,7 +2365,6 @@ types:
     - allowCancellationByDriver: Maybe Bool
     - ignoreDriverAreaAndDistancePreference: Maybe Bool
     - fleetPoolingPriority: Maybe FleetPoolingPriority
-    - derive: "'HideSecrets"
   FleetDriverControlsConfigRes:
     - autoAssignDefaultOn: Bool
     - allowDriverToToggleAutoAssign: Bool
@@ -2362,7 +2372,6 @@ types:
     - ignoreDriverAreaAndDistancePreference: Bool
     - fleetPoolingPriority: Maybe FleetPoolingPriority
     - preferencePolicy: Maybe PreferencePolicy
-    - derive: "'HideSecrets"
   UpdateFleetDriverControlsConfigReq:
     - autoAssignDefaultOn: Maybe Bool
     - allowDriverToToggleAutoAssign: Maybe Bool
@@ -2370,7 +2379,6 @@ types:
     - ignoreDriverAreaAndDistancePreference: Maybe Bool
     - fleetPoolingPriority: Maybe FleetPoolingPriority
     - preferencePolicy: Maybe PreferencePolicy
-    - derive: "'HideSecrets"
   DriverAutoAssignStatusRes:
     - enabled: Bool
     - enabledTiers: "[ServiceTierType]"
@@ -2378,21 +2386,19 @@ types:
     - autoAcceptOnlyTiers: "[ServiceTierType]"
     - hasAutoAssignTag: Bool
     - allowDriverToToggle: Bool
-    - derive: "'HideSecrets"
   FleetDriverAutoAssignReq:
     - enable: Bool
-    - derive: "'HideSecrets"
   VerifyFleetJoiningOtpReq:
     - mobileCountryCode: Text
     - mobileNumber: Text
     - otp: Text
     - deviceToken: Maybe FCMRecipientToken
-    - derive: "'HideSecrets"
+    - hideSecrets: [mobileNumber]
   LinkRCWithDriverForFleetReq:
     - driverMobileCountryCode: Maybe Text
     - driverMobileNumber: Text
     - vehicleRegistrationNumber: Text
-    - derive: "'HideSecrets"
+    - hideSecrets: [driverMobileNumber]
   DriverRequestDetails:
     - requestData: Domain.Types.Alert.AlertRequestData.AlertRequestData
     # title and body are bus-route alert text, not keyed
@@ -2423,7 +2429,6 @@ types:
     - status: Domain.Types.Alert.AlertRequestStatus
     - approvalRequestId: Text
     - reason: Text
-    - derive: "'HideSecrets"
   DriverRequestResp:
     - recordType: NewType
     - requests: [DriverRequestDetails]
@@ -2433,7 +2438,6 @@ types:
   RouteAPIResp:
     - listItem: [RouteRespItem]
     - summary: Summary
-    - derive: "'HideSecrets"
   RouteRespItem:
     - code: "!Text"
     - shortName: "!Text"
@@ -2444,11 +2448,9 @@ types:
     - totalStops: Maybe Int
     - waypoints: Maybe [LatLong]
     - timeBounds: Maybe TimeBound
-    - derive: "'HideSecrets"
   CreateDriverBusRouteMappingReq:
     - file: FilePath
     - fleetOwnerId: Maybe Text
-    - derive: "'HideSecrets"
   APISuccessWithUnprocessedEntities:
     - recordType: NewType
     - unprocessedEntities: "[!Text]"
@@ -2468,7 +2470,6 @@ types:
     name: "!Text"
     code: "!Text"
     point: LatLong
-    derive: "'HideSecrets"
   RouteDetails:
     - code: "!Text"
     - shortName: "!Text"
@@ -2478,7 +2479,6 @@ types:
     - stops: [StopInfo]
     - waypoints: Maybe [LatLong]
     - timeBounds: Maybe TimeBound
-    - derive: "'HideSecrets"
   DriverStatusRes:
     - online: Int
     - offline: Int
@@ -2515,12 +2515,11 @@ types:
     - email: "Maybe !Text"
     - vehicleNumber: "Maybe !Text"
     - vehicleVariant: Maybe VehicleVariant
-    - derive: "'HideSecrets"
+    - hideSecrets: [firstName, lastName, mobileNumber, email, vehicleNumber]
   NearbyDriversReqV2:
     - point: LatLong
     - radius: Int
     - vehicleVariantList: [VehicleVariant]
-    - derive: "'HideSecrets"
   NearbyDriversRespV2:
     - drivers: [NearbyDriverDetails]
   NearbyDriversRespTV2:
@@ -2549,7 +2548,7 @@ types:
     routeLongName: "Maybe !Text"
     driverName: "Maybe !Text"
     groupId : "Maybe !Text"
-    derive: "'HideSecrets"
+    hideSecrets: [driverName]
   PilotRideInfo:
     pilotNumber: "!Text"
     startAddress: "Maybe !Text"
@@ -2565,7 +2564,6 @@ types:
     pickupLocation: LatLong
     minDistanceBetweenTwoPoints: Maybe Int
     rideStops: Maybe [LatLong]
-    derive: "'HideSecrets"
   AllTimeFleetAnalyticsRes:
     - activeVehicle: Maybe Int
     - completedRides: Maybe Int
@@ -2642,17 +2640,14 @@ types:
     - bookingId: Text
     - driverId: Id Driver
     - clientId: Maybe Text
-    - derive: "'HideSecrets"
   CancelScheduledBookingReq:
     - rideId: Text
     - reasonCode: CancellationReasonCode
     - additionalInfo: Maybe Text
-    - derive: "'HideSecrets"
   ReassignScheduledBookingReq:
     - rideId: Text
     - newDriverId: Id Driver
     - clientId: Maybe Text
-    - derive: "'HideSecrets"
   RateCardItem:
     - title: "!Text"
     - price: Money

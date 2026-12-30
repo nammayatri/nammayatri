@@ -37,6 +37,8 @@ module Domain.Action.Dashboard.Management.FarePolicyV2
 where
 
 import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as Common
+import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as FPV2InterCityDetails (FPV2InterCityDetails (..))
+import qualified API.Types.ProviderPlatform.Management.FarePolicyV2 as FPV2Policy (FPV2Policy (..))
 import qualified "this" API.Types.ProviderPlatform.Management.Merchant as DPM
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
@@ -316,7 +318,7 @@ keepStateEntryPermitCharges :: Common.FPV2Policy -> Common.FPV2Policy -> Common.
 keepStateEntryPermitCharges stored requested = case (stored.farePolicyDetails, requested.farePolicyDetails) of
   (Common.FPV2InterCity storedDetails, Common.FPV2InterCity requestedDetails)
     | isNothing requestedDetails.stateEntryPermitChargesByState ->
-      (requested {Common.farePolicyDetails = Common.FPV2InterCity requestedDetails {Common.stateEntryPermitChargesByState = storedDetails.stateEntryPermitChargesByState}} :: Common.FPV2Policy)
+      requested {FPV2Policy.farePolicyDetails = Common.FPV2InterCity requestedDetails {FPV2InterCityDetails.stateEntryPermitChargesByState = storedDetails.stateEntryPermitChargesByState}}
   _ -> requested
 
 -- inline cancellation policy: always mint a NEW row and re-point the policy;

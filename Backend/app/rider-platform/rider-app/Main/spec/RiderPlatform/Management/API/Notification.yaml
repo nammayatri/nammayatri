@@ -54,4 +54,3 @@ types:
     - notificationId: Text
     - status: AlertRequestStatus
     - reason: Maybe Text
-    - derive: "'HideSecrets"

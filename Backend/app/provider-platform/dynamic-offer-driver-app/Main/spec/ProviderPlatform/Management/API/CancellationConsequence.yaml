@@ -118,11 +118,9 @@ types:
     - active: Bool
   CreateCancellationConsequenceReq:
     - row: CancellationConsequenceRowAPI
-    - derive: "'HideSecrets"
   UpdateCancellationConsequenceReq:
     - rowId: Id CancellationConsequenceMatrix
     - row: CancellationConsequenceRowAPI
-    - derive: "'HideSecrets"
   CancellationConsequenceListRes:
     - rows: [CancellationConsequenceListItem]
   CancellationConsequenceListItem:
@@ -132,7 +130,6 @@ types:
     - name: Text
     - description: Text
     - active: Bool
-    - derive: "'HideSecrets"
   FaultRuleRegistryListRes:
     - entries: [FaultRuleRegistryEntryAPI]
   FaultRuleRegistryEntryAPI:

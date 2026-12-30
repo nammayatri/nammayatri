@@ -27,7 +27,6 @@ types:
     - entityType: EntityType
     - entityId: Text
     - newInfo: "[EntityInfoAPIEntity]"
-    - derive: "'HideSecrets"
   EntityInfoAPIEntity:
     - questionId: Text
     - question: Text

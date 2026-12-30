@@ -61,6 +61,9 @@ data InputType
   deriving stock (Eq, Show, Generic, Kernel.Prelude.Read)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets InputType where
+  hideSecrets = Kernel.Prelude.identity
+
 data MediaFile = MediaFile {_type :: AWS.S3.FileType, link :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -132,11 +135,17 @@ data MessageTranslation = MessageTranslation
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets MessageTranslation where
+  hideSecrets = Kernel.Prelude.identity
+
 data MessageType
   = Action Kernel.Prelude.Text
   | Read
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets MessageType where
+  hideSecrets = Kernel.Prelude.identity
 
 data SendMessageRequest = SendMessageRequest {csvFile :: Kernel.Prelude.Maybe Kernel.Prelude.FilePath, _type :: InputType, messageId :: Kernel.Prelude.Text, scheduledTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime}
   deriving stock (Generic)

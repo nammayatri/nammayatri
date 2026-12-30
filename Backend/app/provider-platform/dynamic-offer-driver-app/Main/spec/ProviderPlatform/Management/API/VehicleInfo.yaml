@@ -23,7 +23,6 @@ types:
   UpdateVehicleInfoReq:
     - rcNo: Text
     - newInfo: "[VehicleInfoPostData]"
-    - derive: "'HideSecrets"
   VehicleInfoPostData:
     - questionId: Text
     - question: Text

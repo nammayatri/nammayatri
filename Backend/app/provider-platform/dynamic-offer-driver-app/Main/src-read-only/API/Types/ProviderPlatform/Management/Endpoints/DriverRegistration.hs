@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-imports #-}
 
@@ -22,6 +23,7 @@ import qualified Kernel.ServantMultipart
 import qualified Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Kernel.Utils.TH
@@ -38,6 +40,14 @@ data AadhaarApproveDetails = AadhaarApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data AadhaarApproveDetailsT = AadhaarApproveDetailsT {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, documentImageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image)}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets AadhaarApproveDetails where
+  type ReqWithoutSecrets AadhaarApproveDetails = AadhaarApproveDetailsT
+  hideSecrets (AadhaarApproveDetails {..}) = (AadhaarApproveDetailsT {..})
+
 data AadhaarCardReq = AadhaarCardReq
   { aadhaarBackImageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
     aadhaarFrontImageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
@@ -53,8 +63,22 @@ data AadhaarCardReq = AadhaarCardReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data AadhaarCardTReq = AadhaarCardTReq
+  { aadhaarBackImageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
+    aadhaarFrontImageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
+    consent :: Kernel.Prelude.Bool,
+    consentTimestamp :: Kernel.Prelude.UTCTime,
+    dateOfBirth :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    nameOnCard :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    transactionId :: Kernel.Prelude.Text,
+    validationStatus :: ValidationStatus
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets AadhaarCardReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets AadhaarCardReq = AadhaarCardTReq
+  hideSecrets (AadhaarCardReq {..}) = (AadhaarCardTReq {..})
 
 data AddDriversReq = AddDriversReq {file :: Kernel.Prelude.FilePath}
   deriving stock (Generic)
@@ -108,13 +132,92 @@ data ApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data ApproveDetailsT
+  = RCT RCApproveDetails
+  | DLT DLApproveDetailsT
+  | UploadProfileT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | SSNApproveT Kernel.Prelude.Text
+  | ProfilePhotoT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | VehiclePermitT VPermitApproveDetailsT
+  | VehiclePUCT VPUCApproveDetailsT
+  | VehicleInsuranceT VInsuranceApproveDetailsT
+  | VehicleFitnessCertificateT FitnessApproveDetailsT
+  | VehicleInspectionFormT VInspectionApproveDetails
+  | PanT PanApproveDetailsT
+  | NOCT NOCApproveDetailsT
+  | BusinessLicenseImgT BusinessLicenseApproveDetailsT
+  | CommonDocumentT CommonDocumentApproveDetails
+  | AadhaarT AadhaarApproveDetailsT
+  | VehicleFrontImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | VehicleBackImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | VehicleRightImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | VehicleLeftImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | VehicleFrontInteriorImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | VehicleBackInteriorImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | OdometerImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | LocalResidenceProofApproveT LocalResidenceProofApproveDetailsT
+  | PoliceVerificationCertificateImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | UDYAMApproveT UDYAMApproveDetailsT
+  | LDCApproveT LDCApproveDetails
+  | GSTApproveT GSTApproveDetailsT
+  | DriverVehicleNOCImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  | TANApproveT TANApproveDetails
+  | BusinessAgreementImgT (Kernel.Types.Id.Id Dashboard.Common.Image)
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets ApproveDetails where
+  type ReqWithoutSecrets ApproveDetails = ApproveDetailsT
+  hideSecrets req = case req of
+    RC inner -> RCT inner
+    DL inner -> DLT (hideSecrets inner)
+    UploadProfile inner -> UploadProfileT inner
+    SSNApprove inner -> SSNApproveT inner
+    ProfilePhoto inner -> ProfilePhotoT inner
+    VehiclePermit inner -> VehiclePermitT (hideSecrets inner)
+    VehiclePUC inner -> VehiclePUCT (hideSecrets inner)
+    VehicleInsurance inner -> VehicleInsuranceT (hideSecrets inner)
+    VehicleFitnessCertificate inner -> VehicleFitnessCertificateT (hideSecrets inner)
+    VehicleInspectionForm inner -> VehicleInspectionFormT inner
+    Pan inner -> PanT (hideSecrets inner)
+    NOC inner -> NOCT (hideSecrets inner)
+    BusinessLicenseImg inner -> BusinessLicenseImgT (hideSecrets inner)
+    CommonDocument inner -> CommonDocumentT inner
+    Aadhaar inner -> AadhaarT (hideSecrets inner)
+    VehicleFrontImg inner -> VehicleFrontImgT inner
+    VehicleBackImg inner -> VehicleBackImgT inner
+    VehicleRightImg inner -> VehicleRightImgT inner
+    VehicleLeftImg inner -> VehicleLeftImgT inner
+    VehicleFrontInteriorImg inner -> VehicleFrontInteriorImgT inner
+    VehicleBackInteriorImg inner -> VehicleBackInteriorImgT inner
+    OdometerImg inner -> OdometerImgT inner
+    LocalResidenceProofApprove inner -> LocalResidenceProofApproveT (hideSecrets inner)
+    PoliceVerificationCertificateImg inner -> PoliceVerificationCertificateImgT inner
+    UDYAMApprove inner -> UDYAMApproveT (hideSecrets inner)
+    LDCApprove inner -> LDCApproveT inner
+    GSTApprove inner -> GSTApproveT (hideSecrets inner)
+    DriverVehicleNOCImg inner -> DriverVehicleNOCImgT inner
+    TANApprove inner -> TANApproveT inner
+    BusinessAgreementImg inner -> BusinessAgreementImgT inner
+
 data BusinessLicenseApproveDetails = BusinessLicenseApproveDetails {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, businessLicenseNumber :: Kernel.Prelude.Text, licenseExpiry :: Kernel.Prelude.UTCTime}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data BusinessLicenseApproveDetailsT = BusinessLicenseApproveDetailsT {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, licenseExpiry :: Kernel.Prelude.UTCTime}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets BusinessLicenseApproveDetails where
+  type ReqWithoutSecrets BusinessLicenseApproveDetails = BusinessLicenseApproveDetailsT
+  hideSecrets (BusinessLicenseApproveDetails {..}) = (BusinessLicenseApproveDetailsT {..})
+
 data CommonDocumentApproveDetails = CommonDocumentApproveDetails {documentId :: Kernel.Types.Id.Id Dashboard.Common.CommonDriverOnboardingDocuments, updatedDocumentData :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets CommonDocumentApproveDetails where
+  hideSecrets = Kernel.Prelude.identity
 
 data CommonDocumentCreateReq = CommonDocumentCreateReq
   { documentType :: DocumentType,
@@ -164,6 +267,9 @@ data CommonDocumentRejectDetails = CommonDocumentRejectDetails {reason :: Kernel
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets CommonDocumentRejectDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data CommonDocumentsListRes = CommonDocumentsListRes {summary :: Dashboard.Common.Summary, documents :: [CommonDocumentListItem]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -177,6 +283,18 @@ data DLApproveDetails = DLApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DLApproveDetailsT = DLApproveDetailsT
+  { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    driverDateOfBirth :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    dateOfExpiry :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets DLApproveDetails where
+  type ReqWithoutSecrets DLApproveDetails = DLApproveDetailsT
+  hideSecrets (DLApproveDetails {..}) = (DLApproveDetailsT {..})
+
 data DLDetails = DLDetails
   { driverName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverLicenseNumber :: Kernel.Prelude.Text,
@@ -185,7 +303,7 @@ data DLDetails = DLDetails
     classOfVehicles :: [Kernel.Prelude.Text],
     vehicleCategory :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     imageId1 :: Kernel.Prelude.Text,
-    imageId2 :: Kernel.Prelude.Maybe (Kernel.Prelude.Text),
+    imageId2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     dateOfIssue :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     createdAt :: Kernel.Prelude.UTCTime
   }
@@ -214,15 +332,53 @@ data DocumentRegisterMetadata
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data DocumentRegisterMetadataT
+  = DLDataT RegisterDLTReq
+  | RCDataT RegisterRCReq
+  | AadhaarDataT AadhaarCardTReq
+  | PanDataT RegisterPanTReq
+  | GSTDataT RegisterGstTReq
+  | UDYAMDataT RegisterUdyamReq
+  | CommonDataT CommonDocumentCreateReq
+  | VehiclePermitDataT VPermitApproveDetailsT
+  | VehiclePUCDataT VPUCApproveDetailsT
+  | VehicleFitnessDataT FitnessApproveDetailsT
+  | VehicleInsuranceDataT VInsuranceRegisterTReq
+  | VehicleNOCDataT NOCApproveDetailsT
+  | GSTCertificateDataT GSTApproveDetailsT
+  | BusinessLicenseDataT BusinessLicenseApproveDetailsT
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets DocumentRegisterMetadata where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets DocumentRegisterMetadata = DocumentRegisterMetadataT
+  hideSecrets req = case req of
+    DLData inner -> DLDataT (hideSecrets inner)
+    RCData inner -> RCDataT inner
+    AadhaarData inner -> AadhaarDataT (hideSecrets inner)
+    PanData inner -> PanDataT (hideSecrets inner)
+    GSTData inner -> GSTDataT (hideSecrets inner)
+    UDYAMData inner -> UDYAMDataT inner
+    CommonData inner -> CommonDataT inner
+    VehiclePermitData inner -> VehiclePermitDataT (hideSecrets inner)
+    VehiclePUCData inner -> VehiclePUCDataT (hideSecrets inner)
+    VehicleFitnessData inner -> VehicleFitnessDataT (hideSecrets inner)
+    VehicleInsuranceData inner -> VehicleInsuranceDataT (hideSecrets inner)
+    VehicleNOCData inner -> VehicleNOCDataT (hideSecrets inner)
+    GSTCertificateData inner -> GSTCertificateDataT (hideSecrets inner)
+    BusinessLicenseData inner -> BusinessLicenseDataT (hideSecrets inner)
 
 data DocumentRegisterReq = DocumentRegisterReq {metadata :: DocumentRegisterMetadata}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+newtype DocumentRegisterTReq = DocumentRegisterTReq {metadata :: DocumentRegisterMetadataT}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets DocumentRegisterReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets DocumentRegisterReq = DocumentRegisterTReq
+  hideSecrets (DocumentRegisterReq {..}) = DocumentRegisterTReq {metadata = hideSecrets metadata}
 
 data DocumentStatusItem = DocumentStatusItem
   { documentType :: DocumentType,
@@ -388,26 +544,50 @@ data FitnessApproveDetails = FitnessApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data FitnessApproveDetailsT = FitnessApproveDetailsT
+  { categoryOfVehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    fitnessExpiry :: Kernel.Prelude.UTCTime,
+    inspectingAuthority :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    inspectingOn :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    nextInspectionDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    rcNumber :: Kernel.Prelude.Text,
+    receiptDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets FitnessApproveDetails where
+  type ReqWithoutSecrets FitnessApproveDetails = FitnessApproveDetailsT
+  hideSecrets (FitnessApproveDetails {..}) = (FitnessApproveDetailsT {..})
+
 data GSTApproveDetails = GSTApproveDetails {fleetOwnerId :: Kernel.Types.Id.Id Dashboard.Common.Person, documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, gstNumber :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data GSTApproveDetailsT = GSTApproveDetailsT {fleetOwnerId :: Kernel.Types.Id.Id Dashboard.Common.Person, documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets GSTApproveDetails where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets GSTApproveDetails = GSTApproveDetailsT
+  hideSecrets (GSTApproveDetails {..}) = (GSTApproveDetailsT {..})
 
 data GenerateAadhaarOtpReq = GenerateAadhaarOtpReq {aadhaarNumber :: Kernel.Prelude.Text, consent :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+newtype GenerateAadhaarOtpTReq = GenerateAadhaarOtpTReq {consent :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets GenerateAadhaarOtpReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets GenerateAadhaarOtpReq = GenerateAadhaarOtpTReq
+  hideSecrets (GenerateAadhaarOtpReq {..}) = (GenerateAadhaarOtpTReq {..})
 
 data GenerateAadhaarOtpRes = GenerateAadhaarOtpRes {message :: Kernel.Prelude.Text, transactionId :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
-
-instance Kernel.Types.HideSecrets.HideSecrets GenerateAadhaarOtpRes where
-  hideSecrets = Kernel.Prelude.identity
 
 data GetDocumentResponse = GetDocumentResponse
   { imageBase64 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -435,13 +615,22 @@ data ImageDocumentsRejectDetails = ImageDocumentsRejectDetails {reason :: Kernel
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets ImageDocumentsRejectDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data InspectionHubRejectDetails = InspectionHubRejectDetails {reason :: Kernel.Prelude.Text, requestId :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets InspectionHubRejectDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data LDCApproveDetails = LDCApproveDetails {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, tdsRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double, ldcNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets LDCApproveDetails where
+  hideSecrets = Kernel.Prelude.identity
 
 data LocalResidenceProofApproveDetails = LocalResidenceProofApproveDetails
   { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
@@ -452,9 +641,29 @@ data LocalResidenceProofApproveDetails = LocalResidenceProofApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data LocalResidenceProofApproveDetailsT = LocalResidenceProofApproveDetailsT
+  { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    state :: Kernel.Types.Beckn.Context.IndianState,
+    proofDocumentType :: Dashboard.Common.Driver.AddressDocumentType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets LocalResidenceProofApproveDetails where
+  type ReqWithoutSecrets LocalResidenceProofApproveDetails = LocalResidenceProofApproveDetailsT
+  hideSecrets (LocalResidenceProofApproveDetails {..}) = (LocalResidenceProofApproveDetailsT {..})
+
 data NOCApproveDetails = NOCApproveDetails {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, nocNumber :: Kernel.Prelude.Text, nocExpiry :: Kernel.Prelude.UTCTime, rcNumber :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data NOCApproveDetailsT = NOCApproveDetailsT {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, nocExpiry :: Kernel.Prelude.UTCTime, rcNumber :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets NOCApproveDetails where
+  type ReqWithoutSecrets NOCApproveDetails = NOCApproveDetailsT
+  hideSecrets (NOCApproveDetails {..}) = (NOCApproveDetailsT {..})
 
 data OnboardingLinkRes = OnboardingLinkRes {link :: Kernel.Prelude.Text, expiresAt :: Kernel.Prelude.UTCTime}
   deriving stock (Generic)
@@ -470,11 +679,27 @@ data PanApproveDetails = PanApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PanApproveDetailsT = PanApproveDetailsT
+  { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    docType :: Kernel.Prelude.Maybe PanType,
+    driverDob :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    driverNameOnGovtDB :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets PanApproveDetails where
+  type ReqWithoutSecrets PanApproveDetails = PanApproveDetailsT
+  hideSecrets (PanApproveDetails {..}) = (PanApproveDetailsT {..})
+
 data PanType
   = INDIVIDUAL
   | BUSINESS
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets PanType where
+  hideSecrets = Kernel.Prelude.identity
 
 data PayoutRegistrationRes = PayoutRegistrationRes {orderId :: Kernel.Prelude.Text, orderResp :: Kernel.External.Payment.Interface.Types.CreateOrderResp}
   deriving stock (Generic)
@@ -500,10 +725,13 @@ data RCApproveDetails = RCApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets RCApproveDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data RCDetails = RCDetails
   { vehicleRegistrationCertNumber :: Kernel.Prelude.Text,
     imageId :: Kernel.Prelude.Text,
-    imageId2 :: Kernel.Prelude.Maybe (Kernel.Prelude.Text),
+    imageId2 :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     operatingCity :: Kernel.Prelude.Text,
     dateOfRegistration :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     vehicleCategory :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
@@ -538,15 +766,34 @@ data RegisterDLReq = RegisterDLReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data RegisterDLTReq = RegisterDLTReq
+  { operatingCity :: Kernel.Prelude.Text,
+    driverDateOfBirth :: Kernel.Prelude.UTCTime,
+    vehicleCategory :: Kernel.Prelude.Maybe Dashboard.Common.VehicleCategory,
+    imageId1 :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    imageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
+    dateOfIssue :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    dateOfExpiry :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    accessType :: Kernel.Prelude.Maybe API.Types.ProviderPlatform.Management.Endpoints.Account.DashboardAccessType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets RegisterDLReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets RegisterDLReq = RegisterDLTReq
+  hideSecrets (RegisterDLReq {..}) = (RegisterDLTReq {..})
 
 data RegisterGstReq = RegisterGstReq {gstin :: Kernel.Prelude.Text, imageId :: Kernel.Types.Id.Id Dashboard.Common.Image}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+newtype RegisterGstTReq = RegisterGstTReq {imageId :: Kernel.Types.Id.Id Dashboard.Common.Image}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets RegisterGstReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets RegisterGstReq = RegisterGstTReq
+  hideSecrets (RegisterGstReq {..}) = (RegisterGstTReq {..})
 
 data RegisterPanReq = RegisterPanReq
   { panNumber :: Kernel.Prelude.Text,
@@ -564,8 +811,24 @@ data RegisterPanReq = RegisterPanReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data RegisterPanTReq = RegisterPanTReq
+  { imageId1 :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    imageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Image),
+    consent :: Kernel.Prelude.Bool,
+    nameOnCard :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    dateOfBirth :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    consentTimestamp :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    validationStatus :: Kernel.Prelude.Maybe ValidationStatus,
+    transactionId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    nameOnGovtDB :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    docType :: Kernel.Prelude.Maybe PanType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets RegisterPanReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets RegisterPanReq = RegisterPanTReq
+  hideSecrets (RegisterPanReq {..}) = (RegisterPanTReq {..})
 
 data RegisterRCReq = RegisterRCReq
   { vehicleRegistrationCertNumber :: Kernel.Prelude.Text,
@@ -605,9 +868,33 @@ data RejectDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data RejectDetailsT
+  = SSNRejectT SSNRejectDetailsT
+  | ImageDocumentsT ImageDocumentsRejectDetails
+  | CommonDocumentRejectT CommonDocumentRejectDetails
+  | InspectionHubRejectT InspectionHubRejectDetails
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets RejectDetails where
+  type ReqWithoutSecrets RejectDetails = RejectDetailsT
+  hideSecrets req = case req of
+    SSNReject inner -> SSNRejectT (hideSecrets inner)
+    ImageDocuments inner -> ImageDocumentsT inner
+    CommonDocumentReject inner -> CommonDocumentRejectT inner
+    InspectionHubReject inner -> InspectionHubRejectT inner
+
 data SSNRejectDetails = SSNRejectDetails {reason :: Kernel.Prelude.Text, ssn :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+newtype SSNRejectDetailsT = SSNRejectDetailsT {reason :: Kernel.Prelude.Text}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets SSNRejectDetails where
+  type ReqWithoutSecrets SSNRejectDetails = SSNRejectDetailsT
+  hideSecrets (SSNRejectDetails {..}) = (SSNRejectDetailsT {..})
 
 data ServiceType
   = HyperVerge
@@ -637,6 +924,9 @@ data TANApproveDetails = TANApproveDetails {documentImageId :: Kernel.Types.Id.I
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+instance Kernel.Types.HideSecrets.HideSecrets TANApproveDetails where
+  hideSecrets = Kernel.Prelude.identity
+
 data TempAppCodeRes = TempAppCodeRes {code :: Kernel.Prelude.Text, expiresAt :: Kernel.Prelude.UTCTime}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -651,6 +941,14 @@ instance Kernel.Types.HideSecrets.HideSecrets TriggerReminderReq where
 data UDYAMApproveDetails = UDYAMApproveDetails {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, tdsRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double, udyamNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data UDYAMApproveDetailsT = UDYAMApproveDetailsT {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, tdsRate :: Kernel.Prelude.Maybe Kernel.Prelude.Double}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets UDYAMApproveDetails where
+  type ReqWithoutSecrets UDYAMApproveDetails = UDYAMApproveDetailsT
+  hideSecrets (UDYAMApproveDetails {..}) = (UDYAMApproveDetailsT {..})
 
 data UnderReviewDriver = UnderReviewDriver
   { driverId :: Kernel.Types.Id.Id Dashboard.Common.Driver,
@@ -676,8 +974,17 @@ data UpdateDocumentRequest
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data UpdateDocumentRequestT
+  = ApproveT ApproveDetailsT
+  | RejectT RejectDetailsT
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets UpdateDocumentRequest where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets UpdateDocumentRequest = UpdateDocumentRequestT
+  hideSecrets req = case req of
+    Approve inner -> ApproveT (hideSecrets inner)
+    Reject inner -> RejectT (hideSecrets inner)
 
 data UpdateDocumentResp = UpdateDocumentResp {result :: Kernel.Prelude.Text, personId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Dashboard.Common.Driver), enabled :: Kernel.Prelude.Bool}
   deriving stock (Generic)
@@ -697,9 +1004,6 @@ newtype UploadDocumentResp = UploadDocumentResp {imageId :: Kernel.Types.Id.Id D
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets UploadDocumentResp where
-  hideSecrets = Kernel.Prelude.identity
-
 data UploadDocumentTReq = UploadDocumentTReq {imageType :: DocumentType, rcNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -707,6 +1011,9 @@ data UploadDocumentTReq = UploadDocumentTReq {imageType :: DocumentType, rcNumbe
 data VInspectionApproveDetails = VInspectionApproveDetails {documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image, dateOfExpiry :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets VInspectionApproveDetails where
+  hideSecrets = Kernel.Prelude.identity
 
 data VInsuranceApproveDetails = VInsuranceApproveDetails
   { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
@@ -721,6 +1028,22 @@ data VInsuranceApproveDetails = VInsuranceApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data VInsuranceApproveDetailsT = VInsuranceApproveDetailsT
+  { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    insuredName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    issueDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    limitsOfLiability :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    policyExpiry :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    policyProvider :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    rcNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets VInsuranceApproveDetails where
+  type ReqWithoutSecrets VInsuranceApproveDetails = VInsuranceApproveDetailsT
+  hideSecrets (VInsuranceApproveDetails {..}) = (VInsuranceApproveDetailsT {..})
+
 data VInsuranceRegisterReq = VInsuranceRegisterReq
   { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
     policyNumber :: Kernel.Prelude.Text,
@@ -734,8 +1057,21 @@ data VInsuranceRegisterReq = VInsuranceRegisterReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data VInsuranceRegisterTReq = VInsuranceRegisterTReq
+  { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    policyExpiry :: Kernel.Prelude.UTCTime,
+    policyProvider :: Kernel.Prelude.Text,
+    rcNumber :: Kernel.Prelude.Text,
+    insuredName :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    issueDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    limitsOfLiability :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets VInsuranceRegisterReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets VInsuranceRegisterReq = VInsuranceRegisterTReq
+  hideSecrets (VInsuranceRegisterReq {..}) = (VInsuranceRegisterTReq {..})
 
 data VPUCApproveDetails = VPUCApproveDetails
   { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
@@ -746,6 +1082,19 @@ data VPUCApproveDetails = VPUCApproveDetails
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data VPUCApproveDetailsT = VPUCApproveDetailsT
+  { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    pucExpiry :: Kernel.Prelude.UTCTime,
+    rcNumber :: Kernel.Prelude.Text,
+    testDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets VPUCApproveDetails where
+  type ReqWithoutSecrets VPUCApproveDetails = VPUCApproveDetailsT
+  hideSecrets (VPUCApproveDetails {..}) = (VPUCApproveDetailsT {..})
 
 data VPermitApproveDetails = VPermitApproveDetails
   { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
@@ -760,6 +1109,22 @@ data VPermitApproveDetails = VPermitApproveDetails
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data VPermitApproveDetailsT = VPermitApproveDetailsT
+  { documentImageId :: Kernel.Types.Id.Id Dashboard.Common.Image,
+    issueDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    nameOfPermitHolder :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    permitExpiry :: Kernel.Prelude.UTCTime,
+    purposeOfJourney :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    rcNumber :: Kernel.Prelude.Text,
+    regionCovered :: Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
+instance Kernel.Types.HideSecrets.HideSecrets VPermitApproveDetails where
+  type ReqWithoutSecrets VPermitApproveDetails = VPermitApproveDetailsT
+  hideSecrets (VPermitApproveDetails {..}) = (VPermitApproveDetailsT {..})
+
 data ValidationStatus
   = APPROVED
   | DECLINED
@@ -768,6 +1133,9 @@ data ValidationStatus
   | NEEDS_REVIEW
   deriving stock (Eq, Show, Generic, Read)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets ValidationStatus where
+  hideSecrets = Kernel.Prelude.identity
 
 data VehicleDocumentItem = VehicleDocumentItem
   { registrationNo :: Kernel.Prelude.Text,
@@ -820,9 +1188,6 @@ data VerifyAadhaarOtpRes = VerifyAadhaarOtpRes
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-instance Kernel.Types.HideSecrets.HideSecrets VerifyAadhaarOtpRes where
-  hideSecrets = Kernel.Prelude.identity
-
 data VerifyBankAccountReq = VerifyBankAccountReq {bankAccountNo :: Kernel.Prelude.Text, bankIfscCode :: Kernel.Prelude.Text}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -832,101 +1197,101 @@ type GetDriverRegistrationDocumentsList =
     :> QueryParam
          "rcId"
          Kernel.Prelude.Text
-    :> Get ('[JSON]) DocumentsListResponse
+    :> Get '[JSON] DocumentsListResponse
 
 type GetDriverRegistrationGetDocument =
   "getDocument" :> Capture "entityId" Kernel.Prelude.Text :> QueryParam "docType" DocumentType :> QueryParam "entityType" EntityType
     :> Get
-         ('[JSON])
+         '[JSON]
          GetDocumentResponse
 
-type PostDriverRegistrationGenerateTempAppCode = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "generateTempAppCode" :> Post ('[JSON]) TempAppCodeRes
+type PostDriverRegistrationGenerateTempAppCode = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "generateTempAppCode" :> Post '[JSON] TempAppCodeRes
 
-type PostDriverRegistrationOnboardingLink = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "onboardingLink" :> Post ('[JSON]) OnboardingLinkRes
+type PostDriverRegistrationOnboardingLink = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "onboardingLink" :> Post '[JSON] OnboardingLinkRes
 
 type PostDriverRegistrationAddDrivers =
   "addDrivers" :> MandatoryQueryParam "onboardingAs" Dashboard.Common.Driver.OnboardingAs
     :> Kernel.ServantMultipart.MultipartForm
          Kernel.ServantMultipart.Tmp
          AddDriversReq
-    :> Post ('[JSON]) AddDriversResp
+    :> Post '[JSON] AddDriversResp
 
 type PostDriverRegistrationAddVehicles =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "addVehicles"
     :> Kernel.ServantMultipart.MultipartForm
          Kernel.ServantMultipart.Tmp
          AddVehiclesReq
-    :> Post ('[JSON]) Dashboard.Common.Merchant.APISuccessWithUnprocessedEntities
+    :> Post '[JSON] Dashboard.Common.Merchant.APISuccessWithUnprocessedEntities
 
 type PostDriverRegistrationDocumentUpload =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "document" :> "upload" :> ReqBody ('[JSON]) UploadDocumentReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "document" :> "upload" :> ReqBody '[JSON] UploadDocumentReq
     :> Post
-         ('[JSON])
+         '[JSON]
          UploadDocumentResp
 
 type PostDriverRegistrationRegisterDl =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "dl" :> ReqBody ('[JSON]) RegisterDLReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "dl" :> ReqBody '[JSON] RegisterDLReq
     :> Post
-         ('[JSON])
+         '[JSON]
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationVerifyBankAccount =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "verify" :> "bankAccount"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          VerifyBankAccountReq
-    :> Post ('[JSON]) Kernel.External.Verification.Interface.Types.VerifyAsyncResp
+    :> Post '[JSON] Kernel.External.Verification.Interface.Types.VerifyAsyncResp
 
 type GetDriverRegistrationInfoBankAccount =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "info" :> Capture "requestId" Kernel.Prelude.Text :> "bankAccount"
     :> Get
-         ('[JSON])
+         '[JSON]
          Kernel.External.Verification.Types.BankAccountVerificationResponse
 
-type GetDriverRegistrationPayoutRegistration = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "payout" :> "registration" :> Get ('[JSON]) PayoutRegistrationRes
+type GetDriverRegistrationPayoutRegistration = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "payout" :> "registration" :> Get '[JSON] PayoutRegistrationRes
 
-type PostDriverRegistrationDeleteBankAccount = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "delete" :> "bankAccount" :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type PostDriverRegistrationDeleteBankAccount = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "delete" :> "bankAccount" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type GetDriverRegistrationPayoutOrderStatus =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "payout" :> "order" :> "status"
     :> MandatoryQueryParam
          "orderId"
          Kernel.Prelude.Text
-    :> Get ('[JSON]) Kernel.External.Payout.Interface.Types.PayoutOrderStatusResp
+    :> Get '[JSON] Kernel.External.Payout.Interface.Types.PayoutOrderStatusResp
 
 type PostDriverRegistrationRegisterRc =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "rc" :> ReqBody ('[JSON]) RegisterRCReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "rc" :> ReqBody '[JSON] RegisterRCReq
     :> Post
-         ('[JSON])
+         '[JSON]
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationRegisterAadhaar =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "aadhaar" :> ReqBody ('[JSON]) AadhaarCardReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "aadhaar" :> ReqBody '[JSON] AadhaarCardReq
     :> Post
-         ('[JSON])
+         '[JSON]
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationRegisterGenerateAadhaarOtp =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "generateAadhaarOtp"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          GenerateAadhaarOtpReq
-    :> Post ('[JSON]) GenerateAadhaarOtpRes
+    :> Post '[JSON] GenerateAadhaarOtpRes
 
 type PostDriverRegistrationRegisterVerifyAadhaarOtp =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "register" :> "verifyAadhaarOtp"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          VerifyAadhaarOtpReq
-    :> Post ('[JSON]) VerifyAadhaarOtpRes
+    :> Post '[JSON] VerifyAadhaarOtpRes
 
 type GetDriverRegistrationUnderReviewDrivers =
   "underReviewDrivers" :> QueryParam "limit" Kernel.Prelude.Int :> QueryParam "offset" Kernel.Prelude.Int
     :> Get
-         ('[JSON])
+         '[JSON]
          UnderReviewDriversListResponse
 
-type GetDriverRegistrationDocumentsInfo = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "documents" :> "info" :> Get ('[JSON]) StatusRes
+type GetDriverRegistrationDocumentsInfo = Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "documents" :> "info" :> Get '[JSON] StatusRes
 
 type GetDriverRegistrationVerificationStatus =
   "verificationStatus" :> MandatoryQueryParam "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver)
@@ -947,7 +1312,7 @@ type GetDriverRegistrationVerificationStatus =
          "serviceType"
          ServiceType
     :> Get
-         ('[JSON])
+         '[JSON]
          VerificationStatusListResponse
 
 type GetDriverRegistrationDocumentsCommonList =
@@ -964,7 +1329,7 @@ type GetDriverRegistrationDocumentsCommonList =
          [Dashboard.Common.VerificationStatus]
     :> QueryParam
          "driverId"
-         ([Kernel.Types.Id.Id Dashboard.Common.Driver])
+         [Kernel.Types.Id.Id Dashboard.Common.Driver]
     :> QueryParam
          "sortByField"
          Kernel.Prelude.Text
@@ -972,36 +1337,36 @@ type GetDriverRegistrationDocumentsCommonList =
          "sortOrder"
          Kernel.Prelude.Text
     :> Get
-         ('[JSON])
+         '[JSON]
          CommonDocumentsListRes
 
-type PostDriverRegistrationDocumentsUpdate = "documents" :> "update" :> ReqBody ('[JSON]) UpdateDocumentRequest :> Post ('[JSON]) UpdateDocumentResp
+type PostDriverRegistrationDocumentsUpdate = "documents" :> "update" :> ReqBody '[JSON] UpdateDocumentRequest :> Post '[JSON] UpdateDocumentResp
 
 type PostDriverRegistrationDocumentsCommon =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "documents" :> "common"
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          CommonDocumentCreateReq
-    :> Post ('[JSON]) CommonDocumentCreateRes
+    :> Post '[JSON] CommonDocumentCreateRes
 
 type PostDriverRegistrationDocumentRegister =
   Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "document" :> "register"
     :> QueryParam
          "autoApprove"
          Kernel.Prelude.Bool
-    :> ReqBody ('[JSON]) DocumentRegisterReq
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> ReqBody '[JSON] DocumentRegisterReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationUnlinkDocument =
   Capture "personId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "unlink" :> "document" :> Capture "documentType" DocumentType
     :> Post
-         ('[JSON])
+         '[JSON]
          Kernel.Types.APISuccess.APISuccess
 
 type PostDriverRegistrationTriggerReminder =
-  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "trigger" :> "reminder" :> ReqBody ('[JSON]) TriggerReminderReq
+  Capture "driverId" (Kernel.Types.Id.Id Dashboard.Common.Driver) :> "trigger" :> "reminder" :> ReqBody '[JSON] TriggerReminderReq
     :> Post
-         ('[JSON])
+         '[JSON]
          Kernel.Types.APISuccess.APISuccess
 
 data DriverRegistrationUserActionType
@@ -1034,10 +1399,10 @@ data DriverRegistrationUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(mkHttpInstancesForEnum (''DocumentType))
+$(mkHttpInstancesForEnum ''DocumentType)
 
-$(mkHttpInstancesForEnum (''EntityType))
+$(mkHttpInstancesForEnum ''EntityType)
 
-$(mkHttpInstancesForEnum (''ServiceType))
+$(mkHttpInstancesForEnum ''ServiceType)
 
-$(Data.Singletons.TH.genSingletons [(''DriverRegistrationUserActionType)])
+$(Data.Singletons.TH.genSingletons [''DriverRegistrationUserActionType])

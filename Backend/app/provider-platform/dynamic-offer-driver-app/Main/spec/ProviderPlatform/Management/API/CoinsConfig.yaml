@@ -43,10 +43,8 @@ types:
     - coins: Int
     - timeBounds: Maybe TimeBound
     - displayName: Maybe Text
-    - derive: "'HideSecrets"
   CreateCoinsConfigReq:
     - enum: NewCoinsConfig NewCoinsConfigReq, DuplicateCoinsConfig DuplicateCoinsConfigsReq
-    - derive: "'HideSecrets"
   NewCoinsConfigReq:
     - eventFunction: DriverCoinsFunctionType
     - eventName: Text

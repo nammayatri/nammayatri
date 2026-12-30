@@ -13,7 +13,7 @@ import qualified Domain.Action.Dashboard.Management.FareCalculation
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude
+import EulerHS.Prelude hiding (sortBy, sortOn)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
 import qualified Kernel.Types.Id
@@ -23,11 +23,11 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "fareCalculation" :> (PostFareCalculationCalculateFare)
+type API = "fareCalculation" :> PostFareCalculationCalculateFare
 
 type PostFareCalculationCalculateFare =
   DashboardUserAuth
-    ('DRIVER_OFFER_BPP_MANAGEMENT)
+    'DRIVER_OFFER_BPP_MANAGEMENT
     "PROVIDER_MANAGEMENT/FARE_CALCULATION/POST_FARE_CALCULATION_CALCULATE_FARE"
     :> API.Types.ProviderPlatform.Management.FareCalculation.PostFareCalculationCalculateFare
 

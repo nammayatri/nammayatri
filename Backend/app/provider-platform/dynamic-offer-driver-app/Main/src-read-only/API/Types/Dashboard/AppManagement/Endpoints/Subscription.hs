@@ -18,6 +18,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
 import Kernel.Types.Common
+import Kernel.Types.HideSecrets
 import qualified Kernel.Types.HideSecrets
 import qualified Kernel.Types.Id
 import Servant
@@ -33,8 +34,14 @@ newtype PlanSubscribeReq = PlanSubscribeReq {vehicleNumber :: Kernel.Prelude.May
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data PlanSubscribeTReq
+  = PlanSubscribeTReq
+  deriving stock (Generic)
+  deriving anyclass (ToJSON)
+
 instance Kernel.Types.HideSecrets.HideSecrets PlanSubscribeReq where
-  hideSecrets = Kernel.Prelude.identity
+  type ReqWithoutSecrets PlanSubscribeReq = PlanSubscribeTReq
+  hideSecrets _ = PlanSubscribeTReq
 
 newtype WaiveOffReq = WaiveOffReq {waiveOffEntities :: [Domain.Types.DriverPlan.WaiveOffEntity]}
   deriving stock (Generic)

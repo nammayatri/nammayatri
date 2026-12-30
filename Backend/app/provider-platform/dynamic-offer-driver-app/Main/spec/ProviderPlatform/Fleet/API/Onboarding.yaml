@@ -323,7 +323,23 @@ types:
     metadata: Maybe DocumentMetadata
     commonDocumentData: "Maybe !Text"
   DocumentMetadata:
-    enum: "DLMetadata DLDocumentMetadata | AadhaarMetadata AadhaarDocumentMetadata | PanMetadata PanDocumentMetadata | LocalAddressProofMetadata LocalAddressProofDocumentMetadata | GSTMetadata GSTDocumentMetadata | RCMetadata RCDocumentMetadata | VehiclePUCMetadata VehiclePUCDocumentMetadata | VehicleFitnessMetadata VehicleFitnessCertificateDocumentMetadata | VehicleInsuranceMetadata VehicleInsuranceDocumentMetadata | VehiclePermitMetadata VehiclePermitDocumentMetadata | VehicleNOCMetadata VehicleNOCDocumentMetadata | UDYAMMetadata UDYAMDocumentMetadata | TANMetadata TANDocumentMetadata | LDCMetadata LDCDocumentMetadata | NomineeDetailsMetadata NomineeDetailsDocumentMetadata | BankingDetailsMetadata BankingDetailsDocumentMetadata"
+    enum:
+      - DLMetadata: DLDocumentMetadata
+      - AadhaarMetadata: AadhaarDocumentMetadata
+      - PanMetadata: PanDocumentMetadata
+      - LocalAddressProofMetadata: LocalAddressProofDocumentMetadata
+      - GSTMetadata: GSTDocumentMetadata
+      - RCMetadata: RCDocumentMetadata
+      - VehiclePUCMetadata: VehiclePUCDocumentMetadata
+      - VehicleFitnessMetadata: VehicleFitnessCertificateDocumentMetadata
+      - VehicleInsuranceMetadata: VehicleInsuranceDocumentMetadata
+      - VehiclePermitMetadata: VehiclePermitDocumentMetadata
+      - VehicleNOCMetadata: VehicleNOCDocumentMetadata
+      - UDYAMMetadata: UDYAMDocumentMetadata
+      - TANMetadata: TANDocumentMetadata
+      - LDCMetadata: LDCDocumentMetadata
+      - NomineeDetailsMetadata: NomineeDetailsDocumentMetadata
+      - BankingDetailsMetadata: BankingDetailsDocumentMetadata
   UDYAMDocumentMetadata:
     udyamNumber: "Maybe !Text"
     tdsRate: Maybe Double

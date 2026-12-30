@@ -200,6 +200,7 @@ in  { _output = outputPath
       , _extraDefaultFields = extraDefaultFields
       , _defaultCachedQueryKeyPrefix = "incentive-journey"
       , _cacheFlowType = None Text
+      , _extraPiiFieldNames = [] : List Text
       }
     , _defaultImports = defaultImports
     , _defaultTypeImportMapper = defaultTypeImportMapper

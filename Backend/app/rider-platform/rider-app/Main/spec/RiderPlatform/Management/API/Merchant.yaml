@@ -57,6 +57,9 @@ imports:
 
 module: Merchant
 
+hideSecretsMapping:
+  - MerchantUpdateReq: MerchantUpdateTReq
+
 apis:
   - POST: # MerchantUpdateAPI
       endpoint: /update
@@ -428,7 +431,6 @@ types:
   UpsertTicketConfigReq:
     - recordType: NewType
     - file: FilePath
-    - derive: "'HideSecrets"
   UpsertTicketConfigResp:
     # operator-only upload result lines
     - unprocessedTicketConfigs: "[!Text]"
@@ -437,16 +439,13 @@ types:
     - scheduledAt: Maybe UTCTime
     - jobName: Maybe JobName
     - jobData: Text
-    - derive: "'HideSecrets"
   ReviveSchedulerJobsReq:
     - recordType: NewType
     - jobIds: [Text]
-    - derive: "'HideSecrets"
   ReviveSchedulerJobsRes:
     - recordType: NewType
     # operator-only per-job result lines
     - list: "[Either !Text !Text]"
-    - derive: "'HideSecrets"
   TollListResp:
     - recordType: Type
     - type: [TollAPIEntity]
@@ -477,7 +476,6 @@ types:
     - userServiceTierOrderConfig: "Maybe [VehicleServiceTierOrderConfig]"
     - defaultServiceTierOrderConfig: "Maybe [ServiceTierType]"
     - noOfRideRequestsConfig: Maybe Int
-    - derive: "'HideSecrets"
   PaymentMethodChargeAPIEntity:
     - id: "!Text"
     - paymentType: "!Text"
@@ -495,7 +493,6 @@ types:
     - paymentCharge: Maybe HighPrecMoney
     - paymentChargeTax: Maybe TaxConfig
     - paymentChargeBearer: Maybe PaymentChargeBearer
-    - derive: "'HideSecrets"
   CallingMode:
     - enum: "CLOUD_CALLING, DIRECT_CALLING_WITH_CONSENT, FORCED_DIRECT_CALLING"
   RiderCallingConfigRes:
@@ -503,7 +500,6 @@ types:
     - pushConsentToBpp: Bool
   UpdateRiderCallingConfigReq:
     - mode: CallingMode
-    - derive: "'HideSecrets"
   RiderMerchantMessageCatalogResp:
     - values: "[!Text]"
   UpsertRiderMerchantMessageReq:
@@ -516,7 +512,6 @@ types:
     - senderHeader: Maybe Text
     - mediaUrl: Maybe Text
     - language: Maybe Language
-    - derive: "'HideSecrets"
 
 extraOperations:
   - EXTRA_API_TYPES_FILE

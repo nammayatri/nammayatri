@@ -33,6 +33,9 @@ imports:
 
 module: ZoneLiveBookings
 
+hideSecretsMapping:
+  - StartOtpRideReq: StartOtpRideReq
+
 apis:
   - GET: # ZoneLiveBookingsMyZonesAPI — the city's zones and their gates
       endpoint: /myZones

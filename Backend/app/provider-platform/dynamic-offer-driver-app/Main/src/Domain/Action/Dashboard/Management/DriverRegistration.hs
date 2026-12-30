@@ -51,6 +51,7 @@ module Domain.Action.Dashboard.Management.DriverRegistration
   )
 where
 
+import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as AddVehicleReq (AddVehicleReq (..))
 import qualified "this" API.Types.ProviderPlatform.Fleet.Driver as CommonFleet
 import qualified API.Types.ProviderPlatform.Management.Account as Common
 import qualified "this" API.Types.ProviderPlatform.Management.DriverRegistration as Common
@@ -3643,7 +3644,7 @@ postDriverRegistrationAddVehicles merchantShortId opCity driverId mbAutoApprove 
         mbExistingRC <- QRC.findLastVehicleRCWrapper rcReq.vehicleRegistrationCertNumber
         whenJust mbExistingRC $ \_ -> throwError (InvalidRequest "RC already exists for this vehicle number")
         imageId <- createBulkRcPlaceholderImage personId merchant.id merchantOpCityId
-        let vehicleReq = (addVehicleReq :: CommonFleet.AddVehicleReq) {CommonFleet.imageId = Just (cast imageId)}
+        let vehicleReq = addVehicleReq {AddVehicleReq.imageId = Just (cast imageId)}
         registered <-
           withTryCatch "register:postDriverRegistrationAddVehicles" $
             DCommon.runVerifyRCFlow False personId merchant merchantOpCityId opCity transporterConfig vehicleReq False True autoApproved Nothing

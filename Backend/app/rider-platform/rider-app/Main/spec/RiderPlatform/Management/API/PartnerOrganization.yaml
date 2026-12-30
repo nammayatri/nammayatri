@@ -51,7 +51,6 @@ types:
     - maxBatchSize: Maybe Int
     - allowAutoApply: Maybe Bool
     - allowCreate: Maybe Bool
-    - derive: "'HideSecrets"
 
 apis:
   - GET: # GetPartnerOrganizationListAPI

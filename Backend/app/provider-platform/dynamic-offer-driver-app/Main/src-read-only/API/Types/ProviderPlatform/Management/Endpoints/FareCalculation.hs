@@ -44,7 +44,7 @@ data FareCalculationRes = FareCalculationRes {fares :: [FareCalculationEstimate]
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-type PostFareCalculationCalculateFare = "calculateFare" :> ReqBody ('[JSON]) FareCalculationReq :> Post ('[JSON]) FareCalculationRes
+type PostFareCalculationCalculateFare = "calculateFare" :> ReqBody '[JSON] FareCalculationReq :> Post '[JSON] FareCalculationRes
 
 data FareCalculationUserActionType
   = POST_FARE_CALCULATION_CALCULATE_FARE
@@ -52,10 +52,10 @@ data FareCalculationUserActionType
   deriving anyclass (ToSchema)
 
 instance ToJSON FareCalculationUserActionType where
-  toJSON (POST_FARE_CALCULATION_CALCULATE_FARE) = Data.Aeson.String "POST_FARE_CALCULATION_CALCULATE_FARE"
+  toJSON POST_FARE_CALCULATION_CALCULATE_FARE = Data.Aeson.String "POST_FARE_CALCULATION_CALCULATE_FARE"
 
 instance FromJSON FareCalculationUserActionType where
   parseJSON (Data.Aeson.String "POST_FARE_CALCULATION_CALCULATE_FARE") = pure POST_FARE_CALCULATION_CALCULATE_FARE
   parseJSON _ = fail "POST_FARE_CALCULATION_CALCULATE_FARE expected"
 
-$(Data.Singletons.TH.genSingletons [(''FareCalculationUserActionType)])
+$(Data.Singletons.TH.genSingletons [''FareCalculationUserActionType])

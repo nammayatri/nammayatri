@@ -85,7 +85,6 @@ types:
     - driverMessages: Maybe Value
     - minAppVersions: Maybe MinAppVersions
     - budgetAmount: Maybe HighPrecMoney
-    - derive: "'HideSecrets"
 
   UpdateOfferReq:
     - discountValue: Maybe HighPrecMoney
@@ -109,7 +108,6 @@ types:
     - driverMessages: Maybe Value
     - minAppVersions: Maybe MinAppVersions
     - budgetAmount: Maybe HighPrecMoney
-    - derive: "'HideSecrets"
 
   OfferResp:
     - id: Id Offer
@@ -145,7 +143,6 @@ types:
   ValidateOfferEligibilityReq:
     - jsonLogic: Value
     - inputData: Value
-    - derive: "'HideSecrets"
 
   ValidateOfferEligibilityResp:
     - eligible: Bool
