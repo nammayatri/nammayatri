@@ -692,6 +692,7 @@ library
       SharedLogic.Offer
       SharedLogic.OfferSegment
       SharedLogic.OfferTypes
+      SharedLogic.OneShotAssignTimer
       SharedLogic.OpenMeter
       SharedLogic.OTP
       SharedLogic.Ownership
