@@ -20,6 +20,12 @@ module Domain.Action.UI.DriverWallet
     groupLedgerItems,
     lineStatus,
     scheduledAutopayLine,
+    walletHistoryItems,
+    walletItemNamer,
+    translatedRowItemName,
+    pdnNoticePeriod,
+    walletBalanceAt,
+    planFeeReferenceTypes,
     getWalletTransactions',
     getWalletTransactionHistory,
     getWalletTransactionHistory',
@@ -980,113 +986,9 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage mbClientFeatures includeNon
     Just walletAcc -> do
       entries <- filter (not . OfferPayout.isRejectedOfferAmount) <$> QLedgerEntry.findByAccountsWithOptions [walletAcc.id] [] mbFromDate mbToDate mbLimit mbOffset
       let language = fromMaybe ENGLISH (mbLanguage <|> person.language)
-      nameOf <- walletItemNamer mocId language (WalletSubscription.walletReferenceAutopayRecharge : map (.referenceType) entries)
-      groupOf <- walletItemGrouper mocId language (itemGroupsOf transporterConfig)
-      let referenceIdsOf refType = [e.referenceId | e <- entries, e.referenceType == refType]
-          topupOrderIds = referenceIdsOf walletReferenceTopup
-          payoutRequestIds = referenceIdsOf walletReferencePayout
-          autopayFeeIds = map Id (referenceIdsOf WalletSubscription.walletReferenceAutopayRecharge)
-          -- A plan fee's entries (fee, its tax, its penalty) are posted under the driver fee id.
-          isPlanFee e = e.referenceType `elem` planFeeReferenceTypes
-          planFeeIds = nub [Id e.referenceId | e <- entries, isPlanFee e]
-      -- Top-up and payout status comes from the kernel transfer row; wallet_transaction and
-      -- payout_request are the fallbacks for rows from before the kernel owned the flow. A
-      -- top-up with neither exists only because its credit ledger entry exists, i.e. it succeeded.
-      topupTransfers <- QTransferExtra.findByDirectionRefTypeAndRefIds DTransfer.INBOUND walletReferenceTopup topupOrderIds
-      payoutTransfers <- QTransferExtra.findByDirectionRefTypeAndRefIds DTransfer.OUTBOUND walletReferencePayout payoutRequestIds
-      walletTxns <- QWalletTransaction.findAllByPaymentOrderIds (map Id topupOrderIds)
-      autopayFees <- QDF.findAllByIds autopayFeeIds
-      autopayNotifications <- QNotification.findAllByDriverFeeIds autopayFeeIds
-      payoutRequests <- QPayoutRequestExtra.findByIds payoutRequestIds
-      planFees <- if null planFeeIds then pure [] else QDF.findAllByIds planFeeIds
-      subtitleTexts <- CQTranslations.findTextsByKeys (Just mocId) language (map WalletHelp_Subtitle [minBound .. maxBound])
-      let planFeeStartById = Map.fromList [(fee.id.getId, fee.startTime) | fee <- planFees]
-          timeDiff = secondsToNominalDiffTime transporterConfig.timeDiffFromUtc
-          subtitleWith key english placeholder value =
-            textAsReceived . T.replace (MessageBuilder.templateText placeholder) value . translatedTextToText $
-              translatedTextWithFallback english (subtitleTexts (WalletHelp_Subtitle key))
-          subtitleOf e payment
-            | isPlanFee e =
-              (\start -> subtitleWith PlanFeeFor "Plan fee for {#date#}" "date" (T.pack (Data.Time.formatTime Data.Time.defaultTimeLocale "%-d %b" (Data.Time.addUTCTime timeDiff start))))
-                <$> Map.lookup e.referenceId planFeeStartById
-            | e.referenceType == walletReferenceBaseRide =
-              (\online -> if online then translatedTextWithFallback "Online ride" (subtitleTexts (WalletHelp_Subtitle OnlineRide)) else translatedTextWithFallback "Cash ride" (subtitleTexts (WalletHelp_Subtitle CashRide)))
-                <$> e.isOnline
-            | otherwise = subtitleWith ToUpiId "To {#upiId#}" "upiId" <$> (payment >>= (.payoutVpa))
-      -- Offer amounts are posted under the booking id.
-      let isRideOffer e = e.referenceType `elem` [walletReferenceOfferAmount, walletReferenceDiscounts]
-          bookingIds = nub [Id e.referenceId | e <- entries, isRideOffer e]
-      rides <- if null bookingIds then pure [] else QRide.findRidesByBookingId bookingIds
-      -- A booking can have several rides: the driver's own, else the latest.
-      let preferRide new old
-            | old.driverId == driverId = old
-            | new.driverId == driverId || new.createdAt > old.createdAt = new
-            | otherwise = old
-          rideByBookingId = Map.fromListWith preferRide [(ride.bookingId.getId, ride) | ride <- rides]
-      let sources =
-            PaymentSources
-              { topupTransferByOrderId = Map.fromList [(t.referenceId, t) | t <- topupTransfers],
-                walletTxnByOrderId = Map.fromList [(wt.paymentOrderId.getId, wt) | wt <- walletTxns],
-                autopayFeeById = Map.fromList [(fee.id.getId, fee) | fee <- autopayFees],
-                executionAtByFeeId = Map.fromListWith max [(n.driverFeeId.getId, Data.Time.addUTCTime pdnNoticePeriod n.createdAt) | n <- autopayNotifications],
-                payoutTransferByRequestId = Map.fromList [(t.referenceId, t) | t <- payoutTransfers],
-                payoutRequestById = Map.fromList [(pr.id.getId, pr) | pr <- payoutRequests]
-              }
-          statusFor refId =
-            -- transfer row first, then the frozen wallet_transaction row, then SUCCESS
-            maybe (maybe DWT.SUCCESS (.status) (Map.lookup refId sources.walletTxnByOrderId)) (walletStatusFromTransfer . (.status)) (Map.lookup refId sources.topupTransferByOrderId)
-      let mkItem e =
-            let isTopup = e.referenceType == walletReferenceTopup
-                mbReason = e.metadataV2 >>= (.reason)
-                mbRide = if isRideOffer e then Map.lookup e.referenceId rideByBookingId else Nothing
-                paymentOrder =
-                  if isTopup
-                    then
-                      Just
-                        DriverWallet.PaymentOrderInfo
-                          { id = Id e.referenceId,
-                            walletStatus = statusFor e.referenceId
-                          }
-                    else Nothing
-                payment = paymentInfoFor sources e
-             in DriverWallet.WalletTransactionHistoryItem
-                  { itemReference = e.referenceType,
-                    itemName = translatedRowItemName nameOf isVat e.referenceType mbReason,
-                    itemValue = e.amount,
-                    isCredit = e.toAccountId == walletAcc.id,
-                    status = e.status,
-                    lineRef = e.id.getId,
-                    subtitle = subtitleOf e payment,
-                    displayStatus = lineStatus (e.toAccountId == walletAcc.id) e payment,
-                    paymentOrder = paymentOrder,
-                    payment = payment,
-                    date = e.timestamp,
-                    reason = mbReason,
-                    rideShortId = (.shortId.getShortId) <$> mbRide,
-                    -- Only the ride's driver can open its details.
-                    rideId = (.id.getId) <$> mfilter ((== driverId) . (.driverId)) mbRide
-                  }
-          historyLineKeyOf (e, item) = (\(key, _) -> (e.referenceId, key, item.isCredit, e.status)) <$> groupOf e.referenceType
-          mergeHistoryItems parts =
-            let (firstEntry, firstItem) = NE.head parts
-             in case groupOf firstEntry.referenceType of
-                  Nothing -> (firstEntry, firstItem)
-                  Just (key, name) ->
-                    ( firstEntry,
-                      firstItem
-                        { WalletTransactionHistoryItem.itemReference = key,
-                          WalletTransactionHistoryItem.itemName = name,
-                          WalletTransactionHistoryItem.itemValue = sum (fmap ((.itemValue) . snd) parts),
-                          -- The ride or plan fee of the line is the same for every part: the first that has one.
-                          WalletTransactionHistoryItem.subtitle = Kernel.Prelude.listToMaybe (mapMaybe ((.subtitle) . snd) (NE.toList parts)),
-                          WalletTransactionHistoryItem.rideShortId = Kernel.Prelude.listToMaybe (mapMaybe ((.rideShortId) . snd) (NE.toList parts)),
-                          WalletTransactionHistoryItem.rideId = Kernel.Prelude.listToMaybe (mapMaybe ((.rideId) . snd) (NE.toList parts))
-                        } ::
-                        DriverWallet.WalletTransactionHistoryItem
-                    )
-      let ledgerItems = map snd (mergeConfiguredLines historyLineKeyOf mergeHistoryItems [(e, mkItem e) | e <- entries])
-          -- The header of this request first: the person was read before it was saved.
-          showsWalletHelp = maybe (supportsClientFeature WALLET_HELP person) (hasClientFeature WALLET_HELP . Just . parseClientFeatures) mbClientFeatures
+      ledgerItems <- walletHistoryItems itemGroupsOf language person transporterConfig walletAcc entries
+      -- The header of this request first: the person was read before it was saved.
+      let showsWalletHelp = maybe (supportsClientFeature WALLET_HELP person) (hasClientFeature WALLET_HELP . Just . parseClientFeatures) mbClientFeatures
           -- Lines with no ledger entry have no place in the ledger's pages: they lead the first one.
           isFirstPage = maybe True (== 0) mbOffset
           inRange t = maybe True (<= t) mbFromDate && maybe True (>= t) mbToDate
@@ -1099,6 +1001,7 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage mbClientFeatures includeNon
               -- Once charged, the recharge is a ledger entry on this page: shown once.
               Just fee | inRange fee.createdAt && fee.id.getId `notElem` map (.referenceId) entries -> do
                 notifications <- QNotification.findAllByDriverFeeIds [fee.id]
+                nameOf <- walletItemNamer mocId language [WalletSubscription.walletReferenceAutopayRecharge]
                 let executionAts = [Data.Time.addUTCTime pdnNoticePeriod n.createdAt | n <- notifications]
                 pure [scheduledAutopayLine (translatedRowItemName nameOf isVat WalletSubscription.walletReferenceAutopayRecharge Nothing) fee (maximum <$> NE.nonEmpty executionAts)]
               _ -> pure []
@@ -1107,6 +1010,127 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage mbClientFeatures includeNon
     validateInput =
       unless ((isJust mbFromDate && isJust mbToDate) || (isJust mbLimit && isJust mbOffset)) $
         throwError $ InvalidRequest "Either fromDate+toDate or limit+offset must be provided"
+
+-- | The history lines of these ledger entries, in the order given: the parts of a configured
+--   group fold into one line. The help flow builds one line with it.
+walletHistoryItems ::
+  (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
+  Language ->
+  DP.Person ->
+  DTConf.TransporterConfig ->
+  Account ->
+  [FLedgerEntry.LedgerEntry] ->
+  Environment.Flow [DriverWallet.WalletTransactionHistoryItem]
+walletHistoryItems itemGroupsOf language person transporterConfig walletAcc entries = do
+  let mocId = transporterConfig.merchantOperatingCityId
+      driverId = person.id
+      isVat = isVatMerchant transporterConfig
+  nameOf <- walletItemNamer mocId language (map (.referenceType) entries)
+  groupOf <- walletItemGrouper mocId language (itemGroupsOf transporterConfig)
+  let referenceIdsOf refType = [e.referenceId | e <- entries, e.referenceType == refType]
+      topupOrderIds = referenceIdsOf walletReferenceTopup
+      payoutRequestIds = referenceIdsOf walletReferencePayout
+      autopayFeeIds = map Id (referenceIdsOf WalletSubscription.walletReferenceAutopayRecharge)
+      -- A plan fee's entries (fee, its tax, its penalty) are posted under the driver fee id.
+      isPlanFee e = e.referenceType `elem` planFeeReferenceTypes
+      planFeeIds = nub [Id e.referenceId | e <- entries, isPlanFee e]
+  -- Top-up and payout status comes from the kernel transfer row; wallet_transaction and
+  -- payout_request are the fallbacks for rows from before the kernel owned the flow. A
+  -- top-up with neither exists only because its credit ledger entry exists, i.e. it succeeded.
+  topupTransfers <- QTransferExtra.findByDirectionRefTypeAndRefIds DTransfer.INBOUND walletReferenceTopup topupOrderIds
+  payoutTransfers <- QTransferExtra.findByDirectionRefTypeAndRefIds DTransfer.OUTBOUND walletReferencePayout payoutRequestIds
+  walletTxns <- QWalletTransaction.findAllByPaymentOrderIds (map Id topupOrderIds)
+  autopayFees <- QDF.findAllByIds autopayFeeIds
+  autopayNotifications <- QNotification.findAllByDriverFeeIds autopayFeeIds
+  payoutRequests <- QPayoutRequestExtra.findByIds payoutRequestIds
+  planFees <- if null planFeeIds then pure [] else QDF.findAllByIds planFeeIds
+  subtitleTexts <- CQTranslations.findTextsByKeys (Just mocId) language (map WalletHelp_Subtitle [minBound .. maxBound])
+  let planFeeStartById = Map.fromList [(fee.id.getId, fee.startTime) | fee <- planFees]
+      timeDiff = secondsToNominalDiffTime transporterConfig.timeDiffFromUtc
+      subtitleWith key english placeholder value =
+        textAsReceived . T.replace (MessageBuilder.templateText placeholder) value . translatedTextToText $
+          translatedTextWithFallback english (subtitleTexts (WalletHelp_Subtitle key))
+      subtitleOf e payment
+        | isPlanFee e =
+          (\start -> subtitleWith PlanFeeFor "Plan fee for {#date#}" "date" (T.pack (Data.Time.formatTime Data.Time.defaultTimeLocale "%-d %b" (Data.Time.addUTCTime timeDiff start))))
+            <$> Map.lookup e.referenceId planFeeStartById
+        | e.referenceType == walletReferenceBaseRide =
+          (\online -> if online then translatedTextWithFallback "Online ride" (subtitleTexts (WalletHelp_Subtitle OnlineRide)) else translatedTextWithFallback "Cash ride" (subtitleTexts (WalletHelp_Subtitle CashRide)))
+            <$> e.isOnline
+        | otherwise = subtitleWith ToUpiId "To {#upiId#}" "upiId" <$> (payment >>= (.payoutVpa))
+  -- Offer amounts are posted under the booking id.
+  let isRideOffer e = e.referenceType `elem` [walletReferenceOfferAmount, walletReferenceDiscounts]
+      bookingIds = nub [Id e.referenceId | e <- entries, isRideOffer e]
+  rides <- if null bookingIds then pure [] else QRide.findRidesByBookingId bookingIds
+  -- A booking can have several rides: the driver's own, else the latest.
+  let preferRide new old
+        | old.driverId == driverId = old
+        | new.driverId == driverId || new.createdAt > old.createdAt = new
+        | otherwise = old
+      rideByBookingId = Map.fromListWith preferRide [(ride.bookingId.getId, ride) | ride <- rides]
+  let sources =
+        PaymentSources
+          { topupTransferByOrderId = Map.fromList [(t.referenceId, t) | t <- topupTransfers],
+            walletTxnByOrderId = Map.fromList [(wt.paymentOrderId.getId, wt) | wt <- walletTxns],
+            autopayFeeById = Map.fromList [(fee.id.getId, fee) | fee <- autopayFees],
+            executionAtByFeeId = Map.fromListWith max [(n.driverFeeId.getId, Data.Time.addUTCTime pdnNoticePeriod n.createdAt) | n <- autopayNotifications],
+            payoutTransferByRequestId = Map.fromList [(t.referenceId, t) | t <- payoutTransfers],
+            payoutRequestById = Map.fromList [(pr.id.getId, pr) | pr <- payoutRequests]
+          }
+      statusFor refId =
+        -- transfer row first, then the frozen wallet_transaction row, then SUCCESS
+        maybe (maybe DWT.SUCCESS (.status) (Map.lookup refId sources.walletTxnByOrderId)) (walletStatusFromTransfer . (.status)) (Map.lookup refId sources.topupTransferByOrderId)
+  let mkItem e =
+        let isTopup = e.referenceType == walletReferenceTopup
+            mbReason = e.metadataV2 >>= (.reason)
+            mbRide = if isRideOffer e then Map.lookup e.referenceId rideByBookingId else Nothing
+            paymentOrder =
+              if isTopup
+                then
+                  Just
+                    DriverWallet.PaymentOrderInfo
+                      { id = Id e.referenceId,
+                        walletStatus = statusFor e.referenceId
+                      }
+                else Nothing
+            payment = paymentInfoFor sources e
+         in DriverWallet.WalletTransactionHistoryItem
+              { itemReference = e.referenceType,
+                itemName = translatedRowItemName nameOf isVat e.referenceType mbReason,
+                itemValue = e.amount,
+                isCredit = e.toAccountId == walletAcc.id,
+                status = e.status,
+                lineRef = e.id.getId,
+                subtitle = subtitleOf e payment,
+                displayStatus = lineStatus (e.toAccountId == walletAcc.id) e payment,
+                paymentOrder = paymentOrder,
+                payment = payment,
+                date = e.timestamp,
+                reason = mbReason,
+                rideShortId = (.shortId.getShortId) <$> mbRide,
+                -- Only the ride's driver can open its details.
+                rideId = (.id.getId) <$> mfilter ((== driverId) . (.driverId)) mbRide
+              }
+      historyLineKeyOf (e, item) = (\(key, _) -> (e.referenceId, key, item.isCredit, e.status)) <$> groupOf e.referenceType
+      mergeHistoryItems parts =
+        let (firstEntry, firstItem) = NE.head parts
+         in case groupOf firstEntry.referenceType of
+              Nothing -> (firstEntry, firstItem)
+              Just (key, name) ->
+                ( firstEntry,
+                  firstItem
+                    { WalletTransactionHistoryItem.itemReference = key,
+                      WalletTransactionHistoryItem.itemName = name,
+                      WalletTransactionHistoryItem.itemValue = sum (fmap ((.itemValue) . snd) parts),
+                      -- The ride or plan fee of the line is the same for every part: the first that has one.
+                      WalletTransactionHistoryItem.subtitle = Kernel.Prelude.listToMaybe (mapMaybe ((.subtitle) . snd) (NE.toList parts)),
+                      WalletTransactionHistoryItem.rideShortId = Kernel.Prelude.listToMaybe (mapMaybe ((.rideShortId) . snd) (NE.toList parts)),
+                      WalletTransactionHistoryItem.rideId = Kernel.Prelude.listToMaybe (mapMaybe ((.rideId) . snd) (NE.toList parts))
+                    } ::
+                    DriverWallet.WalletTransactionHistoryItem
+                )
+  pure (map snd (mergeConfiguredLines historyLineKeyOf mergeHistoryItems [(e, mkItem e) | e <- entries]))
+  where
     -- Presentation mapping only; the canonical lifecycle lives on the transfer row.
     walletStatusFromTransfer = \case
       DTransfer.CREATED -> DWT.INITIATED

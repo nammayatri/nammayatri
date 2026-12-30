@@ -538,6 +538,7 @@ library
       Domain.Action.UI.Transporter
       Domain.Action.UI.VehicleDetails
       Domain.Action.UI.VehicleInfo
+      Domain.Action.UI.WalletHelp
       Domain.Action.UI.Whatsapp
       Domain.Action.UI.WMB
       Domain.Action.UI.XyneWebhook
@@ -833,6 +834,7 @@ library
       SharedLogic.Finance.WalletAutopay
       SharedLogic.Finance.WalletBalanceCache
       SharedLogic.Finance.WalletFloor
+      SharedLogic.Finance.WalletHelp
       SharedLogic.Finance.WalletPayout
       SharedLogic.Finance.WalletSubscription
       SharedLogic.FindAnotherDriver
@@ -1515,6 +1517,7 @@ library
       API.Action.UI.Tokenization
       API.Action.UI.VehicleDetails
       API.Action.UI.VehicleInfo
+      API.Action.UI.WalletHelp
       API.Action.UI.WMB
       API.Types.Dashboard.AppManagement
       API.Types.Dashboard.AppManagement.DepotManager
@@ -1731,6 +1734,7 @@ library
       API.Types.UI.Tokenization
       API.Types.UI.VehicleDetails
       API.Types.UI.VehicleInfo
+      API.Types.UI.WalletHelp
       API.Types.UI.WMB
       API.Types.UnifiedDashboard.Management.Endpoints.Person
       API.Types.UnifiedDashboard.Management.Person
@@ -2831,6 +2835,7 @@ test-suite driver-app-test
       ServedTiersLockTests
       StopChangeTests
       UniqueFieldsTests
+      WalletHelpTests
       WalletLedgerGroupingTests
       WalletLineStatusTests
       WalletScheduledAutopayLineTests

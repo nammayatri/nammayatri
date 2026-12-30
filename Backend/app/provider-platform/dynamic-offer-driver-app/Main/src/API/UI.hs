@@ -81,6 +81,7 @@ import qualified API.Action.UI.TicketVerify as TicketVerify
 import qualified API.Action.UI.Tokenization as Tokenization
 import qualified API.Action.UI.VehicleDetails as VehicleDetails
 import qualified API.Action.UI.WMB as WMB
+import qualified API.Action.UI.WalletHelp as WalletHelp
 import qualified API.FleetEngineToken as FleetEngineToken
 import qualified API.UI.Aarokya as Aarokya
 import qualified API.UI.Call as Call
@@ -204,6 +205,7 @@ type API =
            :<|> Insurance.API
            :<|> DriverInsurance.API
            :<|> DriverWallet.API
+           :<|> WalletHelp.API
            :<|> SubscriptionTransaction.API
            :<|> FinanceInvoice.API
            :<|> Penalty.API
@@ -307,6 +309,7 @@ handler =
     :<|> Insurance.handler
     :<|> DriverInsurance.handler
     :<|> DriverWallet.handler
+    :<|> WalletHelp.handler
     :<|> SubscriptionTransaction.handler
     :<|> FinanceInvoice.handler
     :<|> Penalty.handler

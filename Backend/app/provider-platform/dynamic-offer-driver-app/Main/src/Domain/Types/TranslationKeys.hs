@@ -27,6 +27,8 @@ module Domain.Types.TranslationKeys
     PushWord (..),
     FareSplitText (..),
     WalletHelpSubtitle (..),
+    WalletHelpQuestionText (..),
+    WalletHelpAnswerText (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
     documentRejectReasonText,
@@ -112,6 +114,10 @@ data TranslationKey
     IncentiveJourney_RewardType DIJC.MilestoneRewardType
   | -- | The second line under a wallet history line's name.
     WalletHelp_Subtitle WalletHelpSubtitle
+  | -- | A doubt a driver can pick in the wallet help flow.
+    WalletHelp_Question WalletHelpQuestionText
+  | -- | A piece of a wallet help answer: a headline, a line of its body, a label.
+    WalletHelp_Answer WalletHelpAnswerText
   | -- Untyped: a name held or built by a config row (a cancellation reason, a coin event, a fare
     -- sub-item). Stored and read under the name as given.
     Untyped_Key Text
@@ -166,6 +172,8 @@ instance Show TranslationKey where
     OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
     IncentiveJourney_RewardType t -> dotted ["IncentiveJourney", "RewardType", keyName t]
     WalletHelp_Subtitle s -> dotted ["WalletHelp", "Subtitle", keyName s]
+    WalletHelp_Question q -> dotted ["WalletHelp", "Question", keyName q]
+    WalletHelp_Answer a -> dotted ["WalletHelp", "Answer", keyName a]
     Untyped_Key name -> T.unpack name
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
@@ -205,7 +213,9 @@ instance IsTranslationKey TranslationKey where
         map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
         map OfferRedemption_FareSplit [minBound .. maxBound],
         map IncentiveJourney_RewardType incentiveJourneyRewardTypes,
-        map WalletHelp_Subtitle [minBound .. maxBound]
+        map WalletHelp_Subtitle [minBound .. maxBound],
+        map WalletHelp_Question [minBound .. maxBound],
+        map WalletHelp_Answer [minBound .. maxBound]
       ]
     where
       documentTypes = [minBound .. maxBound]
@@ -272,6 +282,8 @@ instance IsTranslationKey TranslationKey where
     OfferRedemption_FareSplit _ -> Nothing
     IncentiveJourney_RewardType _ -> Nothing
     WalletHelp_Subtitle _ -> Nothing
+    WalletHelp_Question _ -> Nothing
+    WalletHelp_Answer _ -> Nothing
     Untyped_Key _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
@@ -400,6 +412,153 @@ data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
 -- | The second line under a wallet history line's name: "Plan fee for {#date#}", "Cash ride",
 -- "Online ride", "To {#upiId#}".
 data WalletHelpSubtitle = PlanFeeFor | CashRide | OnlineRide | ToUpiId
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The doubts of the wallet help flow, one per question the app can show. Their English is in
+-- 'SharedLogic.Finance.WalletHelp.englishQuestion'.
+data WalletHelpQuestionText
+  = DeductedWhy
+  | DeductedMoreThanOnce
+  | DontRecognise
+  | DebitedDuesStillShowing
+  | AmountDifferent
+  | TowardsSubscriptionDues
+  | BalanceNegative
+  | ReducedAfterLaunch
+  | CreditedWhy
+  | PaymentNotUpdated
+  | LessCreditThanPaid
+  | RefundToWallet
+  | CreditDuesNotReduced
+  | CreditedMoreThanOnce
+  | MoneyNotReachedUpi
+  | WhenWillMoneyCome
+  | WhyPaymentFailed
+  | RequestStatus
+  | NotInList
+  | HowBalanceCalculated
+  | HowAddMoney
+  | HowWithdraw
+  | HowDuesAdjusted
+  | WalletPaysDues
+  | BalanceInsufficient
+  | WhatIfNegative
+  | HowCheckTransactions
+  | PartialPayment
+  | HowAutopayWorks
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The pieces of the wallet help answers. Placeholders are {#name#}; their English is in
+-- 'SharedLogic.Finance.WalletHelp.englishAnswer'.
+data WalletHelpAnswerText
+  = PlanFeeHeadline
+  | PlanFeeHeadlineNoDate
+  | PlanFeeDailyBody
+  | PlanFeeBody
+  | OldDuesHeadline
+  | OldDuesBody
+  | OldDuesClearedBody
+  | PenaltyHeadline
+  | PenaltyBody
+  | DebitHeadline
+  | CreditHeadline
+  | CashRideBody
+  | OnlineRideBody
+  | AirportFeeBody
+  | BonusBody
+  | TopUpDoneHeadline
+  | TopUpDoneBody
+  | WaitingHeadline
+  | WaitingBody
+  | DoNotPayAgain
+  | FailedHeadline
+  | FailedReturnDaysBody
+  | FailedReturnBody
+  | AutopayDoneHeadline
+  | AutopayBody
+  | AutopayScheduledHeadline
+  | AutopayScheduledSoonHeadline
+  | AutopayScheduledBody
+  | WithdrawalDoneHeadline
+  | WithdrawalDoneNoTimeHeadline
+  | WithdrawalSentBody
+  | WithdrawalWaitingHeadline
+  | WithdrawalWaitingBody
+  | TakingLongerHeadline
+  | TakingLongerBody
+  | MoneyReturnedHeadline
+  | MoneyReturnedBody
+  | RefundHeadline
+  | RefundToWalletHeadline
+  | RefundToWalletBody
+  | WithdrawAboveMinimum
+  | TowardsDuesYesHeadline
+  | TowardsDuesYesBody
+  | TowardsDuesNoHeadline
+  | StillBelowZeroHeadline
+  | StillBelowZeroBody
+  | DuesClearedHeadline
+  | DuesClearedBody
+  | BelowMinimumBody
+  | AmountWithCoinsHeadline
+  | AmountWithTaxHeadline
+  | AmountFullFeeHeadline
+  | AmountBreakdownBody
+  | NegativeFromOldDuesHeadline
+  | NegativeHeadline
+  | NegativeBody
+  | LessCreditHeadline
+  | LessCreditBody
+  | FullCreditHeadline
+  | FullCreditBody
+  | AlreadyInWalletHeadline
+  | NotInListHeadline
+  | NotInListBody
+  | DontRecogniseUnsure
+  | UnsureSendToSupport
+  | BalanceBelowMinimumNote
+  | NextAddForMinimum
+  | NextAddForZero
+  | NextCheckAgain
+  | NextSendToSupport
+  | NextOpenHistory
+  | NextAddMoney
+  | NextWithdraw
+  | LabelPlanFee
+  | LabelTax
+  | LabelPaidByCoins
+  | LabelTakenFromWallet
+  | LabelUpiId
+  | LabelBankReference
+  | LabelAmountSent
+  | LabelWithdrawalFee
+  | LabelPaid
+  | LabelClearedMinus
+  | LabelAddedToWallet
+  | RelatedWhatHappenedNext
+  | RelatedFirstEntry
+  | GeneralBalanceHeadline
+  | GeneralBalanceBody
+  | GeneralAddMoneyHeadline
+  | GeneralAddMoneyBody
+  | GeneralWithdrawHeadline
+  | GeneralWithdrawBody
+  | GeneralDuesHeadline
+  | GeneralDuesBody
+  | GeneralPaysDuesHeadline
+  | GeneralPaysDuesBody
+  | GeneralInsufficientHeadline
+  | GeneralInsufficientMinimumHeadline
+  | GeneralInsufficientBody
+  | GeneralNegativeHeadline
+  | GeneralNegativeBody
+  | GeneralHistoryHeadline
+  | GeneralHistoryBody
+  | GeneralPartialHeadline
+  | GeneralPartialBody
+  | GeneralAutopayHeadline
+  | GeneralAutopayTriggerBody
+  | GeneralAutopayBody
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The reason shown when a vehicle registration fails a rule.

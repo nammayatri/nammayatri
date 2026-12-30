@@ -1,0 +1,87 @@
+imports:
+  UTCTime: Data.Time
+  HighPrecMoney: Kernel.Types.Common
+  Currency: Kernel.Types.Common
+  WalletTransactionHistoryItem: API.Types.UI.DriverWallet
+
+module: WalletHelp
+
+types:
+  # A doubt a driver can ask: about one history line, or about the wallet in general.
+  WalletHelpQuestion:
+    enum: "DEDUCTED_WHY,DEDUCTED_MORE_THAN_ONCE,DONT_RECOGNISE,DEBITED_DUES_STILL_SHOWING,AMOUNT_DIFFERENT,TOWARDS_SUBSCRIPTION_DUES,BALANCE_NEGATIVE,REDUCED_AFTER_LAUNCH,CREDITED_WHY,PAYMENT_NOT_UPDATED,LESS_CREDIT_THAN_PAID,REFUND_TO_WALLET,CREDIT_DUES_NOT_REDUCED,CREDITED_MORE_THAN_ONCE,MONEY_NOT_REACHED_UPI,WHEN_WILL_MONEY_COME,WHY_PAYMENT_FAILED,REQUEST_STATUS,NOT_IN_LIST,HOW_BALANCE_CALCULATED,HOW_ADD_MONEY,HOW_WITHDRAW,HOW_DUES_ADJUSTED,WALLET_PAYS_DUES,BALANCE_INSUFFICIENT,WHAT_IF_NEGATIVE,HOW_CHECK_TRANSACTIONS,PARTIAL_PAYMENT,HOW_AUTOPAY_WORKS"
+    derive: "HttpInstance"
+  WalletHelpQuestionItem:
+    question: WalletHelpQuestion
+    text: TranslatedText
+  # A history line with the doubts a driver can pick for it.
+  WalletHelpLineRes:
+    line: WalletTransactionHistoryItem
+    reason: Maybe TranslatedText # what the line was for, e.g. "Plan fee for 16 Dec"
+    balanceAfter: Maybe HighPrecMoney
+    currency: Currency
+    questions: "[WalletHelpQuestionItem]"
+  WalletHelpGeneralRes:
+    questions: "[WalletHelpQuestionItem]"
+  # What the answer offers next.
+  WalletHelpAction:
+    enum: "ADD_MONEY,CHECK_AGAIN,OPEN_HISTORY,SEND_TO_SUPPORT,SEE_REQUEST,WITHDRAW"
+  WalletHelpNextStep:
+    action: WalletHelpAction
+    text: TranslatedText # e.g. "Your balance now is ₹181. You need ₹200 to go online."
+    amount: Maybe HighPrecMoney # the money to add, for ADD_MONEY
+  # How the money moved for the line: before, the change, after.
+  WalletHelpChange:
+    enum: "WENT_OUT,CAME_IN,WAITING,FAILED"
+  WalletHelpBalance:
+    before: HighPrecMoney
+    change: WalletHelpChange
+    amount: HighPrecMoney
+    after: HighPrecMoney
+    note: Maybe TranslatedText # e.g. "Below ₹200, so you could not go online."
+  # One row of a small table in the answer, e.g. "Plan fee ₹25" or "UPI number 4346 2207 5180".
+  WalletHelpDetail:
+    label: TranslatedText
+    amount: Maybe HighPrecMoney
+    value: "Maybe !Text"
+    isTotal: Bool
+  WalletHelpAnswerRes:
+    question: WalletHelpQuestion
+    questionText: TranslatedText
+    headline: TranslatedText
+    body: "[TranslatedText]"
+    # Set when the answer can't settle the doubt: the app offers support first.
+    unsure: Bool
+    unsureText: Maybe TranslatedText
+    details: "[WalletHelpDetail]"
+    nextStep: Maybe WalletHelpNextStep
+    balance: Maybe WalletHelpBalance
+    relatedTitle: Maybe TranslatedText # e.g. "Both entries", "What happened next", "The first entry"
+    related: "[WalletTransactionHistoryItem]"
+    currency: Currency
+
+apis:
+  # The doubts for one history line, by its lineRef.
+  - GET:
+      endpoint: /wallet/help/line
+      auth: TokenAuth PROVIDER_TYPE
+      mandatoryQuery:
+        lineRef: Text
+      response:
+        type: WalletHelpLineRes
+  # The general wallet questions.
+  - GET:
+      endpoint: /wallet/help/general
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: WalletHelpGeneralRes
+  # The answer to a doubt: about the line when lineRef is given, else a general question.
+  - GET:
+      endpoint: /wallet/help/answer
+      auth: TokenAuth PROVIDER_TYPE
+      mandatoryQuery:
+        question: WalletHelpQuestion
+      query:
+        lineRef: Text
+      response:
+        type: WalletHelpAnswerRes
