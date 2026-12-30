@@ -13,8 +13,6 @@ import qualified Domain.Types.EShramRegistration as DER
 import qualified Domain.Types.Person as DP
 import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (EShramPageText (..), TranslationKey (EShram_Page), eshramPageEnglishText)
-import qualified Domain.Types.Vehicle as DV
-import Domain.Types.VehicleVariant (getVehicleCategory)
 import Environment
 import Kernel.External.Encryption (decrypt, encrypt, getDbHash)
 import qualified Kernel.External.SocialSecurity.Interface as SocialSecurity
@@ -32,7 +30,6 @@ import qualified Storage.Queries.DriverGovtScheme as QDriverGovtScheme
 import qualified Storage.Queries.DriverPanCard as QDriverPanCard
 import qualified Storage.Queries.EShramRegistration as QEShramRegistration
 import qualified Storage.Queries.Person as QPerson
-import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Tools.SocialSecurity as TSocialSecurity
 
 -- | Sends the driver to eShram. The request is signed here, not when the app starts the
@@ -91,12 +88,11 @@ mkWorkerProfile driver = do
   mobileNumber <- mapM decrypt driver.mobileNumber
   mbPanCard <- QDriverPanCard.findByDriverId driver.id
   panNumber <- mapM (\(panCard :: DPC.DriverPanCard) -> decrypt panCard.panCardNumber) $ mfilter (\(panCard :: DPC.DriverPanCard) -> panCard.verificationStatus == Documents.VALID) mbPanCard
-  mbVehicle <- QVehicle.findById driver.id
   pure
     SocialSecurity.WorkerProfile
       { mobileNumber = mobileNumber,
         panNumber = panNumber,
-        primaryOccupationCode = mbVehicle >>= (\(vehicle :: DV.Vehicle) -> getVehicleCategory vehicle.category vehicle.variant) >>= occupationCode,
+        primaryOccupationCode = Just occupationCode,
         primaryOccupationLabel = Nothing,
         educationCode = Nothing,
         socialCategoryCode = Nothing,

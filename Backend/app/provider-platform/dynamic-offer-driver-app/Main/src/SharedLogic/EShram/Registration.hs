@@ -7,21 +7,13 @@ module SharedLogic.EShram.Registration
 where
 
 import Domain.Types.EShramRegistration (RegistrationStatus (..))
-import Domain.Types.VehicleCategory (VehicleCategory (..))
 import Kernel.Prelude
 import Kernel.Utils.Common (addUTCTime)
 
--- | eShram's occupation for a driver of this vehicle (NCO 2015 codes, from eShram's platform
--- occupation list). With no code, eShram asks the driver. It has none for an e-rickshaw.
-occupationCode :: VehicleCategory -> Maybe Text
-occupationCode = \case
-  AUTO_CATEGORY -> Just "8321.0101"
-  CAR -> Just "8322.9900"
-  AMBULANCE -> Just "8322.0301"
-  MOTORCYCLE -> Just "8321.9900"
-  TRUCK -> Just "8332.9900"
-  BUS -> Just "8331.9900"
-  _ -> Nothing
+-- | The occupation we send eShram for every driver: "Car, Taxi and Van Drivers, Other", one of its
+-- occupations for Ride Sharing Services. The driver can't change it on eShram's form.
+occupationCode :: Text
+occupationCode = "8322.9900"
 
 -- | The launch link opens once, within 10 minutes of the start.
 isLaunchLinkValid :: UTCTime -> UTCTime -> Maybe UTCTime -> Bool

@@ -1,16 +1,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PackageImports #-}
 
--- | The UAN registration on eShram: the occupation sent for a vehicle, how long a launch link and a
+-- | The UAN registration on eShram: how long a launch link and a
 -- pending registration last, and the escaping of the web pages.
 module EShramTests (tests) where
 
 import qualified Data.Text as T
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
 import "dynamic-offer-driver-app" Domain.Types.EShramRegistration (RegistrationStatus (..))
-import "beckn-spec" Domain.Types.VehicleCategory (VehicleCategory (..))
 import "dynamic-offer-driver-app" SharedLogic.EShram.Page (PageButton (..), formPostPage, messagePage)
-import "dynamic-offer-driver-app" SharedLogic.EShram.Registration (isLaunchLinkValid, occupationCode, registrationStatusAt)
+import "dynamic-offer-driver-app" SharedLogic.EShram.Registration (isLaunchLinkValid, registrationStatusAt)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 import Prelude
@@ -19,11 +18,7 @@ tests :: TestTree
 tests =
   testGroup
     "eshram"
-    [ testCase "an auto driver's occupation" $
-        occupationCode AUTO_CATEGORY @?= Just "8321.0101",
-      testCase "an e-rickshaw has no occupation code" $
-        occupationCode TOTO @?= Nothing,
-      testCase "a new launch link opens" $
+    [ testCase "a new launch link opens" $
         isLaunchLinkValid (after 9) start Nothing @?= True,
       testCase "a launch link expires after 10 minutes" $
         isLaunchLinkValid (after 10) start Nothing @?= False,
