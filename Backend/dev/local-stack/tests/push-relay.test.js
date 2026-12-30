@@ -92,14 +92,55 @@ const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1', () =
   ok(relay.readType({ a: { android: { data: { notification_type: 'TRIP_STARTED' } } } }) === 'TRIP_STARTED',
     'readType finds a nested notification_type');
 
-  console.log('== Android token: forwarded to Firebase untouched');
+  console.log('== Android token: to Firebase, with the type and nothing else');
   const fcmToken = 'dXk:APA91b' + 'y'.repeat(140);
   const sent = android(fcmToken, 'DRIVER_ASSIGNMENT');
   let r = await post(port, `/push/rider${P}`, sent, 'Bearer google-oauth');
   ok(r.status === 200, 'relay answers with Firebase status', `${r.status} ${r.body}`);
   ok(fcmSeen && fcmSeen.url === P, 'path forwarded', fcmSeen && fcmSeen.url);
   ok(fcmSeen && fcmSeen.auth === 'Bearer google-oauth', 'authorization forwarded');
-  ok(fcmSeen && fcmSeen.body === JSON.stringify(sent), 'body forwarded byte for byte');
+  ok(fcmSeen && fcmSeen.body === JSON.stringify(sent), 'a message that is only a token and a type arrives as it was');
+
+  // What the engine really sends (2026-12-30): the whole request, for a driver;
+  // the driver, for a passenger. None of it may leave this server.
+  const secrets = ['12 rue des Freres', 'Bab Ezzouar', '36.7538', '3.0588', 'Karim', 'will be your driver',
+    'req-7f3a', '450', 'Clio', '0555'];
+  const engine = (type, entity, body) => ({ message: {
+    token: fcmToken,
+    notification: { title: 'Karim', body },
+    data: { note: 'Bab Ezzouar' },
+    apns: { payload: { aps: { alert: { title: 'x', body }, data: { notification_type: type, entity_data: entity } } } },
+    android: { priority: 'HIGH', notification: { body }, data: {
+      notification_type: type, show_notification: 'true', entity_type: 'SearchRequest', entity_ids: 'req-7f3a',
+      entity_data: JSON.stringify(entity), notification_json: JSON.stringify({ title: 'x', body }) } },
+    a_field_added_one_day: 'Karim 0555',
+  } });
+  const request = { fromLocation: { lat: 36.7538, lon: 3.0588, full_address: '12 rue des Freres' },
+    toLocation: { full_address: 'Bab Ezzouar' }, baseFare: 450 };
+  const offer = [{ quoteDetails: { contents: { driverName: 'Karim', vehicleDesc: 'Clio' } } }];
+  for (const [side, type, entity, body] of [
+    ['driver', 'NEW_RIDE_AVAILABLE', request, 'A new ride for 450'],
+    ['rider', 'DRIVER_QUOTE_INCOMING', offer, 'There are new driver offers!'],
+    ['rider', 'DRIVER_ASSIGNMENT', {}, 'Karim will be your driver for this trip.'],
+  ]) {
+    fcmSeen = null;
+    r = await post(port, `/push/${side}${P}`, engine(type, entity, body), 'Bearer google-oauth');
+    const leaked = secrets.filter((x) => fcmSeen && fcmSeen.body.includes(x));
+    ok(r.status === 200 && fcmSeen && leaked.length === 0, `${type}: no address, place, name, car, price or id`, leaked.join(', '));
+    ok(fcmSeen && fcmSeen.body === JSON.stringify({ message: { token: fcmToken,
+      android: { data: { notification_type: type }, priority: 'high' } } }), `${type}: exactly the token, the type and the urgency`);
+  }
+
+  fcmSeen = null;
+  for (const [what, bad] of [
+    ['no type', { message: { token: fcmToken, android: { data: { entity_data: 'Karim' } } } }],
+    ['a sentence in place of the type', android(fcmToken, 'Karim is your driver')],
+    ['no token', { message: { android: { data: { notification_type: 'TRIP_STARTED' } } } }],
+    ['no message', { hello: 'Karim' }],
+  ]) {
+    r = await post(port, `/push/rider${P}`, bad, 'Bearer g');
+    ok(r.status === 400 && fcmSeen === null, `${what}: refused, and nothing goes to Google`, String(r.status));
+  }
 
   console.log('== iPhone token, no key installed');
   fcmSeen = null;

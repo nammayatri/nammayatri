@@ -118,7 +118,7 @@ Afterwards: `sudo ./launch-gate.sh`, the console (every count at zero, the lists
 
 - The apps go live; the owner and the boss do that in App Store Connect and the Play Console.
 - **Nothing is released to the server** unless a user-facing fault needs it, and then one change, with the owner's OK, a dry run, and the [release runbook](release.md).
-- **Watch**, in this order: the owner's bot (`/jour`, `/serveur`, `/flotte`); the console's **Courses**, **Validation**, **Signalements**; the first rides end to end.
+- **Watch**, in this order: the console's **Serveur** and **Courses**, **Validation**, **Signalements**; the first rides end to end.
 - What a problem looks like, and what it usually is:
 
 | You see | Usually |
@@ -126,7 +126,7 @@ Afterwards: `sudo ./launch-gate.sh`, the console (every count at zero, the lists
 | a passenger finds no car, no error | no driver is online, or his position is stale: dispatch ignores old positions. Nobody to fix; ask a driver to go online |
 | an offer is made and never answered | the driver's app is in the background without the location permission, or he has no credit for the day |
 | « compte bloqué » on a driver's phone | the profile is cached: drop `driver-offer:CachedQueries:DriverInformation:DriverId-…` in Redis (the backend clears it before it writes the row, so a read in between can re-cache the old state) |
-| sign-in codes not arriving in Mauritania | the SMS budget or the gateway: the bot says which; Algeria has no SMS by design (WhatsApp, or an SMS the person sends) |
+| sign-in codes not arriving in Mauritania | the SMS budget or the gateway: `gateway` in the guard's `/healthz` says which; Algeria has no SMS by design (WhatsApp, or an SMS the person sends) |
 | a top-up paid and not credited | the gateway's webhook: read `docker logs ny-maps-shim` and the top-up row's `status`; never credit by hand without the ledger entry |
 
 - If a release made it worse: [rollback](rollback.md). A rollback does not undo SQL.
@@ -135,7 +135,7 @@ Afterwards: `sudo ./launch-gate.sh`, the console (every count at zero, the lists
 
 **Every morning, ten minutes:**
 
-1. The bot's overnight messages, then `/jour`.
+1. The console's **Serveur** and **Courses**: is everything up, and did people ride last night?
 2. `sudo ./launch-gate.sh` on the server, and `Backend/dev/local-stack/ops/deploy.sh status` from the laptop.
 3. The console, in this order: **Validation** (drivers waiting: the answer a driver is owed is a decision, not a queue), **Suppressions** (an account-deletion request is a 30-day promise: do it, then the two backend steps on that page), **Signalements** (a passenger's report about a driver, possibly one still on the road), **Notes** (low ratings with a comment), **Annulations**, **Porte-monnaie** (negative balances, a top-up that did not arrive).
 4. Write down every complaint with the time, the country and the phone model: the fixes are chosen from this list, not from the loudest message.

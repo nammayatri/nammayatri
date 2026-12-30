@@ -49,8 +49,9 @@ Who notices what:
 |---|---|
 | `ny-maps-shim` | a few seconds: routes, place search, wallet screens fail once |
 | `ny-auth-guard` | everyone mid-sign-in loses their code; the SMS budget in memory resets |
+| `restart the engine` (`engine-config/`), or `rider-app` / `driver-app` recreated | everyone, for a short while: no ride can be asked for, accepted or finished; pick a quiet hour |
 | `reload ny-edge` | nobody (nginx reloads in place; a failed `nginx -t` aborts) |
-| a systemd unit (`movin-fleet`, `movin-bot`) | the simulated cars or the bot, briefly |
+| a systemd unit (`movin-fleet`) | the simulated cars, briefly |
 | SQL | depends on the file — read it |
 
 Get the owner's OK for **this** release, with the dry run's summary and the

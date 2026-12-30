@@ -13,7 +13,7 @@ found by the next release, which stops and names it.
 
 Everything else in this folder is the server's own and no release touches it:
 `.env` and the secrets, the certificates, `edge-web/` (the website's build),
-`bin/` and `2023/`, the map data, the bot's state, the drivers' codes.
+`bin/` and `2023/`, the map data, the drivers' codes.
 
 The full documentation is the repository's `Backend/dev/local-stack/README.md`;
 how to run the stack is `setup.sh`'s header.

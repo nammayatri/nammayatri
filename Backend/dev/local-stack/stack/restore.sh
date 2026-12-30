@@ -65,7 +65,7 @@ LIVE_CODES="${LIVE_CODES:-$HERE/auth-guard/driver-codes.json}"
 # Everything that reads or writes the data, stopped for the swap. The order is
 # the order they are started again in: the backends first, then what calls them.
 LIVE_APPS="${LIVE_APPS-ny-mock-registry ny-beckn-gateway ny-rider ny-driver ny-maps-shim ny-auth-guard movin-admin-api}"
-LIVE_UNITS="${LIVE_UNITS-movin-fleet movin-bot}"
+LIVE_UNITS="${LIVE_UNITS-movin-fleet}"
 
 # The throwaway copy. Same images as the live stack, so the proof is about the
 # data and not about a different Postgres.

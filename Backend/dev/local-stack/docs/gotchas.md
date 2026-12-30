@@ -173,8 +173,6 @@ the public pages follow; this stack changed only the words a person reads:
 the Chargily checkout description and the wallet « done » page title
 (`maps-shim/wallet.js`), the WhatsApp « numéro vérifié » reply
 (`auth-guard/whatsapp.js`) and the `sms`-mode text (`auth-guard/gateway.js`).
-The private bot's messages (`movin-bot.py`) start « Mova · » since 2026-10-19
-(33 lines; the file and the service keep their `movin-` names).
 
 **Left as « Movin » on purpose, each for a reason that is not cosmetic:**
 
@@ -193,8 +191,7 @@ The private bot's messages (`movin-bot.py`) start « Mova · » since 2026-10-19
   `MOVIN.DZ.PROVIDER`, `MOVIN_DZ_PARTNER`): ids the Beckn registry and the
   dispatch are keyed by. The name column is shown nowhere the passenger reads
   today; changing it is SQL, not code, and is left until someone sees it.
-- Domains, e-mail addresses, container and file names (`movin-bot`,
-  `movin-fleet`): addresses and handles, not the brand.
+- Domains, e-mail addresses, container and file names (`movin-fleet`): addresses and handles, not the brand.
 
 Nothing here is released: the changed files reach the server only through
 `ops/deploy.sh`, and the Chargily description is what a driver reads on Chargily's page.

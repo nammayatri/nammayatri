@@ -217,5 +217,37 @@ print('ok')
 PY
 [ $? -eq 0 ] && pass "a release, its plan, checks and status catch a dropped key overlay; no false alarm" || { fail "key overlay check"; tail -8 "$T/keys.log"; }
 
+echo "== 10. the bot is retired with its file; the engine rereads its settings once"
+python3 - "$HERE/ops/release-remote.py" "$T/bot" > "$T/bot.log" 2>&1 <<'PY'
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location('rr', sys.argv[1])
+rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)
+rr.STACK = os.path.join(sys.argv[2], 'stack'); rr.UNITS = os.path.join(sys.argv[2], 'units')
+os.makedirs(rr.STACK); os.makedirs(rr.UNITS)
+unit, state = os.path.join(rr.UNITS, 'movin-bot.service'), os.path.join(rr.STACK, 'movin-bot.state.json')
+other = os.path.join(rr.UNITS, 'movin-backup.service')
+for f in (unit, state, other):
+    open(f, 'w').write('x')
+cmds = []
+def run(cmd, check=True, quiet=False):
+    cmds.append(cmd)
+    out = 'ny-rider' if 'compose ps' in cmd else 'img' if 'Config.Image' in cmd else ''
+    return subprocess.CompletedProcess(cmd, 3 if 'is-active' in cmd else 0, out, '')
+rr.run = run
+assert rr.action_for('movin-bot.py') == 'retire movin-bot', 'its file going does not retire it'
+rr.do_actions(['retire movin-bot'], {})
+assert 'systemctl disable --now movin-bot' in cmds, 'not stopped'
+assert not os.path.exists(unit) and not os.path.exists(state), 'its unit or its state is still there'
+assert os.path.exists(other), 'another unit was touched'
+rr.do_actions(['retire movin-bot'], {})     # a second time, with nothing left: no error
+assert rr.action_for('engine-config/common.dhall') == 'restart the engine', 'a new setting would wait for a restart'
+rr.compose_services = lambda: {'rider-app': 'new', 'driver-app': 'same'}
+cmds.clear()
+rr.do_actions(['compose up changed services', 'restart the engine'], {'rider-app': 'old', 'driver-app': 'same'})
+assert 'docker restart ny-rider' not in cmds and 'docker restart ny-driver' in cmds, cmds
+print('ok')
+PY
+[ $? -eq 0 ] && pass "stopped, its unit and state removed, nothing else touched; one restart per side" || { fail "retiring the bot"; tail -8 "$T/bot.log"; }
+
 echo
 [ $fails -eq 0 ] && echo "release rehearsal: all checks passed" || { echo "release rehearsal: $fails FAILED"; exit 1; }

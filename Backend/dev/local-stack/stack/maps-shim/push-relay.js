@@ -23,10 +23,19 @@
 //   POST /push/driver/v1/projects/{p}/messages:send   transporter_config
 //
 // and:
-//   • an Android (FCM) token is forwarded to Google byte for byte, with the
-//     backend's own bearer token. Nothing about Android changes.
+//   • an Android (FCM) token goes to Google with the backend's own bearer
+//     token, and with NOTHING of the backend's payload but its type
+//     (`forGoogle`, below).
 //   • an iPhone token is sent straight to APNs with the app's own words, in
 //     the phone's language, and only for the types the app shows.
+//
+// ── What Google may read ─────────────────────────────────────────────────────
+// The type of the notification, and nothing else (the owner, 2026-12-30: no
+// information about a person goes to a third party). The app draws its own words
+// from `notification_type` and reads no other field, so the rest is dropped here.
+// The message is REBUILT from an allow-list, never cleaned: a field the engine
+// adds one day is dropped too, without anyone having to know its name. A message
+// with no readable type is refused, not forwarded.
 //
 // ── How an iPhone token is recognised ────────────────────────────────────────
 // The app registers `apns:{fr|ar|en}:{hex}` on iOS (lib/notifications.ts). The
@@ -259,14 +268,33 @@ function apnsSend(cfg, device, payload, collapseId) {
 
 /* ── the two paths ─────────────────────────────────────────────────────────── */
 
-async function toFirebase(upstreamPath, req, raw, res) {
-  const headers = { 'content-type': req.headers['content-type'] || 'application/json' };
+/** The type is a word of ours in capitals; anything else is not passed on. */
+const TYPE_SHAPE = /^[A-Z][A-Z_]{1,63}$/;
+
+/** The only message Google ever gets for the engine: whose phone, and which type. */
+function forGoogle(message) {
+  const type = readType(message);
+  if (typeof message?.token !== 'string' || !message.token || !type || !TYPE_SHAPE.test(type)) return null;
+  const android = { data: { notification_type: type } };
+  // How fast to deliver it, not what it says. A ride request asks for `high`.
+  const priority = String(message.android?.priority || '').toLowerCase();
+  if (priority === 'high' || priority === 'normal') android.priority = priority;
+  return { message: { token: message.token, android } };
+}
+
+async function toFirebase(upstreamPath, req, message, res) {
+  const clean = forGoogle(message);
+  if (!clean) {
+    console.error('[push] fcm: a message without a readable type was not sent');
+    return sendJson(res, 400, fcmError(400, 'no readable notification_type', 'INVALID_ARGUMENT'));
+  }
+  const headers = { 'content-type': 'application/json' };
   if (req.headers.authorization) headers.authorization = req.headers.authorization;
   try {
     const upstream = await fetch(`${FCM_ORIGIN}${upstreamPath}`, {
       method: 'POST',
       headers,
-      body: raw,
+      body: JSON.stringify(clean),
       signal: AbortSignal.timeout(30000),
     });
     const body = Buffer.from(await upstream.arrayBuffer());
@@ -378,7 +406,7 @@ function handle(req, res, url) {
     }
     const ios = message && iosTarget(message.token);
     if (ios) return void toApple(side, ios, message, res);
-    return void toFirebase(upstreamPath, req, raw, res);
+    return void toFirebase(upstreamPath, req, message, res);
   });
   return undefined;
 }
@@ -392,4 +420,4 @@ function status() {
 /** The words, for the test that compares them with the app's. */
 const WORDS = { rider: RIDER, driver: DRIVER };
 
-module.exports = { handle, status, iosTarget, readType, appleNotify, appleAlert, WORDS };
+module.exports = { handle, status, iosTarget, readType, forGoogle, appleNotify, appleAlert, WORDS };

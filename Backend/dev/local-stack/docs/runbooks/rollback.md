@@ -65,7 +65,7 @@ server, from `stack/`:
 
 `live` refuses if anything outside the data schemas is built on them, asks you
 to type `restore live`, takes a backup of what it replaces, stops the backends,
-the shims, the console, the fleet and the bot, loads the data and passetto's
+the shims, the console and the fleet, loads the data and passetto's
 keys **each in one transaction** (a broken archive changes nothing), puts back
 the Arabic place names, documents and drivers' codes, flushes Redis, starts it
 all, and checks: every table against the dump, a sample of phone numbers

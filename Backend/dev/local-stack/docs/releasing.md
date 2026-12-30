@@ -38,7 +38,8 @@ What it does, and what it will not do:
 - **Restarts only what changed**: `auth-guard/` → that container, `maps-shim/` →
   that container, `edge/nginx.conf` → `nginx -t` then reload (a failure rolls
   back on the spot), `docker-compose.yml` → only the services whose resolved
-  config changed, `simulate-driver.py` / `movin-bot.py` → their systemd unit,
+  config changed, `simulate-driver.py` → its systemd unit,
+  `engine-config/` → both backends,
   `systemd/` → installed into `/etc/systemd/system`, `daemon-reload`, timers
   enabled (the replaced units are kept for `rollback`). `backup.sh` needs
   nothing: the nightly unit runs the shipped file.

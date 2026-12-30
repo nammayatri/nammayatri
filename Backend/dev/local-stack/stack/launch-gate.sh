@@ -12,8 +12,8 @@
 # its TEST address (CHARGILY_BASE decides test or live, and nothing else does),
 # a sign-in bypass still open, the simulated fleet still answering ride requests
 # and still present as accounts, a wallet balance that disagrees with its ledger,
-# a certificate or a backup that quietly stopped. The Telegram bot watches most
-# of these continuously; this is the one moment they are all asked together.
+# a certificate or a backup that quietly stopped. This
+# is the one moment they are all asked together.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$HERE"
@@ -146,7 +146,7 @@ say "the money is consistent"
 drift="$(pg -c "select count(*) from movin.wallet_check where drift <> 0")"
 [ "$drift" = 0 ] && pass "every wallet balance equals its ledger" || fail "${drift:-?} wallet(s) disagree with their ledger (movin.wallet_check)"
 neg="$(pg -c "select count(*) from movin.wallet where balance < 0")"
-[ "${neg:-0}" = 0 ] && pass "no negative wallet" || warn "$neg wallet(s) negative (a driver who finished a course on credit; the bot says who)"
+[ "${neg:-0}" = 0 ] && pass "no negative wallet" || warn "$neg wallet(s) negative (a driver who finished a course on credit; the console's Porte-monnaie says who)"
 # The welcome gift starts on launch day (the boss, 2026-11-04). With no start
 # date nobody receives it; and a gift already given before launch is a test one,
 # taken back on the day before (docs/wallet.md, *The welcome gift*). The setting

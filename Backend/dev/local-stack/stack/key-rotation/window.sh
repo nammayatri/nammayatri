@@ -48,7 +48,7 @@ NODE=ny-maps-shim:local
 NET=local-stack_default
 DB=postgres://postgres:root@localhost:5434/atlas_dev
 APPS=(ny-auth-guard movin-admin-api ny-maps-shim ny-rider ny-driver)
-UNITS=(movin-fleet movin-bot)
+UNITS=(movin-fleet)
 WORK=$(mktemp -d /root/key-rotation.XXXXXX)
 chmod 700 "$WORK"
 say() { printf '\n== %s\n' "$*"; }

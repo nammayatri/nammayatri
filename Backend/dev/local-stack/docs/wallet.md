@@ -232,8 +232,7 @@ who received it, and the view that splits each worked day) and
   in his history (the note: app builds before the gift kind show a row's note),
   and in an agency message sent at acceptance.
 - **Checked**: `launch-gate.sh` prints each country's start date (WARN with
-  none) and WARNs on any gift already given before launch; the bot's digest has
-  a « Cadeaux offerts » line per country.
+  none) and WARNs on any gift already given before launch.
 
 **Test gifts are taken back before launch, by hand**: the website's
 `db/welcome-credit/take-back.sql` (`psql -v driver_id=<id> -f …`) removes the

@@ -21,8 +21,8 @@ recreate of the guard by the release. `/auth/channels` then answers
   last posted to `/sms/inbox` on **13 Nov** (`smsInbox.lastAt` null since the
   guard's restart); Moorsyl answered **403 `COMPLIANCE_REQUIRED`** to every send
   from 25 Oct to the last attempt in early November, and nothing has been sent
-  since. So: switch the office phone's forwarder back on (the bot alerts after
-  15 min of silence now that a country depends on it), ask Moorsyl whether the
+  since. So: switch the office phone's forwarder back on (nothing alerts
+  when it goes silent: read `smsInbox.lastAt`), ask Moorsyl whether the
   account is cleared, then one real sign-in per country. The launch gate's
   `{signin}` block asks the gateway to deliver again now that a country is texted.
 
@@ -47,8 +47,7 @@ the two old values back (`"+222"`, `"+213=+213783079161"`) and one recreate of t
   (the Meta side checked 2026-11-26, and a real sign-in proved the same day), the
   trusted-phone sign-back-in, number change by WhatsApp, and the exempt test numbers
   (`SMS_BYPASS`, which the guard lets through where nobody is texted).
-* **The bot** says nothing about the office phone while no country depends on it
-  (`check_sms_phone`), and the launch gate no longer asks the SMS gateway to deliver when
+* The launch gate no longer asks the SMS gateway to deliver when
   no country is texted: it asks that **WhatsApp is ready** (`{signin}` block,
   `tests/launch-gate.test.sh`).
 * **What WhatsApp only costs, said once:** a person without WhatsApp on that number
@@ -202,87 +201,15 @@ the bill that exists. Worth a cron and an alert, not just a glance.
 
     MAX_SMS_PER_HOUR=120 MAX_SMS_PER_DAY=800   # raise, restart, no build
 
-### The bot — `movin-bot.py`, since 2026-09-23
+### Nobody is alerted — since 2026-12-30
 
-The console holds twelve screens and none of it reaches anybody who is not
-looking at it. Audited on 2026-09-23: the validation queue held two
-registrations six and two days old, and the last decision on the whole system
-was three weeks before that. Nothing was broken. Nobody had been told.
-
-`movin-bot.service` is a long-running Python process on the host — the same
-shape as `server-state.py`, and for the same reasons: there is no Node here,
-Postgres needs either a client library or the docker socket from a container,
-and an admin service account would hand a chat process a console session. The
-standard library covers all of it, so **nothing is installed for this**.
-
-**It reads and it tells, and it has no write anywhere.** The owner chose
-read-only commands on 2026-09-23; validating, messaging the fleet and the
-tariff stay in the console behind a login. A bot in a pocket that can enable a
-driver is a mistake waiting for a thumb.
-
-Twenty-one checks, grouped by what they are for:
-
-| | |
-|---|---|
-| **Money** | SMS budget at 80% and exhausted; the gateway refusing; wallets negative; top-ups |
-| **Law** | a deletion request arrives; its `delete_by` deadline approaching or passed |
-| **Silence** | no rides; searches returning no offer; driver positions stale; nobody online |
-| **Machine** | a container not `running`; the API unreachable from outside; disk; TLS expiry; a failed backup |
-| **Rhythm** | a daily digest, a weekly one |
-| **Office queues** | a driver's registration (and again after `BOT_PATIENCE_H`, 4 h); a « Lieu proposé » waiting for the console (since 2026-11-18: name, type, district, who proposed it, photos, a map link, and again after `BOT_PLACE_PATIENCE_H`, 24 h) |
-| **Quality** | a passenger's report (« Signaler »), at any hour; a one or two star rating with a written complaint; a run of cancellations; a driver suspended, closed or blocked, with the console's reason and end date |
-
-The *Silence* group is the point. This stack's documented faults — stale
-positions, the BECKN negative coordinate, Redis-cached merchant rows — each
-produced **no error anywhere** and each cost an afternoon. A check that
-notices nothing happening is worth more here than one that reads a log.
-
-Commands, all read-only: `/file`, `/lieux`, `/jour`, `/semaine`, `/chauffeur <numéro>`,
-`/flotte`, `/serveur`, `/budget`, `/aide`. The digests carry « Lieux à valider »
-per country. `python3 movin-bot.py --essai-lieu` sends one test message (the
-newest waiting place, marked ESSAI, or an example) and remembers nothing. Only the configured chat id is ever
-obeyed.
-
-Four things about it are deliberate:
-
-- **It seeds on first run.** A bot switched on beside a fleet that has been
-  running for weeks would otherwise open with a wall of history, so the first
-  pass records what is already true and says nothing.
-- **It says a thing once**, and only again once the cause has cleared and come
-  back. A notifier that repeats itself is one people mute.
-- **Quiet hours hold everything but money, law and a dead stack.**
-- **A database that does not answer is never reported as zero.** That
-  distinction is how a monitoring system invents an outage, and there is a
-  test for it.
-
-`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` go in `.env`, which is not in git
-and is in the backup set. Without them the process exits 0 and does nothing,
-so the unit is safe to enable before the bot exists. Thresholds are all `BOT_*`
-environment variables — change and restart, no rebuild.
-
-**Both countries, since 2026-09-27.** Until then every driver query said
-`merchant_id = MR`, so a driver registering in Algeria was never announced —
-while his Chargily top-up was, the top-up query having no merchant filter at
-all. Found by the owner registering himself in Algeria and hearing nothing.
-Every driver query now names both merchants, every message carries 🇲🇷 or 🇩🇿
-(a driver's country is his merchant, a passenger's his number — the console's
-rule), and the digests and `/flotte` give one block per country so ouguiyas
-and dinars are never added. Every query was run through `EXPLAIN` on the live
-schema before deploying.
-
-**Reports and deletions.** A passenger's report (`movin.ride_report`) is sent
-at once and through quiet hours — the owner asked to hear each one as it
-happens, and it may be about a driver still on the road. A deletion request
-(`movin.deletion_request`, either side) is announced with the reason given,
-then again as its 30-day deadline nears.
-
-**A trap fixed on the way:** `psql()` used to `strip()` the output, and Python
-counts the column separator `\x1f` as whitespace — so a row whose **last
-column was empty** came back one field short and was silently skipped. A
-deletion with no reason, or a closure with no end date, would never have been
-announced. The test suite now has a row like that.
-
-*It replaces `registration-notify.sh`, which did the registration half only.*
+A private chat bot used to watch the queues, the SMS budget, the office phone
+and the server, and write to the owner. **It was removed on 2026-12-30, by the
+owner's decision: nothing about a person goes through a company Mova has not
+approved.** The console shows the same things to whoever
+opens it (Validation, Signalements, Suppressions, Serveur), but it writes to
+nobody. Anything that alerts again must send no person's data, and its address
+must be approved first: `docs/outgoing.md`.
 
 ## Algerian test numbers by SMS — 2026-11-22
 

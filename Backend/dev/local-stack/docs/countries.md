@@ -192,7 +192,7 @@ three drivers who signed up by WhatsApp). Before it, a full off-site backup and
 a root-only dump of the three account schemas in `/root/pre-removal/`.
 
 Consequence: no car on the map in either country until a real driver is
-online, and the bot's « aucun chauffeur en ligne » is now simply true.
+online.
 
 **Back on 2026-10-03, for testing only — the launch was delayed** (the
 owner's request). `simulate-driver.py` now runs **both** countries: twelve
