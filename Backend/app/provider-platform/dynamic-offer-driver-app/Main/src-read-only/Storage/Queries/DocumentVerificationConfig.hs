@@ -109,6 +109,7 @@ updateByPrimaryKey (Domain.Types.DocumentVerificationConfig.DocumentVerification
       Se.Set Beam.rolesAllowedToUploadDocumentText (Kernel.Prelude.map (Data.Text.pack . Kernel.Prelude.show) Kernel.Prelude.<$> rolesAllowedToUploadDocument),
       Se.Set Beam.supportedVehicleClassesJSON (getConfigJSON supportedVehicleClasses),
       Se.Set Beam.title title,
+      Se.Set Beam.useLatestImageForStatus useLatestImageForStatus,
       Se.Set Beam.vehicleClassCheckType vehicleClassCheckType,
       Se.Set Beam.updatedAt _now
     ]

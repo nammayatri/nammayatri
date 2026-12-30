@@ -60,6 +60,7 @@ data DocumentVerificationConfigT f = DocumentVerificationConfigT
     rolesAllowedToUploadDocumentText :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Text]),
     supportedVehicleClassesJSON :: B.C f Data.Aeson.Value,
     title :: B.C f Kernel.Prelude.Text,
+    useLatestImageForStatus :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     vehicleCategory :: B.C f Domain.Types.VehicleCategory.VehicleCategory,
     vehicleClassCheckType :: B.C f Domain.Types.DocumentVerificationConfig.VehicleClassCheckType,
     createdAt :: B.C f Kernel.Prelude.UTCTime,

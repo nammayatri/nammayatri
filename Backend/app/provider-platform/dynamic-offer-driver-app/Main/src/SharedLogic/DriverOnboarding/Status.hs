@@ -952,7 +952,7 @@ fetchDriverDocuments entityImagesInfo allDocVerificationConfigs possibleVehicleC
         else QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType (QCommonDocExtra.OwnedByDriver driverId) docType
     let mbCommonDocData = mbCommonDoc <&> renderCommonDocumentData . (.documentData)
 
-    (mbProcessedStatus, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbMetadata, mbDocumentId) <- getProcessedDriverDocuments person.role person.id entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata
+    (mbProcessedStatus, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbMetadata, mbDocumentId) <- getProcessedDriverDocuments person.role person.id entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata allDocVerificationConfigs possibleVehicleCategories
     (status, mbReason, mbUrl, mbExpiryFinal, mbS3PathFinal, mbImageIdFinal, mbImageId2Final, mbDocumentIdFinal) <- case mbProcessedStatus of
       Just VALID -> pure (VALID, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbDocumentId)
       Just s -> pure (s, mbProcessedReason, mbProcessedUrl, mbExpiry, mbS3Path, mbImageId, mbImageId2, mbDocumentId)
@@ -1200,8 +1200,8 @@ mkUDYAMMetadata driverIdForFoi mbUdyam = forM mbUdyam $ \udyam -> do
   mbFoi <- QFOI.findByPrimaryKey driverIdForFoi
   pure $ UDYAMMetadata UDYAMDocumentMetadata {udyamNumber = Just udyamNumberDec, tdsRate = mbFoi >>= (.tdsRate)}
 
-getProcessedDriverDocuments :: OnboardingFlow m r => DP.Role -> Id DP.Person -> IQuery.EntityImagesInfo -> Maybe DCDOD.CommonDriverOnboardingDocuments -> DVC.DocumentType -> Maybe Bool -> Bool -> m (Maybe ResponseStatus, Maybe Text, Maybe BaseUrl, Maybe UTCTime, Maybe Text, Maybe Text, Maybe Text, Maybe DocumentMetadata, Maybe Text)
-getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata = do
+getProcessedDriverDocuments :: OnboardingFlow m r => DP.Role -> Id DP.Person -> IQuery.EntityImagesInfo -> Maybe DCDOD.CommonDriverOnboardingDocuments -> DVC.DocumentType -> Maybe Bool -> Bool -> DocVerificationConfigs -> [DVC.VehicleCategory] -> m (Maybe ResponseStatus, Maybe Text, Maybe BaseUrl, Maybe UTCTime, Maybe Text, Maybe Text, Maybe Text, Maybe DocumentMetadata, Maybe Text)
+getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType useHVSdkForDL enableMetadata allDocVerificationConfigs possibleVehicleCategories = do
   let merchantOpCityId = entityImagesInfo.merchantOperatingCity.id
       (mbS3Path, mbImageId) = getImageMetaFromLatestImage entityImagesInfo docType
       lookupImage imgId =
@@ -1407,6 +1407,14 @@ getProcessedDriverDocuments role driverId entityImagesInfo mbCommonDoc docType u
                     else Nothing
                 )
         return (bankAccountStatus <|> (if hasBankingDetails then Just VALID else Nothing), Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, mbBankingMetadata, Nothing)
+      DVC.BusinessLicense -> do
+        if useLatestImageForStatus allDocVerificationConfigs DVC.BusinessLicense possibleVehicleCategories
+          then do
+            let (status, reason) = getLatestImageStatusAndReason entityImagesInfo DVC.BusinessLicense
+            return (status, reason, Nothing, Nothing, mbS3Path, mbImageId, Nothing, Nothing, Nothing)
+          else do
+            let (status, reason, url) = checkImageValidity entityImagesInfo DVC.BusinessLicense
+            return (status, reason, url, Nothing, mbS3Path, mbImageId, Nothing, Nothing, Nothing)
       _ -> do
         let (status, reason, url) = checkImageValidity entityImagesInfo docType
         return (status, reason, url, Nothing, mbS3Path, mbImageId, Nothing, Nothing, Nothing)
@@ -1430,6 +1438,22 @@ callGetDLGetStatus driverId merchantOpCityId = do
               logDebug $ "callGetDLGetStatus: getTask api response for request id : " <> verificationReq.requestId <> " is : " <> show resp
               unless ("still being processed" `T.isInfixOf` (fromMaybe "" resp.message)) (void $ DDL.onVerifyDL (SDO.makeHVVerificationReqRecord verificationReq) resp KEV.HyperVergeRCDL)
             _ -> throwError $ InternalError "Document and apiEndpoint mismatch occurred !!!!!!!!"
+
+useLatestImageForStatus :: DocVerificationConfigs -> DVC.DocumentType -> [DVC.VehicleCategory] -> Bool
+useLatestImageForStatus allDocVerificationConfigs docType possibleVehicleCategories =
+  case allDocVerificationConfigs of
+    Right driverConfs ->
+      let relevantDriverConfs = filter (\c -> c.vehicleCategory `elem` possibleVehicleCategories) driverConfs
+       in maybe False (fromMaybe False . (.useLatestImageForStatus)) $ find (\c -> c.documentType == docType) relevantDriverConfs
+    Left fleetConfs -> maybe False (fromMaybe False . (.useLatestImageForStatus)) $ find (\c -> c.documentType == docType) fleetConfs
+
+getLatestImageStatusAndReason :: IQuery.EntityImagesInfo -> DVC.DocumentType -> (Maybe ResponseStatus, Maybe Text)
+getLatestImageStatusAndReason entityImagesInfo docType =
+  let mbLatestImage = IQuery.filterRecentLatestByEntityIdAndImageType entityImagesInfo docType
+      mbStatus = mbLatestImage >>= (.verificationStatus)
+      status = mapStatus <$> mbStatus
+      reason = if mbStatus == Just Documents.INVALID then extractImageFailReason (mbLatestImage >>= (.failureReason)) else Nothing
+   in (status, reason)
 
 checkImageValidity :: IQuery.EntityImagesInfo -> DVC.DocumentType -> (Maybe ResponseStatus, Maybe Text, Maybe BaseUrl)
 checkImageValidity entityImagesInfo docType = do
