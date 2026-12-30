@@ -16,10 +16,12 @@ module Domain.Action.Internal.RefundLedger where
 
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
+import Data.Time (addUTCTime, utctDay)
 import qualified Domain.Types.Booking as DBooking
+import qualified Domain.Types.DailyStats as Fields
 import "beckn-spec" Domain.Types.Invoice (IssuedToType (..))
 import qualified "beckn-spec" Domain.Types.Invoice as BeckInvoice
-import Domain.Types.Ride (Ride (..))
+import Domain.Types.Ride (Ride (..), RideStatus (COMPLETED))
 import qualified Domain.Types.TransporterConfig as DTC
 import Environment
 import Kernel.Beam.Functions (runInReplica)
@@ -42,7 +44,9 @@ import qualified SharedLogic.Finance.Wallet as Wallet
 import qualified Storage.CachedQueries.Merchant as QM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
+import qualified Storage.Queries.DailyStats as QDailyStats
 import qualified Storage.Queries.DriverInformation as QDI
+import qualified Storage.Queries.DriverStatsExtra as QDriverStats
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
@@ -120,13 +124,32 @@ refundLedger rideId req apiKey = do
         -- the fleet/driver-visible refund invoice + (if driver-deducted) the negative Commission invoice, once per refund
         unless alreadyDone $ do
           createRefundInvoice ctx ride booking req.refundRequestId (fromMaybe [] req.refundComponents)
-          when deductFromDriver $
+          when deductFromDriver $ do
             createCommissionRefundInvoice ctx req totals ride booking rideCommission cancellationCommissionGross
+            -- only a completed ride added to the saved totals
+            when (ride.status == COMPLETED) $
+              reduceSavedEarnings ride transporterConfig (driverNetDeduction legs) (req.refundsAmount + sum [amount | (_, _, amount, ref) <- legs, ref == Wallet.walletReferenceDiscountsRefund])
       FAILED ->
         -- Failed: void the pending APPROVED leg(s). Only PENDING → idempotent.
         forM_ (filter (\e -> e.status == LE.PENDING) existing) $ \e ->
           LedgerSvc.voidEntry e.id "RefundFailed"
   pure Success
+
+-- | What a refund takes from the driver wallet, after what it gives back.
+driverNetDeduction :: [(AccountRole, AccountRole, HighPrecMoney, Text)] -> HighPrecMoney
+driverNetDeduction legs = sum [amount | (OwnerLiability, _, amount, _) <- legs] - sum [amount | (_, OwnerLiability, amount, _) <- legs]
+
+-- | The earnings totals saved at ride end (the ride's day and the driver's lifetime) come down by a
+--   refund the driver bore, as a late tip moves them up: net by what the wallet lost, gross by the
+--   fare given back, the platform's discount included.
+reduceSavedEarnings :: Ride -> DTC.TransporterConfig -> HighPrecMoney -> HighPrecMoney -> Flow ()
+reduceSavedEarnings ride transporterConfig netDeduction grossDeduction = do
+  let rideDay = utctDay $ addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) (fromMaybe ride.createdAt ride.tripStartTime)
+  mbDailyStats <- QDailyStats.findByDriverIdAndDate ride.driverId rideDay
+  case mbDailyStats of
+    Just stats -> QDailyStats.updateByDriverId (stats.totalEarnings - netDeduction) (stats.totalGrossEarnings - grossDeduction) stats.numRides stats.totalDistance stats.tollCharges stats.bonusEarnings stats.totalRideTime ride.driverId rideDay
+    Nothing -> logError $ "refundLedger: no DailyStats of " <> show rideDay <> " to reduce for driverId " <> ride.driverId.getId
+  QDriverStats.incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast ride.driverId) (negate netDeduction) (negate grossDeduction) 0 0
 
 data PostMode = Pending | Settled
 
