@@ -3,6 +3,7 @@ module SharedLogic.SupportRefund.Evaluate
   ( Evaluation (..),
     evaluate,
     costBearerFor,
+    payoutVpaFor,
   )
 where
 
@@ -70,3 +71,8 @@ costBearerFor :: API.RefundForm -> Maybe SupportRefundCostBearer
 costBearerFor form
   | form.mode == TICKET_REFUND = Just COMPANY
   | otherwise = form.costBearer
+
+-- | The UPI id a form leaves on a request: the one it gives, none when it is blank, and the saved one
+--   when it is left out (a screen only has that one masked).
+payoutVpaFor :: API.RefundForm -> Maybe Text -> Maybe Text
+payoutVpaFor form saved = maybe saved (nonBlank . Just) form.payoutVpa

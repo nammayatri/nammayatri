@@ -5,6 +5,7 @@
 module Storage.Queries.DriverGoHomeRequest (module Storage.Queries.DriverGoHomeRequest, module ReExport) where
 
 import qualified Domain.Types.DriverGoHomeRequest
+import qualified Domain.Types.Person
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -16,23 +17,27 @@ import qualified Sequelize as Se
 import qualified Storage.Beam.DriverGoHomeRequest as Beam
 import Storage.Queries.DriverGoHomeRequestExtra as ReExport
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m ()
 create = createWithKV
 
-findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m (Maybe Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest))
+existsByDriverIdAndStatus :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.Person.Person -> Domain.Types.DriverGoHomeRequest.DriverGoHomeRequestStatus -> m Bool
+existsByDriverIdAndStatus driverId status = do atLeastOneExist [Se.And [Se.Is Beam.driverId $ Se.Eq (Kernel.Types.Id.getId driverId), Se.Is Beam.status $ Se.Eq status]]
+
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m (Maybe Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateCancellationCount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m ())
+updateCancellationCount :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m ()
 updateCancellationCount numCancellation id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.numCancellation numCancellation, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
-  (Kernel.Types.Id.Id Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m (Maybe Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest))
+  Kernel.Types.Id.Id Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest ->
+  m (Maybe Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m ())
+updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest -> m ()
 updateByPrimaryKey (Domain.Types.DriverGoHomeRequest.DriverGoHomeRequest {..}) = do
   _now <- getCurrentTime
   updateWithKV

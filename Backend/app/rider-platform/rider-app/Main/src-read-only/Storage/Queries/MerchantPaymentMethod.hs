@@ -29,7 +29,11 @@ createMany = traverse_ create
 updatePaymentCharge ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Domain.Types.PaymentChargeBearer.PaymentChargeType ->
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxConfig -> (Kernel.Prelude.Maybe Domain.Types.PaymentChargeBearer.PaymentChargeBearer -> (Kernel.Types.Id.Id Domain.Types.MerchantPaymentMethod.MerchantPaymentMethod -> m ()))))
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Prelude.Maybe BecknV2.OnDemand.FareBreakup.Tax.TaxConfig ->
+  Kernel.Prelude.Maybe Domain.Types.PaymentChargeBearer.PaymentChargeBearer ->
+  Kernel.Types.Id.Id Domain.Types.MerchantPaymentMethod.MerchantPaymentMethod ->
+  m ()
 updatePaymentCharge paymentChargeType paymentCharge paymentChargeTax paymentChargeBearer id = do
   _now <- getCurrentTime
   updateOneWithKV

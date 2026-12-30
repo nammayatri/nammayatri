@@ -49,6 +49,7 @@ module SharedLogic.Navigation.RouteChecks
     endRouteAt,
     stopWithinMeters,
     previousStopOn,
+    restAfterStop,
     stopOnRoute,
     quoteFingerprint,
     quoteSecondsFor,
@@ -754,6 +755,24 @@ previousStopOn legEnds stop route = go Nothing legEnds
       | otherwise = do
         reached <- stopOnRoute (maybe 0 (.alongMeters) reachedBefore) legEnd route
         go (Just reached) later
+
+-- | The rest of a route after @stop@, for a ride whose legs end at @legEnds@ (its stops in order, then its drop): the
+-- route from where it reaches the stop on, with where it reaches each leg end after it. Each stop is found as
+-- 'previousStopOn' finds one, after the stop before, so where the leg to @stop@ ends is where the rest starts. Nothing
+-- when @stop@ is the last leg end or none of them, or when the route does not pass every leg end: a route made before
+-- a stop was added is not the way to it.
+restAfterStop :: [Maps.LatLong] -> Maps.LatLong -> OSRM.NavigationRoute -> Maybe (OSRM.NavigationRoute, [Maps.LatLong])
+restAfterStop legEnds stop route = do
+  reached <- reachInOrder 0 legEnds
+  case dropWhile (\(legEnd, _) -> metersBetween legEnd stop > stopWithinMeters) (zip legEnds reached) of
+    (_, atStop) : later@(_ : _) -> Just (cutRouteAt atStop route, map (\(_, atLegEnd) -> atLegEnd.point) later)
+    _ -> Nothing
+  where
+    reachInOrder :: Double -> [Maps.LatLong] -> Maybe [JoinPoint]
+    reachInOrder _ [] = Just []
+    reachInOrder afterMeters (legEnd : later) = do
+      atLegEnd <- stopOnRoute afterMeters legEnd route
+      (atLegEnd :) <$> reachInOrder atLegEnd.alongMeters later
 
 -- | The route up to where it reaches @stop@ ('stopOnRoute'), for a leg of a ride with stops: the
 -- steps after that point are dropped and the step it is on ends there, followed by an arrival, with lengths, times, the

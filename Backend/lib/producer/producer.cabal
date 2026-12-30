@@ -79,6 +79,7 @@ library
     , bytestring
     , casing
     , cereal
+    , containers
     , dynamic-offer-driver-app
     , esqueleto
     , euler-hs
@@ -161,6 +162,7 @@ executable producer-exe
     , bytestring
     , casing
     , cereal
+    , containers
     , dynamic-offer-driver-app
     , esqueleto
     , euler-hs

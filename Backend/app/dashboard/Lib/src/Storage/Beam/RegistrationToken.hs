@@ -44,7 +44,10 @@ data RegistrationTokenT f = RegistrationTokenT
     deviceName :: B.C f (Maybe Text),
     userAgent :: B.C f (Maybe Text),
     isOtpSession :: B.C f Bool,
-    selectedFleetIds :: B.C f (Maybe [Text])
+    selectedFleetIds :: B.C f (Maybe [Text]),
+    -- Both NULL until the row's token is first replaced; then the token it replaced, and when.
+    prevToken :: B.C f (Maybe Text),
+    rotatedAt :: B.C f (Maybe Time.UTCTime)
   }
   deriving (Generic, B.Beamable)
 

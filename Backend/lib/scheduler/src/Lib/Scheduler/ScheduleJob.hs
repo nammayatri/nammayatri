@@ -134,6 +134,7 @@ createJobImpl merchantId merchantOperatingCityId uuid createJobFunc scheduledAt 
           currErrors = 0,
           status = Pending,
           parentJobId = id,
+          revivalCount = 0,
           merchantId,
           merchantOperatingCityId
         }

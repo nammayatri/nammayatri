@@ -35,7 +35,7 @@ type GetRideList = DashboardUserAuthS2S 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_M
 
 type GetRideListV2 = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/GET_RIDE_LIST_V2" :> API.Types.ProviderPlatform.Management.Ride.GetRideListV2
 
-type PostRideEndMultiple = DashboardUserAuth 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/POST_RIDE_END_MULTIPLE" :> API.Types.ProviderPlatform.Management.Ride.PostRideEndMultiple
+type PostRideEndMultiple = DashboardUserAuthS2S 'DRIVER_OFFER_BPP_MANAGEMENT "PROVIDER_MANAGEMENT/RIDE/POST_RIDE_END_MULTIPLE" :> API.Types.ProviderPlatform.Management.Ride.PostRideEndMultiple
 
 type PostRideCancelMultiple =
   DashboardUserAuthS2S

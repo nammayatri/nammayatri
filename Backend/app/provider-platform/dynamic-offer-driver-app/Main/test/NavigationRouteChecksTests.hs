@@ -195,6 +195,34 @@ tests =
           found -> assertBool ("found " <> show found) False,
       testCase "a stop that is none of the ride's has no leg" $
         fmap (fmap (.alongMeters)) (previousStopOn [stopB, stopC] (move start east 3000) backAlongRoute) @?= Nothing,
+      testCase "the rest of a route starts at the stop asked for and has each place after it, in order" $ do
+        let second = move (move start east 1500) north 500
+            legEnds = [move start east 600, second, move second north 500]
+        case restAfterStop legEnds (move start east 600) turningRoute of
+          Just (rest, placesOnRest) -> do
+            isAbout 1900 rest.distance
+            isAbout 1900 (lineMeters (routeLine rest))
+            map (metersBetween (move start east 600)) (take 1 (routeLine rest)) `isAboutAll` [0]
+            zipWith metersBetween placesOnRest (drop 1 legEnds) `isAboutAll` [0, 0]
+          Nothing -> assertBool "the route passes every stop" False
+        case restAfterStop legEnds second turningRoute of
+          Just (rest, placesOnRest) -> do
+            isAbout 500 rest.distance
+            length placesOnRest @?= 1
+          Nothing -> assertBool "the route passes every stop" False,
+      testCase "a route that misses a stop still ahead, such as one added later, has no rest" $
+        fmap snd (restAfterStop [stopB, move start north 540, stopC] stopB backAlongRoute) @?= Nothing,
+      testCase "the rest after a stop where the route turns back is the way back" $
+        case restAfterStop [stopB, move (move start east 500) north 40, stopC] stopB backAlongRoute of
+          Just (rest, placesOnRest) -> do
+            isAbout 1020 rest.distance
+            -- the stop on the way back is on the way back, not beside it on the way out
+            map (metersBetween (move (move start east 500) north 40)) (take 1 placesOnRest) `isAboutAll` [0]
+            length placesOnRest @?= 2
+          Nothing -> assertBool "the route passes every stop" False,
+      testCase "there is no rest after the drop, or after a stop that is none of the ride's" $ do
+        fmap snd (restAfterStop [stopB, stopC] stopC backAlongRoute) @?= Nothing
+        fmap snd (restAfterStop [stopB, stopC] (move start east 3000) backAlongRoute) @?= Nothing,
       testCase "a quote gives its time for what is left of it on the route, never more than all of it, with its length" $ do
         fmap roundBoth (quoteSecondsFor (timedQuote 10000 2100) (routeOf [[start, move start east 4000]])) @?= Just (840, 10000)
         fmap roundBoth (quoteSecondsFor (timedQuote 10000 2100) (routeOf [[start, move start east 10500]])) @?= Just (2100, 10000)
@@ -207,10 +235,10 @@ tests =
         assertBool "other points" $ quoteFingerprint quote /= quoteFingerprint SearchRoute {quotedPoints = blockRound, quotedMeters = 3000, quotedSeconds = Nothing},
       testCase "the navigation route reads as OSRM's route with the lead-in added" $ do
         let osrm = OSRM.NavigationRouteResp {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True}
-            withLead mbLeadIn = A.toJSON NavigationRouteRes {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True, leadIn = mbLeadIn, traffic = Nothing, trafficAsOf = Nothing, googleSeconds = Nothing, quoteMeters = Nothing}
+            withLead mbLeadIn = A.toJSON NavigationRouteRes {code = "Ok", routes = [], tollsAvoided = False, followsSearchRoute = True, leadIn = mbLeadIn, traffic = Nothing, trafficAsOf = Nothing, googleSeconds = Nothing, quoteMeters = Nothing, laterRoute = Nothing}
         case (A.toJSON osrm, withLead Nothing, withLead (Just [start])) of
           (A.Object old, A.Object none, A.Object some) -> do
-            foldr KM.delete none ["leadIn", "traffic", "trafficAsOf", "googleSeconds", "quoteMeters"] @?= old
+            foldr KM.delete none ["leadIn", "traffic", "trafficAsOf", "googleSeconds", "quoteMeters", "laterRoute"] @?= old
             KM.lookup "leadIn" some @?= Just (A.toJSON [start])
           _ -> assertBool "not JSON objects" False,
       testCase "a route's slow and jammed stretches go by its speeds and the tier of each step's road" $

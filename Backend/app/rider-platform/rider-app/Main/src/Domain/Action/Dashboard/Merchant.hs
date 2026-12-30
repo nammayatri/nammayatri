@@ -1465,7 +1465,7 @@ postMerchantTicketConfigUpsert merchantShortId opCity request = do
               SQSC.create category {id = newCategoryId, peopleCategory = processedPeopleCategories}
               return newCategoryId
             Just sc -> do
-              SQSC.updateByPrimaryKey category{id = sc.id, peopleCategory = processedPeopleCategories}
+              SQSC.updateByPrimaryKey category{id = sc.id, peopleCategory = processedPeopleCategories, vehicleType = sc.vehicleType}
               return sc.id
 
         upsertPeopleCategory peopleCategoryIds peopleCategory = do
@@ -1584,6 +1584,7 @@ postMerchantTicketConfigUpsert merchantShortId opCity request = do
                 remainingActions = Nothing,
                 inclusionPoints = Nothing,
                 maxSelection = Nothing,
+                vehicleType = Nothing,
                 ..
               }
 

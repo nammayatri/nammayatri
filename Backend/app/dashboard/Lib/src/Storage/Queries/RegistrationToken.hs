@@ -46,6 +46,23 @@ findByToken :: BeamFlow m r => RegToken -> m (Maybe RegistrationToken)
 findByToken token =
   findOneWithKV [Se.Is BeamRT.token $ Se.Eq token]
 
+-- | The login a presented token belongs to: as its current token, or as the one rotation replaced.
+findByTokenOrPrevious :: BeamFlow m r => RegToken -> m (Maybe RegistrationToken)
+findByTokenOrPrevious token =
+  findOneWithKV [Se.Or [Se.Is BeamRT.token $ Se.Eq token, Se.Is BeamRT.prevToken $ Se.Eq $ Just token]]
+
+findById :: BeamFlow m r => Id RegistrationToken -> m (Maybe RegistrationToken)
+findById registrationTokenId = findOneWithKV [Se.Is BeamRT.id $ Se.Eq $ getId registrationTokenId]
+
+-- | Replace a login's token, keeping the one it replaced.
+rotateToken :: BeamFlow m r => RegToken -> RegToken -> UTCTime -> m ()
+rotateToken old new now = do
+  persons <- personsOfToken old
+  updateOneWithKV
+    [Se.Set BeamRT.token new, Se.Set BeamRT.prevToken $ Just old, Se.Set BeamRT.rotatedAt $ Just now]
+    [Se.Is BeamRT.token $ Se.Eq old]
+  bumpPersons persons
+
 markOtpSession :: BeamFlow m r => RegToken -> m ()
 markOtpSession token = do
   persons <- personsOfToken token
@@ -112,6 +129,7 @@ instance FromTType' BeamRT.RegistrationToken RegistrationToken where
             personId = Id personId,
             -- Only ever written by toTType' below, so a value that doesn't parse can't occur.
             deviceId = deviceId >>= UUID.fromText,
+            previous = PreviousToken <$> prevToken <*> rotatedAt,
             ..
           }
 
@@ -129,6 +147,8 @@ instance ToTType' BeamRT.RegistrationToken RegistrationToken where
         userAgent = userAgent,
         isOtpSession = isOtpSession,
         selectedFleetIds = selectedFleetIds,
+        prevToken = (.token) <$> previous,
+        rotatedAt = (.rotatedAt) <$> previous,
         -- Backward-compat sentinels so pre-refactor pods can still deserialize
         -- these columns (they expect NOT NULL) while both binaries coexist
         -- during a rolling deploy. Always @Just@ -- never Nothing/NULL -- or the

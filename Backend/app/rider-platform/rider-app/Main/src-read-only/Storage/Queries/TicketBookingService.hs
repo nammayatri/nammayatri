@@ -43,12 +43,12 @@ findByShortId ::
   m (Maybe Domain.Types.TicketBookingService.TicketBookingService)
 findByShortId shortId = do findOneWithKV [Se.Is Beam.shortId $ Se.Eq (Kernel.Types.Id.getShortId shortId)]
 
-updateAllStatusByBookingId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.TicketBookingService.ServiceStatus -> (Kernel.Types.Id.Id Domain.Types.TicketBooking.TicketBooking -> m ())
+updateAllStatusByBookingId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.TicketBookingService.ServiceStatus -> Kernel.Types.Id.Id Domain.Types.TicketBooking.TicketBooking -> m ()
 updateAllStatusByBookingId status ticketBookingId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.ticketBookingId $ Se.Eq (Kernel.Types.Id.getId ticketBookingId)]
 
-updateAssignmentById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService -> m ())
+updateAssignmentById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService -> m ()
 updateAssignmentById assignmentId id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.assignmentId assignmentId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -56,13 +56,16 @@ updateAssignmentById assignmentId id = do
 updateExpiryDateById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
-  (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService -> m ())
+  Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService ->
+  m ()
 updateExpiryDateById expiryDate id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.expiryDate expiryDate, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateStatusAndCancelledSeatsById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.TicketBookingService.ServiceStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService -> m ()))
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService ->
+  m ()
 updateStatusAndCancelledSeatsById status cancelledSeats id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.cancelledSeats cancelledSeats, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
@@ -70,7 +73,9 @@ updateStatusAndCancelledSeatsById status cancelledSeats id = do
 updateVerificationById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.TicketBookingService.ServiceStatus ->
-  (Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService -> m ()))
+  Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.TicketBookingService.TicketBookingService ->
+  m ()
 updateVerificationById status verificationCount id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.status status, Se.Set Beam.verificationCount verificationCount, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]

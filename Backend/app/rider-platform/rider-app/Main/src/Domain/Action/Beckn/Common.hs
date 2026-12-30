@@ -67,6 +67,7 @@ import qualified Domain.Types.RideRelatedNotificationConfig as DRN
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderConfig as DRC
 import qualified Domain.Types.SearchRequest as Fields
+import Domain.Types.SharedRoute (runReplacedCancellationReason)
 import Domain.Types.TranslationKeys (RiderPushKey (..))
 import qualified Domain.Types.Trip as Trip
 import qualified Domain.Types.VehicleVariant as DV
@@ -568,11 +569,14 @@ rideAssignedReqHandler req = do
         _ -> DRide.NEW
   -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own.
   -- A run's assignment reaches every seat once per callback, and the driver platform can send two at once (scheduled,
-  -- then activated): a seat's ride is looked up and made under a lock of the seat's own on the BPP ride, so the second
+  -- then activated): a seat's ride is looked up and made under a lock of the seat's own, so the second
   -- finds the first's ride and updates it instead of making another. A plain booking is handled as it always was.
-  withSeatRideLock booking bppRideId $ do
+  withSeatRideLock booking $ do
     mbRide <- listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
+    -- the seat may have ended while this waited for the lock (Trips.cancelUnservedSeats): it is not brought back
+    seatEnded <- if Trip.hasSharedRouteTrip booking.tripCategory then maybe False ((`elem` DRB.terminalBookingStatus) . (.status)) <$> QRB.findById booking.id else pure False
     case mbRide of
+      _ | seatEnded -> logInfo $ "seat " <> booking.id.getId <> " has ended, assignment ignored"
       -- a shared-route seat that already holds this assignment: a repeat of the run's callback that passed the seat filter
       -- before the first one made the ride (the filter reads outside this lock). Only the activation moves the ride on.
       Just ride
@@ -591,7 +595,7 @@ rideAssignedReqHandler req = do
       Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
   where
     notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
-      rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
+      rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
       forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
     assignRideUpdate ::
       ( HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
@@ -824,7 +828,7 @@ rideStartedReqHandler ValidatedRideStartedReq {..} = withSeatRideOnce booking ri
   QPFS.clearCache booking.riderId
   when (updRideForStartReq.isInsured) $ fork "create insurance" $ SI.createInsurance updRideForStartReq
   now <- getCurrentTime
-  rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.START_TIME}) Nothing
+  rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.START_TIME}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updRideForStartReq (fromMaybe now rideStartTime))
   person <- QP.findById booking.riderId >>= fromMaybeM (PersonDoesNotExist booking.riderId.getId)
   riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
@@ -1079,7 +1083,7 @@ rideCompletedReqHandler req@ValidatedRideCompletedReq {ride = _, ..} = withSeatR
       QRB.updateStatus booking.riderId booking.id DRB.COMPLETED
       QBPL.makeAllInactiveByBookingId booking.id
   now <- getCurrentTime
-  rideRelatedNotificationConfigList <- getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.END_TIME}) Nothing
+  rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just DRN.END_TIME}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking updRide (fromMaybe now rideEndTime))
   recordPayment
   QRide.updateMultiple updRide.id updRide
@@ -1435,9 +1439,8 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
       case mbRide of
         Just ride -> do
           now <- getCurrentTime
-          mbCallStatus <- QCallStatus.findOneByRideId (Just $ ride.id.getId)
-          let callAtemptByDriver = isJust mbCallStatus
-              currentTime = floor $ utcTimeToPOSIXSeconds now
+          callAtemptByDriver <- QCallStatus.existsByRideId (Just ride.id)
+          let currentTime = floor $ utcTimeToPOSIXSeconds now
               rideCreatedTime = floor $ utcTimeToPOSIXSeconds ride.createdAt
               bookingCreatedTime = floor $ utcTimeToPOSIXSeconds booking.createdAt
               driverArrivalTime = floor . utcTimeToPOSIXSeconds <$> ride.driverArrivalTime
@@ -1486,7 +1489,11 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
     else
       if isJust booking.supersededByBookingId
         then logInfo $ "Skipping cancel push for booking " <> booking.id.getId <> ": swapped out for a closer driver"
-        else Notify.notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParties
+        else -- a seat on a shared run dropped to be sent again: the seat replacing it follows and names this one
+
+          if mbReasonCode == Just runReplacedCancellationReason
+            then logInfo $ "Skipping cancel push for booking " <> booking.id.getId <> ": its shared run is replaced, the seat superseding it follows"
+            else Notify.notifyOnBookingCancelled booking cancellationSource bppDetails mbRide otherParties
   when (booking.isDashboardRequest == Just True && riderConfig.autoSendBookingDetailsViaWhatsapp == Just True) $ do
     fork "Sending Dashboard Cancelled Ride Message" $ do
       sendBookingCancelledMessageViaWhatsapp booking.riderId riderConfig
@@ -2035,14 +2042,15 @@ updateAndNotifyDriverArrivalStatus booking ride newStatus =
 driverArrivalStatusLockKey :: Text -> Text
 driverArrivalStatusLockKey rideId = "Ride:DriverArrivalStatus:Lock:" <> rideId
 
--- | A shared-route seat's ride on a BPP ride is looked up and made under this lock ('rideAssignedReqHandler').
-seatRideLockKey :: Id DRB.Booking -> Id DRide.BPPRide -> Text
-seatRideLockKey bookingId bppRideId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId <> ":" <> bppRideId.getId
+-- | A shared-route seat's ride is looked up and made under this lock ('rideAssignedReqHandler'), and a seat no driver came
+-- for is cancelled under it (Trips.cancelUnservedSeats), which knows no BPP ride: it is the seat's alone.
+seatRideLockKey :: Id DRB.Booking -> Text
+seatRideLockKey bookingId = "SharedRoute:SeatRide:Lock:" <> bookingId.getId
 
 -- | Runs the action under the seat's ride lock when the booking is a shared-route seat, otherwise as it is.
-withSeatRideLock :: (MonadFlow m, CacheFlow m r) => DRB.Booking -> Id DRide.BPPRide -> m a -> m a
-withSeatRideLock booking bppRideId action
-  | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id bppRideId) 60 50000 action
+withSeatRideLock :: (MonadFlow m, CacheFlow m r) => DRB.Booking -> m a -> m a
+withSeatRideLock booking action
+  | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id) 60 50000 action
   | otherwise = action
 
 -- | Under the seat's ride lock, runs the action once per step ("start", "complete") for a shared-route seat: a run's
@@ -2053,7 +2061,7 @@ withSeatRideLock booking bppRideId action
 -- status is one for which it is no longer valid (`isStale`). What a skipped repeat still has to record is `onRepeat`.
 withSeatRideOnce :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> DRide.Ride -> Text -> (DRide.RideStatus -> Bool) -> m () -> (DRide.Ride -> m ()) -> m ()
 withSeatRideOnce booking ride step isStale onRepeat action
-  | Trip.hasSharedRouteTrip booking.tripCategory = withSeatRideLock booking ride.bppRideId $ do
+  | Trip.hasSharedRouteTrip booking.tripCategory = withSeatRideLock booking $ do
     let doneKey = seatRideDoneKey step booking.id ride.bppRideId
     done :: Maybe Bool <- Redis.get doneKey
     current <- fromMaybe ride <$> QRide.findById ride.id

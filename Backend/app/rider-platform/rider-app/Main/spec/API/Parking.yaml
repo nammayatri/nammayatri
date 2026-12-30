@@ -32,10 +32,10 @@ types:
     derive: "Show"
 
   ParkingBookingResponse:
-    parkingLotId: Text
-    paymentLink: Text
+    parkingLotId: "!Text"
+    paymentLink: "!Text"
     orderId: Id PaymentOrder
-    orderShortId: Text
+    orderShortId: "!Text"
     derive: "Show"
 
   MarshalPersonReq:
@@ -63,8 +63,9 @@ types:
     placeName: Text
     serviceId: Id TicketService # the zone
     zoneName: Text
-    categoryId: Maybe (Id ServiceCategory) # the vehicle type
+    categoryId: Maybe (Id ServiceCategory) # the vehicle type, or the bay in a slot-level zone
     vehicleType: Maybe Text
+    categoryName: Maybe Text # the booked category, e.g. the bay
     vehicleNumber: Text
     startTime: UTCTime
     endTime: UTCTime # includes paid extensions

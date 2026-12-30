@@ -33,7 +33,8 @@ findAllByVehicleServiceTierId vehicleServiceTierId = do findAllWithKV [Se.Is Bea
 findAllByVehicleTypeAndMerchantOperatingCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   BecknV2.FRFS.Enums.VehicleCategory ->
-  (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.FRFSGtfsStageFare.FRFSGtfsStageFare])
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.FRFSGtfsStageFare.FRFSGtfsStageFare]
 findAllByVehicleTypeAndMerchantOperatingCityId vehicleType merchantOperatingCityId = do
   findAllWithKV
     [ Se.And
@@ -45,7 +46,9 @@ findAllByVehicleTypeAndMerchantOperatingCityId vehicleType merchantOperatingCity
 findAllByVehicleTypeAndStageAndMerchantOperatingCityId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   BecknV2.FRFS.Enums.VehicleCategory ->
-  (Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m [Domain.Types.FRFSGtfsStageFare.FRFSGtfsStageFare]))
+  Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m [Domain.Types.FRFSGtfsStageFare.FRFSGtfsStageFare]
 findAllByVehicleTypeAndStageAndMerchantOperatingCityId vehicleType stage merchantOperatingCityId = do
   findAllWithKV
     [ Se.And
@@ -58,7 +61,10 @@ findAllByVehicleTypeAndStageAndMerchantOperatingCityId vehicleType stage merchan
 findOneByVehicleTypeAndStageAndMerchantOperatingCityIdAndVehicleServiceTierId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   BecknV2.FRFS.Enums.VehicleCategory ->
-  (Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> (Kernel.Types.Id.Id Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier -> m (Maybe Domain.Types.FRFSGtfsStageFare.FRFSGtfsStageFare))))
+  Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  Kernel.Types.Id.Id Domain.Types.FRFSVehicleServiceTier.FRFSVehicleServiceTier ->
+  m (Maybe Domain.Types.FRFSGtfsStageFare.FRFSGtfsStageFare)
 findOneByVehicleTypeAndStageAndMerchantOperatingCityIdAndVehicleServiceTierId vehicleType stage merchantOperatingCityId vehicleServiceTierId = do
   findOneWithKV
     [ Se.And

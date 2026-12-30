@@ -50,6 +50,7 @@ apis:
         type: RideListRes
   - GET:
       endpoint: /rideinfo/{rideId}
+      s2sAccessible: true
       name: GetRideInfo
       appServerHandler: custom
       auth: ApiAuthV2
@@ -103,6 +104,7 @@ apis:
         type: GetRoutesResp
   - POST:
       endpoint: /sync
+      s2sAccessible: true
       name: PostRideSyncMultiple
       auth: ApiAuthV2
       request:
@@ -174,6 +176,9 @@ types:
     - tripCategory: TripCategory
     - endOtp: "Maybe !Text"
     - isSafetyPlus: Bool
+    - isDashboardRequest: Maybe Bool
+    - dashboardAgentId: "Maybe !Text"
+    - dashboardAgentName: "Maybe !Text"
   RideInfoRes:
     - rideId: Id Ride
     - bookingId: Id Booking
@@ -236,6 +241,10 @@ types:
     - customerId: Maybe (Id Customer)
     - paymentStatus: Maybe PaymentStatus
     - cardInfo: Maybe RideCardDetails
+    - bppRideId: "Maybe !Text"
+    - isDashboardRequest: Maybe Bool
+    - dashboardAgentId: "Maybe !Text"
+    - dashboardAgentName: "Maybe !Text"
   RideCardDetails:
     - cardBrand: "Maybe !Text"
     - cardType: "Maybe !Text"

@@ -60,9 +60,15 @@ data VerifiedUser = VerifiedUser
     -- scoped assignments switched on.
     scope :: FleetScope.AuthorizedScope,
     -- | The fleets this session has chosen to work on, empty meaning all the person holds.
-    fleetSelection :: [Text]
+    fleetSelection :: [Text],
+    -- | The session's current token ('Common.VerifiedSession'). Nothing for a call with no session (an S2S api-key).
+    sessionToken :: Maybe RegToken
   }
 
+-- | The browser-facing operator session path: a @direct-dashboard@ request
+-- carries its token in the @token@ header and can take a rotation back in the
+-- @x-auth-token@ response header ('Tools.Auth.RotatedToken'), so rotation is
+-- allowed ('Common.MayRotate').
 verifyDashboardUser ::
   ( Common.AuthFlow m r,
     Redis.HedisFlow m r,
@@ -75,12 +81,31 @@ verifyDashboardUser ::
   [Text] ->
   RegToken ->
   m VerifiedUser
-verifyDashboardUser requiredServerAccess endpointId pathSegments token = do
-  personId <- Common.verifyPerson token
+verifyDashboardUser = verifyDashboardUserWith Common.MayRotate
+
+-- | 'verifyDashboardUser' with the rotation policy chosen by the caller. The
+-- S2S combinator's token fallback (an operator session token forwarded by a
+-- proxy, not an S2S api-key) passes 'Common.NeverRotate': a replacement token
+-- would be returned to the proxy forwarding the call, never reach the browser,
+-- and so end the session once the replaced token's grace period lapsed.
+verifyDashboardUserWith ::
+  ( Common.AuthFlow m r,
+    Redis.HedisFlow m r,
+    HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]
+  ) =>
+  Common.Rotation ->
+  DSN.ServerName ->
+  Text ->
+  [Text] ->
+  RegToken ->
+  m VerifiedUser
+verifyDashboardUserWith rotation requiredServerAccess endpointId pathSegments token = do
+  session <- Common.verifyPerson rotation token
+  let personId = session.personId
   -- The auth cache's versions, read once for every cached read below ('AuthVersions').
   versions <- authVersions personId
   person <- verifyPersonCredentialsWith versions personId
-  authorizePerson versions requiredServerAccess endpointId pathSegments (Just token) person
+  authorizePerson versions requiredServerAccess endpointId pathSegments (Just session.token) person
 
 -- | The authorization core, keyed by an already-resolved + credential-checked person so the
 -- identity step (session token or S2S api-key) and its person read happen once, in the caller.
@@ -129,7 +154,7 @@ authorizePerson versions requiredServerAccess endpointId pathSegments mbToken pe
   -- deletes the row, so the next request is refused by 'Common.verifyPerson'. A call with no session (an S2S
   -- api-key) has chosen no fleets and was not opened by an OTP.
   session <- maybe (pure FleetScope.SessionState {openedByOtp = False, fleetSelection = []}) (FleetScope.sessionStateFor urlVerified.merchant versions personId) mbToken
-  let verified = urlVerified {fleetSelection = session.fleetSelection}
+  let verified = urlVerified {fleetSelection = session.fleetSelection, sessionToken = mbToken}
   ownAccess <- Capability.resolveAccess verified.person.id verified.person.roleId
   endpoints <- Capability.endpointCapabilities endpointId
   -- What the fleet scope checks below need about the caller, read once for all of them.
@@ -175,7 +200,10 @@ verifyDashboardS2SUser requiredServerAccess endpointId pathSegments mbApiKey mbT
       person <- resolveS2SKeyPerson apiKey mbXff
       verifyDashboardUserForPerson requiredServerAccess endpointId pathSegments person
     Nothing -> case mbToken of
-      Just token -> verifyDashboardUser requiredServerAccess endpointId pathSegments token
+      -- A proxy-forwarded operator session token (reaching an s2sAccessible endpoint without an
+      -- api-key) must never rotate here: the successor would be handed back to the proxy, not the
+      -- browser, logging the operator out once the replaced token's grace period lapsed.
+      Just token -> verifyDashboardUserWith Common.NeverRotate requiredServerAccess endpointId pathSegments token
       Nothing -> throwError $ InvalidToken "missing token / x-api-key"
 
 -- | The S2S identity half: validate the key (hash, enabled, expiry) and its client (enabled,
@@ -236,7 +264,7 @@ resolveScopeFromUrl versions requiredServerAccess personId person pathSegments =
         merchant <- CQAuth.findMerchantByShortId versions (ShortId merchantSeg) >>= fromMaybeM AccessDenied
         unless (requiredServerAccess `elem` merchant.serverNames) $ throwError AccessDenied
         verifyCity merchant urlCity
-        pure VerifiedUser {personId, merchant, city = urlCity, person, scope = FleetScope.noScope, fleetSelection = []}
+        pure VerifiedUser {personId, merchant, city = urlCity, person, scope = FleetScope.noScope, fleetSelection = [], sessionToken = Nothing}
     -- DashboardUserAuth is only ever mounted under direct-dashboard/{m}/{city};
     -- anything else cannot name a merchant/city to authorize against.
     _ -> throwError AccessDenied

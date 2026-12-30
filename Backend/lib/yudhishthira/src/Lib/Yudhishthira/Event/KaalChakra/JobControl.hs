@@ -15,7 +15,7 @@ module Lib.Yudhishthira.Event.KaalChakra.JobControl
   )
 where
 
-import Kernel.Beam.Functions (FromTType'')
+import Kernel.Beam.Functions (FromTType'', runInMasterDb)
 import Kernel.Prelude
 import qualified Kernel.Storage.ClickhouseV2 as CH
 import qualified Kernel.Storage.Hedis as Hedis
@@ -87,7 +87,8 @@ checkChakraJob jobId inHandScheduledAt = do
   if isJust mbDeleted
     then pure $ SkipJob "job was deleted"
     else do
-      mbJob :: Maybe (AnyJob t) <- QDBJ.findById jobId
+      -- The replica can still show the time from before this job was requeued, which would skip a job that must run.
+      mbJob :: Maybe (AnyJob t) <- runInMasterDb $ QDBJ.findById jobId
       pure $ case mbJob of
         Nothing -> RunJob
         Just (AnyJob job)

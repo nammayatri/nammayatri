@@ -230,7 +230,8 @@ getTicketPlaceDashboardDetails placeId _requestorId _requestorRole = do
           peopleCategory = sc.peopleCategory,
           inclusionPoints = sc.inclusionPoints,
           rules = sc.rules,
-          maxSelection = sc.maxSelection
+          maxSelection = sc.maxSelection,
+          vehicleType = sc.vehicleType
         }
 
     toServicePeopleCategoryDetails :: DServicePeopleCategory.ServicePeopleCategory -> ServicePeopleCategoryDetails
@@ -442,7 +443,8 @@ updateServiceCategory existingSC scDetails = do
       DServiceCategory.peopleCategory = scDetails.peopleCategory,
       DServiceCategory.rules = scDetails.rules,
       DServiceCategory.inclusionPoints = scDetails.inclusionPoints,
-      DServiceCategory.maxSelection = scDetails.maxSelection
+      DServiceCategory.maxSelection = scDetails.maxSelection,
+      DServiceCategory.vehicleType = scDetails.vehicleType <|> existingSC.vehicleType
     }
 
 createServiceCategory :: (Id Merchant.Merchant, Id MOCity.MerchantOperatingCity) -> ServiceCategoryDetails -> Id DTicketPlace.TicketPlace -> Environment.Flow DServiceCategory.ServiceCategory
@@ -465,7 +467,8 @@ createServiceCategory (merchantId, merchantOpCityId) scDetails placeId = do
         DServiceCategory.isClosed = False,
         DServiceCategory.remainingActions = Nothing,
         DServiceCategory.inclusionPoints = scDetails.inclusionPoints,
-        DServiceCategory.maxSelection = scDetails.maxSelection
+        DServiceCategory.maxSelection = scDetails.maxSelection,
+        DServiceCategory.vehicleType = scDetails.vehicleType
       }
 
 updateServicePeopleCategory :: DServicePeopleCategory.ServicePeopleCategory -> ServicePeopleCategoryDetails -> DServicePeopleCategory.ServicePeopleCategory
@@ -556,6 +559,11 @@ validateDurationTariff spc = whenJust spc.durationTariff $ \tariff ->
 postUpsertTicketPlaceDashboardDetails :: (Id Merchant.Merchant, Id MOCity.MerchantOperatingCity) -> TicketPlaceDashboardDetails -> Maybe Text -> Maybe MO.RequestorRole -> Environment.Flow ()
 postUpsertTicketPlaceDashboardDetails (merchantId, merchantOpCityId) placeDetails requestorId requestorRole = do
   when (T.null placeDetails.name) $ throwError $ InvalidRequest "Ticket place name cannot be empty"
+  -- booking reads a missing capacity as unlimited, and a parking category holds a fixed number of vehicles
+  when (placeDetails.placeType == DTicketPlace.Parking) $
+    forM_ placeDetails.serviceCategories $ \scDetails ->
+      unless (maybe False (>= 0) scDetails.availableSeats) $
+        throwError $ InvalidRequest ("Parking category " <> scDetails.name <> " needs availableSeats: the vehicles it holds")
 
   -- Check if the ticket place exists
   mbExistingPlace <- QTicketPlace.findById placeDetails.id

@@ -37,6 +37,7 @@ import Kernel.Utils.Shutdown
 import Passetto.Client
 import Passetto.Lib (mkPassettoContextAuto)
 import System.Environment
+import Tools.Auth.SessionPolicy (SessionRotationConfig)
 import Tools.Metrics
 import Tools.Streaming.Kafka.Environment
 
@@ -65,6 +66,8 @@ data AppCfg = AppCfg
     internalAuthAPIKey :: Text,
     registrationTokenExpiry :: Days,
     registrationTokenInactivityTimeout :: Maybe Seconds,
+    -- | Sliding replacement of dashboard session tokens; None keeps a token for registrationTokenExpiry days.
+    dashboardSessionRotation :: Maybe SessionRotationConfig,
     updateRestrictedBppRoles :: [Text],
     loginRateLimitOptions :: APIRateLimitOptions,
     encTools :: EncTools,
@@ -123,6 +126,8 @@ data AppEnv = AppEnv
     internalAuthAPIKey :: Text,
     registrationTokenExpiry :: Days,
     registrationTokenInactivityTimeout :: Maybe Seconds,
+    -- | Sliding replacement of dashboard session tokens; None keeps a token for registrationTokenExpiry days.
+    dashboardSessionRotation :: Maybe SessionRotationConfig,
     updateRestrictedBppRoles :: [Text],
     loginRateLimitOptions :: APIRateLimitOptions,
     encTools :: EncTools,

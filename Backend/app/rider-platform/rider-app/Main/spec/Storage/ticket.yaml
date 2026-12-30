@@ -421,6 +421,7 @@ ServiceCategory:
     remainingActions: "Maybe [ActionType]"
     isClosed: Bool
     maxSelection: Maybe Int
+    vehicleType: Maybe Text # parking: the vehicle type the category holds
   beamFields:
     remainingActions: {}
   sqlType:

@@ -1094,16 +1094,20 @@ pickSlabBy threshold value slabs = do
     slab : _ -> slab
     [] -> NE.head sorted
 
--- | The run's passengers for the driver's ride response: those of a shared-route run assigned or under way, when the
--- caller wants them (the active rides, not the history list). A passenger's number goes to the app, which dials it
--- directly, under the city's calling option and the rider's own choice to share it (the rider app's setting, as for
--- an ordinary ride's rider, 'mayDialDirectly'); otherwise the number stays on this side for the masked call
--- (Domain.Action.UI.Call, the ordinary customer call with the seat's booking id).
+-- | The run's passengers for the driver's ride response: those of a shared-route run assigned, under way or completed,
+-- when the caller wants them (the active rides and one ride by id, not the history list). A completed run's passengers
+-- let the app compare the driver's last run of a route with today's at ride start; they come without numbers, as
+-- nobody is called after the ride. A passenger's number goes to the app, which dials it directly, under the city's
+-- calling option and the rider's own choice to share it (the rider app's setting, as for an ordinary ride's rider,
+-- 'mayDialDirectly'); otherwise the number stays on this side for the masked call (Domain.Action.UI.Call, the ordinary
+-- customer call with the seat's booking id).
 runPassengersFor :: Bool -> DTConf.CallingOption -> DRide.Ride -> DRB.Booking -> Flow (Maybe [CallBAPInternal.SharedRunPassenger])
 runPassengersFor wanted callingOption ride booking
   | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status `elem` [DRide.UPCOMING, DRide.NEW, DRide.INPROGRESS] = Just . map numberIfShared <$> fetchSharedRunPassengers ride.id
+  | wanted && DTC.isSharedRouteTrip booking.tripCategory && ride.status == DRide.COMPLETED = Just . map withoutNumber <$> fetchSharedRunPassengers ride.id
   | otherwise = pure Nothing
   where
+    withoutNumber CallBAPInternal.SharedRunPassenger {..} = CallBAPInternal.SharedRunPassenger {mobileNumber = Nothing, mobileCountryCode = Nothing, ..}
     -- a run has no booking-time consent snapshot of its own: each seat's consent stands in for both
     dialsDirectly consent = mayDialDirectly callingOption consent consent
     -- rebuilt rather than updated: the field names are shared with OneShotDriverDetails

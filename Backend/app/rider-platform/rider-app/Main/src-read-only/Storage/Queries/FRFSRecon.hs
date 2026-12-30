@@ -31,7 +31,8 @@ findAllByFrfsTicketBookingId frfsTicketBookingId = do findAllWithKV [Se.Is Beam.
 updateStatusByTicketBookingId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Domain.Types.FRFSTicketStatus.FRFSTicketStatus ->
-  (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
+  Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking ->
+  m ()
 updateStatusByTicketBookingId ticketStatus frfsTicketBookingId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.ticketStatus ticketStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.frfsTicketBookingId $ Se.Eq (Kernel.Types.Id.getId frfsTicketBookingId)]
@@ -39,7 +40,9 @@ updateStatusByTicketBookingId ticketStatus frfsTicketBookingId = do
 updateTOrderValueAndSettlementAmountById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Common.Price ->
-  (Kernel.Types.Common.Price -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ()))
+  Kernel.Types.Common.Price ->
+  Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking ->
+  m ()
 updateTOrderValueAndSettlementAmountById settlementAmount totalOrderValue frfsTicketBookingId = do
   _now <- getCurrentTime
   updateWithKV

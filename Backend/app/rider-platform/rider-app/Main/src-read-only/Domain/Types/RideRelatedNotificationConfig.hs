@@ -7,6 +7,7 @@ import Data.Aeson
 import qualified Domain.Types.BookingStatus
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
+import qualified Domain.Types.Trip
 import Kernel.Prelude
 import qualified Kernel.Types.Id
 import qualified Tools.Beam.UtilsTH
@@ -22,6 +23,7 @@ data RideRelatedNotificationConfig = RideRelatedNotificationConfig
     onScheduledBooking :: Kernel.Prelude.Bool,
     timeDiff :: Kernel.Prelude.NominalDiffTime,
     timeDiffEvent :: Domain.Types.RideRelatedNotificationConfig.TimeDiffEvent,
+    tripCategory :: Kernel.Prelude.Maybe Domain.Types.Trip.TripCategory,
     createdAt :: Kernel.Prelude.UTCTime,
     updatedAt :: Kernel.Prelude.UTCTime
   }
@@ -45,6 +47,7 @@ data TimeDiffEvent
   | PICKUP_TIME
   | START_TIME
   | END_TIME
+  | PICKUP_ETA
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''EventTime)

@@ -159,14 +159,16 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
     DTC.OneWay DTC.OneWayOnDemandStaticOffer -> reallocateStaticOffer
     -- a dropped run is not re-offered through the on-demand path; the shared-run fallback job
     -- re-assigns it from the owned fleet or the curated board (module A)
-    -- a shared-route run its driver dropped before it left (or whose activation failed) is searched again on its one
+    -- a shared-route run its driver dropped (or whose activation failed) is searched again on its one
     -- booking (the single-booking static reallocation: the rider platform keeps every seat's booking and marks them
-    -- awaiting a driver); a cancel by ops or by the rider platform, or one after the run has left, ends the run
+    -- awaiting a driver); ops taking the driver off (unassign: ByMerchant with isForceReallocation) is the same as the
+    -- driver dropping it; a cancel by ops or by the rider platform ends the run
     DTC.SharedRoute _
-      | bookingCReason.source `elem` [SBCR.ByDriver, SBCR.ByApplication, SBCR.ByAllocator] -> reallocateSharedRun
+      | bookingCReason.source `elem` [SBCR.ByDriver, SBCR.ByApplication, SBCR.ByAllocator] || opsUnassign -> reallocateSharedRun
       | otherwise -> cancelRideTransactionForNonReallocation Nothing Nothing
     _ -> cancelRideTransactionForNonReallocation Nothing Nothing
   where
+    opsUnassign = bookingCReason.source == SBCR.ByMerchant && isForceReallocation
     reallocateDynamicOffer = do
       now <- getCurrentTime
       driverQuote <- QDQ.findById (Id booking.quoteId) >>= fromMaybeM (QuoteNotFound booking.quoteId)
@@ -190,16 +192,15 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
       mbSearchTry <- QST.findLastByRequestId quote.searchRequestId
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
-      -- another driver is looked for only while there is time to find one (the city's scheduled-ride buffer before the
-      -- run leaves); closer to departure the run ends and its riders are told at once
-      let timeToReoffer = transporterConfig.scheduleRideBufferTime `addUTCTime` now < booking.startTime
+      -- like any other booking, it is re-offered up to departure instead of ending, keeping its departure and staying
+      -- scheduled (createNewBookingAndQuote)
       case mbSearchTry of
-        Just searchTry | timeToReoffer -> performStaticOfferReallocation' True quote searchReq (Just searchTry) transporterConfig now
-        -- no search to repeat (the run was handed to its driver: a vehicle bound to the route, ops' driver), and the run
-        -- has not left: its driver dropping it is not a cancel. It is offered to the pool as a run still needing a driver,
-        -- and the rider platform is told it awaits one. Only the driver's own cancel does this; the application's and the
+        Just searchTry -> performStaticOfferReallocation' True quote searchReq (Just searchTry) transporterConfig now
+        -- no search to repeat (the run was handed to its driver: a vehicle bound to the route, ops' driver): its driver
+        -- dropping it is not a cancel. It is offered to the pool as a run still needing a driver, and the rider platform
+        -- is told it awaits one. Only the driver's own cancel (or ops' unassign) does this; the application's and the
         -- allocator's cancels end the run as before
-        Nothing | timeToReoffer && bookingCReason.source == SBCR.ByDriver -> performStaticOfferReallocation' True quote searchReq Nothing transporterConfig now
+        Nothing | bookingCReason.source == SBCR.ByDriver || opsUnassign -> performStaticOfferReallocation' True quote searchReq Nothing transporterConfig now
         _ -> cancelRideTransactionForNonReallocation Nothing Nothing
 
     reallocateStaticOffer = do
@@ -401,10 +402,13 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       quoteId <- generateGUID
       fareParamsId <- generateGUID
       searchRequestExpirationSeconds <- asks (.searchRequestExpirationSeconds)
-      let newIsScheduled = booking.isScheduled && transporterConfig.scheduleRideBufferTime `addUTCTime` now < searchReq.startTime
+      -- a shared-route run keeps its departure and stays a scheduled booking (ops assign its driver from Scheduled
+      -- Bookings and the shuttle console up to departure); any other booking near its start becomes an immediate one
+      let keepsSchedule = DTC.isSharedRouteTrip booking.tripCategory
+          newIsScheduled = booking.isScheduled && (keepsSchedule || transporterConfig.scheduleRideBufferTime `addUTCTime` now < searchReq.startTime)
           newFareParams = quote.fareParams{DFareParams.id = fareParamsId, DFareParams.updatedAt = now}
           newQuote = quote{DQuote.id = Id quoteId, DQuote.fareParams = newFareParams, DQuote.validTill = searchRequestExpirationSeconds `addUTCTime` now, DQuote.isScheduled = booking.isScheduled}
-          newBooking = booking{SRB.id = bookingId, SRB.quoteId = quoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = max now booking.startTime, SRB.createdAt = now, SRB.updatedAt = now}
+          newBooking = booking{SRB.id = bookingId, SRB.quoteId = quoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = if keepsSchedule then booking.startTime else max now booking.startTime, SRB.createdAt = now, SRB.updatedAt = now}
       return (newBooking, newQuote)
 
     createQuoteDetails ::

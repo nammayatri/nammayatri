@@ -41,7 +41,9 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 updateTicketPeopleUnitsAndAmountById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Types.Id.Id Domain.Types.TicketBookingPeopleCategory.TicketBookingPeopleCategory -> m ()))
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Types.Id.Id Domain.Types.TicketBookingPeopleCategory.TicketBookingPeopleCategory ->
+  m ()
 updateTicketPeopleUnitsAndAmountById numberOfUnitsCancelled amountToRefund id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.numberOfUnitsCancelled numberOfUnitsCancelled, Se.Set Beam.amountToRefund amountToRefund, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]

@@ -61,6 +61,8 @@ import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.BecknConfig as QBecknConfig
 import qualified Storage.CachedQueries.Merchant as QMerchant
 import System.Environment (lookupEnv)
+import qualified "lib-dashboard" Tools.Auth.Common as DashboardAuth
+import "lib-dashboard" Tools.Auth.RotatedToken (rotatedTokenMiddleware)
 import Tools.Beam.UtilsTH (HasSchemaName (..), currentSchemaName)
 import qualified Tools.Fields as Fields
 import Tools.HTTPManager (prepareCRISHttpManager)
@@ -173,4 +175,6 @@ runRiderApp' appCfg = do
       runFlowR flowRt' appEnv $ logInfo "CROSS_CLOUD_FORWARD_SECRET is not set: logins are served on this cloud, not routed"
     logForwardFailure <- CCP.throttledLogger (runFlowR flowRt' appEnv . logError)
     let forwardedClientIp = CCP.forwardedClientIpMiddleware forwardSigning logForwardFailure
-    runSettings settings $ timeoutMiddleware (forwardedClientIp (rateLimitMiddleware (App.run proxyManager forwardSigning (App.EnvR flowRt' appEnv))))
+    -- Hands a dashboard session token replaced during the request back in its response.
+    let rotatedToken = rotatedTokenMiddleware (runFlowR flowRt' appEnv . DashboardAuth.currentSuccessor)
+    runSettings settings $ timeoutMiddleware (forwardedClientIp (rateLimitMiddleware (rotatedToken (App.run proxyManager forwardSigning (App.EnvR flowRt' appEnv)))))

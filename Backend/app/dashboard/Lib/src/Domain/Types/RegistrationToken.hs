@@ -36,7 +36,21 @@ data RegistrationToken = RegistrationToken
     -- | A phone OTP opened this session.
     isOtpSession :: Bool,
     -- | The fleets this session works on. Nothing means all the person holds.
-    selectedFleetIds :: Maybe [Text]
+    selectedFleetIds :: Maybe [Text],
+    -- | Rotation replaces the token on this row and keeps everything else: the row is the login, from 'createdAt'.
+    previous :: Maybe PreviousToken
   }
   -- JSON only for the fleet scope cache ('Storage.CachedQueries.Auth'); never sent in a response.
   deriving (Generic, Show, FromJSON, ToJSON)
+
+-- | The token the current one replaced. Within the grace period it stands for the current token; presented after
+-- that, it ends the login.
+data PreviousToken = PreviousToken
+  { token :: Text,
+    rotatedAt :: UTCTime
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON)
+
+-- | When the row's current token was issued: at login, or at its last rotation.
+tokenIssuedAt :: RegistrationToken -> UTCTime
+tokenIssuedAt regToken = maybe regToken.createdAt (.rotatedAt) regToken.previous

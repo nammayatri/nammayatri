@@ -465,6 +465,7 @@ isRiderOnlyConfigType = \case
   CancellationReason -> True
   IntegratedBPPConfig -> True
   PassCategory -> True
+  DisplayTag -> True
   TranslationRider -> True
   IssueConfigRider -> True
   RiderChargePolicy -> True
@@ -1154,7 +1155,8 @@ data UpdateKaalBasedTagsJobReq = UpdateKaalBasedTagsJobReq
     batchDelayInSec :: Int,
     usersSet :: UsersSet,
     chakra :: Chakra,
-    startTime :: Maybe UTCTime
+    startTime :: Maybe UTCTime,
+    failedQueries :: Maybe [Text] -- queries that did not work in this run; tags whose rule uses one of them are not updated
   }
   deriving (Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -1164,7 +1166,8 @@ data UpdateKaalBasedTagsData = UpdateKaalBasedTagsData
     usersInBatch :: Int,
     maxBatches :: Int,
     batchDelayInSec :: Int,
-    startTime :: Maybe UTCTime
+    startTime :: Maybe UTCTime,
+    failedQueries :: Maybe [Text] -- queries that did not work in this run; tags whose rule uses one of them are not updated
   }
   deriving (Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -1206,8 +1209,8 @@ data KaalChakraJobData = KaalChakraJobData
 mkKaalChakraJobData :: RunKaalChakraJobReq -> Maybe UTCTime -> KaalChakraJobData
 mkKaalChakraJobData RunKaalChakraJobReq {..} startTime = KaalChakraJobData {..}
 
-mkUpdateTagDataFromKaalChakraJobData :: RunKaalChakraJobReq -> Id Event -> Maybe UTCTime -> UpdateKaalBasedTagsData
-mkUpdateTagDataFromKaalChakraJobData RunKaalChakraJobReq {..} eventId startTime = UpdateKaalBasedTagsData {..}
+mkUpdateTagDataFromKaalChakraJobData :: RunKaalChakraJobReq -> Id Event -> Maybe UTCTime -> Maybe [Text] -> UpdateKaalBasedTagsData
+mkUpdateTagDataFromKaalChakraJobData RunKaalChakraJobReq {..} eventId startTime failedQueries = UpdateKaalBasedTagsData {..}
 
 data KaalChakraAction = RUN | SCHEDULE UTCTime
   deriving (Show, Read, Generic, ToJSON, FromJSON, ToSchema)
@@ -1225,7 +1228,9 @@ data RunKaalChakraJobRes = RunKaalChakraJobRes
     chakraBatchState :: ChakraBatchState,
     failedQueryName :: Maybe Text,
     failureReason :: Maybe Text,
-    batchUsersCount :: Maybe Int
+    batchUsersCount :: Maybe Int,
+    skippedUsersCount :: Maybe Int, -- users whose tags could not be updated, although the batch went through
+    failedQueries :: Maybe [Text] -- queries given up on so far in this run, although the batch went through
   }
   deriving (Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 

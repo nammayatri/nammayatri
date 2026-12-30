@@ -24,6 +24,7 @@ data CreateFavouriteBusReq = CreateFavouriteBusReq
 data FavouriteBusAPIEntity = FavouriteBusAPIEntity
   { fromStopCode :: Data.Text.Text,
     notifyOnce :: Kernel.Prelude.Bool,
+    notifyOnceDate :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     reminderTime :: Data.Text.Text,
     reminderWindowMins :: Kernel.Prelude.Int,
     riderGeoHash :: Kernel.Prelude.Maybe Data.Text.Text,
