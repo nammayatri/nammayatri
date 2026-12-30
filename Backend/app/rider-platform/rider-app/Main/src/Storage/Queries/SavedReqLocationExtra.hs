@@ -1,5 +1,6 @@
 module Storage.Queries.SavedReqLocationExtra where
 
+import BecknV2.FRFS.Enums (ServiceTierType)
 import Database.Beam.Postgres (Postgres)
 import Domain.Types.Person (Person)
 import Domain.Types.SavedReqLocation
@@ -51,10 +52,10 @@ updateFromStopCode locId stopCode stopLat stopLon now =
     [Se.Set BeamSRL.fromStopCode (Just stopCode), Se.Set BeamSRL.lat stopLat, Se.Set BeamSRL.lon stopLon, Se.Set BeamSRL.updatedAt now]
     [Se.Is BeamSRL.id $ Se.Eq (getId locId)]
 
-updateFavouriteBusDetails :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> Text -> Double -> Double -> Text -> [Int] -> Maybe Int -> Bool -> Maybe UTCTime -> Int -> UTCTime -> m ()
-updateFavouriteBusDetails locId stopCode stopLat stopLon reminderTime days windowMins once onceDate version now =
+updateFavouriteBusDetails :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> Text -> Double -> Double -> Text -> [Int] -> Maybe Int -> Bool -> Maybe UTCTime -> Maybe [ServiceTierType] -> Int -> UTCTime -> m ()
+updateFavouriteBusDetails locId stopCode stopLat stopLon reminderTime days windowMins once onceDate serviceTiers version now =
   updateWithKV
-    [Se.Set BeamSRL.fromStopCode (Just stopCode), Se.Set BeamSRL.lat stopLat, Se.Set BeamSRL.lon stopLon, Se.Set BeamSRL.reminderTime (Just reminderTime), Se.Set BeamSRL.recurrenceRuleDays (Just days), Se.Set BeamSRL.reminderWindowMins windowMins, Se.Set BeamSRL.notifyOnce (Just once), Se.Set BeamSRL.notifyOnceDate onceDate, Se.Set BeamSRL.reminderScheduleVersion (Just version), Se.Set BeamSRL.updatedAt now]
+    [Se.Set BeamSRL.fromStopCode (Just stopCode), Se.Set BeamSRL.lat stopLat, Se.Set BeamSRL.lon stopLon, Se.Set BeamSRL.reminderTime (Just reminderTime), Se.Set BeamSRL.recurrenceRuleDays (Just days), Se.Set BeamSRL.reminderWindowMins windowMins, Se.Set BeamSRL.notifyOnce (Just once), Se.Set BeamSRL.notifyOnceDate onceDate, Se.Set BeamSRL.reminderServiceTiers serviceTiers, Se.Set BeamSRL.reminderScheduleVersion (Just version), Se.Set BeamSRL.updatedAt now]
     [Se.Is BeamSRL.id $ Se.Eq (getId locId)]
 
 updateRiderGeoHash :: (MonadFlow m, EsqDBFlow m r) => Id SavedReqLocation -> Text -> UTCTime -> m ()

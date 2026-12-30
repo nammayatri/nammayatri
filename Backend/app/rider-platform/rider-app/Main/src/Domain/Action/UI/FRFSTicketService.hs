@@ -224,7 +224,8 @@ getFrfsRoutes (_personId, _mId) mbEndStationCode mbPlatformType mbStartStationCo
                         stops = stops,
                         timeBounds = Just routeInfo.route.timeBounds,
                         waypoints = Nothing,
-                        integratedBppConfigId = integratedBPPConfig.id
+                        integratedBppConfigId = integratedBPPConfig.id,
+                        availableServiceTiers = Nothing
                       }
             )
             routesInfo
@@ -232,7 +233,7 @@ getFrfsRoutes (_personId, _mId) mbEndStationCode mbPlatformType mbStartStationCo
         routes <- OTPRest.getRoutesByVehicleType integratedBPPConfig _vehicleType
         return $
           map
-            ( \Route.Route {..} -> FRFSTicketService.FRFSRouteAPI {totalStops = Nothing, stops = Nothing, waypoints = Nothing, timeBounds = Nothing, integratedBppConfigId = integratedBPPConfig.id, ..}
+            ( \Route.Route {..} -> FRFSTicketService.FRFSRouteAPI {totalStops = Nothing, stops = Nothing, waypoints = Nothing, timeBounds = Nothing, integratedBppConfigId = integratedBPPConfig.id, availableServiceTiers = Nothing, ..}
             )
             routes
   where
@@ -278,7 +279,8 @@ toFRFSRouteAPI integratedBPPConfig routeInfo =
           stops = stops,
           timeBounds = Just routeInfo.route.timeBounds,
           waypoints = Nothing,
-          integratedBppConfigId = integratedBPPConfig.id
+          integratedBppConfigId = integratedBPPConfig.id,
+          availableServiceTiers = Nothing
         }
 
 getFrfsRoutesV2 ::
@@ -332,7 +334,7 @@ getFrfsRoutesV2 (_personId, _mId) mbEndStationCode mbPlatformType mbServiceTier 
                 FRFSTicketService.FRFSJourneyRouteAPI
                   { legs =
                       [ FRFSTicketService.FRFSRouteLegAPI
-                          { legRoute = FRFSTicketService.FRFSRouteAPI {totalStops = Nothing, stops = Nothing, waypoints = Nothing, timeBounds = Nothing, integratedBppConfigId = integratedBPPConfig.id, ..},
+                          { legRoute = FRFSTicketService.FRFSRouteAPI {totalStops = Nothing, stops = Nothing, waypoints = Nothing, timeBounds = Nothing, integratedBppConfigId = integratedBPPConfig.id, availableServiceTiers = Nothing, ..},
                             interchangeStopCode = Nothing,
                             serviceTierType,
                             applicableServiceTypes
@@ -402,6 +404,22 @@ data StationResult = StationResult
 
 instance HasCoordinates StationResult where
   getCoordinates stop = LatLong (stop.lat) (stop.lon)
+
+-- | The tiers GIMS has seen on the route lately, else its fixed one. Recent history, so a listed tier may have no bus now.
+routeServiceTiers ::
+  Id DMOC.MerchantOperatingCity ->
+  DIBC.IntegratedBPPConfig ->
+  Route.Route ->
+  Environment.Flow (Maybe [API.Types.UI.FRFSTicketService.FRFSServiceTierAPI])
+routeServiceTiers merchantOperatingCityId integratedBPPConfig route = do
+  let tiers = case nub (fromMaybe [] route.applicableServiceTypes) of
+        [] -> maybeToList route.serviceTierType
+        applicable -> applicable
+  if null tiers
+    then pure Nothing
+    else do
+      names <- map (\t -> (t._type, t.shortName)) <$> CQFRFSVehicleServiceTier.findAllByMerchantOperatingCityIdAndIntegratedBPPConfigId merchantOperatingCityId integratedBPPConfig.id
+      pure . Just $ map (\tier -> FRFSTicketService.FRFSServiceTierAPI {serviceTierType = tier, name = lookup tier names}) tiers
 
 getFrfsRoute ::
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -487,6 +505,7 @@ getFrfsRoute (_personId, _mId) routeCode mbIntegratedBPPConfigId _platformType _
 
   let polylineWaypoints = route.polyline <&> decode <&> fmap (\point -> LatLong {lat = point.latitude, lon = point.longitude})
       (stations, waypoints') = (map snd stops, polylineWaypoints)
+  availableServiceTiers <- routeServiceTiers merchantOpCity.id integratedBPPConfig route
   return $
     FRFSTicketService.FRFSRouteAPI
       { code = route.code,
@@ -498,7 +517,8 @@ getFrfsRoute (_personId, _mId) routeCode mbIntegratedBPPConfigId _platformType _
         stops = Just stations,
         timeBounds = Just route.timeBounds,
         waypoints = waypoints',
-        integratedBppConfigId = integratedBPPConfig.id
+        integratedBppConfigId = integratedBPPConfig.id,
+        availableServiceTiers
       }
   where
     secondsToTimeOfDay' :: Int -> TimeOfDay
@@ -1795,7 +1815,8 @@ getFrfsAutocomplete (_, mId) mbInput mbLimit mbOffset _platformType opCity origi
                           totalStops = Nothing,
                           stops = Nothing,
                           waypoints = Nothing,
-                          integratedBppConfigId = integratedBPPConfig.id
+                          integratedBppConfigId = integratedBPPConfig.id,
+                          availableServiceTiers = Nothing
                         }
                   )
                   serviceableRoutes
