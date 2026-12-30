@@ -245,6 +245,7 @@ sendRefund booking ride refundRequest retry = do
       QRefundRequest.updateRefundStatus DRefundRequest.FAILED refundRequest.id
       QRide.updateRefundRequestStatus (Just DRefundRequest.FAILED) ride.id
       let failed = refundRequest {DRefundRequest.status = DRefundRequest.FAILED}
+      Refund.tellBppFailed failed ride
       Notify.notifyRefunds failed
       pure Common.RefundRequestRespondResp {status = DRefundRequest.FAILED, refundStatus = Nothing, errorCode = Nothing}
     Right _ -> respondWith refundRequest
