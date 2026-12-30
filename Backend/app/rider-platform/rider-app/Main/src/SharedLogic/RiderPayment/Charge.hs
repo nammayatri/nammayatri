@@ -129,6 +129,7 @@ import Lib.Finance.Error.Types (FinanceError)
 import Lib.Finance.FinanceM (AccountRole (..), FinanceCtx (..), runFinance)
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
 import qualified Lib.Finance.Storage.Queries.Transfer as QT
+import qualified Lib.Finance.Storage.Queries.TransferExtra as QTE
 import Lib.Finance.Transfer.Outbound (OutboundAccrual (..), OutboundSpec (..), initiateTransferOutWithAccrual)
 import Lib.Finance.Transfer.Rail
 import qualified Lib.Payment.Domain.Action as DPayment
@@ -922,7 +923,7 @@ refundRail :: (RefundFlow m r c) => DRB.Booking -> DRefundRequest.RefundRequest 
 refundRail booking req order route retry amount =
   TransferRail
     { railKey = DT.JUSPAY_REFUND,
-      submit = \_ -> do
+      submit = \submission -> do
         let gwReq =
               DPayment.RefundPaymentServiceReq
                 { orderId = order.id,
@@ -949,13 +950,17 @@ refundRail booking req order route retry amount =
           Right (Just resp) -> do
             QRefundRequest.updateRefundIdAndStatus (Just (Id resp.refundId)) DRefundRequest.APPROVED req.id
             attempt <- HQRefunds.findById (Id resp.refundId)
-            pure $ case attempt of
+            case attempt of
               Just a
-                | Refund.unknownRefundOutcome a -> RailAmbiguous ("gateway call failed without an id: " <> show resp.errorCode)
+                | Refund.unknownRefundOutcome a -> do
+                  -- the gateway's late answer finds a charge refund's transfer by the attempt's id
+                  when (submission.referenceType == Refund.chargeRefundRefType) $
+                    QTE.stampSubmissionById (Just resp.refundId) 1 submission.transferId
+                  pure $ RailAmbiguous ("gateway call failed without an id: " <> show resp.errorCode)
                 -- the payment library records a decline as a FAILURE attempt and returns it: nothing was sent
                 | a.status == Payment.REFUND_FAILURE && a.isApiCallSuccess == Just False ->
-                  RailRejected ("gateway refused the refund: " <> fromMaybe (show resp.errorCode) (a.errorMessage <|> a.errorCode))
-              _ -> RailAccepted {railOrderId = resp.refundId, railStatus = show resp.status},
+                  pure $ RailRejected ("gateway refused the refund: " <> fromMaybe (show resp.errorCode) (a.errorMessage <|> a.errorCode))
+              _ -> pure RailAccepted {railOrderId = resp.refundId, railStatus = show resp.status},
       pollStatus = \t -> case t.railOrderId of
         Nothing -> pure Nothing
         Just refundId -> fmap (\(r :: Fields.Refunds) -> show r.status) <$> HQRefunds.findById (Id refundId),
