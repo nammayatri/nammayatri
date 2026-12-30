@@ -544,7 +544,9 @@ data OfferDiscountReq = OfferDiscountReq
     tripEndLocation :: Maybe Maps.LatLong,
     -- | With these, also the offer's fare split texts in that language; the booking is then found by its search.
     language :: Maybe KET.Language,
-    transactionId :: Maybe Text
+    transactionId :: Maybe Text,
+    -- | Lets the rider find the offer before it has created a one-shot booking.
+    offerId :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON)
 
@@ -620,7 +622,8 @@ refreshOfferDiscountWithTerms mbTripEndLocation booking currentDiscount mbNewSer
               serviceTier = if serviceTierChanged then mbNewServiceTier else Nothing,
               tripEndLocation = mbTripEndLocation,
               language = Nothing,
-              transactionId = Nothing
+              transactionId = Nothing,
+              offerId = Nothing
             }
     result <- withTryCatch "refreshOfferDiscount" $ getOfferDiscount appBackendBapInternal.apiKey appBackendBapInternal.url booking.id.getId reqBody
     case result of
@@ -660,7 +663,7 @@ getOfferFareSplitTexts booking language = do
     Just texts -> pure (Just texts)
     Nothing -> do
       appBackendBapInternal <- asks (.appBackendBapInternal)
-      let textsOnly = OfferDiscountReq {fareAmount = Nothing, fareBreakups = Nothing, serviceTier = Nothing, tripEndLocation = Nothing, language = Just language, transactionId = Just booking.transactionId}
+      let textsOnly = OfferDiscountReq {fareAmount = Nothing, fareBreakups = Nothing, serviceTier = Nothing, tripEndLocation = Nothing, language = Just language, transactionId = Just booking.transactionId, offerId = booking.selectedOfferId}
       result <- withTryCatch "getOfferFareSplitTexts" $ getOfferDiscount appBackendBapInternal.apiKey appBackendBapInternal.url booking.id.getId textsOnly
       case (.fareSplitTexts) <$> result of
         Right (Just texts) -> Redis.setExp cacheKey texts 300 >> pure (Just texts)

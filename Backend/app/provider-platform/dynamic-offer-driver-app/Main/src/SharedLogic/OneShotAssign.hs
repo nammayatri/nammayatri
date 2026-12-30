@@ -26,7 +26,7 @@ module SharedLogic.OneShotAssign
   )
 where
 
-import BecknV2.OnDemand.Settlement (offerDiscountForEstimate, offerIncludedChargesForEstimate, offerRedemptionMethodForEstimate)
+import BecknV2.OnDemand.Settlement (offerDiscountForEstimate, offerIdForEstimate, offerIncludedChargesForEstimate, offerRedemptionMethodForEstimate)
 import qualified Data.Text as T
 import qualified Domain.Action.Beckn.Init as DInit
 import qualified Domain.Action.UI.Person as SP
@@ -119,6 +119,7 @@ oneShotAssign OneShotAssignReq {..} = do
               discountAmount = offerDiscountForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
               fixedPriceIncludedCharges = offerIncludedChargesForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
               fixedPriceRedemptionMethod = readMaybe . T.unpack =<< offerRedemptionMethodForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
+              selectedOfferId = offerIdForEstimate driverQuote.estimateId.getId searchTry.estimateOfferDiscounts,
               paymentChargeDetails = searchTry.paymentChargeDetails,
               paymentStatus = Nothing, -- no init on this path; NOT_PAID until confirm / update says otherwise
               initialStatus = DRB.TRIP_ASSIGNED,
