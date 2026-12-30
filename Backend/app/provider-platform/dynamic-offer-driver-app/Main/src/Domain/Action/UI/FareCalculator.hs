@@ -174,6 +174,15 @@ withFetchedRoute mbDistance mbDuration = \case
   Just (d, t, r) -> (mbDistance <|> d, mbDuration <|> t, r)
   Nothing -> (mbDistance, mbDuration, Nothing)
 
+-- | Search's rule for tolls that bar vehicles (Search.selectFarePolicy): autos (incl.
+-- Auto Plus) and bikes are dropped when a toll on the route says they are not allowed.
+searchTollRouteAllows :: Maybe Bool -> Maybe Bool -> DVST.ServiceTierType -> Bool
+searchTollRouteAllows mbIsAutoRickshawAllowed mbIsTwoWheelerAllowed = \case
+  DVST.AUTO_RICKSHAW -> fromMaybe True mbIsAutoRickshawAllowed
+  DVST.AUTO_PLUS -> fromMaybe True mbIsAutoRickshawAllowed
+  DVST.BIKE -> fromMaybe True mbIsTwoWheelerAllowed
+  _ -> True
+
 -- | Absent and false both mean priced exactly as before 'mbPriceLikeSearch' existed.
 priceLikeSearchAsked :: Maybe Bool -> Bool
 priceLikeSearchAsked = (== Just True)
@@ -188,13 +197,16 @@ data SearchlessInputs = SearchlessInputs
     mbPricingLogicVersion :: Maybe Int,
     -- | the spikes live now, as a new search would apply them (experiments stay control).
     -- Nothing: no adjustments.
-    mbSpikePins :: Maybe [SFA.PinnedFareAdjustment]
+    mbSpikePins :: Maybe [SFA.PinnedFareAdjustment],
+    -- | drop the tiers a toll on the route bars, as a search does ('searchTollRouteAllows').
+    -- False: the old check, which lets every tier through.
+    searchTollRule :: Bool
   }
 
 -- | For recomputing a ride's fare (meter rides, price breakup): no traffic-free duration,
 -- no pricing-logic version (static congestion charge), no spikes.
 noSearchlessInputs :: SearchlessInputs
-noSearchlessInputs = SearchlessInputs {mbStaticDuration = Nothing, mbPricingLogicVersion = Nothing, mbSpikePins = Nothing}
+noSearchlessInputs = SearchlessInputs {mbStaticDuration = Nothing, mbPricingLogicVersion = Nothing, mbSpikePins = Nothing, searchTollRule = False}
 
 -- | Writes no search, estimate or pin. The spikes come from the city's active-adjustment
 -- cache, the same read a search makes: on a cache miss that read also marks spikes whose
@@ -209,7 +221,8 @@ resolveSearchlessInputs merchantOpCityId timeDiffFromUtc mbDuration mbRoute = do
     SearchlessInputs
       { mbStaticDuration = trafficFreeDuration mbDuration ((.duration) =<< mbRoute) ((.staticDuration) =<< mbRoute),
         mbPricingLogicVersion = mbVersion,
-        mbSpikePins = Just spikePins
+        mbSpikePins = Just spikePins,
+        searchTollRule = True
       }
 
 -- | The traffic-free duration to price ATC on. ATC charges @estimated - static@, so this
@@ -266,8 +279,10 @@ calculateFareUtil merchantId merchanOperatingCityId mbDropLatLong pickupLatlong 
     selectFarePolicy distance' duration' mbIsAutoRickshawAllowed' mbIsTwoWheelerAllowed' =
       filter (\farePolicy -> isValid farePolicy mbVehicleServiceTier)
       where
-        isValid farePolicy (Just vehicleServiceTier) = farePolicy.vehicleServiceTier == vehicleServiceTier && checkDistanceBounds farePolicy && checkExtendUpto farePolicy && (autosAllowedOnTollRoute farePolicy || bikesAllowedOnTollRoute farePolicy)
-        isValid farePolicy Nothing = checkDistanceBounds farePolicy && checkExtendUpto farePolicy && (autosAllowedOnTollRoute farePolicy || bikesAllowedOnTollRoute farePolicy)
+        isValid farePolicy (Just vehicleServiceTier) = farePolicy.vehicleServiceTier == vehicleServiceTier && searchTollOk farePolicy && checkDistanceBounds farePolicy && checkExtendUpto farePolicy && (autosAllowedOnTollRoute farePolicy || bikesAllowedOnTollRoute farePolicy)
+        isValid farePolicy Nothing = searchTollOk farePolicy && checkDistanceBounds farePolicy && checkExtendUpto farePolicy && (autosAllowedOnTollRoute farePolicy || bikesAllowedOnTollRoute farePolicy)
+        -- only when pricing like a search; otherwise unchanged (the old check below lets every tier through)
+        searchTollOk farePolicy = not inputs.searchTollRule || searchTollRouteAllows mbIsAutoRickshawAllowed' mbIsTwoWheelerAllowed' farePolicy.vehicleServiceTier
         autosAllowedOnTollRoute farePolicy = if farePolicy.vehicleServiceTier == DVST.AUTO_RICKSHAW then fromMaybe True mbIsAutoRickshawAllowed' else True
         bikesAllowedOnTollRoute farePolicy = if farePolicy.vehicleServiceTier == DVST.BIKE then fromMaybe True mbIsTwoWheelerAllowed' else True
         checkDistanceBounds farePolicy = maybe True checkBounds farePolicy.allowedTripDistanceBounds

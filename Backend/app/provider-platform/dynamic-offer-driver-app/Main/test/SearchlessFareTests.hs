@@ -9,7 +9,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Time (UTCTime, addUTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import "dynamic-offer-driver-app" Domain.Action.UI.FareCalculator (CalculateFareReq (..), RouteLookup (..), SearchlessInputs (..), candidateTripCategories, noSearchlessInputs, priceLikeSearchAsked, routeLookup, trafficFreeDuration, withFetchedRoute)
+import "dynamic-offer-driver-app" Domain.Action.UI.FareCalculator (CalculateFareReq (..), RouteLookup (..), SearchlessInputs (..), candidateTripCategories, noSearchlessInputs, priceLikeSearchAsked, routeLookup, searchTollRouteAllows, trafficFreeDuration, withFetchedRoute)
 import qualified "beckn-spec" Domain.Types as DTC
 import "dynamic-offer-driver-app" Domain.Types.Common (ServiceTierType (..))
 import "dynamic-offer-driver-app" Domain.Types.FareAdjustment (FareAdjustment (..), FareAdjustmentMode (..), FareAdjustmentStatus (..))
@@ -21,7 +21,7 @@ import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 import Prelude hiding (id)
 
 tests :: TestTree
-tests = testGroup "searchless fare" [spikeTests, trafficFreeTests, negativeScaleTests, requestTests, routeLookupTests, fetchedRouteTests, categoryTests]
+tests = testGroup "searchless fare" [spikeTests, trafficFreeTests, negativeScaleTests, requestTests, routeLookupTests, fetchedRouteTests, tollRuleTests, categoryTests]
 
 spikeTests :: TestTree
 spikeTests =
@@ -139,7 +139,7 @@ requestTests =
       testCase "mbPriceLikeSearch true is read" $
         fmap (.mbPriceLikeSearch) (A.decode bodyPriceLikeSearch :: Maybe CalculateFareReq) @?= Just (Just True),
       testCase "ride recomputes carry no pricing-logic version, no spikes, no traffic-free duration" $
-        (noSearchlessInputs.mbPricingLogicVersion, fmap length noSearchlessInputs.mbSpikePins, noSearchlessInputs.mbStaticDuration) @?= (Nothing, Nothing, Nothing)
+        (noSearchlessInputs.mbPricingLogicVersion, fmap length noSearchlessInputs.mbSpikePins, noSearchlessInputs.mbStaticDuration, noSearchlessInputs.searchTollRule) @?= (Nothing, Nothing, Nothing, False)
     ]
   where
     body = "{\"pickupLatLong\":{\"lat\":12.97,\"lon\":77.59},\"dropLatLong\":{\"lat\":12.99,\"lon\":77.62},\"mbDistance\":4458,\"mbDuration\":535,\"mbTripCategory\":null}"
@@ -188,6 +188,21 @@ fetchedRouteTests =
   where
     dist = Just (Meters 4458)
     dur = Just (Seconds 535)
+
+-- | Tolls that bar vehicles, as a search applies them when pricing like a search.
+tollRuleTests :: TestTree
+tollRuleTests =
+  testGroup
+    "toll route rule"
+    [ testCase "autos and Auto Plus are dropped when the toll bars autos" $
+        map (searchTollRouteAllows (Just False) Nothing) [AUTO_RICKSHAW, AUTO_PLUS] @?= [False, False],
+      testCase "bikes are dropped when the toll bars two-wheelers" $
+        searchTollRouteAllows Nothing (Just False) BIKE @?= False,
+      testCase "a bar on autos leaves bikes and cabs alone" $
+        map (searchTollRouteAllows (Just False) Nothing) [BIKE, SEDAN] @?= [True, True],
+      testCase "no toll information: every tier allowed" $
+        map (searchTollRouteAllows Nothing Nothing) [AUTO_RICKSHAW, AUTO_PLUS, BIKE, SEDAN] @?= replicate 4 True
+    ]
 
 -- | The trip categories one request prices; all of them share one resolved SearchlessInputs
 -- (one pricing-logic version, one set of spikes), built once by resolveSearchlessInputs.
