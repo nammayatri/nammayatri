@@ -31,6 +31,7 @@ DriverGovtScheme:
   constraints:
     id: PrimaryKey
     driverId: SecondaryKey
+    uanNumberHash: "!SecondaryKey" # forcing: findAllByUanHash in DriverGovtSchemeExtra reads by it
 
   beamFields:
     pranNumber:
@@ -84,6 +85,9 @@ DriverGovtScheme:
     deleteByDriverId:
       kvFunction: deleteWithKV
       where: driverId
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
 
   excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]
 

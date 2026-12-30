@@ -30,6 +30,7 @@ import qualified Kernel.External.Payout.Stripe.Config as Fields
 import qualified Kernel.External.Plasma as Plasma
 import qualified Kernel.External.SMS.Interface as Sms
 import qualified Kernel.External.Settlement.Types as Fields
+import qualified Kernel.External.SocialSecurity.Types as SocialSecurity
 import Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Tokenize as Tokenize
 import qualified Kernel.External.Verification.Interface as Verification
@@ -148,6 +149,7 @@ getConfigJSON = \case
   Domain.LiwipStoreServiceConfig liwipCfg -> toJSON liwipCfg
   Domain.SAPServiceConfig sapCfg -> toJSON sapCfg
   Domain.SettlementServiceConfig settlementCfg -> toJSON settlementCfg
+  Domain.SocialSecurityServiceConfig eshramCfg -> toJSON eshramCfg
   Domain.GSTEInvoiceServiceConfig eInvCfg -> case eInvCfg of
     GSTEInvoice.CharteredInfoEInvoiceConfig cfg -> toJSON cfg
     GSTEInvoice.DigiGSTEInvoiceConfig cfg -> toJSON cfg
@@ -256,6 +258,7 @@ getServiceName = \case
   Domain.LiwipStoreServiceConfig _ -> Domain.LiwipStoreService Domain.LiwipStore
   Domain.SAPServiceConfig _ -> Domain.SAPService Domain.Journal
   Domain.SettlementServiceConfig settlementCfg -> Domain.SettlementService settlementCfg.settlementService
+  Domain.SocialSecurityServiceConfig _ -> Domain.SocialSecurityService SocialSecurity.EShram
   Domain.GSTEInvoiceServiceConfig eInvCfg -> case eInvCfg of
     GSTEInvoice.CharteredInfoEInvoiceConfig _ -> Domain.GSTEInvoiceService GSTEInvoice.CharteredInfo
     GSTEInvoice.DigiGSTEInvoiceConfig _ -> Domain.GSTEInvoiceService GSTEInvoice.DigiGST
@@ -378,6 +381,7 @@ mkServiceConfig configJSON serviceName = either (\err -> throwError $ InternalEr
               <> show svc
               <> ")"
       Left err -> Left err
+  Domain.SocialSecurityService SocialSecurity.EShram -> Domain.SocialSecurityServiceConfig <$> eitherValue configJSON
   Domain.GSTEInvoiceService GSTEInvoice.CharteredInfo -> Domain.GSTEInvoiceServiceConfig . GSTEInvoice.CharteredInfoEInvoiceConfig <$> eitherValue configJSON
   Domain.GSTEInvoiceService GSTEInvoice.DigiGST -> Domain.GSTEInvoiceServiceConfig . GSTEInvoice.DigiGSTEInvoiceConfig <$> eitherValue configJSON
   Domain.AirportReachargeService paymentServiceName -> Domain.AirportReachargeServiceConfig <$> mkPaymentServiceConfig configJSON paymentServiceName

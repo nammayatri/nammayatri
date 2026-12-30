@@ -40,6 +40,7 @@ import qualified API.Action.UI.DriverRideRequestStats as DriverRideRequestStats
 import qualified API.Action.UI.DriverSafetySettings as DriverSafetySettings
 import qualified API.Action.UI.DriverTag as DriverTag
 import qualified API.Action.UI.DriverWallet as DriverWallet
+import qualified API.Action.UI.EShram as EShram
 import qualified API.Action.UI.EditBooking as EditBooking
 import qualified API.Action.UI.FRFSFleetOperator as FRFSFleetOperator
 import qualified API.Action.UI.Faq as Faq
@@ -200,6 +201,7 @@ type API =
            :<|> OH.API
            :<|> Operator.API
            :<|> DriverGovtScheme.API
+           :<|> EShram.API
            :<|> PickupInstructions.API
            :<|> CallFeedback.API
            :<|> Invoice.API
@@ -304,6 +306,7 @@ handler =
     :<|> OH.handler
     :<|> Operator.handler
     :<|> DriverGovtScheme.handler
+    :<|> EShram.handler
     :<|> PickupInstructions.handler
     :<|> CallFeedback.handler
     :<|> Invoice.handler

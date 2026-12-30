@@ -1,0 +1,57 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+
+# One attempt by a driver to get a UAN on eShram's site. The UAN itself is saved in driver_govt_scheme.
+EShramRegistration:
+  tableName: eshram_registration
+
+  types:
+    RegistrationStatus:
+      enum: "PENDING,REGISTERED,FAILED"
+    RegistrationFailureReason:
+      enum: "FAILED_AT_ESHRAM,UAN_LINKED_TO_ANOTHER_DRIVER"
+
+  fields:
+    id: Id EShramRegistration # sent to eShram as the session id, and returned in its signed result
+    driverId: Id Person
+    launchToken: Text # opens the launch page once, without a login
+    stateId: Text # sent to eShram as state, and returned with its result
+    launchedAt: Maybe UTCTime
+    status: RegistrationStatus
+    failureReason: Maybe RegistrationFailureReason
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    createdAt: UTCTime
+    updatedAt: UTCTime
+
+  constraints:
+    id: PrimaryKey
+    driverId: SecondaryKey
+    launchToken: SecondaryKey
+    stateId: SecondaryKey
+
+  queries:
+    findByLaunchToken:
+      kvFunction: findOneWithKV
+      where: launchToken
+    findByStateId:
+      kvFunction: findOneWithKV
+      where: stateId
+    updateLaunchedAt:
+      kvFunction: updateOneWithKV
+      params: [launchedAt]
+      where: id
+    updateResult:
+      kvFunction: updateOneWithKV
+      params: [status, failureReason]
+      where: id
+    deleteByDriverId:
+      kvFunction: deleteWithKV
+      where: driverId
+
+  extraOperations:
+    - EXTRA_QUERY_FILE
+
+  excludedFields: [merchantId, merchantOperatingCityId, createdAt, updatedAt]

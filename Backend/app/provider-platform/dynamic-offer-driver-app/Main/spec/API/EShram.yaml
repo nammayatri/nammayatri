@@ -1,0 +1,26 @@
+module: EShram
+
+types:
+  EShramInitiateRes:
+    launchUrl: "!Text"
+
+  EShramUanStatus:
+    enum: "NOT_STARTED,PENDING,REGISTERED,FAILED"
+
+  EShramStatusRes:
+    status: EShramUanStatus
+    uan: "Maybe !Text"
+    canRetry: Bool
+
+apis:
+  - POST: # Start a UAN registration; the app opens launchUrl in the browser
+      endpoint: /driver/eshram/initiate
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: EShramInitiateRes
+
+  - GET: # Where the driver's UAN registration stands, with the UAN once there is one
+      endpoint: /driver/eshram/status
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: EShramStatusRes

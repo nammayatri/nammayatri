@@ -24,6 +24,7 @@ import qualified API.DashboardFleetRegistration as DashboardFleetRegistration
 import qualified API.DashboardInternalAuth as DashboardInternalAuth
 import qualified API.DashboardLogin as DashboardLogin
 import qualified API.DirectDashboard as DirectDashboard
+import qualified API.EShramBrowser as EShramBrowser
 import qualified API.IGM as IGM
 import qualified API.Internal as Internal
 import qualified API.Internal.SyncSearch as InternalSyncSearch
@@ -70,6 +71,7 @@ type DriverOfferAPI =
     :<|> RSF.API
     :<|> ("internal" :> InternalSyncSearch.API)
     :<|> OnixBppWebhook.API
+    :<|> EShramBrowser.API
     :<|> SwaggerAPI
     :<|> OpenAPI
     :<|> Raw
@@ -193,6 +195,7 @@ driverOfferServer =
     :<|> RSF.handler
     :<|> InternalSyncSearch.handler
     :<|> OnixBppWebhook.handler
+    :<|> EShramBrowser.handler
     :<|> writeSwaggerHTMLFlow
     :<|> writeOpenAPIFlow
     :<|> serveDirectoryWebApp "swagger"

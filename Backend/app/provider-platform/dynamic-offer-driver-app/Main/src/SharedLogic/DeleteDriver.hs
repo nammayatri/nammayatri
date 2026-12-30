@@ -50,6 +50,7 @@ import qualified Storage.Queries.DriverRCAssociation as QRCAssociation
 import qualified Storage.Queries.DriverReferral as QDriverReferral
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.DriverUdyam as QDriverUdyam
+import qualified Storage.Queries.EShramRegistration as QEShramRegistration
 import qualified Storage.Queries.FleetDriverAssociation as QFleetDriverAssociation
 import qualified Storage.Queries.FleetOperatorAssociation as QFleetOperatorAssociation
 import qualified Storage.Queries.FleetOwnerInformation as QFleetOwnerInformation
@@ -147,6 +148,7 @@ deleteDriver merchantShortId reqDriverId = do
           SSocialLogin.deleteSocialIdentities person.id
           SUniqueFields.releaseAllUniqueFieldValues person.id.getId
           SGovtScheme.withDriverGovtSchemeLock person.id $ do
+            QEShramRegistration.deleteByDriverId person.id
             QDriverGovtScheme.deleteByDriverId person.id
             QPerson.deleteById person.id
           logTagInfo "deleteDriver : " (show reqDriverId)

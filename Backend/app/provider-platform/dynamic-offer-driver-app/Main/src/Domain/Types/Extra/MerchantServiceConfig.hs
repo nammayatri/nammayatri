@@ -33,6 +33,8 @@ import qualified Kernel.External.Plasma as Plasma
 import qualified Kernel.External.SAP.Interface as SAP
 import Kernel.External.SMS as Sms
 import qualified Kernel.External.Settlement.Types as Settlement
+import qualified Kernel.External.SocialSecurity.EShram.Types as EShram
+import qualified Kernel.External.SocialSecurity.Types as SocialSecurity
 import qualified Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Tokenize as Tokenize
 import qualified Kernel.External.Verification as Verification
@@ -81,6 +83,17 @@ data LiwipStoreCfg = LiwipStoreCfg
   deriving (Generic, Show)
   deriving anyclass (FromJSON, ToJSON)
 
+-- | eShram's own settings, and the two addresses of ours that its registration needs.
+data EShramCfg = EShramCfg
+  { eshram :: EShram.EShramConfig,
+    -- | Public address of this backend, which the launch link is built on.
+    launchBaseUrl :: Text,
+    -- | App link that brings the driver back from the result page.
+    appReturnUrl :: Text
+  }
+  deriving (Generic, Show)
+  deriving anyclass (FromJSON, ToJSON)
+
 data SAPProvider = Journal
   deriving stock (Eq, Ord, Show, Read, Generic)
   deriving anyclass (FromJSON, ToJSON)
@@ -125,6 +138,7 @@ data ServiceName
   | LiwipStoreService LiwipStoreProvider
   | SAPService SAPProvider
   | SettlementService Settlement.SettlementService
+  | SocialSecurityService SocialSecurity.SocialSecurityService
   | GSTEInvoiceService GSTEInvoice.GSTEInvoiceService
   | AirportReachargeService Payment.PaymentService
   | ChallanSearchService ChallanSearch.ChallanSearchService
@@ -170,6 +184,7 @@ instance Show ServiceName where
   show (LiwipStoreService s) = "LiwipStore_" <> show s
   show (SAPService s) = "SAP_" <> show s
   show (SettlementService s) = "Settlement_" <> show s
+  show (SocialSecurityService s) = "SocialSecurity_" <> show s
   show (GSTEInvoiceService s) = "GSTEInvoice_" <> show s
   show (AirportReachargeService s) = "AirportReacharge_" <> show s
   show (ChallanSearchService s) = "ChallanSearch_" <> show s
@@ -294,6 +309,10 @@ instance Read ServiceName where
                  | r1 <- stripPrefix "Settlement_" r,
                    (v1, r2) <- readsPrec (app_prec + 1) r1
                ]
+            ++ [ (SocialSecurityService v1, r2)
+                 | r1 <- stripPrefix "SocialSecurity_" r,
+                   (v1, r2) <- readsPrec (app_prec + 1) r1
+               ]
             ++ [ (GSTEInvoiceService v1, r2)
                  | r1 <- stripPrefix "GSTEInvoice_" r,
                    (v1, r2) <- readsPrec (app_prec + 1) r1
@@ -366,6 +385,7 @@ data ServiceConfigD (s :: UsageSafety)
   | LiwipStoreServiceConfig !LiwipStoreCfg
   | SAPServiceConfig !SAP.SAPServiceConfig
   | SettlementServiceConfig !Settlement.SettlementServiceConfig
+  | SocialSecurityServiceConfig !EShramCfg
   | GSTEInvoiceServiceConfig !GSTEInvoice.GSTEInvoiceConfig
   | AirportReachargeServiceConfig !PaymentServiceConfig
   | ChallanSearchServiceConfig !ChallanSearchInterface.ChallanSearchServiceConfig
