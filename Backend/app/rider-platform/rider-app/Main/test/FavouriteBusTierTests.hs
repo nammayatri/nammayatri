@@ -1,19 +1,21 @@
 {-# LANGUAGE PackageImports #-}
 
--- | The bus type filter of favourite bus reminders.
+-- | The bus type filter of favourite bus reminders, and when a one-time reminder is over.
 module FavouriteBusTierTests (tests) where
 
 import BecknV2.FRFS.Enums (ServiceTierType (..))
 import Data.Aeson (Result (..), Value (Object), fromJSON, toJSON)
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Map.Strict as Map
-import Data.Time (addUTCTime, getCurrentTime)
+import qualified Data.Text as T
+import Data.Time (addUTCTime, defaultTimeLocale, formatTime, getCurrentTime)
 import "mobility-core" Kernel.Prelude
 import "mobility-core" Kernel.Types.Id
 import "mobility-core" Kernel.Types.Version (DeviceType (..))
 import qualified "rider-app" SharedLogic.FavouriteBusCard as C
 import qualified "rider-app" SharedLogic.FavouriteBusLive.Plan as P
 import qualified "rider-app" SharedLogic.FavouriteBusLive.Types as L
+import qualified "rider-app" SharedLogic.FavouriteBusSchedule as S
 import Test.Tasty
 import Test.Tasty.HUnit
 
@@ -90,5 +92,14 @@ tests =
         let stored = case toJSON (rider now "a" [EXECUTIVE]) of
               Object fields -> Object (KM.delete "serviceTiers" fields)
               other -> other
-        L.cardGroup <$> fromJSON stored @?= Success ("S1", [])
+        L.cardGroup <$> fromJSON stored @?= Success ("S1", []),
+      testCase "a one-time reminder is over once its window closes" $ do
+        now <- getCurrentTime
+        -- Saved for a start 30 minutes ago, with a 60 minute window, in UTC.
+        let start = addUTCTime (-1800) now
+            reminderTime = T.pack (formatTime defaultTimeLocale "%H:%M" start)
+            over at = S.isOnceRunOver 0 at reminderTime 60 start
+        over now @?= False
+        over (addUTCTime 3600 now) @?= True
+        S.isOnceRunOver 0 now reminderTime 60 (addUTCTime 86400 start) @?= False
     ]
