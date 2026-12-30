@@ -452,6 +452,17 @@ def do_actions(actions, before_cfg):
     return None
 
 
+def firewall_problem():
+    """None when the engine's firewall is proved on, else why not (stack/engine-outgoing.sh, `state`)."""
+    script = os.path.join(STACK, 'engine-outgoing.sh')
+    if not os.path.exists(script):
+        return 'the engine\'s firewall: engine-outgoing.sh is not in this release'
+    r = run(f'{script} state', check=False, quiet=True)
+    if r.returncode == 0:
+        return None
+    return f'the engine\'s firewall is not proved on ({(r.stdout or r.stderr).strip()[:200]}): sudo {script} install'
+
+
 def checks(before_running, manifest):
     say('checks')
     failed = []
@@ -481,6 +492,11 @@ def checks(before_running, manifest):
     problem = key_overlay_problem()
     if problem:
         failed.append(problem)
+    problem = firewall_problem()
+    if problem:
+        failed.append(problem)
+    else:
+        ok('the engine\'s firewall is on')
     for f in failed:
         bad(f)
     return not failed

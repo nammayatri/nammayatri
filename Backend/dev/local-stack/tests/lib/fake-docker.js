@@ -13,6 +13,8 @@
 // and stdin to it. What it understands, and nothing more:
 //   docker inspect -f ... NAME                       -> "true"
 //   docker exec [-i] NAME psql -U u -d d [-v k=v]... [-X -q -A -t -At] [-F sep] (-c SQL | -f FILE | -f -)
+//        with neither, the SQL is read from stdin; --single-transaction is kept;
+//        a COPY ... FROM stdin block, as pg_dump writes it, becomes INSERTs
 //   docker cp FILE NAME:PATH       -> remembered; a later `psql -f PATH` reads it
 //   docker exec NAME redis-cli (--scan --pattern P | DEL k... | DBSIZE)
 //                                  -> an empty Redis, unless keys are put in `keys`;
@@ -29,10 +31,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+/** pg_dump's COPY blocks as INSERTs: PGlite has no stdin to copy from. */
+const copyBlocks = (sql) => sql.replace(/^COPY (\S+) \(([^)]*)\) FROM stdin;\n([\s\S]*?)^\\\.$/gm, (m, table, cols, body) => body
+  .split('\n').filter(Boolean)
+  .map((l) => `INSERT INTO ${table} (${cols}) VALUES (${l.split('\t').map((v) => (v === '\\N' ? 'NULL' : `'${v.replace(/'/g, "''")}'`)).join(', ')});`)
+  .join('\n'));
+
 function parsePsql(args, stdin, copied = new Map()) {
   const vars = {};
   let sep = '|';
   let sql = null;
+  let single = false;
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === '-U' || a === '-d') i += 1;
@@ -40,7 +49,8 @@ function parsePsql(args, stdin, copied = new Map()) {
       const kv = args[(i += 1)];
       const eq = kv.indexOf('=');
       vars[kv.slice(0, eq)] = kv.slice(eq + 1);
-    } else if (a === '-F') sep = args[(i += 1)];
+    } else if (a === '--single-transaction') single = true;
+    else if (a === '-F') sep = args[(i += 1)];
     else if (a === '-c') sql = args[(i += 1)];
     else if (a === '-f') {
       const f = args[(i += 1)];
@@ -48,7 +58,9 @@ function parsePsql(args, stdin, copied = new Map()) {
     }
     // -X -q -A -t -At and the like change only the output shape
   }
-  if (sql === null) throw new Error('psql: no -c or -f');
+  if (sql === null) sql = stdin;
+  if (!sql) throw new Error('psql: no -c, no -f and nothing on stdin');
+  sql = copyBlocks(sql);
   // psql substitutes :'name' as a quoted literal and a bare :name raw.
   sql = sql.replace(/:'([A-Za-z_]\w*)'/g, (m, k) => {
     if (!(k in vars)) return m;
@@ -56,6 +68,7 @@ function parsePsql(args, stdin, copied = new Map()) {
   });
   // psql's own meta-commands are not SQL.
   sql = sql.split('\n').filter((l) => !/^\s*\\/.test(l)).join('\n');
+  if (single) sql = `BEGIN;\n${sql}\nCOMMIT;`;
   return { sql, sep };
 }
 

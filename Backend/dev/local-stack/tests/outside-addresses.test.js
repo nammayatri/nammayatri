@@ -34,8 +34,10 @@ const APPROVED = {
   // The demo map: two test pages, on loopback, opened by us through a tunnel.
   'unpkg.com': 'the demo map\'s library', 'tile.openstreetmap.org': 'the demo map\'s background',
 };
-// Not addresses: loopback, Docker's own network, test names, variables.
-const NOT_OUTSIDE = /^(localhost|127\.0\.0\.1|172\.17\.0\.1|host|host\.docker\.internal|\[::1\]|.*\.invalid|net\.movinapp\.app|.*\$.*|-?ny-.*)$/;
+// Not addresses: loopback, Docker's own network, test names, variables, and the
+// two addresses the standards keep for documentation, which nobody owns
+// (engine-outgoing.sh calls them to prove its rule).
+const NOT_OUTSIDE = /^(192\.0\.2\.1|\[2001|localhost|127\.0\.0\.1|172\.17\.0\.1|host|host\.docker\.internal|\[::1\]|.*\.invalid|net\.movinapp\.app|.*\$.*|-?ny-.*)$/;
 
 /** The outside addresses in a text: any http(s)/ws(s) URL, and any bare name under a common ending. */
 function addresses(text) {

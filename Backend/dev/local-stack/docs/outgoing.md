@@ -22,7 +22,8 @@ addresses, with the reason for each, is in `tests/outside-addresses.test.js`.
 
 1. Ask the owner, with what it would receive.
 2. Write it in `tests/outside-addresses.test.js` with its reason. Until then
-   `bash tests/run-all.sh` fails.
+   `bash tests/run-all.sh` fails, and so does a release: `ops/deploy.sh` runs
+   this test first and sends nothing to the server.
 3. If the **engine** needs it, `maps-shim/outgoing.js` too. It should not:
    put a shim between.
 
@@ -46,22 +47,35 @@ no way out.
    (`https_proxy`), which opens for Google's sign-in and refuses the rest. A
    refusal is a line in `docker logs ny-maps-shim`: `outgoing: refused <address>`.
 4. **A wall.** `engine-outgoing.sh` is a firewall rule: the two containers reach
-   this machine and nothing else, whatever they try. It is installed once, by
-   hand, **after** the door has been seen to work, because with the wall up and
-   the door broken Android notifications stop (rides do not).
+   this machine and nothing else, whatever they try. `setup.sh` installs it on
+   a new server, and stops if it is not proved on.
 
-### Installing the wall
+A backup from before 2026-12-30 still holds the rows of lock 1. `restore.sh`
+removes them in the same transaction as the data, so the engine never starts on
+them ([backups.md](backups.md)).
 
-Both containers must already be running in `movinengine.slice` (they are, from
-the release that brought `cgroup_parent`), and a real Android notification must
-have arrived since.
+### The wall by hand
+
+Installed on the live server on 2026-12-30. Both containers must be running in
+`movinengine.slice` (`cgroup_parent` in `docker-compose.yml`), and the door must
+work: with the wall up and the door broken, Android notifications stop (rides do
+not).
 
     cd /opt/ny/local-stack
     sudo ./engine-outgoing.sh install     # then it proves itself, line by line
     sudo ./engine-outgoing.sh check       # any time; changes nothing
+    sudo ./engine-outgoing.sh state       # on, or off and why, in one line
     sudo ./engine-outgoing.sh remove      # the way back
 
-What it refused: `journalctl -k | grep movin-engine-out`. Never stop
+**Who asks whether it is still on.** The console's « Rapport du jour », every
+quarter of an hour (red when it is off); `launch-gate.sh`; every release, in its
+checks; a live restore. All of them ask `state`, which does not trust the list
+of rules: it makes a call from inside the slice to an address nobody owns
+(192.0.2.1 and 2001:db8::1, kept for documentation) and looks that our own rule
+refused it.
+
+What it refused: `journalctl -k | grep movin-engine-out`. The lines to those two
+addresses are `state` asking. Never stop
 `movinengine.slice`: that stops both containers.
 
 ### Changing a setting in `engine-config/`

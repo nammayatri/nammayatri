@@ -48,6 +48,13 @@ done
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://api.movinapp.net/healthz)"
 case "$code" in 000|5??) fail "the public API answered $code";; *) pass "the public API answers ($code)";; esac
 
+# -- the engine's firewall (2026-12-30) -- {fw}
+# Proved by a call the rule must refuse, to an address nobody owns; no company is
+# contacted (engine-outgoing.sh, `state`).
+fw="$("$HERE/engine-outgoing.sh" state 2>&1)" && pass "the engine's firewall is on: it reaches this machine only" \
+  || fail "the engine's firewall is not proved on ($fw): sudo ./engine-outgoing.sh install"
+# {/fw}
+
 say "nothing is still in test mode"
 base="$(envof ny-maps-shim | sed -n 's/^CHARGILY_BASE=//p')"
 key="$(envof ny-maps-shim | sed -n 's/^CHARGILY_SECRET_KEY=//p')"

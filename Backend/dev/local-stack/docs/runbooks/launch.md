@@ -135,7 +135,7 @@ Afterwards: `sudo ./launch-gate.sh`, the console (every count at zero, the lists
 **Every morning, ten minutes:**
 
 1. The console's **Serveur** and **Courses**: is everything up, and did people ride last night?
-2. `sudo ./launch-gate.sh` on the server, and `Backend/dev/local-stack/ops/deploy.sh status` from the laptop.
+2. `sudo ./launch-gate.sh` on the server (since 2026-12-30 it also refuses without the engine's firewall), and `Backend/dev/local-stack/ops/deploy.sh status` from the laptop.
 3. The console, in this order: **Validation** (drivers waiting: the answer a driver is owed is a decision, not a queue), **Suppressions** (an account-deletion request is a 30-day promise: do it, then the two backend steps on that page), **Signalements** (a passenger's report about a driver, possibly one still on the road), **Notes** (low ratings with a comment), **Annulations**, **Porte-monnaie** (negative balances, a top-up that did not arrive).
 4. Write down every complaint with the time, the country and the phone model: the fixes are chosen from this list, not from the loudest message.
 

@@ -42,6 +42,22 @@ grep -q '^FAIL the virtual passenger is ON' <<<"$(vr_run on)" && pass "VIRTUAL_R
 grep -q '^PASS the virtual passenger is off' <<<"$(vr_run off)" && pass "VIRTUAL_RIDER=off: go" || fail "VIRTUAL_RIDER=off must pass: $(vr_run off)"
 grep -q '^PASS' <<<"$(vr_run '')" && pass "VIRTUAL_RIDER unset: go" || fail "unset must pass"
 
+# The engine's firewall (2026-12-30): its block, on its own. Only a proved « on »
+# is a go, and the gate asks `state`, which changes nothing and calls nobody.
+fw_block="$(sed -n '/{fw}$/,/{\/fw}$/p' "$G")"
+fw_run() {
+  ( pass() { echo "PASS $*"; }; fail() { echo "FAIL $*"; }
+    HERE="$(mktemp -d)"; trap 'rm -rf "$HERE"' EXIT
+    printf '#!/bin/sh\n[ "$1" = state ] || exit 9\necho "%s"; exit %s\n' "$2" "$1" > "$HERE/engine-outgoing.sh"; chmod +x "$HERE/engine-outgoing.sh"
+    [ "$1" = none ] && rm "$HERE/engine-outgoing.sh"
+    eval "$fw_block" )
+}
+grep -q '^PASS' <<<"$(fw_run 0 on)" && pass "the engine's firewall on: go" || fail "firewall on must pass: $(fw_run 0 on)"
+grep -q '^FAIL.*off: no rule' <<<"$(fw_run 1 'off: no rule')" && pass "off: no-go, with the reason" || fail "firewall off must be a no-go"
+grep -q '^FAIL' <<<"$(fw_run 2 'unknown: x')" && grep -q '^FAIL' <<<"$(fw_run none '')" \
+  && pass "not proved, or no script: no-go" || fail "an unproved firewall must be a no-go"
+grep -Eo 'engine-outgoing\.sh" +[a-z]+' <<<"$body" | grep -vq state && fail "the gate runs something else than state" || pass "it only ever runs state"
+
 # The sign-in check (2026-11-29, WhatsApp only): its block, run on its own with a
 # fake /healthz. SMS off + WhatsApp ready = go; WhatsApp not ready = no-go whatever
 # the SMS side says; SMS on and refusing everything = no-go as before.

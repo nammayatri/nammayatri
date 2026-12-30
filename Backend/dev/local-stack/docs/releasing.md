@@ -26,6 +26,11 @@ What it does, and what it will not do:
 
 - **Refuses** a dirty working tree or an unpushed commit, and takes `stack/`
   from the commit (`git archive`), never from the folder.
+- **Stops before anything is sent** if the commit names an outside address the
+  owner has not approved, or if the engine's settings or its one way out are not
+  as they should be (`tests/outside-addresses`, `engine-config`, `outgoing`: under
+  a second). A dry run too; `--force` does not skip it; a rollback is never held
+  back by it. [outgoing.md](outgoing.md).
 - **One scp and one ssh**, then one of each for `verify` — the firewall
   refuses the sixth SSH connection in 30 seconds.
 - Writes **only files git ships**, **in place** (a bind-mounted file keeps its
@@ -44,7 +49,8 @@ What it does, and what it will not do:
   enabled (the replaced units are kept for `rollback`). `backup.sh` needs
   nothing: the nightly unit runs the shipped file.
 - **Checks**: every container that ran still runs, both healthz answer 200,
-  `nginx -t`, every shipped file and installed unit matches its hash. Then
+  `nginx -t`, every shipped file and installed unit matches its hash, and the
+  engine's firewall is on. Then
   writes `.shipped`.
 - **Then verifies from outside** (`ops/deploy.sh verify`, also run on its own):
   the server only *measures* — the commit in `.shipped` and the sha256 of every

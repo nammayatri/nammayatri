@@ -884,6 +884,18 @@ verify_driver() {
   ok "POST /ui/auth/{id}/verify      200  token=$token"
 }
 
+# The engine reaches this machine and nothing else (docs/outgoing.md). On a
+# server it is part of the installation: without it, setup stops here. A laptop
+# or a CI runner has no root or no systemd, and says so.
+close_engine() {
+  log "The engine's firewall"
+  if [ "$(id -u)" != 0 ] || [ ! -d "${SYSTEMD_DIR:-/run/systemd/system}" ]; then
+    printf '\033[1;33m    NOT INSTALLED: this is not root on a systemd machine. On a server, run setup with sudo.\033[0m\n'
+    return
+  fi
+  ./engine-outgoing.sh install || die "the engine's firewall is not proved on: read the BAD lines above, then ./engine-outgoing.sh install"
+}
+
 case "${1:-up}" in
   down)   docker compose down; exit 0 ;;
   clean)  docker compose down -v; rm -rf "$TREE_DIR"; exit 0 ;;
@@ -959,6 +971,8 @@ seed_algeria
 # verify_connector can fire its search before the BPP is listening again and
 # blame the gateway for it.
 wait_for_driver_api
+# Before the checks, so that the search below is made with it on.
+close_engine
 verify
 verify_connector
 show_db_state

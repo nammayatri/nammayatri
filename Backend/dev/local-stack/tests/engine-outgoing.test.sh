@@ -36,6 +36,10 @@ elif op == '-I':
     if os.environ.get('NO_SLICE'): sys.exit(1)
     d[ch].insert(int(rest[0]) - 1, ' '.join(rest[1:]))
 elif op == '-D': del d[ch][int(rest[0]) - 1]
+elif op == '-L' and '-v' in rest:
+    n = open(os.path.join(os.environ['T'], 'refused')).read().count('x') if os.path.exists(os.path.join(os.environ['T'], 'refused')) else 0
+    print(f'Chain {ch} (1 references)\n pkts bytes target prot opt in out source destination')
+    for r in d[ch]: k = r.split('-j ')[1].split()[0]; print(f'  {n if k == "REJECT" else 9999} 60 {k} all -- * * anywhere')
 elif op == '-L':
     num = '--line-numbers' in rest
     print(f'Chain {ch} (policy ACCEPT)\n' + ('num  ' if num else '') + 'target prot opt source destination')
@@ -44,7 +48,7 @@ save()
 PY
 cp "$T/bin/iptables" "$T/bin/ip6tables"
 printf '#!/bin/sh\necho "$@" >> "$T/systemctl.log"\n' > "$T/bin/systemctl"
-printf '#!/bin/sh\necho $$\n' > "$T/bin/docker"
+printf '#!/bin/sh\necho ${PID-$$}\n' > "$T/bin/docker"
 # What curl would answer from inside the slice, by address and by door.
 cat > "$T/bin/systemd-run" <<'SH'
 #!/bin/sh
@@ -56,6 +60,8 @@ case "$*" in
   *"-x http://127.0.0.1:8036"*) printf 000 ;;
   *"--noproxy * https://www.googleapis.com/"*) printf '%s' "${DIRECT:-000}" ;;
   *healthz*) printf 200 ;;
+  *192.0.2.1*) [ -n "${STALE:-}" ] || printf x >> "$T/refused"; exit "${V4:-7}" ;;
+  *2001:db8::1*) exit "${V6:-7}" ;;
 esac
 SH
 chmod +x "$T/bin/"*
@@ -87,10 +93,52 @@ want "a door that does not answer is BAD" 'O="$(DOOR_GOOGLE=000 bash "$S" check 
 bash "$S" install >/dev/null 2>&1 && fail "installed though the containers are elsewhere" || pass "install refuses while the containers are not in the slice"
 want "and wrote no unit" '[ -z "$(ls "$T/units")" ]'
 
+echo "== state: one line, for what asks often"
+one() { OUT="$("$@" bash "$S" state 2>&1)"; RC=$?; }
+one env PID=0
+want "everything in place: on" '[ $RC = 0 ] && [ "$OUT" = on ]'
+want "no company is contacted to say it" '! sed -n "/^nobody()/,/^check()/p; /^state()/,/^}/p" "$S" | grep -q "google\|inside "'
+one env PID=$$
+want "a container outside the slice: off, and named" '[ $RC = 1 ] && [ "$OUT" = "off: ny-rider is outside it" ]'
+one env PID=0 V4=28
+want "a call that is not refused: off" '[ $RC = 1 ] && echo "$OUT" | grep -q "^off: a call from the engine was not refused"'
+one env PID=0 V6=28
+want "the same by IPv6: off" '[ $RC = 1 ] && echo "$OUT" | grep -q "IPv6"'
+one env PID=0 STALE=1
+want "the rule is listed, the call fails, but not by our rule: off" '[ $RC = 1 ] && echo "$OUT" | grep -q "no longer matches"'
+one env PID=0 V4=203
+want "a test that could not be made is unknown, not on and not off" '[ $RC = 2 ] && echo "$OUT" | grep -q "^unknown"'
+printf '#!/bin/sh\n[ "$1" = is-enabled ] && exit 1\necho "$@" >> "$T/systemctl.log"\n' > "$T/bin/systemctl"
+one env PID=0
+want "a rule that would not come back at a restart: off" '[ $RC = 1 ] && echo "$OUT" | grep -q "restart"'
+printf '#!/bin/sh\necho "$@" >> "$T/systemctl.log"\n' > "$T/bin/systemctl"
+
 echo "== remove"
 bash "$S" remove >/dev/null
 want "ufw's rule is all that is left" '[ "$(rules iptables OUTPUT)" = "-j ufw-before-output" ] && [ "$(rules ip6tables OUTPUT)" = "-j ufw-before-output" ] && [ "$(rules iptables MOVIN_ENGINE)" = "(no chain)" ]'
 want "nothing ever stops the slice (it would stop the engine)" '! grep -E "(stop|now).*movinengine.slice" "$T/systemctl.log"'
+
+one env PID=0
+want "and state says off" '[ $RC = 1 ] && [ "$OUT" = "off: iptables has no rule" ]'
+
+echo "== a new server gets it (setup.sh)"
+SETUP="$HERE/stack/setup.sh"
+CE="$(sed -n '/^close_engine() {/,/^}/p' "$SETUP")"
+setup_() { # $1 uid, $2 what install answers, $3 systemd's folder
+  mkdir -p "$T/box"; printf '#!/bin/sh\necho "$1" >> "$T/asked"\nexit %s\n' "$2" > "$T/box/engine-outgoing.sh"; chmod +x "$T/box/engine-outgoing.sh"; rm -f "$T/asked"
+  OUT="$(cd "$T/box" && SYSTEMD_DIR="$3" bash -c "log() { echo \"\$*\"; }; die() { echo \"FAILED: \$*\"; exit 1; }; id() { echo $1; }; $CE
+close_engine; echo went on" 2>&1)"; RC=$?
+}
+setup_ 0 0 "$T"
+want "on a server, setup installs it and goes on" '[ $RC = 0 ] && [ "$(cat "$T/asked")" = install ] && echo "$OUT" | grep -q "went on"'
+setup_ 0 1 "$T"
+want "if it cannot be proved, setup stops" '[ $RC = 1 ] && ! echo "$OUT" | grep -q "went on"'
+setup_ 1000 0 "$T"
+want "without root it is not installed, and setup says so" '[ $RC = 0 ] && [ ! -e "$T/asked" ] && echo "$OUT" | grep -q "NOT INSTALLED"'
+setup_ 0 0 "$T/none"
+want "nor without systemd" '[ ! -e "$T/asked" ] && echo "$OUT" | grep -q "NOT INSTALLED"'
+want "it is before the search setup makes, so that one is made with it on" \
+  '[ "$(grep -n "^close_engine$" "$SETUP" | cut -d: -f1)" -lt "$(grep -n "^verify_connector$" "$SETUP" | cut -d: -f1)" ]'
 
 echo
 [ $fails -eq 0 ] && echo "engine-outgoing: all checks passed" || { echo "engine-outgoing: $fails FAILED"; exit 1; }

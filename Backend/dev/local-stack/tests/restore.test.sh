@@ -83,6 +83,10 @@ CREATE TABLE atlas_app.ride (id text PRIMARY KEY, booking_id text REFERENCES atl
 CREATE TABLE atlas_app.geometry (id serial PRIMARY KEY, region text, geom public.geometry(MultiPolygon, 4326));
 CREATE TABLE atlas_driver_offer_bpp.person (id text PRIMARY KEY, mobile_number_encrypted text, merchant_id text);
 CREATE TABLE atlas_registry.subscriber (subscriber_id text PRIMARY KEY);
+CREATE TABLE atlas_app.merchant_service_config (merchant_id text, service_name text);
+CREATE TABLE atlas_app.merchant_service_usage_config (merchant_id text, sms_providers_priority_list text[], whatsapp_providers_priority_list text[]);
+CREATE TABLE atlas_driver_offer_bpp.merchant_service_config (LIKE atlas_app.merchant_service_config);
+CREATE TABLE atlas_driver_offer_bpp.merchant_service_usage_config (LIKE atlas_app.merchant_service_usage_config);
 CREATE TABLE movin.wallet (driver_id text PRIMARY KEY, balance numeric);
 CREATE VIEW movin.wallet_check AS SELECT w.driver_id, p.merchant_id FROM movin.wallet w JOIN atlas_driver_offer_bpp.person p ON p.id = w.driver_id;
 CREATE SEQUENCE movin.invoice_seq;
@@ -93,6 +97,10 @@ INSERT INTO atlas_app.ride VALUES ('x1', 'b1');
 INSERT INTO atlas_app.geometry (region, geom) VALUES ('Mauritania', ST_Multi(ST_MakeEnvelope(-17, 14, -5, 27, 4326)));
 INSERT INTO atlas_driver_offer_bpp.person VALUES ('d1', '$E3', 'favorit0'), ('d2', NULL, 'algeria0');
 INSERT INTO atlas_registry.subscriber VALUES ('YATRI');
+-- As a backup from before 2026-12-30 has them: one service of ours, one not.
+INSERT INTO atlas_app.merchant_service_config VALUES ('m', 'Maps_Google'), ('m', 'Maps_MMI');
+INSERT INTO atlas_driver_offer_bpp.merchant_service_config VALUES ('m', 'Maps_Google'), ('m', 'Sms_ExotelSms');
+INSERT INTO atlas_app.merchant_service_usage_config VALUES ('m', '{MyValueFirst,ExotelSms}', '{}');
 INSERT INTO movin.wallet VALUES ('d1', 120);
 SELECT setval('movin.invoice_seq', 37) \\g /dev/null
 INSERT INTO geo.place (place_id, display_name, name_ar) VALUES
@@ -124,7 +132,7 @@ grep -q "Arabic place names: 2 name" "$T/b.log" && pass "it carries the 2 Arabic
 echo "== 2. rehearse"
 "$STACK/restore.sh" rehearse "$A" > "$T/r.log" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q "rehearsal passed" "$T/r.log" && pass "rehearsal passed" || { fail "rehearsal failed"; tail -25 "$T/r.log"; }
-grep -q "7 tables, every one with exactly the rows in the dump" "$T/r.log" && pass "every table's rows match the dump" || fail "table check"
+grep -q "11 tables, every one with exactly the rows in the dump, less the 2 old setting(s) removed" "$T/r.log" && pass "every table's rows match the dump" || fail "table check"
 grep -q "sampled numbers that decrypt: 3" "$T/r.log" && pass "3 of 3 phone numbers decrypt with the restored keys" || fail "decrypt check"
 grep -q "2 names in the backup; 2 written" "$T/r.log" && pass "Arabic names matched by place_id" || fail "Arabic names"
 grep -q "a document opens" "$T/r.log" && pass "documents back and opening" || fail "documents"
@@ -147,7 +155,7 @@ echo "== 3. a broken archive does not rehearse"
 
 export LIVE_PG="$P-pg" LIVE_PASSETTO_DB="$P-passetto-db" LIVE_PASSETTO="$P-passetto" \
        LIVE_PASSETTO_URL="$PURL" LIVE_REDIS="" LIVE_DOCS_VOLUME="$P-docs" LIVE_CODES="$T/live-codes.json" \
-       LIVE_APPS="" LIVE_UNITS="" RESTORE_CONFIRM="restore live"
+       LIVE_APPS="" LIVE_UNITS="" LIVE_FIREWALL="" RESTORE_CONFIRM="restore live"
 
 # What changes after the backup, and must come back.
 sql -q -c "DELETE FROM atlas_app.ride; UPDATE atlas_app.person SET mobile_number_encrypted = 'garbage' WHERE id = 'r1';
@@ -184,6 +192,8 @@ curl -s -H 'Content-Type: application/json' -d "{\"value\":\"$v\"}" "$PURL/decry
 [ "$(sql -c "SELECT ST_GeometryType(geom) FROM atlas_app.geometry")" = "ST_MultiPolygon" ] && pass "PostGIS geometry intact" || fail "geometry"
 [ "$(sql -c "SELECT last_value FROM movin.invoice_seq")" = 37 ] && pass "sequences intact (invoice_seq 37)" || fail "sequence"
 [ "$(sql -c "SELECT count(*) FROM movin.wallet_check")" = 1 ] && pass "views across data schemas intact" || fail "view"
+[ "$(sql -c "SELECT string_agg(service_name, ',') FROM (SELECT * FROM atlas_app.merchant_service_config UNION ALL SELECT * FROM atlas_driver_offer_bpp.merchant_service_config) x")" = "Maps_Google,Maps_Google" ] \
+  && pass "the settings Mova removed did not come back" || fail "old settings came back"
 cmp -s "$T/codes.json" "$T/live-codes.json" && pass "the codes file is back" || fail "codes"
 
 echo

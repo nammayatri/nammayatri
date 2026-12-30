@@ -8,7 +8,7 @@
 --
 -- A release applies it once; setup.sh applies it to a rebuilt database (after
 -- both apps have migrated, before Algeria's merchant copies Mauritania's rows).
--- After restoring a backup older than 2026-12-30, run it by hand.
+-- restore.sh runs it on every backup it puts back.
 --
 -- Both apps keep these rows in Redis: after running it by hand, remove the
 -- `*CachedQueries:MerchantService*` keys. No restart is needed.

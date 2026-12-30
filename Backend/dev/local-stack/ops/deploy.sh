@@ -16,6 +16,9 @@
 #   * the working tree is clean -- a release is a commit, not whatever happens
 #     to be on disk;
 #   * that commit is pushed -- so `.shipped` names something anyone can check out.
+#   * no address in it is one the owner has not approved, and the engine's
+#     settings and its one way out are as they should be (tests/, a second or
+#     two). --force does not skip this. docs/outgoing.md.
 # Then `stack/` is taken from the COMMIT (git archive), not from the folder.
 #
 # ── Two connections, then two more ─────────────────────────────────────────
@@ -85,6 +88,16 @@ if ! git branch -r --contains "$COMMIT" | grep -q .; then
   echo "commit ${COMMIT:0:10} is not pushed -- push it first, so .shipped names a commit anyone can see" >&2
   exit 1
 fi
+
+# ── nothing goes to a company the owner has not approved ───────────────────
+for t in outside-addresses engine-config outgoing; do
+  if ! node "$LS/tests/$t.test.js" > "$WORK/$t.log" 2>&1; then
+    tail -40 "$WORK/$t.log" >&2
+    echo "stopping, nothing was sent: tests/$t.test.js fails. A new outside address needs the owner's approval first (docs/outgoing.md)." >&2
+    exit 1
+  fi
+done
+echo "addresses: every outside address in this commit is an approved one"
 
 # ── the release: stack/ of that commit, and a hash for every file ──────────
 mkdir -p "$WORK/rel"

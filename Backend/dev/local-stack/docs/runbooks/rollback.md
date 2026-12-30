@@ -66,16 +66,18 @@ server, from `stack/`:
 `live` refuses if anything outside the data schemas is built on them, asks you
 to type `restore live`, takes a backup of what it replaces, stops the backends,
 the shims, the console and the fleet, loads the data and passetto's
-keys **each in one transaction** (a broken archive changes nothing), puts back
+keys **each in one transaction** (a broken archive changes nothing), removes
+the outside services an older backup still names, puts back
 the Arabic place names, documents and drivers' codes, flushes Redis, starts it
 all, and checks: every table against the dump, a sample of phone numbers
-actually decrypted, the documents opened. Expect the service down for a few
+actually decrypted, the documents opened, the engine's firewall on. Expect the service down for a few
 minutes. Everything written since the backup is lost — that is what a restore
 is; the safety backup it takes first is the way back from it.
 
 **Rehearsed 2026-10-08 on the server, from the offsite copy: 71 seconds**, 106
 tables exact, 20/20 numbers decrypted, 58 329 Arabic names, 25 documents. On a
-**new server**, bring the stack up first (`./setup.sh`), rebuild the place
+**new server**, bring the stack up first (`sudo ./setup.sh`: it also installs the
+engine's firewall, and stops if it is not proved on), rebuild the place
 index (`./geocoder-prepare.sh`, then `geocoder/append-country.sql`), then
 `./restore.sh live`. That path — a whole new box — has not been rehearsed.
 

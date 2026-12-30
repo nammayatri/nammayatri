@@ -9,8 +9,8 @@
 -- Set on the live server on 2026-12-30. This file is what puts it back after a
 -- database rebuilt from upstream's files: setup.sh applies it (seed_maps, after
 -- both apps have migrated), and Algeria's merchant copies Mauritania's row
--- (two-countries-merchants.sql). After restoring a backup older than that day,
--- run it by hand.
+-- (two-countries-merchants.sql). restore.sh
+-- runs it on every backup it puts back.
 --
 -- Both apps keep this row in Redis: after running it by hand, remove the
 -- `*CachedQueries:MerchantServiceUsageConfig:*` keys. No restart is needed.

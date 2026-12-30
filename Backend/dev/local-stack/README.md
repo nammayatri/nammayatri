@@ -216,7 +216,7 @@ local-stack/
 │   ├── backup.sh            the nightly backup (systemd: movin-backup, runs this file)
 │   ├── restore.sh           put a backup back, or rehearse it in a throwaway copy
 │   ├── engine-config/       two of the engine's settings files, without outside services
-│   ├── engine-outgoing.sh   the engine may reach this machine only (run by hand, once)
+│   ├── engine-outgoing.sh   the engine may reach this machine only (setup.sh installs it; `state`: is it on?)
 │   ├── key-rotation/        new keys and salt for stored numbers: prepared, not yet run
 │   ├── systemd/             units a release installs: movin-backup.service/.timer
 │   ├── setup.sh             bring a stack up from nothing (what CI runs)

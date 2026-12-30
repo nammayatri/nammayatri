@@ -3,6 +3,7 @@
 #
 #   sudo ./engine-outgoing.sh install   the rule, now and at every start
 #   sudo ./engine-outgoing.sh check     prove it (changes nothing)
+#   sudo ./engine-outgoing.sh state     the same in one line, and no company is contacted
 #   sudo ./engine-outgoing.sh remove    take it away
 #
 # Both containers run in their own systemd slice (`cgroup_parent` in
@@ -109,16 +110,56 @@ check() {
   [ "$FAILED" = 0 ] && echo "   the engine reaches this machine only" || { echo "   NOT PROVEN: read the BAD lines"; return 1; }
 }
 
+# One connection from inside the slice, to an address nobody owns (RFC 5737 and
+# 3849, kept for documentation). curl's 7 is « refused », 28 is « no answer ».
+nobody() {
+  timeout 12 systemd-run --quiet --wait --pipe --collect --slice="$SLICE" \
+    curl -s -o /dev/null -m 4 --noproxy '*' "$1" </dev/null 2>/dev/null
+}
+refusals() { iptables -w -L "$CHAIN" -n -v -x 2>/dev/null | awk '$3 == "REJECT" {print $1; exit}'; }
+
+# For what asks often: the daily report, the launch check, a release, a restore.
+# 0 and « on », 1 and « off: why », 2 and « unknown: why ». A rule can be listed
+# and match nothing (its slice was stopped and made again), so the list is not
+# the proof: a refused call, counted by our own rule, is.
+state() {
+  local c pid t before after rc
+  for t in iptables ip6tables; do
+    [ "$("$t" -w -L OUTPUT -n 2>/dev/null | awk -v c="$CHAIN" '$1 == c' | wc -l)" = 1 ] || { echo "off: $t has no rule"; return 1; }
+  done
+  systemctl is-enabled --quiet movin-engine-outgoing.service 2>/dev/null || { echo "off: it would not come back at a restart"; return 1; }
+  for c in "${APPS[@]}"; do
+    pid=$(docker inspect -f '{{.State.Pid}}' "$c" 2>/dev/null)
+    [ "${pid:-0}" = 0 ] && continue   # stopped: it calls nobody
+    grep -q "/$SLICE/" "/proc/$pid/cgroup" 2>/dev/null || { echo "off: $c is outside it"; return 1; }
+  done
+  before=$(refusals)
+  nobody https://192.0.2.1/; rc=$?
+  after=$(refusals)
+  case "$rc" in
+    7) [ "${after:-0}" -gt "${before:-0}" ] || { echo "off: the rule no longer matches the engine"; return 1; } ;;
+    0|28) echo "off: a call from the engine was not refused"; return 1 ;;
+    *) echo "unknown: the test call could not be made ($rc)"; return 2 ;;
+  esac
+  nobody 'https://[2001:db8::1]/'; rc=$?
+  case "$rc" in
+    7) echo on ;;
+    0|28) echo "off: a call from the engine was not refused (IPv6)"; return 1 ;;
+    *) echo "unknown: the test call could not be made ($rc, IPv6)"; return 2 ;;
+  esac
+}
+
 [ "$(id -u)" = 0 ] || [ "${MOVIN_TEST:-}" = 1 ] || die "run it with sudo"
 case "${1:-}" in
   install) install_ ;;
   up) up ;;
   check) check ;;
+  state) state ;;
   remove)
     systemctl disable --quiet --now movin-engine-outgoing.service 2>/dev/null
     down
     rm -f "$UNITS/movin-engine-outgoing.service"
     systemctl daemon-reload
     ok "the rule is gone: the engine can reach the internet again" ;;
-  *) sed -n '2,17p' "$SELF"; exit 2 ;;
+  *) sed -n '2,18p' "$SELF"; exit 2 ;;
 esac

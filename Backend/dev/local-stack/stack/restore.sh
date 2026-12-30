@@ -21,7 +21,10 @@
 #
 # ── What it restores, and in what order ────────────────────────────────────
 #   1. the data schemas (atlas_*, movin) -- dropped and reloaded in ONE
-#      transaction: if any statement fails, the database is exactly as before;
+#      transaction: if any statement fails, the database is exactly as before.
+#      In that same transaction, the settings Mova removed from upstream's
+#      ($SETTINGS): an older backup still holds them, and the engine must never
+#      start on them;
 #   2. passetto, the keys that open the phone numbers -- the same, and its
 #      service restarted, because it holds the keys in memory;
 #   3. the Arabic place names, by OSM place_id (the index itself is rebuilt by
@@ -45,6 +48,10 @@ PASS_FILE="${PASS_FILE:-/root/.movin-backup-pass}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-movin-drive:movin-backups}"
 DATA_SCHEMAS="atlas_app atlas_driver_offer_bpp atlas_registry movin"
 
+# What a restored database must not keep, whatever the day of the backup. Each
+# file changes nothing when there is nothing to change. docs/backups.md.
+SETTINGS="db/unused-services.sql db/whatsapp-provider.sql"
+
 # The live stack (env-overridable, so the same code can be tested on a copy).
 LIVE_PG="${LIVE_PG:-ny-postgres}"
 LIVE_DB="${LIVE_DB:-atlas_dev}"
@@ -66,6 +73,8 @@ LIVE_CODES="${LIVE_CODES:-$HERE/auth-guard/driver-codes.json}"
 # the order they are started again in: the backends first, then what calls them.
 LIVE_APPS="${LIVE_APPS-ny-mock-registry ny-beckn-gateway ny-rider ny-driver ny-maps-shim ny-auth-guard movin-admin-api}"
 LIVE_UNITS="${LIVE_UNITS-movin-fleet}"
+# Asked at the end of a live restore: is the engine's firewall on?
+LIVE_FIREWALL="${LIVE_FIREWALL-$HERE/engine-outgoing.sh}"
 
 # The throwaway copy. Same images as the live stack, so the proof is about the
 # data and not about a different Postgres.
@@ -117,19 +126,39 @@ expected_rows() {
   awk '/^COPY /{t=$2; n=0; on=1; next} on && $0=="\\."{print t, n; on=0; next} on{n++}' "$1" | sort
 }
 
+# The settings files, for the inside of the restore's own transaction: without
+# their BEGIN and COMMIT, which would end it early. Around them, the rows each
+# table they delete from had and has, as « mova-removed <table> <rows> ».
+settings_sql() {
+  local t tables
+  # shellcheck disable=SC2086
+  tables=$(sed -n 's/^DELETE FROM \([a-z_.]*\).*/\1/p' $SETTINGS | sort -u)
+  echo; echo "CREATE TEMP TABLE mova_before (t text, n bigint) ON COMMIT DROP;"
+  for t in $tables; do echo "INSERT INTO pg_temp.mova_before SELECT '$t', count(*) FROM $t;"; done
+  # shellcheck disable=SC2086
+  sed -e '/^BEGIN;$/d' -e '/^COMMIT;$/d' -e '/^\\set /d' $SETTINGS
+  for t in $tables; do echo "SELECT 'mova-removed ' || t || ' ' || (n - (SELECT count(*) FROM $t)) FROM pg_temp.mova_before WHERE t = '$t';"; done
+}
+
 # ── the restore itself, into whichever containers it is given ───────────────
 # $1 postgres container  $2 database  $3 passetto-db container
 restore_data() {
-  local pg="$1" db="$2" pdb="$3"
+  local pg="$1" db="$2" pdb="$3" t n
 
   say "the data schemas ($DATA_SCHEMAS) -- one transaction"
   { echo "SET client_min_messages = warning;"
     for s in $DATA_SCHEMAS; do echo "DROP SCHEMA IF EXISTS $s CASCADE;"; done
     cat "$WORK/atlas.sql"
+    settings_sql
   } | docker exec -i "$pg" psql -U postgres -d "$db" -q -v ON_ERROR_STOP=1 --single-transaction \
       > "$WORK/atlas.log" 2>&1 \
     || { tail -5 "$WORK/atlas.log" | sed 's/^/       /'; die "the data did not load; the transaction was rolled back, nothing changed"; }
   ok "loaded, with no error"
+  # verify_tables expects these fewer than the dump holds.
+  sed -n 's/.*mova-removed \([^ ]*\) \(-\{0,1\}[0-9]*\).*/\1 \2/p' "$WORK/atlas.log" > "$WORK/removed"
+  while read -r t n; do
+    [ "$n" = 0 ] && ok "$t: no old setting in this backup" || ok "$t: $n old setting(s) removed"
+  done < "$WORK/removed"
 
   say "passetto, the keys to the phone numbers -- one transaction"
   { echo 'SET client_min_messages = warning;'
@@ -189,19 +218,27 @@ restore_files() {
 }
 
 # ── the checks ──────────────────────────────────────────────────────────────
+# $1 pg  $2 db.  The dump's rows, less the old settings restore_data removed.
+verify_tables() {
+  local pg="$1" db="$2" tables=0 wrong=0 t n got gone less=0
+  say "every table against the dump"
+  expected_rows "$WORK/atlas.sql" > "$WORK/want"
+  while read -r t n; do
+    got=$(docker exec "$pg" psql -U postgres -d "$db" -At -c "SELECT count(*) FROM $t" 2>/dev/null </dev/null)
+    gone=$(awk -v t="$t" '$1 == t {print $2}' "$WORK/removed" 2>/dev/null)
+    tables=$((tables + 1)); less=$((less + ${gone:-0}))
+    [ "$got" = "$((n - ${gone:-0}))" ] || { bad "$t: dump has $n rows${gone:+, $gone removed on purpose}, restored $got"; wrong=$((wrong + 1)); }
+  done < "$WORK/want"
+  if [ "$wrong" != 0 ]; then FAIL=1
+  elif [ "$less" = 0 ]; then ok "$tables tables, every one with exactly the rows in the dump"
+  else ok "$tables tables, every one with exactly the rows in the dump, less the $less old setting(s) removed"; fi
+}
+
 # $1 pg  $2 db  $3 how to decrypt one value: a function name  $4 docs volume  $5 codes path
 verify() {
   local pg="$1" db="$2" decrypt="$3" vol="$4" codes="$5"
 
-  say "every table against the dump"
-  expected_rows "$WORK/atlas.sql" > "$WORK/want"
-  local tables=0 wrong=0 t n got
-  while read -r t n; do
-    got=$(docker exec "$pg" psql -U postgres -d "$db" -At -c "SELECT count(*) FROM $t" 2>/dev/null)
-    tables=$((tables + 1))
-    [ "$got" = "$n" ] || { bad "$t: dump has $n rows, restored $got"; wrong=$((wrong + 1)); }
-  done < "$WORK/want"
-  if [ "$wrong" = 0 ]; then ok "$tables tables, every one with exactly the rows in the dump"; else FAIL=1; fi
+  verify_tables "$pg" "$db"
   for pair in "riders:atlas_app.person" "rides:atlas_app.ride" "drivers:atlas_driver_offer_bpp.person"; do
     local label="${pair%%:*}" tbl="${pair##*:}"
     check "$(grep -E "^  $label " "$WORK/MANIFEST.txt" | awk '{print $2}')" \
@@ -444,6 +481,12 @@ live() {
     sleep 2
   done
   verify "$LIVE_PG" "$LIVE_DB" live_decrypt "$LIVE_DOCS_VOLUME" "$LIVE_CODES"
+  if [ -n "$LIVE_FIREWALL" ]; then
+    say "the engine's firewall"
+    local fw
+    if fw=$("$LIVE_FIREWALL" state 2>&1); then ok "on"
+    else bad "$fw -- run: sudo ./engine-outgoing.sh install"; FAIL=1; fi
+  fi
   [ "$FAIL" = 0 ] || die "restored, but a check failed -- see BAD above"
   ok "restored and checked in $((SECONDS - started)) s"
   info "The place index is not in a backup: if this is a new server, rebuild it"
@@ -451,6 +494,8 @@ live() {
   info "for the Arabic names."
 }
 
+# shellcheck disable=SC2086
+for f in $SETTINGS; do [ -s "$f" ] || die "$f is missing: an old backup's settings could not be removed (nothing changed)"; done
 case "${1:-}" in
   rehearse) rehearse "${2:-}" ;;
   live)     live "${2:-}" ;;

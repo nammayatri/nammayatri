@@ -63,12 +63,19 @@ time. One OK covers one release.
 
 It saves what it replaces in `/opt/ny/local-stack.prev`, writes the files in
 place, applies new SQL, restarts what changed, runs its checks (containers,
-both healthz, `nginx -t`, every hash), writes `.shipped`, and then verifies the
+both healthz, `nginx -t`, every hash, the engine's firewall), writes `.shipped`, and then verifies the
 server from outside against the commit, from git.
 
 **Read the last lines.** `released` and `all N files … byte for byte the
 commit` mean done. A `BAD` line means it did not finish cleanly — go to the
 [rollback runbook](rollback.md) before anything else.
+
+One `BAD` line is not undone by a rollback: *the engine's firewall is not proved
+on*. Run what it says (`sudo ./engine-outgoing.sh install`, a few seconds,
+nobody notices), then `sudo ./engine-outgoing.sh state`.
+
+If it stops with *nothing was sent*, the commit names an outside address the
+owner has not approved ([outgoing.md](../outgoing.md)).
 
 If a file was edited on the server by hand since the last release, it stops and
 names it. Bring that edit into git and release again; `--force` overwrites it.

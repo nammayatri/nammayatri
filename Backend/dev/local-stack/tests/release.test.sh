@@ -239,5 +239,26 @@ print('ok')
 PY
 [ $? -eq 0 ] && pass "one restart per side, and none for a side just recreated" || { fail "the engine's settings"; tail -8 "$T/engine.log"; }
 
+echo "== 11. a release says whether the engine's firewall is on"
+python3 - "$HERE/ops/release-remote.py" "$T/fw" > "$T/fw.log" 2>&1 <<'PY'
+import importlib.util, inspect, os, subprocess, sys
+spec = importlib.util.spec_from_file_location('rr', sys.argv[1])
+rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)
+rr.STACK = sys.argv[2]; os.makedirs(rr.STACK)
+assert 'not in this release' in rr.firewall_problem(), 'a missing script passed'
+open(os.path.join(rr.STACK, 'engine-outgoing.sh'), 'w').close()
+asked = []
+def answers(rc, out):
+    rr.run = lambda cmd, check=True, quiet=False: (asked.append(cmd), subprocess.CompletedProcess(cmd, rc, out, ''))[1]
+    return rr.firewall_problem()
+assert answers(0, 'on\n') is None, 'false alarm'
+assert 'off: iptables has no rule' in answers(1, 'off: iptables has no rule\n'), 'off: missed, or without its reason'
+assert answers(2, 'unknown: x\n'), 'not proved: missed'
+assert all(c.endswith('/engine-outgoing.sh state') for c in asked), asked
+assert 'firewall_problem()' in inspect.getsource(rr.checks), 'the checks do not ask'
+print('ok')
+PY
+[ $? -eq 0 ] && pass "off, not proved or missing: the release's checks fail and say why" || { fail "the firewall check"; tail -8 "$T/fw.log"; }
+
 echo
 [ $fails -eq 0 ] && echo "release rehearsal: all checks passed" || { echo "release rehearsal: $fails FAILED"; exit 1; }

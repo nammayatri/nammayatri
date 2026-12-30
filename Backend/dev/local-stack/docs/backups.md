@@ -52,6 +52,17 @@ browser, not with `rclone`. New backups go to a fresh `movin-backups`. The
 narrow scope is kept on purpose: this server's key cannot read anything else
 in that Drive.
 
+### What a restore does not bring back (2026-12-30)
+
+`restore.sh` applies `db/unused-services.sql` and `db/whatsapp-provider.sql` to
+every backup it puts back, live or rehearsed, inside the same transaction as the
+data: the outside services Mova removed from upstream's settings do not return
+with an old backup, and if that step fails nothing is restored. The rows it
+removed are printed table by table, and the check of every table against the
+dump allows for exactly those. `tests/restore-settings.test.js` runs it on a
+real Postgres, without Docker. A live restore ends by asking whether the
+engine's firewall is on ([outgoing.md](outgoing.md)).
+
 ### The copies off the server: 30 days, and a failure is seen (2026-12-30)
 
 - **Copies older than 30 days are removed from the Drive every night** (the
