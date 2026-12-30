@@ -680,6 +680,7 @@ library
       SharedLogic.InternalAuth
       SharedLogic.InvoiceEmail
       SharedLogic.InvoiceEmailSchedule
+      SharedLogic.InvoiceShare
       SharedLogic.JobScheduler
       SharedLogic.KaalChakra.Actions
       SharedLogic.LegalPolicyEmail
