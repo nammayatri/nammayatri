@@ -241,4 +241,4 @@ getNudgeRideActive (mbPersonId, _, _) = do
   driverPerson <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   let driverLanguage = fromMaybe KET.ENGLISH driverPerson.language
   ridesWithBookings <- mapM (\ride -> (ride,) <$> (QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId))) rides
-  mapM (RideCommon.buildDriverRideResItem True driverId driverInfo driverLanguage Nothing Nothing) ridesWithBookings
+  mapM (RideCommon.buildDriverRideResItem True driverPerson.clientFeatures driverId driverInfo driverLanguage Nothing Nothing) ridesWithBookings
