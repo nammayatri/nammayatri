@@ -428,6 +428,11 @@ seed_maps() {
   $PG -q -v ON_ERROR_STOP=1 -f /tmp/whatsapp-provider.sql >/dev/null \
     || die "could not apply whatsapp-provider.sql"
 
+  # Nor the other outside services upstream configures. docs/outgoing.md.
+  docker cp db/unused-services.sql ny-postgres:/tmp/unused-services.sql
+  $PG -q -v ON_ERROR_STOP=1 -f /tmp/unused-services.sql >/dev/null \
+    || die "could not apply unused-services.sql"
+
   # Both apps cache merchant config in Redis, so without this they keep calling
   # whatever the previous configuration said -- mock-google, which has no
   # /directions/json and therefore no routes.

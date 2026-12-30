@@ -201,6 +201,9 @@ local development and this stack has never run. So **nothing has ever left the
 country**, and that is luck rather than design: real Idfy credentials in that
 config would send every driver's licence to a third party abroad.
 
+**Since 2026-12-30 nobody can call them from outside either**: the edge answers
+404 to everything under `/ui/driver/register/` ([outgoing.md](outgoing.md)).
+
 ### The decision, 2026-08-19
 
 The client's rule is that driver documents, vehicle model, colour and the rest

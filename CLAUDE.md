@@ -155,7 +155,7 @@ database, the containers and the domain still say Movin on purpose**: the
 rename changed what a person reads, not identifiers. Do not "finish" it.
 Written « Mova » since: the Chargily checkout line and the wallet page
 (`maps-shim/wallet.js`), the WhatsApp reply and the `sms`-mode text
-(`auth-guard/`) and the private bot's messages (« Mova · », 2026-10-19). The sign-in keyword is `MOVA <code>` since 2026-10-21, and
+(`auth-guard/`). The sign-in keyword is `MOVA <code>` since 2026-10-21, and
 the guard still reads `MOVIN <code>` (every build already on a phone sends it:
 never drop it). **Still « Movin », and why:** `SMS_SENDER` (the
 sender Moorsyl registered), the merchant ids and names, `movin-*` units and
@@ -283,8 +283,7 @@ second way in, BELOW WhatsApp** (the boss: « whatsapp is still the primary
 way »): `SMS_COUNTRIES: "+222"`, `SMS_INBOX_NUMBERS: "+213=+213783079161"`, and
 the app draws WhatsApp first (`PhoneButtons.tsx`). Both SMS routes depend on
 outsiders: Moorsyl's account clearance and the office phone's forwarder
-(`docs/sign-in.md`, top). The bot alerts when the office phone goes silent for 15 min, while a country
-depends on it. The whole design — one rider merchant, one driver merchant per
+(`docs/sign-in.md`, top). Nothing alerts when the office phone goes silent (the bot was removed on 2026-12-30). The whole design — one rider merchant, one driver merchant per
 country, and the search-lock race that design exposed — is in
 `local-stack/docs/countries.md`, section *Two countries*. Read it before touching merchants, tariffs,
 the registry or the map.
@@ -518,6 +517,12 @@ rclone sees only what it uploaded since then; older backups are in Drive's
   ny-backend` — the image the server runs.** Until then it pulled
   `ghcr.io/<repo owner>/...`, which on MohaGNPro is a six-week-old build; for
   the same reason, run the backend BUILD workflow in the company repository.
+- **Nothing goes to an outside company that the owner has not approved** (his
+  rule, absolute). The approved addresses are in `tests/outside-addresses.test.js`,
+  and a new one anywhere in `stack/` or `ops/` fails it: ask him first, never
+  add it yourself. The engine's own way out is a list of two
+  (`maps-shim/outgoing.js`); upstream's defaults count as configured.
+  `local-stack/docs/outgoing.md`.
 - **A new `stack/db/*.sql` is applied to the LIVE database by the next release.**
   Anything that is not a migration (a read, a list of accounts) goes beside the
   script that uses it, never in `db/`: `launch-cleanup-targets.sql` was moved out

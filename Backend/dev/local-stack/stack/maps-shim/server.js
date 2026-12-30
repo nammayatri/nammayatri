@@ -38,6 +38,7 @@ const places = require('./places');
 const suggestedPlaces = require('./suggested-places');
 const demandAlerts = require('./demand-alerts');
 const driverAlertPrefs = require('./driver-alert-prefs');
+const outgoing = require('./outgoing');
 
 const PORT           = Number(process.env.PORT || 8020);
 const MOCK_GOOGLE_URL= (process.env.MOCK_GOOGLE_URL || 'http://localhost:8019').replace(/\/$/, '');
@@ -519,6 +520,8 @@ http.createServer((req, res) => {
   messageLog.start(pool);
   // Top-ups whose notice was lost, and those that are over: read again.
   topupCheck.start(pool);
+  // The engine's one way out: a list of addresses, and nothing else.
+  outgoing.start();
 
   /* Take the day off each driver's first ride.
      Polled rather than pushed: the shim is not in the ride flow, and the app

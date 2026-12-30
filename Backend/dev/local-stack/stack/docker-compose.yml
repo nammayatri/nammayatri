@@ -190,6 +190,8 @@ services:
     image: ny-rider:patched
     container_name: ny-rider
     network_mode: host
+    # Its own slice, so engine-outgoing.sh can match it and nothing else.
+    cgroup_parent: movinengine.slice
     working_dir: /opt/app
     entrypoint: ["/opt/app/rider-app-exe"]
     # Wait for a database that actually accepts connections. Without this the
@@ -202,8 +204,15 @@ services:
       DB_PRIMARY_PORT: "5434"
       REDIS_PORT: "6379"
       KAFKA_BROKER_PORT: "29092"
+      # Its HTTPS goes through maps-shim/outgoing.js, which has the list of
+      # addresses. `no_proxy` keeps this machine direct. docs/outgoing.md.
+      https_proxy: "http://127.0.0.1:8036"
+      no_proxy: "localhost,127.0.0.1"
     volumes:
       - ./2023/Backend/dhall-configs:/opt/app/dhall-configs:ro
+      # Two of upstream's files without the outside services (2026-12-30).
+      - ./engine-config/common.dhall:/opt/app/dhall-configs/dev/common.dhall:ro
+      - ./engine-config/rider-app.dhall:/opt/app/dhall-configs/dev/rider-app.dhall:ro
       # rider-app runs these migrations itself on every startup.
       - ./2023/Backend/dev:/opt/app/dev:ro
       # Its own log FILE goes nowhere (2026-11-03): see the driver's note below.
@@ -217,13 +226,22 @@ services:
     image: ny-rider:patched
     container_name: ny-driver
     network_mode: host
+    # Its own slice, so engine-outgoing.sh can match it and nothing else.
+    cgroup_parent: movinengine.slice
     working_dir: /opt/app
     entrypoint: ["/opt/app/dynamic-offer-driver-app-exe"]
     depends_on:
       postgres:
         condition: service_healthy
+    environment:
+      # Its HTTPS goes through maps-shim/outgoing.js, which has the list of
+      # addresses. `no_proxy` keeps this machine direct. docs/outgoing.md.
+      https_proxy: "http://127.0.0.1:8036"
+      no_proxy: "localhost,127.0.0.1"
     volumes:
       - ./2023/Backend/dhall-configs:/opt/app/dhall-configs:ro
+      # One of upstream's files without the outside services (2026-12-30).
+      - ./engine-config/common.dhall:/opt/app/dhall-configs/dev/common.dhall:ro
       # It applies dev/migrations/dynamic-offer-driver-app itself on startup.
       - ./2023/Backend/dev:/opt/app/dev:ro
       # The log FILE goes nowhere (2026-11-03). dhall sets logFilePath =
@@ -540,9 +558,9 @@ services:
       # 2026-09-29: Algeria's SIM, the office phone (the client's number). No
       # Mauritanian SIM yet -- a +222 text to it would be international.
       #   (2026-11-29: EMPTY, WhatsApp only. It was "+213=+213783079161", the
-      #   office phone; the bot says nothing about a phone no country uses.)
+      #   office phone.)
       #   (2026-12-06: back, the boss's word. Only works while the office
-      #   phone's forwarder runs; the bot alerts after 15 min of silence.)
+      #   phone's forwarder runs: `smsInbox.lastAt` in the guard's /healthz.)
       SMS_INBOX_NUMBERS: "+213=+213783079161"
       # 2026-10-03: phones that already proved their number sign back in with
       # no code (auth-guard/trusted-phones.js). Hashes only, on the volume

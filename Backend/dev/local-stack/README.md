@@ -110,6 +110,7 @@ Comments in the code and in `CLAUDE.md` cite README sections by name ("README �
 | Ratings — `./apply-ratings.sh` | [docs/riders.md](docs/riders.md#ratings--apply-ratingssh) |
 | Push notifications — `./apply-fcm.sh` | [docs/push.md](docs/push.md#push-notifications--apply-fcmsh) |
 | The driver wallet — `driver-wallet.sql`, `maps-shim/wallet.js` | [docs/wallet.md](docs/wallet.md#the-driver-wallet--driver-walletsql-maps-shimwalletjs) |
+| **What leaves the server, and to whom** — `maps-shim/outgoing.js`, `engine-outgoing.sh` | [docs/outgoing.md](docs/outgoing.md#what-leaves-the-server-and-to-whom) |
 | Account deletion — `account-deletion.sql`, `maps-shim/deletion.js` | [docs/account-deletion.md](docs/account-deletion.md#account-deletion--account-deletionsql-maps-shimdeletionjs) |
 | The SMS gateway — Moorsyl, since 2026-09-06 | [docs/sign-in.md](docs/sign-in.md#the-sms-gateway--moorsyl-since-2026-09-06) |
 | WhatsApp — the webhook, since 2026-09-27 | [docs/sign-in.md](docs/sign-in.md#whatsapp--the-webhook-since-2026-09-27) |
@@ -212,9 +213,10 @@ local-stack/
 │   ├── db/                  every .sql: tariffs, geofences, the movin schema,
 │   │                        seeds — applied by the apply-*.sh scripts
 │   ├── simulate-driver.py   the test fleet (systemd: movin-fleet)
-│   ├── movin-bot.py         the owner's bot (systemd: movin-bot)
 │   ├── backup.sh            the nightly backup (systemd: movin-backup, runs this file)
 │   ├── restore.sh           put a backup back, or rehearse it in a throwaway copy
+│   ├── engine-config/       two of the engine's settings files, without outside services
+│   ├── engine-outgoing.sh   the engine may reach this machine only (run by hand, once)
 │   ├── key-rotation/        new keys and salt for stored numbers: prepared, not yet run
 │   ├── systemd/             units a release installs: movin-backup.service/.timer
 │   ├── setup.sh             bring a stack up from nothing (what CI runs)
@@ -245,5 +247,4 @@ local-stack/
 UTC** (commit `0d463c3016`): `db/` arrived, the old top-level `.sql` copies,
 probes, demos and retired scripts left the server (kept in `.prev` and in git),
 and nothing restarted. Paths that systemd uses —
-`/opt/ny/local-stack/simulate-driver.py`, `movin-bot.py`, and since phase 4
-`backup.sh` — stay at the top of `stack/`.
+`/opt/ny/local-stack/simulate-driver.py`, and since phase 4 `backup.sh` — stay at the top of `stack/`.
