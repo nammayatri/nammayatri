@@ -29,7 +29,6 @@ import Kernel.Utils.Common
 import Kernel.Utils.Servant.SignatureAuth
 import qualified SharedLogic.DummySignatureAuth as DummySig
 import Storage.Beam.SystemConfigs ()
-import qualified Storage.Queries.Booking as QRB
 import qualified Tools.ActorInfo as ActorInfo
 import Tools.Error
 import qualified Tools.Fields as Fields
@@ -75,35 +74,11 @@ onUpdate authResult reqV2 = withFlowHandlerBecknAPI authResult.subscriber.subscr
             DOnUpdate.OUValidatedReturnTripStartedReq _ -> onUpdateProcessAction
             _ -> fork "on update processing" $ onUpdateProcessAction
           fork "on update received pushing ondc logs" do
+            -- The validated request already carries the booking it was resolved to; only its merchant is used here, so no
+            -- need to read the booking again.
             booking <- case validatedOnUpdateReq of
-              DOnUpdate.OUValidatedScheduledRideAssignedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-              DOnUpdate.OUValidatedRideAssignedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-              DOnUpdate.OUValidatedRideStartedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-              DOnUpdate.OUValidatedRideCompletedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-              DOnUpdate.OUValidatedBookingCancelledReq req -> QRB.findByBPPBookingId req.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bppBookingId.getId)
-              DOnUpdate.OUValidatedBookingReallocationReq req -> return req.booking
-              DOnUpdate.OUValidatedDriverArrivedReq req -> QRB.findByBPPBookingId req.bookingDetails.bppBookingId >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId:-" <> req.bookingDetails.bppBookingId.getId)
-              DOnUpdate.OUValidatedEstimateRepetitionReq req -> return req.booking
-              DOnUpdate.OUValidatedQuoteRepetitionReq req -> return req.booking
-              DOnUpdate.OUValidatedNewMessageReq req -> return req.booking
-              DOnUpdate.OUValidatedSafetyAlertReq req -> return req.booking
-              DOnUpdate.OUValidatedPhoneCallRequestEventReq req -> return req.booking
-              DOnUpdate.OUValidatedPhoneCallCompletedEventReq req -> return req.booking
-              DOnUpdate.OUValidatedStopArrivedReq req -> return req.booking
-              DOnUpdate.OUValidatedStopsUpdatedReq req -> return req.booking
-              DOnUpdate.OUValidatedFarePaidReq req -> return req.booking
-              DOnUpdate.OUValidatedEditDestSoftUpdateReq req -> return req.booking
-              DOnUpdate.OUValidatedEditDestConfirmUpdateReq req -> return req.booking
-              DOnUpdate.OUValidatedTollCrossedEventReq req -> return req.booking
-              DOnUpdate.OUValidatedDestinationReachedReq req -> return req.booking
-              DOnUpdate.OUValidatedDriverNearPickupReq req -> return req.booking
-              DOnUpdate.OUValidatedRideFareUpdatedReq req -> return req.booking
-              DOnUpdate.OUValidatedReturnTripStartedReq req -> return req.booking
-              DOnUpdate.OUValidatedEstimatedEndTimeRangeReq req -> return req.booking
-              DOnUpdate.OUValidatedParcelImageFileUploadReq req -> return req.booking
-              DOnUpdate.OUValidatedChangeServiceTierReq req -> return req.booking
-              DOnUpdate.OUValidatedAddBaggageReq req -> return req.booking
               DOnUpdate.OUValidatedEditDestError _ -> throwError $ InternalError "Error request is not supported for network observability"
+              _ -> pure $ DOnUpdate.validatedBooking validatedOnUpdateReq
             void $ pushLogs "on_update" (toJSON reqV2) booking.merchantId.getId "MOBILITY"
   pure Ack
 

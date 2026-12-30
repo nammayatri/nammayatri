@@ -17,6 +17,7 @@ module Domain.Action.Beckn.OnUpdate
   ( onUpdate,
     isAlreadyApplied,
     validateRequest,
+    validatedBooking,
     OnUpdateReq (..),
     OnUpdateFareBreakup (..),
     EstimateRepetitionEstimateInfo (..),
