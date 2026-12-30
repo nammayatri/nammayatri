@@ -45,7 +45,8 @@ data OverrideBenefit = OverrideBenefit
     maxTicketQuantityPerOverride :: Maybe Int,
     enforceStopPair :: Maybe Bool,
     allowRoundTrip :: Maybe Bool,
-    allowCheaperStopPairs :: Maybe Bool
+    allowCheaperStopPairs :: Maybe Bool,
+    enforceCorridorForCheaperStopPairs :: Maybe Bool
   }
   deriving (Generic, Show, Eq, ToSchema)
 

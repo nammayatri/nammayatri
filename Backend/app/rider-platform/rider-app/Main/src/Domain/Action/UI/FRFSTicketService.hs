@@ -1091,7 +1091,6 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
           Right mbResp -> pure (fmap (reprQuote.offerSegment,) mbResp)
     _ -> pure Nothing
   applicablePassesForSearch <- enrichQuotesWithPassOverride integratedBppConfig personId search mbHasPasses mbTripTime
-  (mbPassLegStops, stopMatchedPasses) <- FRFSUtils.passLegStops integratedBppConfig applicablePassesForSearch search.fromStationCode search.toStationCode
   quotesRes <-
     mapM
       ( \(quote, quoteCategories) -> do
@@ -1102,6 +1101,12 @@ getFrfsSearchQuote (mbPersonId, merchantId_) searchId_ mbHasPasses mbTripTime = 
               serviceTierType = mbVehicleServiceTier <&> (._type)
               serviceTierName = mbVehicleServiceTier <&> (.shortName)
               routeCode = mbFirstRouteStation <&> (.code)
+
+          -- Each quote may resolve to its own route (interchange/tier options on the same search), so
+          -- the pass corridor check runs per quote's own route rather than once for the whole search --
+          -- otherwise a quote could show as covered here and still get rejected at FRFSConfirm.hs,
+          -- which always checks the specific quote's own route.
+          (mbPassLegStops, stopMatchedPasses) <- FRFSUtils.passLegStops integratedBppConfig (routeCode <|> search.routeCode) applicablePassesForSearch search.fromStationCode search.toStationCode
 
           let (routeStations :: Maybe [FRFSRouteStationsAPI], stations :: Maybe [FRFSStationAPI]) =
                 if integratedBppConfig.platformType == DIBC.MULTIMODAL

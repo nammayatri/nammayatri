@@ -126,7 +126,8 @@ resolveRoutePassTerm person pass config selection = do
             maxTicketQuantityPerOverride = config.benefit.maxTicketQuantityPerOverride,
             enforceStopPair = config.benefit.enforceStopPair,
             allowRoundTrip = Just (selection.roundTrip == Just True),
-            allowCheaperStopPairs = config.benefit.allowCheaperStopPairs
+            allowCheaperStopPairs = config.benefit.allowCheaperStopPairs,
+            enforceCorridorForCheaperStopPairs = config.benefit.enforceCorridorForCheaperStopPairs
           }
   pure
     RoutePassTerm
