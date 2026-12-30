@@ -56,6 +56,7 @@ import qualified Kernel.External.Notification as Notification
 import Kernel.External.Types (ServiceFlow)
 import qualified Kernel.External.Types as KET
 import Kernel.Prelude
+import Kernel.Sms.Config (SmsConfig)
 import qualified Kernel.Storage.Clickhouse.Config as CH
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import qualified Kernel.Storage.Hedis as Redis
@@ -178,6 +179,7 @@ type InitializeRideFlow m r c =
     Metrics.HasBPPMetrics m r,
     CH.ClickhouseFlow m r,
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    HasFlowEnv m r '["smsCfg" ::: SmsConfig],
     PostActionsEnv r,
     HasField "selfUIUrl" r BaseUrl,
     HasField "cloudType" r (Maybe CloudType),

@@ -154,11 +154,10 @@ sendScheduledRideAssignedOnUpdate Job {id, jobInfo} = withLogTag ("JobId-" <> id
         logWarning "Scheduled ride activation checks are off for this booking, activating scheduled ride without scheduler checks"
         activateScheduledRide driverId bookingId booking ride driver vehicle transporterConfig
         return Complete
-      | otherwise =
-        maybe
-          (cancelOrReallocateWithReason ride "Ride is Reallocated latestScheduledPickup not found" (RideCancel.ApplicationRequestorId id.getId))
-          (runScheduledActivationChecks ride driverInfo booking driver vehicle transporterConfig)
-          driverInfo.latestScheduledBooking
+      -- the checks are against this booking's own pickup, time and place: the driver's earliest hold
+      -- (driverInfo.latestScheduledBooking / latestScheduledPickup) is this booking only while a driver may hold one
+      -- scheduled ride, and may be cleared
+      | otherwise = runScheduledActivationChecks ride driverInfo booking driver vehicle transporterConfig booking.startTime
       where
         activationChecksEnabled = scheduledRideActivationChecksEnabled booking.tripCategory transporterConfig.scheduledRideConfig
 
@@ -174,7 +173,7 @@ sendScheduledRideAssignedOnUpdate Job {id, jobInfo} = withLogTag ("JobId-" <> id
     runScheduledActivationChecks ride driverInfo booking driver vehicle transporterConfig scheduledPickupTime
       | not driverInfo.active = do
         cancelOrReallocateWithReason ride "Ride is Reallocated because driver is not active" (RideCancel.ApplicationRequestorId id.getId)
-      | driverInfo.onRide = waitForCurrentRideToFinish ride driverInfo transporterConfig scheduledPickupTime
+      | driverInfo.onRide = waitForCurrentRideToFinish ride booking transporterConfig scheduledPickupTime
       | otherwise = checkFreeDriverCanReachPickup ride booking driver vehicle transporterConfig scheduledPickupTime
 
     checkFreeDriverCanReachPickup ride booking driver vehicle transporterConfig scheduledPickupTime = do
@@ -202,14 +201,14 @@ sendScheduledRideAssignedOnUpdate Job {id, jobInfo} = withLogTag ("JobId-" <> id
         )
         mbCurrentDriverLocation
 
-    waitForCurrentRideToFinish ride driverInfo transporterConfig scheduledPickupTime = do
+    waitForCurrentRideToFinish ride booking transporterConfig scheduledPickupTime = do
       now <- getCurrentTime
       mbCurrentRideData <- runMaybeT $ do
         activeRide <- MaybeT $ QRide.getLatestActiveByDriverId driverId
-        scheduledPickup <- MaybeT $ return driverInfo.latestScheduledPickup
         merchantId <- MaybeT $ return ride.merchantId
         dropLoc' <- MaybeT $ return activeRide.toLocation
         let dropLoc = LatLong {lat = dropLoc'.lat, lon = dropLoc'.lon}
+            scheduledPickup = LatLong {lat = booking.fromLocation.lat, lon = booking.fromLocation.lon}
         return (dropLoc, merchantId, scheduledPickup)
       maybe
         (cancelOrReallocateWithReason ride "Ride is Reallocated because any one of the above values are Nothing." (RideCancel.ApplicationRequestorId id.getId))

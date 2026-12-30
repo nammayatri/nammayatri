@@ -536,6 +536,12 @@ acUpgradeOfferFor booking = \case
     mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
     pure $ if (mbRiderConfig >>= (.enableAcUpgrade)) == Just True then Just charge else Nothing
 
+-- | The rider's reminder rows of an event (assigned, pickup) for a ride: sent at the event, or queued for their time.
+notifyRideRelatedNotificationOnEvent :: SN.ReminderFlow m r => DRB.Booking -> DRide.Ride -> UTCTime -> DRN.TimeDiffEvent -> m ()
+notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
+  rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
+  forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
+
 rideAssignedReqHandler ::
   ( HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
@@ -635,9 +641,6 @@ rideAssignedReqHandler req = do
           _ -> pure booking
         assignRideUpdate (req & field' @"booking" .~ bookingForRide) mbMerchant rideStatus now
   where
-    notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
-      rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
-      forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
     assignRideUpdate ::
       ( HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
         HasFlowEnv m r '["maxNotificationShards" ::: Int],
@@ -833,6 +836,7 @@ rideAssignedReqHandler req = do
 rideStartedReqHandler ::
   ( HasFlowEnv m r '["nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig],
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
+    HasKafkaProducer r,
     CacheFlow m r,
     EsqDBFlow m r,
     MonadFlow m,

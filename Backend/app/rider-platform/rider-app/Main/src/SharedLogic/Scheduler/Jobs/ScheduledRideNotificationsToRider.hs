@@ -88,25 +88,27 @@ sendScheduledRideNotificationsToRider Job {id, jobInfo} = withLogTag ("JobId-" <
     sendCommunicationToCustomer $
       SendCommunicationToCustomerReq
         { rideId = Just ride.id,
-          messageTransformer = formatMessageTransformer riderConfig.timeDiffFromUtc booking ride,
+          messageTransformer = formatMessageTransformer riderConfig booking ride,
           configInExperimentVersions = booking.configInExperimentVersions,
           merchantId = booking.merchantId,
           ..
         }
   return Complete
-  where
-    -- The trip kind is named in the rider's language where its key has a row.
-    formatMessageTransformer timeDiffFromUtc booking ride person (title, body) = do
-      isRentalOrIntercity <- case booking.bookingDetails of
-        DB.RentalDetails _ -> fromMaybe "Rental" . storedText <$> CQTranslations.findTextByKey booking.merchantOperatingCityId person.language TripCategory_Name_Rental
-        DB.InterCityDetails _ -> fromMaybe "InterCity" . storedText <$> CQTranslations.findTextByKey booking.merchantOperatingCityId person.language TripCategory_Name_InterCity
-        _ -> pure ""
-      let formattedTitle = T.replace "{#isRentalOrIntercity#}" isRentalOrIntercity title
-          rideStartOtp = if fromMaybe False ride.enableOtpLessRide then "" else ride.otp
-          rideEndOtp = fromMaybe "" ride.endOtp
-          rideStartTime = showLocalTime timeDiffFromUtc booking.startTime
-          formattedBody = T.replace "{#rideStartOtp#}" rideStartOtp $ T.replace "{#rideEndOtp#}" rideEndOtp $ T.replace "{#isRentalOrIntercity#}" isRentalOrIntercity $ T.replace "{#rideStartTime#}" rideStartTime body
-      pure (formattedTitle, formattedBody)
+
+-- | A reminder's title and body for the rider: the trip kind named in the rider's language where its key has a row, and
+-- the ride's OTPs and start time in place of their placeholders.
+formatMessageTransformer :: ScheduleNotificationFlow m r => RiderConfig -> DB.Booking -> DRide.Ride -> DPerson.Person -> (Text, Text) -> m (Text, Text)
+formatMessageTransformer riderConfig booking ride person (title, body) = do
+  isRentalOrIntercity <- case booking.bookingDetails of
+    DB.RentalDetails _ -> fromMaybe "Rental" . storedText <$> CQTranslations.findTextByKey booking.merchantOperatingCityId person.language TripCategory_Name_Rental
+    DB.InterCityDetails _ -> fromMaybe "InterCity" . storedText <$> CQTranslations.findTextByKey booking.merchantOperatingCityId person.language TripCategory_Name_InterCity
+    _ -> pure ""
+  let formattedTitle = T.replace "{#isRentalOrIntercity#}" isRentalOrIntercity title
+      rideStartOtp = if fromMaybe False ride.enableOtpLessRide then "" else ride.otp
+      rideEndOtp = fromMaybe "" ride.endOtp
+      rideStartTime = showLocalTime riderConfig.timeDiffFromUtc booking.startTime
+      formattedBody = T.replace "{#rideStartOtp#}" rideStartOtp $ T.replace "{#rideEndOtp#}" rideEndOtp $ T.replace "{#isRentalOrIntercity#}" isRentalOrIntercity $ T.replace "{#rideStartTime#}" rideStartTime body
+  pure (formattedTitle, formattedBody)
 
 sendTagActionNotification ::
   ScheduleNotificationFlow m r =>
