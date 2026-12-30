@@ -33,7 +33,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
 import status_store
-from services import juspay, stripe, paytm, exotel, acko, sos, kapture, whatsapp, mmi, nextbillion, gridline, transit, hyperverge, gullak, openai, cmrl, cris, ebix, mlpricing, ondc, fcm, sms, idfy, google, signzy, sandbox_proxy, sap, workbench_bap, kms, appattest, playintegrity
+from services import juspay, stripe, paytm, exotel, acko, sos, kapture, whatsapp, mmi, nextbillion, gridline, transit, hyperverge, gullak, openai, cmrl, cris, ebix, mlpricing, ondc, fcm, sms, idfy, google, signzy, sandbox_proxy, sap, workbench_bap, kms, appattest, playintegrity, eshram
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("mock-server")
@@ -128,6 +128,7 @@ ROUTES = [
     ("/idfy",        idfy,        "idfy"),
     ("/maps",        google,      "google"),
     ("/signzy",      signzy,      "signzy"),
+    ("/eshram",      eshram,      "eshram"),
 ]
 
 
@@ -264,6 +265,8 @@ class MockHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/mock/kms/"):
             return kms.handle_admin(self, path, body)
+        if path.startswith("/mock/eshram/"):
+            return eshram.handle_admin(self, path, body)
 
         # ── Route to service handler with middleware override check ──
         for prefix, module, svc_name in ROUTES:
