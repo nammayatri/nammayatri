@@ -55,7 +55,7 @@ Tests `POST /ui/driver/eshram/initiate` to the saved UAN, without eShram.
    It sets every city of `BHARAT_TAXI_PARTNER`. To change that, send any of `merchantShortId`, `city`, `backendUrl`,
    `mockUrl`, `appReturnUrl` as JSON. For a phone on the same network, `backendUrl` and `mockUrl` must use this machine's IP.
 2. The driver app caches its config: `curl -X POST http://localhost:8080/flush-redis`, then restart the driver app.
-3. Give consent (`POST /ui/driver/govtScheme/consent`), call initiate, and open `launchUrl` in a browser. The mock checks
+3. Call initiate and open `launchUrl` in a browser. The mock checks
    the request, shows what was prefilled, and offers a button for each result: success, failure, wrong signature,
    wrong session, expired, or none.
 

@@ -14,7 +14,7 @@ import qualified Domain.Types.Person as DP
 import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (EShramPageText (..), TranslationKey (EShram_Page), eshramPageEnglishText)
 import Environment
-import Kernel.External.Encryption (decrypt, encrypt, getDbHash)
+import Kernel.External.Encryption (EncryptedHashed, decrypt, encrypt, getDbHash)
 import qualified Kernel.External.SocialSecurity.Interface as SocialSecurity
 import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
@@ -49,7 +49,6 @@ launchPage launchToken = do
           let canLaunch =
                 latest.status == DER.PENDING
                   && isLaunchLinkValid now latest.createdAt latest.launchedAt
-                  && (mbScheme >>= (.consentStatus)) == Just DGS.GIVEN
                   && isNothing (mbScheme >>= (.uanNumber))
           if canLaunch
             then do
@@ -135,15 +134,33 @@ saveResult driver registration result
       if any (\scheme -> scheme.merchantId == driver.merchantId && scheme.driverId /= driver.id) schemesWithUan
         then failWith DER.UAN_LINKED_TO_ANOTHER_DRIVER
         else do
-          -- The row holds the consent that the registration started with.
-          eshramScheme <-
-            QDriverGovtScheme.findByDriverIdAndScheme driver.id DGS.ESHRAM
-              >>= fromMaybeM (InternalError "No eShram scheme row for the driver")
           encryptedUan <- encrypt uan
-          QDriverGovtScheme.updateByPrimaryKey eshramScheme {DGS.uanNumber = Just encryptedUan}
+          mbScheme <- QDriverGovtScheme.findByDriverIdAndScheme driver.id DGS.ESHRAM
+          case mbScheme of
+            Just eshramScheme -> QDriverGovtScheme.updateByPrimaryKey eshramScheme {DGS.uanNumber = Just encryptedUan}
+            Nothing -> createSchemeWithUan encryptedUan
           QEShramRegistration.updateResult DER.REGISTERED Nothing registration.id
   where
     failWith reason = QEShramRegistration.updateResult DER.FAILED (Just reason) registration.id
+
+    createSchemeWithUan :: EncryptedHashed Text -> Flow ()
+    createSchemeWithUan encryptedUan = do
+      schemeId <- generateGUID
+      now <- getCurrentTime
+      QDriverGovtScheme.create
+        DGS.DriverGovtScheme
+          { id = schemeId,
+            driverId = driver.id,
+            scheme = DGS.ESHRAM,
+            consentStatus = Nothing, -- we don't ask for consent for eShram; the driver gives it on eShram's site
+            pranNumber = Nothing,
+            uanNumber = Just encryptedUan,
+            panNumber = Nothing,
+            merchantId = driver.merchantId,
+            merchantOperatingCityId = driver.merchantOperatingCityId,
+            createdAt = now,
+            updatedAt = now
+          }
 
 findLatestVersion :: DER.EShramRegistration -> Flow DER.EShramRegistration
 findLatestVersion registration =

@@ -35,7 +35,6 @@ postDriverEshramInitiate (mbDriverId, _merchantId, _merchantOperatingCityId) = d
     cfg <- TSocialSecurity.getEShramConfig driver.merchantOperatingCityId
     mbScheme <- QDriverGovtScheme.findByDriverIdAndScheme driverId DGS.ESHRAM
     when (isJust $ mbScheme >>= (.uanNumber)) $ throwError (InvalidRequest "Driver already has a UAN")
-    unless ((mbScheme >>= (.consentStatus)) == Just DGS.GIVEN) $ throwError (InvalidRequest "Driver has not given eShram consent")
     now <- getCurrentTime
     registrationId <- generateGUID
     launchToken <- generateGUID
