@@ -14,6 +14,7 @@ module Domain.Action.UI.Ride.Common
     rideDriverTaxRates,
     RideAmounts (..),
     computeRideAmounts,
+    rideRefundDeduction,
     mkDriverRideRes,
     translatedTierName,
     runPassengersFor,
@@ -430,8 +431,17 @@ buildRideEarnings lang labels booking ride estimatedFareParam finalFareParam mbC
   pure RideEarnings {fareBreakup = fareBreakupItems, footnotes = footnoteItems}
 
 -- | What the settled refunds of a ride took from its owner's wallet, after the commission they gave back.
-rideRefundDeduction :: (LYBF.BeamFlow m r) => [Text] -> DRide.Ride -> DRB.Booking -> m HighPrecMoney
-rideRefundDeduction refundRefs ride booking = do
+-- A completed ride counts every refund entry of its booking; a cancelled ride that earned a cancellation fee counts the fee's.
+rideRefundDeduction :: (LYBF.BeamFlow m r) => DRide.Ride -> DRB.Booking -> m HighPrecMoney
+rideRefundDeduction ride booking
+  | not (maybe False DMPM.isOnlinePaymentInstrument booking.paymentInstrument) = pure 0
+  | otherwise = case ride.status of
+    DRide.COMPLETED -> ownerRefundDeduction FinanceWallet.walletRefundRefs ride booking
+    DRide.CANCELLED | isJust ride.cancellationChargesOnCancel -> ownerRefundDeduction FinanceWallet.walletCancellationRefundRefs ride booking
+    _ -> pure 0
+
+ownerRefundDeduction :: (LYBF.BeamFlow m r) => [Text] -> DRide.Ride -> DRB.Booking -> m HighPrecMoney
+ownerRefundDeduction refundRefs ride booking = do
   refundEntries <- filter (not . FinanceWallet.isUnsettledRefund) <$> QLedgerExtra.findByReferenceIn refundRefs booking.id.getId
   if null refundEntries
     then pure 0
@@ -915,12 +925,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
     mbCancellationDuesDetails <- if isJust ride.cancellationChargesOnCancel then QCDD.findByRideId ride.id else pure Nothing
     -- only a ride paid online can have a refund taken from the driver: a completed ride, or a cancelled one that earned a fee
     refundDeduction <-
-      if isJust mbEarningsLabels && maybe False DMPM.isOnlinePaymentInstrument booking.paymentInstrument
-        then case ride.status of
-          DRide.COMPLETED -> rideRefundDeduction FinanceWallet.walletRefundRefs ride booking
-          DRide.CANCELLED | isJust ride.cancellationChargesOnCancel -> rideRefundDeduction FinanceWallet.walletCancellationRefundRefs ride booking
-          _ -> pure 0
-        else pure 0
+      if isJust mbEarningsLabels then rideRefundDeduction ride booking else pure 0
     let RideAmounts {estimatedBaseFareGross, estimatedBaseFareNet, computedFareGross, computedFareNet = computedFareNetAtRideEnd, cancellationCompensationGross, cancellationCompensationNet = cancellationCompensationNetAtCancel, mbAmountToCollectInCash, mbAmountToBeSettledOnline} = computeRideAmounts finalFareParams mbCancellationDuesDetails booking ride
         computedFareNet = max 0 . subtract refundDeduction <$> computedFareNetAtRideEnd
         cancellationCompensationNet = max 0 . subtract refundDeduction <$> cancellationCompensationNetAtCancel

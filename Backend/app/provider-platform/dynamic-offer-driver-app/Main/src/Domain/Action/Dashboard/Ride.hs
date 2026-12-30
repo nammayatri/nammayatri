@@ -1340,6 +1340,7 @@ rideFinanceInfo mbLanguage ride = do
   -- A city without a groups config gets no charges at all, so the dashboard can keep its own fare table.
   charges <- maybe (pure []) (chargeGroups (fromMaybe ENGLISH mbLanguage) booking ride finalFareParams mbCancellationDues mbTransporterConfig) (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsDashboardConfig))
   -- Net, cash and online are worked out by the driver app's own function, so they always match what the driver sees.
+  refundDeduction <- DRideCommon.rideRefundDeduction ride booking
   let amounts = DRideCommon.computeRideAmounts finalFareParams mbCancellationDues booking ride
       price cur amt = PriceAPIEntity amt cur
       -- Gross is what the customer is charged: the fare before discount minus the discount.
@@ -1357,7 +1358,8 @@ rideFinanceInfo mbLanguage ride = do
               driverGrossEstimated = price booking.currency amounts.estimatedBaseFareGross,
               driverGrossActual = price ride.currency <$> (amounts.computedFareGross <|> amounts.cancellationCompensationGross),
               netEstimated = price booking.currency amounts.estimatedBaseFareNet,
-              netActual = price ride.currency <$> (amounts.computedFareNet <|> amounts.cancellationCompensationNet),
+              netActual = price ride.currency . Kernel.Prelude.max 0 . subtract refundDeduction <$> (amounts.computedFareNet <|> amounts.cancellationCompensationNet),
+              refundDeducted = if refundDeduction > 0 then Just (price ride.currency refundDeduction) else Nothing,
               amountToCollectInCash = price ride.currency <$> amounts.mbAmountToCollectInCash,
               amountToBeSettledOnline = price ride.currency <$> amounts.mbAmountToBeSettledOnline
             },

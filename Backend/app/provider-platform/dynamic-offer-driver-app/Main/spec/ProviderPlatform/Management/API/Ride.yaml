@@ -784,6 +784,8 @@ types:
     - netEstimated: PriceAPIEntity
     # Driver net earning on the final fare (or cancellation compensation) after deductions, tips included
     - netActual: Maybe PriceAPIEntity
+    # What settled refunds took from the driver, already taken off netActual
+    - refundDeducted: Maybe PriceAPIEntity
     # Amount the driver collects from the customer in cash
     - amountToCollectInCash: Maybe PriceAPIEntity
     # Amount settled to the driver online
