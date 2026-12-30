@@ -65,7 +65,6 @@ import qualified Storage.CachedQueries.ValueAddNP as CQVAN
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingPartiesLink as QBPL
 import qualified Storage.Queries.Ride as QRide
-import qualified Storage.Queries.SearchRequest as QSearchRequest
 import Tools.Error
 
 -- | Held for the old booking (the reschedule search's id is the value) from confirm until the
@@ -277,7 +276,7 @@ completeRescheduleOnConfirm newBooking = do
 --   * the new pickup is still a scheduled ride: more than scheduleRideBufferTime away
 --     (same strict rule Confirm uses to mark a booking scheduled)
 --   * on a value-add BPP (the BPP closes its copy of the old booking when the replacement is
---     confirmed), not a RESERVE search, and the ride has not started (with or without a driver)
+--     confirmed), and the ride has not started (with or without a driver)
 validateEligibility ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
   Id DP.Person ->
@@ -298,10 +297,6 @@ validateEligibility personId merchant oldBooking newStartTime = do
   unless (addUTCTime buffer now < newStartTime) $ throwError RescheduleTimeTooSoon
   isValueAddNP <- CQVAN.isValueAddNP oldBooking.providerId
   unless isValueAddNP $ throwError RescheduleNotSupportedForTripType
-  -- NY Regular subscription rides are booked through RESERVE searches; they are out of scope.
-  mbOldSearchRequest <- QSearchRequest.findById (Id oldBooking.transactionId)
-  when ((mbOldSearchRequest >>= (.searchMode)) == Just DSearchReq.RESERVE) $
-    throwError RescheduleNotSupportedForTripType
   mbRide <- QRide.findActiveByRBId oldBooking.id
   whenJust mbRide $ \ride ->
     unless (ride.status `elem` [DRide.NEW, DRide.UPCOMING]) $
