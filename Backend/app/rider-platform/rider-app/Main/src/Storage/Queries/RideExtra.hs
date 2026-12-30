@@ -6,7 +6,6 @@ import qualified "this" API.Types.RiderPlatform.Management.Ride as Common
 import qualified Data.HashMap.Strict as HMS
 import qualified Data.HashSet as HS
 import Data.List (sortBy)
-import Data.List.Extra (notNull)
 import qualified Data.Text.Encoding as TE
 import Data.Time hiding (getCurrentTime)
 import qualified Database.Beam as B
@@ -20,7 +19,6 @@ import Domain.Types.BookingStatus
 import qualified Domain.Types.BookingStatus as DRB
 import qualified Domain.Types.Client as DC
 import qualified Domain.Types.FarePolicy.FareProductType as DQuote
-import qualified Domain.Types.Location as Fields
 import qualified Domain.Types.LocationMapping as DLM
 import Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity as DMOC
@@ -29,11 +27,11 @@ import Domain.Types.Ride as Ride
 import Domain.Types.RideStatus as Ride
 import EulerHS.KVConnector.Types (localKvRedis)
 import qualified EulerHS.Language as L
-import EulerHS.Prelude (ByteString, forM_, whenNothingM_)
+import EulerHS.Prelude (ByteString)
 import EulerHS.Types (KVDBAnswer)
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
-import Kernel.Prelude hiding (forM_)
+import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -49,8 +47,6 @@ import qualified Storage.Beam.Person as BeamP
 import qualified Storage.Beam.Ride as BeamR
 import qualified Storage.Queries.Booking as QB
 import qualified Storage.Queries.BookingPartiesLink as QBPL
-import qualified Storage.Queries.Location as QL
-import qualified Storage.Queries.LocationMapping as QLM
 import Storage.Queries.OrphanInstances.Ride ()
 import Storage.Queries.Person ()
 import Tools.Metrics (CoreMetrics)
@@ -63,21 +59,8 @@ createRide = createRideTimed noStepTimer
 
 createRideTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, HasField "storeRidesTimeLimit" r Int) => StepTimer m -> Ride -> m ()
 createRideTimed timer ride = do
-  processSingleLocation "pickup" ride.fromLocation SLM.buildPickUpLocationMapping
-  when (notNull ride.stops) $ timer "stops" $ processMultipleLocations ride.stops
-  whenJust ride.toLocation $ \toLocation -> processSingleLocation "drop" toLocation (SLM.buildDropLocationMappingTimed $ \step -> timer ("drop.buildMapping." <> step))
+  SLM.createLocationsForNewEntity timer ride.id.getId DLM.RIDE ride.merchantId ride.merchantOperatingCityId ride.fromLocation ride.stops ride.toLocation
   createRide' timer ride
-  where
-    processSingleLocation name location locationMappingCreator = do
-      locationMap <- timer (name <> ".buildMapping") $ locationMappingCreator location.id ride.id.getId DLM.RIDE ride.merchantId ride.merchantOperatingCityId
-      timer (name <> ".saveMapping") $ QLM.create locationMap
-      whenNothingM_ (timer (name <> ".findLocation") $ QL.findById location.id) $ do timer (name <> ".saveLocation") $ QL.create location
-
-    processMultipleLocations locations = do
-      locationMappings <- SLM.buildStopsLocationMapping locations ride.id.getId DLM.RIDE ride.merchantId ride.merchantOperatingCityId
-      QLM.createMany locationMappings
-      locations `forM_` \location ->
-        whenNothingM_ (QL.findById location.id) $ do QL.create location
 
 data DatabaseWith3 table1 table2 table3 f = DatabaseWith3
   { dwTable1 :: f (B.TableEntity table1),

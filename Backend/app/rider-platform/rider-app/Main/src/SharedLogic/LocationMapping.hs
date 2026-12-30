@@ -18,11 +18,13 @@ import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
 import Domain.Types.Merchant (Merchant)
 import Domain.Types.MerchantOperatingCity
+import EulerHS.Prelude (whenNothingM_)
 import Kernel.Prelude
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
+import SharedLogic.OneShotAssignTimer (StepTimer)
+import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 
 buildPickUpLocationMapping :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DL.Location -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> m DLM.LocationMapping
@@ -37,18 +39,15 @@ buildPickUpLocationMapping locationId entityId tag merchantId merchantOperatingC
   return DLM.LocationMapping {..}
 
 buildDropLocationMapping :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DL.Location -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> m DLM.LocationMapping
-buildDropLocationMapping = buildDropLocationMappingTimed noStepTimer
-
-buildDropLocationMappingTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Id DL.Location -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> m DLM.LocationMapping
-buildDropLocationMappingTimed timer locationId entityId tag merchantId merchantOperatingCityId = do
+buildDropLocationMapping locationId entityId tag merchantId merchantOperatingCityId = do
   id <- generateGUID
-  prevOrder <- timer "maxOrder" $ QLM.maxOrderByEntity entityId
+  prevOrder <- QLM.maxOrderByEntity entityId
   let order = prevOrder + 1
   now <- getCurrentTime
   let version = QLM.latestTag
       createdAt = now
       updatedAt = now
-  timer "retireOld" $ QLM.updatePastMappingVersions entityId order
+  QLM.updatePastMappingVersions entityId order
   return DLM.LocationMapping {..}
 
 buildLocationMapping' :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DL.Location -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> Int -> m DLM.LocationMapping
@@ -86,6 +85,18 @@ buildFreshLocationMappings entityId tag merchantId merchantOperatingCityId locat
         createdAt = now
         updatedAt = now
     pure DLM.LocationMapping {..}
+
+-- | Saves the pickup, stops and drop of a booking or ride that is being created: their mappings at orders 0, 1..n
+-- and n + 1, and any location that is not saved yet. The entity's id must be new, because this does not look for
+-- older mappings to retire. To change the locations of an existing entity, use the builders above.
+createLocationsForNewEntity :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> DL.Location -> [DL.Location] -> Maybe DL.Location -> m ()
+createLocationsForNewEntity timer entityId tag merchantId merchantOperatingCityId pickup stops mbDrop = do
+  let namedLocations = [("pickup", pickup)] <> map ("stops",) stops <> map ("drop",) (maybeToList mbDrop)
+  mappings <- buildFreshLocationMappings entityId tag merchantId merchantOperatingCityId $ map ((.id) . snd) namedLocations
+  forM_ (zip namedLocations mappings) $ \((name, location), mapping) -> do
+    timer (name <> ".saveMapping") $ QLM.create mapping
+    whenNothingM_ (timer (name <> ".findLocation") $ QL.findById location.id) $
+      timer (name <> ".saveLocation") $ QL.create location
 
 -- | Makes an entity's stop mappings exactly these stops at orders 1..n, with the drop after them: a mapping
 -- already at its order is kept, a new one is written (retiring the old one at that order), and orders not

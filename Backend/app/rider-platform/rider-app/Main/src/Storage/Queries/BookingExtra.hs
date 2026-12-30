@@ -1,7 +1,6 @@
 module Storage.Queries.BookingExtra where
 
 import Control.Applicative
-import Data.List.Extra (notNull)
 import qualified Data.Time as T
 import qualified Database.Beam as B
 import Domain.Types
@@ -18,9 +17,8 @@ import Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import Domain.Types.Person (Person)
 import qualified EulerHS.Language as L
-import EulerHS.Prelude (forM_, whenNothingM_)
 import Kernel.Beam.Functions
-import Kernel.Prelude hiding (forM_)
+import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Common
 import Kernel.Types.Error
@@ -48,7 +46,6 @@ createBooking = createBookingTimed noStepTimer
 
 createBookingTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Booking -> m ()
 createBookingTimed timer booking = do
-  processSingleLocation "pickup" booking.fromLocation SLM.buildPickUpLocationMapping
   (mbToLocation, stops) <-
     case booking.bookingDetails of
       DRB.OneWayDetails detail -> return (Just detail.toLocation, DRB.ownStops booking.tripCategory detail.stops)
@@ -62,20 +59,8 @@ createBookingTimed timer booking = do
       -- Same shape as RentalDetails (reused RentalBookingDetails type) — a stop
       -- location if the rider added one, no other stops, no fixed destination.
       DRB.EasyBookingDetails detail -> return (detail.stopLocation, [])
-  when (notNull stops) $ timer "stops" $ processMultipleLocations stops
-  whenJust mbToLocation $ \toLocation -> processSingleLocation "drop" toLocation (SLM.buildDropLocationMappingTimed $ \step -> timer ("drop.buildMapping." <> step))
+  SLM.createLocationsForNewEntity timer booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId) booking.fromLocation stops mbToLocation
   timer "row" $ createBooking' booking
-  where
-    processSingleLocation name location locationMappingCreator = do
-      locationMap <- timer (name <> ".buildMapping") $ locationMappingCreator location.id booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId)
-      timer (name <> ".saveMapping") $ QLM.create locationMap
-      whenNothingM_ (timer (name <> ".findLocation") $ QL.findById location.id) $ do timer (name <> ".saveLocation") $ QL.create location
-
-    processMultipleLocations locations = do
-      locationMappings <- SLM.buildStopsLocationMapping locations booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId)
-      QLM.createMany locationMappings
-      locations `forM_` \location ->
-        whenNothingM_ (QL.findById location.id) $ do QL.create location
 
 mkActiveRidePersonIdCacheKey :: Text -> Text
 mkActiveRidePersonIdCacheKey personId = "ACBL:" <> personId
