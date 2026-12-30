@@ -65,16 +65,27 @@ const talk = (port, first, then) => new Promise((resolve) => {
   t.ok(/^HTTP\/1\.1 502 /.test(await talk(port, `CONNECT ${ALLOWED[1]} HTTP/1.1\r\n\r\n`)), 'a clear refusal, no hanging');
   proxy.close(); outside.close();
 
-  t.section('4. the two containers go through it');
+  t.section('4. the engine\'s containers go through it');
   const compose = fs.readFileSync(path.join(STACK, 'docker-compose.yml'), 'utf8');
-  for (const svc of ['rider-app', 'driver-app']) {
+  const slice = fs.readFileSync(path.join(STACK, 'engine-outgoing.sh'), 'utf8').match(/^APPS=\((.*)\)/m)[1].split(' ');
+  const image = compose.split(/\n {2}(?=[a-z][a-z0-9-]*:\n)/).filter((b) => /image: ny-rider:patched/.test(b)).map((b) => b.match(/container_name: (\S+)/)[1]);
+  t.ok(image.length === 5 && image.sort().join() === slice.sort().join(), `every program of the engine's image is behind the rule: ${image.join(', ')}`);
+  for (const svc of ['rider-app', 'driver-app', 'beckn-gateway', 'mock-registry', 'mock-google']) {
     const body = compose.split(new RegExp(`\\n  ${svc}:\\n`))[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
     t.ok(body.includes(`https_proxy: "http://127.0.0.1:${PORT}"`), `${svc}: https_proxy is this port`);
     t.ok(/no_proxy: "localhost,127\.0\.0\.1"/.test(body), `${svc}: this machine stays direct`);
     t.ok(/cgroup_parent: movinengine\.slice/.test(body), `${svc}: in the slice engine-outgoing.sh matches`);
+    if (!/-app$/.test(svc)) continue;
     t.ok(/- \.\/engine-config\/common\.dhall:\/opt\/app\/dhall-configs\/dev\/common\.dhall:ro/.test(body), `${svc}: reads our common.dhall`);
     if (svc === 'rider-app') t.ok(/- \.\/engine-config\/rider-app\.dhall:\/opt\/app\/dhall-configs\/dev\/rider-app\.dhall:ro/.test(body), 'rider-app: and our rider-app.dhall');
   }
+  const keys = `${compose}\n${fs.readFileSync(path.join(STACK, 'key-rotation', 'compose.keys.yml'), 'utf8')}`;
+  for (const c of ['ny-passetto-db', 'ny-passetto', 'ny-passetto-keys-db']) {
+    const body = keys.split(`container_name: ${c}\n`)[1].split(/\n {2}[a-z][a-z0-9-]*:\n/)[0];
+    t.ok(/^ {4}networks: \[keys\]$/m.test(body), `${c}: on the keys' own network`);
+  }
+  const bridge = fs.readFileSync(path.join(STACK, 'engine-outgoing.sh'), 'utf8').match(/^BRIDGE=(.*)$/m)[1];
+  t.ok(compose.includes(`com.docker.network.bridge.name: ${bridge}\n`) && bridge.length <= 15, 'whose bridge has the name the rule looks for');
   const server = fs.readFileSync(path.join(STACK, 'maps-shim', 'server.js'), 'utf8');
   t.ok(/\n {2}outgoing\.start\(\);/.test(server), 'maps-shim opens it at its start');
   t.ok(/server\.listen\(PORT, '127\.0\.0\.1'/.test(fs.readFileSync(path.join(STACK, 'maps-shim', 'outgoing.js'), 'utf8')), 'on loopback only');

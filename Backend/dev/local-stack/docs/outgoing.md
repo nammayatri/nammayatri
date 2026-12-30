@@ -32,7 +32,8 @@ compiled program. Four things do, below.
 
 ## The engine: four locks
 
-The engine (`ny-rider`, `ny-driver`) contains the code of services Mova never
+The engine (`ny-rider`, `ny-driver`, and the smaller programs of the same image:
+`ny-beckn-gateway`, `ny-mock-registry`, `ny-mock-google`) contains the code of services Mova never
 chose. That code only goes with a rebuild; until then it has nothing to use and
 no way out.
 
@@ -46,7 +47,7 @@ no way out.
 3. **One door.** The engine's HTTPS goes to `maps-shim/outgoing.js`
    (`https_proxy`), which opens for Google's sign-in and refuses the rest. A
    refusal is a line in `docker logs ny-maps-shim`: `outgoing: refused <address>`.
-4. **A wall.** `engine-outgoing.sh` is a firewall rule: the two containers reach
+4. **A wall.** `engine-outgoing.sh` is a firewall rule: the five containers reach
    this machine and nothing else, whatever they try. `setup.sh` installs it on
    a new server, and stops if it is not proved on.
 
@@ -54,9 +55,20 @@ A backup from before 2026-12-30 still holds the rows of lock 1. `restore.sh`
 removes them in the same transaction as the data, so the engine never starts on
 them ([backups.md](backups.md)).
 
+### The keys to the phone numbers
+
+Passetto, which encrypts and opens the phone numbers, and its database are on a
+Docker network of their own (`keys`, bridge `movin-keys`). The backends and the
+shims reach it on this machine's port 8021, as before; the same script drops
+whatever leaves that network for anywhere else, another container of ours
+included. The rule goes by the name of the bridge, so it holds when a container
+is made again, and it is in the `mangle` table, which Docker, ufw and
+`ny-docker-firewall` do not rewrite.
+
 ### The wall by hand
 
-Installed on the live server on 2026-12-30. Both containers must be running in
+Installed on the live server on 2026-12-30. A release that changes the script
+sets it again, last. The engine's containers must be running in
 `movinengine.slice` (`cgroup_parent` in `docker-compose.yml`), and the door must
 work: with the wall up and the door broken, Android notifications stop (rides do
 not).
@@ -72,11 +84,11 @@ quarter of an hour (red when it is off); `launch-gate.sh`; every release, in its
 checks; a live restore. All of them ask `state`, which does not trust the list
 of rules: it makes a call from inside the slice to an address nobody owns
 (192.0.2.1 and 2001:db8::1, kept for documentation) and looks that our own rule
-refused it.
+refused it. It does the same from inside each container of the keys.
 
-What it refused: `journalctl -k | grep movin-engine-out`. The lines to those two
+What it refused: `journalctl -k | grep -E 'movin-(engine|keys)-out'`. The lines to those two
 addresses are `state` asking. Never stop
-`movinengine.slice`: that stops both containers.
+`movinengine.slice`: that stops the engine.
 
 ### Changing a setting in `engine-config/`
 

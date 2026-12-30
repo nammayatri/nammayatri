@@ -50,6 +50,9 @@ Who notices what:
 | `ny-maps-shim` | a few seconds: routes, place search, wallet screens fail once |
 | `ny-auth-guard` | everyone mid-sign-in loses their code; the SMS budget in memory resets |
 | `restart the engine` (`engine-config/`), or `rider-app` / `driver-app` recreated | everyone, for a short while: no ride can be asked for, accepted or finished; pick a quiet hour |
+| `ny-beckn-gateway`, `ny-mock-registry` recreated | whoever asks for a price in those seconds: no answer, ask again |
+| `ny-passetto`, `ny-passetto-keys-db` recreated | everyone, for some seconds: a sign-in or a ride's phone number fails once |
+| `set the firewall` | nobody |
 | `reload ny-edge` | nobody (nginx reloads in place; a failed `nginx -t` aborts) |
 | a systemd unit (`movin-fleet`) | the simulated cars, briefly |
 | SQL | depends on the file — read it |

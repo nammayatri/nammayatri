@@ -26,6 +26,7 @@ services:
       POSTGRES_PASSWORD: passetto
     volumes:
       - passetto-keys:/var/lib/postgresql/data
+    networks: [keys]
     restart: unless-stopped
 
   passetto:

@@ -44,13 +44,14 @@ What it does, and what it will not do:
   that container, `edge/nginx.conf` → `nginx -t` then reload (a failure rolls
   back on the spot), `docker-compose.yml` → only the services whose resolved
   config changed, `simulate-driver.py` → its systemd unit,
-  `engine-config/` → both backends,
+  `engine-config/` → both backends, `engine-outgoing.sh` → the firewall set
+  again, after every restart,
   `systemd/` → installed into `/etc/systemd/system`, `daemon-reload`, timers
   enabled (the replaced units are kept for `rollback`). `backup.sh` needs
   nothing: the nightly unit runs the shipped file.
 - **Checks**: every container that ran still runs, both healthz answer 200,
-  `nginx -t`, every shipped file and installed unit matches its hash, and the
-  engine's firewall is on. Then
+  `nginx -t`, every shipped file and installed unit matches its hash, passetto
+  answers, and the engine's firewall is on. Then
   writes `.shipped`.
 - **Then verifies from outside** (`ops/deploy.sh verify`, also run on its own):
   the server only *measures* — the commit in `.shipped` and the sha256 of every

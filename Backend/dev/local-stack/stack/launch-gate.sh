@@ -51,7 +51,7 @@ case "$code" in 000|5??) fail "the public API answered $code";; *) pass "the pub
 # -- the engine's firewall (2026-12-30) -- {fw}
 # Proved by a call the rule must refuse, to an address nobody owns; no company is
 # contacted (engine-outgoing.sh, `state`).
-fw="$("$HERE/engine-outgoing.sh" state 2>&1)" && pass "the engine's firewall is on: it reaches this machine only" \
+fw="$("$HERE/engine-outgoing.sh" state 2>&1)" && pass "the engine's firewall is on: it and the phone numbers' keys reach this machine only" \
   || fail "the engine's firewall is not proved on ($fw): sudo ./engine-outgoing.sh install"
 # {/fw}
 

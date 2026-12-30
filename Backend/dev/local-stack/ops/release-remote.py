@@ -45,6 +45,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 # Overridable for the test in tests/release.test.sh, which runs a whole release
@@ -76,6 +77,8 @@ ACTIONS = [
     ('docker-compose.yml', 'compose up changed services'),
     ('simulate-driver.py', 'restart movin-fleet'),
     ('engine-config/', 'restart the engine'),
+    # Sorts after every restart: the containers it covers must be in place.
+    ('engine-outgoing.sh', 'set the firewall'),
     ('Dockerfile.rider', 'note image'),
 ]
 
@@ -199,6 +202,25 @@ def key_overlay_problem():
 def running():
     r = run("docker ps --format '{{.Names}}'", quiet=True)
     return set(r.stdout.split())
+
+
+def answers(url, wait_s=60):
+    """Any HTTP answer at all: passetto has no health page, and refuses an empty question."""
+    if TEST:
+        return True
+    import time
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            urllib.request.urlopen(urllib.request.Request(
+                url, data=b'{}', headers={'Content-Type': 'application/json'}), timeout=5)
+            return True
+        except urllib.error.HTTPError:
+            return True
+        except OSError:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(1)
 
 
 def http_ok(url, wait_s=30):
@@ -447,6 +469,12 @@ def do_actions(actions, before_cfg):
                 ok(f'{unit} is not running here; nothing to restart')
         elif a == 'install systemd units':
             install_units()
+        elif a == 'set the firewall':
+            # Never a reason to roll back on the spot: the checks below say so.
+            r = run(f'{STACK}/engine-outgoing.sh install', check=False, quiet=True)
+            print((r.stdout or '') + (r.stderr or ''), end='', flush=True)
+            (ok if r.returncode == 0 else warn)('the firewall was set again'
+                                                if r.returncode == 0 else 'the firewall is not proved: see the checks')
         elif a == 'note image':
             warn('Dockerfile.rider changed -- the backend image is built by CI, not here')
     return None
@@ -492,6 +520,10 @@ def checks(before_running, manifest):
     problem = key_overlay_problem()
     if problem:
         failed.append(problem)
+    if answers('http://127.0.0.1:8021/decrypt'):
+        ok('the phone numbers\' keys answer')
+    else:
+        failed.append('passetto does not answer on 8021: nobody can sign in')
     problem = firewall_problem()
     if problem:
         failed.append(problem)

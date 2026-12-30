@@ -166,6 +166,7 @@ services:
     volumes:
       # Pre-generated keys that match the encrypted values in the seed data.
       - ./2023/Backend/dev/sql-seed/passetto-seed.sql:/docker-entrypoint-initdb.d/create_schema.sql:ro
+    networks: [keys]
     # Note: this one has no named volume, so its keys live in the container
     # layer. They survive stop/start and reboot, but NOT `docker compose down`
     # -- after a `down` the initdb script re-seeds them, which is fine.
@@ -181,6 +182,7 @@ services:
       PASSETTO_PG_BACKEND_CONN_STRING: postgresql://passetto:passetto@ny-passetto-db:5432/passetto
     ports:
       - "${BIND_ADDR:-0.0.0.0}:8021:8012"
+    networks: [keys]
     restart: unless-stopped
 
   rider-app:
@@ -266,6 +268,11 @@ services:
     image: ny-rider:patched
     container_name: ny-beckn-gateway
     network_mode: host
+    # The engine's program too: same slice, same door as the rider's.
+    cgroup_parent: movinengine.slice
+    environment:
+      https_proxy: "http://127.0.0.1:8036"
+      no_proxy: "localhost,127.0.0.1"
     working_dir: /opt/app
     entrypoint: ["/opt/app/beckn-gateway-exe"]
     depends_on:
@@ -294,6 +301,11 @@ services:
     image: ny-rider:patched
     container_name: ny-mock-registry
     network_mode: host
+    # The engine's program too: same slice, same door as the rider's.
+    cgroup_parent: movinengine.slice
+    environment:
+      https_proxy: "http://127.0.0.1:8036"
+      no_proxy: "localhost,127.0.0.1"
     working_dir: /opt/app
     entrypoint: ["/opt/app/mock-registry-exe"]
     depends_on:
@@ -318,6 +330,11 @@ services:
     image: ny-rider:patched
     container_name: ny-mock-google
     network_mode: host
+    # The engine's program too: same slice, same door as the rider's.
+    cgroup_parent: movinengine.slice
+    environment:
+      https_proxy: "http://127.0.0.1:8036"
+      no_proxy: "localhost,127.0.0.1"
     working_dir: /opt/app
     entrypoint: ["/opt/app/mock-google-exe"]
     volumes:
@@ -776,6 +793,15 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+
+networks:
+  # The keys to the phone numbers, apart from everything else: passetto and its
+  # database. Nobody calls it by this network (the backends use port 8021 of
+  # this machine), and it leaves by none: engine-outgoing.sh drops whatever
+  # tries, by the name of the bridge. docs/outgoing.md.
+  keys:
+    driver_opts:
+      com.docker.network.bridge.name: movin-keys
 
 volumes:
   ny-pgdata:

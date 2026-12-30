@@ -231,6 +231,9 @@ def run(cmd, check=True, quiet=False):
     return subprocess.CompletedProcess(cmd, 3 if 'is-active' in cmd else 0, out, '')
 rr.run = run
 assert rr.action_for('engine-config/common.dhall') == 'restart the engine', 'a new setting would wait for a restart'
+assert rr.action_for('engine-outgoing.sh') == 'set the firewall', 'a changed rule would wait for a hand'
+todo = sorted(['restart the engine', 'set the firewall', 'compose up changed services', 'restart ny-maps-shim', 'restart movin-fleet'])
+assert todo[-1] == 'set the firewall', f'the rule would be set before its containers: {todo}'
 rr.compose_services = lambda: {'rider-app': 'new', 'driver-app': 'same'}
 cmds.clear()
 rr.do_actions(['compose up changed services', 'restart the engine'], {'rider-app': 'old', 'driver-app': 'same'})
@@ -255,6 +258,10 @@ assert answers(0, 'on\n') is None, 'false alarm'
 assert 'off: iptables has no rule' in answers(1, 'off: iptables has no rule\n'), 'off: missed, or without its reason'
 assert answers(2, 'unknown: x\n'), 'not proved: missed'
 assert all(c.endswith('/engine-outgoing.sh state') for c in asked), asked
+rr.do_actions(['set the firewall'], {})
+assert asked[-1].endswith('/engine-outgoing.sh install'), 'not set'
+assert rr.do_actions(['set the firewall'], {}) is None, 'a firewall not proved must be a failed check, not a rollback on the spot'
+asked.pop(); asked.pop()
 assert 'firewall_problem()' in inspect.getsource(rr.checks), 'the checks do not ask'
 print('ok')
 PY
