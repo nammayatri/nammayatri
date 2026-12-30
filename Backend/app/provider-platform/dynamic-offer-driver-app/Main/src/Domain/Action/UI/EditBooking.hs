@@ -28,12 +28,14 @@ import Kernel.Types.Common
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Error.Throwing
-import Kernel.Utils.Logging (logError)
+import Kernel.Utils.Logging (logError, logInfo)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.LocationUpdates.Internal (updatePassedThroughDrop)
+import qualified Lib.Types.SpecialLocation as SL
 import qualified SharedLogic.CallBAP as CallBAP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.FarePolicy as SFP
+import qualified SharedLogic.FareProduct as FareProduct
 import qualified SharedLogic.FleetEngine as FleetEngine
 import qualified SharedLogic.LocationMapping as SLM
 import SharedLogic.Ride
@@ -120,6 +122,7 @@ postEditResult (mbPersonId, _, _) bookingUpdateReqId EditBookingRespondAPIReq {.
           let estimatedDistance = highPrecMetersToMeters <$> bookingUpdateReq.estimatedDistance
           QB.updateMultipleById bookingUpdateReq.estimatedFare bookingUpdateReq.maxEstimatedDistance estimatedDistance bookingUpdateReq.estimatedDuration bookingUpdateReq.estimatedStaticDuration bookingUpdateReq.fareParamsId.getId bookingUpdateReq.bookingId
           promoteEditFarePolicyToQuote booking bookingUpdateReq
+          unless isStopChange $ whenJust mbDropLocation (refreshDropSpecialLocation booking)
           recomputeRideFinancialsForFareUpdate booking ride bookingUpdateReq ((\dropLocation -> LatLong {lat = dropLocation.lat, lon = dropLocation.lon}) <$> mbDropLocation)
           updatedBooking <- QB.findById bookingUpdateReq.bookingId >>= fromMaybeM (BookingDoesNotExist bookingUpdateReq.bookingId.getId)
           -- The ride as recomputed above, so the callback carries the discount it now keeps.
@@ -191,6 +194,7 @@ postEditResultNoRide booking bookingUpdateReq dropLocation = do
   recomputeBookingDiscountForFareUpdate booking bookingUpdateReq (Just LatLong {lat = dropLocation.lat, lon = dropLocation.lon})
   QB.updateMultipleById bookingUpdateReq.estimatedFare bookingUpdateReq.maxEstimatedDistance estimatedDistance bookingUpdateReq.estimatedDuration bookingUpdateReq.estimatedStaticDuration bookingUpdateReq.fareParamsId.getId bookingUpdateReq.bookingId
   promoteEditFarePolicyToQuote booking bookingUpdateReq
+  unless (bookingUpdateReq.changeType == Just STOPS) $ refreshDropSpecialLocation booking dropLocation
   updatedBooking <- QB.findById bookingUpdateReq.bookingId >>= fromMaybeM (BookingDoesNotExist bookingUpdateReq.bookingId.getId)
   CallBAP.sendUpdateEditDestToBAP updatedBooking Nothing bookingUpdateReq (Just dropLocation) Nothing OU.CONFIRM_UPDATE
 
@@ -204,6 +208,33 @@ promoteEditFarePolicyToQuote booking bookingUpdateReq =
       | SFP.keepFarePolicyForWholeTrip booking.isScheduled booking.tripCategory -> SFP.cacheFarePolicyByScheduledEstOrQuoteId booking.quoteId booking.startTime booking.returnTime farePolicy
       | otherwise -> SFP.cacheFarePolicyByQuoteId booking.quoteId farePolicy
     Nothing -> logError $ "Edit destination fare policy not found for bookingUpdateRequestId: " <> bookingUpdateReq.id.getId <> ", quote fare policy left unchanged for bookingId: " <> booking.id.getId
+
+-- | Works out the special location (tag, name, area) again for the edited drop, as search does, so the driver's
+-- tag and the airport drop queue follow the new destination. Only when the area comes from the drop both before
+-- and after the edit: a pickup area also drives pickup checks and the service tier, and a fixed route keeps its
+-- route. A failure here leaves the booking's special location as it was and does not fail the accept.
+refreshDropSpecialLocation :: Domain.Types.Booking.Booking -> Domain.Types.Location.Location -> Environment.Flow ()
+refreshDropSpecialLocation booking newDrop =
+  unless (Kernel.Prelude.maybe False ("FixedRoute" `T.isInfixOf`) booking.specialLocationTag) $ do
+    let pickupLatLong = LatLong {lat = booking.fromLocation.lat, lon = booking.fromLocation.lon}
+        dropLatLong = LatLong {lat = newDrop.lat, lon = newDrop.lon}
+        searchSources = FareProduct.getSearchSources booking.isDashboardRequest
+    result <- withTryCatch "refreshDropSpecialLocation" $ FareProduct.getAllFareProducts Nothing booking.providerId booking.merchantOperatingCityId searchSources pickupLatLong (Just dropLatLong) Nothing Nothing booking.tripCategory
+    case result of
+      Left err -> logError $ "Could not work out the special location for the edited drop of bookingId: " <> booking.id.getId <> ", error: " <> show err
+      Right fareProducts
+        | isDropArea booking.area && isDropArea (Just fareProducts.area) -> do
+          let keepPickupZone tag = if Kernel.Prelude.maybe False ("_PickupZone" `T.isSuffixOf`) booking.specialLocationTag then tag <> "_PickupZone" else tag
+              newTag = keepPickupZone <$> fareProducts.specialLocationTag
+          QB.updateSpecialLocationById newTag fareProducts.specialLocationName (Just fareProducts.area) booking.id
+          logInfo $ "Edited drop special location for bookingId: " <> booking.id.getId <> ", tag: " <> show booking.specialLocationTag <> " -> " <> show newTag
+        | otherwise -> logInfo $ "Edited drop keeps the special location of bookingId: " <> booking.id.getId <> ", area: " <> show booking.area <> ", new drop area: " <> show fareProducts.area
+  where
+    isDropArea = \case
+      Nothing -> True
+      Just SL.Default -> True
+      Just (SL.Drop _) -> True
+      Just _ -> False
 
 getEditDestination ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
