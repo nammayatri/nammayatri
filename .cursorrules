@@ -13,6 +13,7 @@
 8. **Beckn tags**: Must be defined in `lib/beckn-spec/src/BecknV2/OnDemand/Tags.hs` before use
 9. **Orphan instances**: Go in `Domain/Types/Extra/*.hs` files
 10. **Logging**: Use `logInfo`, `logDebug`, `logError` from `Kernel.Utils.Logging`
+11. **Do not query `search_request` or `estimate` after a booking exists**: those tables are not replicated to Postgres, so a later read can return empty. Use `booking`, `ride`, or another table that keeps the value. Rider pickup/drop special-location ids come from `booking.pickupArea`; driver ids come from `booking.area`.
 
 ## Quick Reference — Service Ports
 
