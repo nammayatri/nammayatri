@@ -1030,7 +1030,7 @@ data StopChange = StopChange
 -- request stops here.
 resolveStopChange :: DBooking.Booking -> Maybe DRide.Ride -> Maybe DP.Person -> DTConf.TransporterConfig -> Text -> [DL.Location] -> Flow StopChange
 resolveStopChange booking mbRide mbPerson transporterConfig bapBookingUpdateRequestId requestedStops = do
-  unless (booking.tripCategory == DTC.OneWay DTC.OneWayOnDemandDynamicOffer) $
+  unless (booking.tripCategory `elem` [DTC.OneWay DTC.OneWayOnDemandDynamicOffer, DTC.OneWay DTC.OneWayRideOtp]) $
     rejectStopChange booking bapBookingUpdateRequestId Enums.STOP_CHANGE_NOT_ALLOWED "Stops can be changed only on one-way rides."
   ride <- case mbRide of
     Just ride | ride.status `elem` [DRide.NEW, DRide.INPROGRESS] -> pure ride

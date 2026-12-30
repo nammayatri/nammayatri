@@ -1,9 +1,9 @@
 -- | The charge added to the fare when a rider edits a ride in progress and the route distance changes.
 --
 -- The distance changed is the new estimated distance minus the distance the driver accepted (the driver
--- quote's), never the previous edit's, so a charged edit's amount replaces the earlier one instead of adding
+-- quote's, or the booked quote's on an OTP ride, which has no driver quote), never the previous edit's, so a charged edit's amount replaces the earlier one instead of adding
 -- to it. A slab on that change (by direction, SHORTER or LONGER) gives a percentage of the accepted ride fare:
--- the rate-card part of the driver quote's fare ('perRideKmFareParamsSum': base, distance, ride time, dead
+-- the rate-card part of that quote's fare ('perRideKmFareParamsSum': base, distance, ride time, dead
 -- km and night charge; no tolls, congestion, parking, taxes, platform fee, stop or waiting charges, add-ons,
 -- tips, bids or discounts). The result is capped by maxCharge.
 --
@@ -24,6 +24,7 @@ import qualified Domain.Types.Booking as DBooking
 import Domain.Types.BookingUpdateRequest (BookingUpdateRequestChangeType)
 import qualified Domain.Types.DriverQuote as DDQ
 import qualified Domain.Types.FareParameters as DFP
+import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.RideEditChargeConfig
 import Kernel.Prelude
@@ -35,6 +36,7 @@ import SharedLogic.AcUpgrade (acUpgradeRuleErrors)
 import SharedLogic.FareCalculator (perRideKmFareParamsSum)
 import Storage.ConfigPilot.Config.RideEditChargeConfig (RideEditChargeConfigDimensions (..))
 import qualified Storage.Queries.DriverQuote as QDQ
+import qualified Storage.Queries.Quote as QQuote
 
 -- | The charge for an edit priced now. Only an edit during the ride is worked out; any other edit, or one the
 -- config doesn't cover, keeps the booking's current charge (none before the ride starts).
@@ -60,9 +62,8 @@ getRideEditCharge booking mbRide changeType newDistance = case mbRide of
     mbAccepted <-
       if maybe False (`coversEdit` changeType) mbConfig
         then do
-          mbDriverQuote <- QDQ.findById (Id booking.quoteId)
-          let accepted = mbDriverQuote >>= \driverQuote -> (,perRideKmFareParamsSum driverQuote.fareParams) <$> driverQuote.distance
-          when (isNothing accepted) $ logWarning $ "No driver quote distance for booking " <> booking.id.getId <> ": the ride edit charge stays as it was"
+          accepted <- getAcceptedTrip booking
+          when (isNothing accepted) $ logWarning $ "No accepted quote distance for booking " <> booking.id.getId <> ": the ride edit charge stays as it was"
           pure accepted
         else pure Nothing
     let charge = rideEditChargeAfterEdit mbConfig changeType earlierCharge mbAccepted newDistance
@@ -75,6 +76,16 @@ getRideEditCharge booking mbRide changeType newDistance = case mbRide of
 -- | A row made only for the AC rule: it has one, and leaves the edit rule switched off and empty.
 onlyForAcRule :: RideEditChargeConfig -> Bool
 onlyForAcRule config = isJust config.acUpgradeCharge && not config.enabled && null config.changeTypes && null config.slabs
+
+-- | The distance and ride fare the trip was accepted at: from the driver's offer, or the booked quote on a ride
+-- without one (an OTP ride). Not from the booking, whose own distance and fare an accepted edit replaces.
+getAcceptedTrip :: (CacheFlow m r, MonadFlow m, EsqDBFlow m r) => DBooking.Booking -> m (Maybe (Meters, HighPrecMoney))
+getAcceptedTrip booking =
+  QDQ.findById (Id booking.quoteId) >>= \case
+    Just driverQuote -> pure $ (,perRideKmFareParamsSum driverQuote.fareParams) <$> driverQuote.distance
+    Nothing -> do
+      mbQuote <- QQuote.findById (Id booking.quoteId)
+      pure $ mbQuote >>= \quote -> (,perRideKmFareParamsSum quote.fareParams) <$> quote.distance
 
 -- | Whether the config charges this kind of edit.
 coversEdit :: RideEditChargeConfig -> BookingUpdateRequestChangeType -> Bool
