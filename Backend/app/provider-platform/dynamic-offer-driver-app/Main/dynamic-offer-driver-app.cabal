@@ -2828,6 +2828,7 @@ test-suite driver-app-test
       NavigationTilesTests
       OnlineHoursTests
       RideEditChargeTests
+      SearchlessFareTests
       ServedTiersLockTests
       StopChangeTests
       UniqueFieldsTests

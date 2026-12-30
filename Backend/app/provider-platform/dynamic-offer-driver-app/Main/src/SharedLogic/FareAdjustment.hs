@@ -28,6 +28,7 @@ module SharedLogic.FareAdjustment
     isLiveAt,
     experimentArmBucket,
     decideAndPinFareAdjustments,
+    liveSpikePins,
     resolvePinnedFareAdjustments,
     resolveMatchingAdjustment,
     adjustmentTargetsCongestion,
@@ -128,6 +129,13 @@ decideAndPinFareAdjustments merchantOpCityId mbPhone transactionId = do
   unless (null decisions) $ do
     Hedis.withCrossAppRedis $ Hedis.setExp (fareAdjustmentPinKey transactionId) decisions fareAdjustmentPinTtlSeconds
     logInfo $ "FARE_ADJUSTMENT_PIN: txn " <> transactionId <> " decisions " <> show ((\d -> (d.adjustmentId, armText d.arm)) <$> decisions)
+
+-- | The spikes live at this instant, as the pins a new search would get, for
+-- pricing without a search (fare calculator). Pure: no pin is written. Experiments
+-- are left out: their arm depends on the rider's phone, which those callers
+-- don't have, and a rider with no phone is always control (unscaled) anyway.
+liveSpikePins :: UTCTime -> [FareAdjustment] -> [PinnedFareAdjustment]
+liveSpikePins now = mapMaybe (\adjustment -> if adjustment.mode == SPIKE then decideArm now Nothing adjustment else Nothing)
 
 resolvePinnedFareAdjustments :: (CacheFlow m r) => Maybe Text -> m [PinnedFareAdjustment]
 resolvePinnedFareAdjustments = \case
