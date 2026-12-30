@@ -255,31 +255,33 @@ busEquivalent = \case
   DTrip.SharedCab -> DTrip.Bus
   mode -> mode
 
-getAllLegsInfoWithoutSearch ::
+-- | The legs come from the same read as their info, made after any update in progress on the journey is done.
+getAllLegsWithInfoWithoutSearch ::
   (JL.GetStateFlow m r c, m ~ Kernel.Types.Flow.FlowR AppEnv, r ~ AppEnv) =>
   Id DPerson.Person ->
   Id DJourney.Journey ->
-  m [JL.LegInfo]
-getAllLegsInfoWithoutSearch personId journeyId = getAllLegsInfo' personId journeyId False
+  m ([DJourneyLeg.JourneyLeg], [JL.LegInfo])
+getAllLegsWithInfoWithoutSearch personId journeyId = getAllLegsWithInfo personId journeyId False
 
 getAllLegsInfo ::
   (JL.GetStateFlow m r c, m ~ Kernel.Types.Flow.FlowR AppEnv, r ~ AppEnv) =>
   Id DPerson.Person ->
   Id DJourney.Journey ->
   m [JL.LegInfo]
-getAllLegsInfo personId journeyId = getAllLegsInfo' personId journeyId True
+getAllLegsInfo personId journeyId = snd <$> getAllLegsWithInfo personId journeyId True
 
-getAllLegsInfo' ::
+getAllLegsWithInfo ::
   (JL.GetStateFlow m r c, m ~ Kernel.Types.Flow.FlowR AppEnv, r ~ AppEnv) =>
   Id DPerson.Person ->
   Id DJourney.Journey ->
   Bool ->
-  m [JL.LegInfo]
-getAllLegsInfo' personId journeyId checkSearch = do
+  m ([DJourneyLeg.JourneyLeg], [JL.LegInfo])
+getAllLegsWithInfo personId journeyId checkSearch = do
   whenJourneyUpdateInProgress journeyId $ do
     allLegs <- QJourneyLeg.getJourneyLegs journeyId
     mbPassCandidates <- loadJourneyPassCandidates personId journeyId allLegs
-    mapMaybeM (\leg -> measureLatency (getLegInfo personId checkSearch allLegs mbPassCandidates leg) ("getLegInfo leg: " <> show leg.sequenceNumber <> " mode: " <> show leg.mode)) allLegs
+    legsInfo <- mapMaybeM (\leg -> measureLatency (getLegInfo personId checkSearch allLegs mbPassCandidates leg) ("getLegInfo leg: " <> show leg.sequenceNumber <> " mode: " <> show leg.mode)) allLegs
+    pure (allLegs, legsInfo)
 
 getAllLegsInfoFromLegs ::
   (JL.GetStateFlow m r c, m ~ Kernel.Types.Flow.FlowR AppEnv, r ~ AppEnv) =>
