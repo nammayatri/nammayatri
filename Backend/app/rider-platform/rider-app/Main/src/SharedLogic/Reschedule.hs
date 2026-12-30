@@ -172,8 +172,8 @@ validateRescheduleSearch ::
   DRB.Booking ->
   UTCTime ->
   m (Maybe Text)
-validateRescheduleSearch personId merchant oldBooking newStartTime = do
-  validateEligibility personId merchant oldBooking newStartTime
+validateRescheduleSearch personId _merchant oldBooking _newStartTime = do
+  validateEligibility personId oldBooking
   pure $ (.getId) <$> oldBooking.bppBookingId
 
 -- | At accept time (confirm): the authoritative check, since the rider may have waited on the
@@ -188,9 +188,11 @@ validateRescheduleAccept ::
   DST.ServiceTierType ->
   Maybe Trip.TripCategory ->
   m ()
-validateRescheduleAccept personId merchant searchRequest oldBooking newProviderId newServiceTier mbNewTripCategory = do
+validateRescheduleAccept personId _merchant searchRequest oldBooking newProviderId newServiceTier mbNewTripCategory = do
   -- The caller, not the search's rider: confirm re-points a search to whoever confirms it.
-  validateEligibility personId merchant oldBooking searchRequest.startTime
+  validateEligibility personId oldBooking
+  -- the new time is a scheduled ride only if the provider sells it as one (its on_search for this search)
+  unless (searchRequest.isScheduled == Just True) $ throwError RescheduleTimeTooSoon
   unless (newProviderId == oldBooking.providerId) $
     throwError $ RescheduleTripMismatch "provider"
   unless (newServiceTier == oldBooking.vehicleServiceTierType) $
@@ -273,39 +275,34 @@ completeRescheduleOnConfirm newBooking = do
 -- read the cache or the DB last.
 --
 --   * own, scheduled, live booking of a reschedulable ride type
---   * the old pickup is more than scheduleRideBufferTime away
---   * the new pickup is still a scheduled ride: more than scheduleRideBufferTime away
---     (same strict rule Confirm uses to mark a booking scheduled)
+--   * its ride, when a driver has it, is still upcoming: the BPP has not activated it (its buffer
+--     before the pickup, a clock kept there alone)
+--   * the new pickup is still a scheduled ride: the BPP says so in its on_search for the reschedule
+--     search ('validateRescheduleAccept')
 --   * on a value-add BPP (the BPP closes its copy of the old booking when the replacement is
---     confirmed), not a RESERVE search, and the ride has not started (with or without a driver)
+--     confirmed), not a RESERVE search
 validateEligibility ::
   (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
   Id DP.Person ->
-  DM.Merchant ->
   DRB.Booking ->
-  UTCTime ->
   m ()
-validateEligibility personId merchant oldBooking newStartTime = do
+validateEligibility personId oldBooking = do
   -- Someone else's booking answers exactly like a missing one.
   unless (oldBooking.riderId == personId) $ throwError (RescheduleBookingNotFound oldBooking.id.getId)
   unless oldBooking.isScheduled $ throwError RescheduleNotScheduledBooking
   unless (oldBooking.status `elem` [DBS.NEW, DBS.CONFIRMED, DBS.AWAITING_REASSIGNMENT, DBS.TRIP_ASSIGNED]) $
     throwError $ RescheduleBookingNotActive (show oldBooking.status)
   unless (isReschedulableBooking oldBooking) $ throwError RescheduleNotSupportedForTripType
-  now <- getCurrentTime
-  let buffer = merchant.scheduleRideBufferTime
-  unless (now < addUTCTime (negate buffer) oldBooking.startTime) $ throwError RescheduleNotAllowedInWindow
-  unless (addUTCTime buffer now < newStartTime) $ throwError RescheduleTimeTooSoon
   isValueAddNP <- CQVAN.isValueAddNP oldBooking.providerId
   unless isValueAddNP $ throwError RescheduleNotSupportedForTripType
   -- NY Regular subscription rides are booked through RESERVE searches; they are out of scope.
   mbOldSearchRequest <- QSearchRequest.findById (Id oldBooking.transactionId)
   when ((mbOldSearchRequest >>= (.searchMode)) == Just DSearchReq.RESERVE) $
     throwError RescheduleNotSupportedForTripType
+  -- a driver who has the ride is on their way to it from the BPP's activation on: too late to move it
   mbRide <- QRide.findActiveByRBId oldBooking.id
   whenJust mbRide $ \ride ->
-    unless (ride.status `elem` [DRide.NEW, DRide.UPCOMING]) $
-      throwError $ RescheduleBookingNotActive (show ride.status)
+    unless (ride.status == DRide.UPCOMING) $ throwError RescheduleNotAllowedInWindow
 
 -- | The ride types a reschedule can move, all as static quotes: one-way (the BPP offers
 -- OneWayOnDemandStaticOffer for scheduled one-way searches), rental, intercity, intercity rental

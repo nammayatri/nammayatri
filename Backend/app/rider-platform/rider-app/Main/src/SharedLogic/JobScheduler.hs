@@ -106,7 +106,9 @@ instance JobProcessor RiderJobType where
   restoreAnyJobInfo SCheckExotelCallStatusAndNotifyBPP jobData = AnyJobInfo <$> restoreJobInfo SCheckExotelCallStatusAndNotifyBPP jobData
   restoreAnyJobInfo SOtherJobTypes jobData = AnyJobInfo <$> restoreJobInfo SOtherJobTypes jobData
   restoreAnyJobInfo SMetroIncentivePayout jobData = AnyJobInfo <$> restoreJobInfo SMetroIncentivePayout jobData
-  restoreAnyJobInfo SScheduledRidePopupToRider jobData = AnyJobInfo <$> restoreJobInfo SScheduledRidePopupToRider jobData
+  -- no longer made (the reminder goes with the scheduled ride's activation, Domain.Action.Beckn.OnUpdate); the type stays
+  -- while a job of it may still be queued from before, and such a job is not run
+  restoreAnyJobInfo SScheduledRidePopupToRider _ = Nothing
   restoreAnyJobInfo SRiderChargeDeadline jobData = AnyJobInfo <$> restoreJobInfo SRiderChargeDeadline jobData
   restoreAnyJobInfo SExecuteCashRideCashbackPayout jobData = AnyJobInfo <$> restoreJobInfo SExecuteCashRideCashbackPayout jobData
   restoreAnyJobInfo SDaily jobData = AnyJobInfo <$> restoreJobInfo SDaily jobData
@@ -334,15 +336,6 @@ data MetroIncentivePayoutJobData = MetroIncentivePayoutJobData
 instance JobInfoProcessor 'MetroIncentivePayout
 
 type instance JobContent 'MetroIncentivePayout = MetroIncentivePayoutJobData
-
-newtype ScheduledRidePopupToRiderJobData = ScheduledRidePopupToRiderJobData
-  { bookingId :: Id Booking
-  }
-  deriving (Generic, Show, Eq, FromJSON, ToJSON)
-
-instance JobInfoProcessor 'ScheduledRidePopupToRider
-
-type instance JobContent 'ScheduledRidePopupToRider = ScheduledRidePopupToRiderJobData
 
 -- | The two deadlines a rider Charge (a finance-kernel INTERNAL transfer, Lib.Finance.Charge) can carry: its expiry, when a Charge that
 --   must be funded before confirm still is not (or holds a booking nobody staffed), and its

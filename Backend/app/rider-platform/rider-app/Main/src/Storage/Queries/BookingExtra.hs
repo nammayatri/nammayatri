@@ -134,6 +134,12 @@ getActiveRideAvailableFromCacheKey personId = do
 bookingTerminalStatuses :: [BookingStatus]
 bookingTerminalStatuses = [DRB.COMPLETED, DRB.CANCELLED] <> DRB.replacedBookingStatuses
 
+-- | The booking is a scheduled ride: the BPP holds its ride UPCOMING until it activates it.
+updateIsScheduled :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Bool -> m ()
+updateIsScheduled (Id bookingId) isScheduled = do
+  now <- getCurrentTime
+  updateOneWithKV [Se.Set BeamB.isScheduled (Just isScheduled), Se.Set BeamB.updatedAt now] [Se.Is BeamB.id (Se.Eq bookingId)]
+
 updateStatus :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> BookingStatus -> m ()
 updateStatus personId rbId rbStatus = do
   now <- getCurrentTime

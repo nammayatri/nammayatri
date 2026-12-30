@@ -138,7 +138,6 @@ import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import qualified SharedLogic.SharedRoute.Seats as Seats
 import qualified SharedLogic.SilentReallocation as SilentRealloc
-import qualified Storage.CachedQueries.Merchant as QCM
 import qualified Storage.CachedQueries.Merchant.MerchantPushNotification as CPN
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
@@ -647,6 +646,9 @@ onUpdate validated
     NotForSeats why -> logInfo $ "shared-route run " <> Seats.runKey booking <> ": " <> why
   where
     booking = validatedBooking validated
+    -- the BPP activated the scheduled ride (its buffer before the pickup): the rider hears of the driver on their way
+    -- through the assignment push (Common.rideAssignedReqHandler), and their pickup ETA starts. A reminder ahead of
+    -- that is a RideRelatedNotificationConfig row on PICKUP_TIME (ScheduledRideNotificationsToRider).
     startEtaJob req =
       withTryCatch "PickupEta:start" (PickupEta.startPickupEtaJob booking req.bookingDetails.bppRideId) >>= \case
         Left err -> logError $ "pickup ETA: job not started for booking " <> booking.id.getId <> ": " <> show err
@@ -753,12 +755,8 @@ onUpdate' = \case
     now <- getCurrentTime
     bookingId <- generateGUID
     quoteId_ <- generateGUID
-    newIsScheduled <-
-      if booking.isScheduled
-        then do
-          merchant <- QCM.findById booking.merchantId >>= fromMaybeM (MerchantNotFound booking.merchantId.getId)
-          return $ merchant.scheduleRideBufferTime `addUTCTime` now < booking.startTime
-        else return False
+    -- the replacement is the ride the old booking was: whether it is still upcoming is the BPP's assignment to say
+    let newIsScheduled = booking.isScheduled
     let newQuote = quote{DQuote.id = Id quoteId_, DQuote.createdAt = now, DQuote.updatedAt = now}
         newBooking0 = booking{DRB.id = bookingId, DRB.quoteId = Just (Id quoteId_), DRB.status = SRB.CONFIRMED, DRB.isScheduled = newIsScheduled, DRB.bppBookingId = Just newBppBookingId, DRB.startTime = max now booking.startTime, DRB.createdAt = now, DRB.updatedAt = now}
         flowStatus = if newIsScheduled then DPFS.IDLE else DPFS.WAITING_FOR_DRIVER_ASSIGNMENT {bookingId = bookingId, validTill = addUTCTime 180 now, fareProductType = Just $ STB.getFareProductType booking.bookingDetails, tripCategory = booking.tripCategory}

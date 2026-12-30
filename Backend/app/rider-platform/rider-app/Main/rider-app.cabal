@@ -767,7 +767,6 @@ library
       SharedLogic.Scheduler.Jobs.SafetyCSAlert
       SharedLogic.Scheduler.Jobs.SafetyIVR
       SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
-      SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
       SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
       SharedLogic.Scheduler.Jobs.SendPickupEtaNotification
       SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail

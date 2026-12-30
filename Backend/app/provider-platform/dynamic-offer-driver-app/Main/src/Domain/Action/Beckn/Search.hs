@@ -278,7 +278,10 @@ data DSearchRes = DSearchRes
     estimates :: [(DEst.Estimate, DVST.VehicleServiceTier, Maybe NearestDriverInfo, Maybe BaseUrl)],
     transporterConfig :: DTMT.TransporterConfig,
     bapId :: Text,
-    isMultimodalSearch :: Maybe Bool
+    isMultimodalSearch :: Maybe Bool,
+    -- | A scheduled ride ('isScheduledForSearch'): its on_search says so (a pickup window on the start stop), and the
+    -- booking made from it is scheduled here. The BAP takes this, deciding nothing of its own.
+    isScheduled :: Bool
   }
 
 data NearestDriverInfo = NearestDriverInfo
@@ -567,6 +570,7 @@ handler ValidatedDSearchReq {..} sReq = withTimeAPI "search" "handler" $ do
         DSearchRes
           { provider = merchant,
             bapId = sReq.bapId,
+            isScheduled = isScheduledForSearch transporterConfig now sReq,
             reservedTime = interCityReservedTime startTime sReq.returnTime <$> mbEstimatedDuration,
             ..
           }

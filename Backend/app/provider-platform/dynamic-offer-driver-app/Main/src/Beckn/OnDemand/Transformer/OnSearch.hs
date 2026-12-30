@@ -86,9 +86,9 @@ tfProviderFulfillments res isValueAddNP pricing = do
       fulfillmentCustomer_ = Nothing
       fulfillmentId_ = Just pricing.pricingId
       fulfillmentState_ = Nothing
-      -- ONDC v2.1.0: For scheduled rides (startTime > now), include pickup time window
-      -- duration so the BAP knows this is a scheduled fulfillment with a pickup window.
-      isScheduled = res.startTime > res.now
+      -- ONDC v2.1.0: a scheduled ride (decided here, 'isScheduledForSearch') carries its pickup time window, so the
+      -- BAP knows this is a scheduled fulfillment and marks its booking so.
+      isScheduled = res.isScheduled
       mbScheduledPickupDuration = if isScheduled then Just (BUtils.formatTimeDifference res.transporterConfig.scheduleRideBufferTime) else Nothing
       -- Addresses are for external BAPs; our own BAP does not read on_search stops, so it keeps the coordinates-only payload.
       fulfillmentStops_

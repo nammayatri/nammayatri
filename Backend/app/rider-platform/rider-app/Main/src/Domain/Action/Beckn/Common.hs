@@ -243,6 +243,9 @@ data RideAssignedReq = RideAssignedReq
     driverTrackingUrl :: Maybe BaseUrl,
     isSafetyPlus :: Bool,
     isScheduledRideActivated :: Bool,
+    -- | The BPP assigned the driver to a scheduled ride it holds UPCOMING (its SCHEDULED_RIDE_ASSIGNED), to be
+    -- activated by it before the pickup; False for a ride the driver is on their way to now.
+    isUpcoming :: Bool,
     bppInvoiceProviderFields :: QRBE.BPPInvoiceProviderFields
   }
 
@@ -276,7 +279,9 @@ data ValidatedRideAssignedReq = ValidatedRideAssignedReq
     -- corresponding writes here must be skipped. False on every Beckn path.
     bookingPrePersisted :: Bool,
     -- | The BPP activated this scheduled ride (its ride is NEW), so it is no longer upcoming.
-    isScheduledRideActivated :: Bool
+    isScheduledRideActivated :: Bool,
+    -- | The BPP holds the ride UPCOMING until it activates it (see 'RideAssignedReq').
+    isUpcoming :: Bool
   }
   deriving stock (Generic)
 
@@ -581,10 +586,12 @@ rideAssignedReqHandler req = do
           }
   mbMerchant <- timeOneShotStep req.bookingPrePersisted "rideAssigned.readMerchant" $ CQM.findById booking.merchantId
   now <- getCurrentTime
-  let rideStatus = case mbMerchant of
-        _ | req.isScheduledRideActivated -> DRide.NEW
-        Just merchant | (maybe True not booking.isMultimodalSearch) && diffUTCTime booking.startTime now > merchant.scheduleRideBufferTime -> DRide.UPCOMING
-        _ -> DRide.NEW
+  -- the ride is as the BPP holds it: upcoming until the BPP activates it (its scheduled ride buffer before the pickup,
+  -- a clock kept there alone), NEW from the activation on
+  let rideStatus
+        | req.isScheduledRideActivated = DRide.NEW
+        | req.isUpcoming = DRide.UPCOMING
+        | otherwise = DRide.NEW
   -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own.
   -- A run's assignment reaches every seat once per callback, and the driver platform can send two at once (scheduled,
   -- then activated): a seat's ride is looked up and made under a lock of the seat's own, so the second
@@ -1606,17 +1613,27 @@ validateRideAssignedReq RideAssignedReq {..} = do
       >>= fromMaybeM (BookingDoesNotExist $ "transactionId:-" <> transactionId)
   mbMerchant <- CQM.findById bookingRaw.merchantId
   isValueAddNP <- CQVAN.isValueAddNP bookingRaw.providerId
+  -- the BPP holds this ride upcoming, so the booking is a scheduled ride whatever its on_search said (a search its
+  -- provider answered without the pickup window, or answered after confirm): the booking follows the BPP, so the
+  -- activation to come is accepted (isAssignable) and the booking is read as scheduled from here on
+  bookingRaw' <-
+    if isUpcoming && not bookingRaw.isScheduled
+      then do
+        logInfo $ "booking " <> bookingRaw.id.getId <> " assigned as upcoming though not marked scheduled: marked now"
+        QRB.updateIsScheduled bookingRaw.id True
+        pure bookingRaw {DRB.isScheduled = True}
+      else pure bookingRaw
   -- Dynamic ad-hoc reallocation re-prices per driver, so the payment intent / ledger below bill the new
   -- driver's fare. Scheduled keeps the fare the rider already agreed to, and a non-value-add BPP reaches
   -- AWAITING_REASSIGNMENT through generic ONDC reallocation, which must not re-price either. A shared-route seat keeps
   -- its own fare too: the fare on the run's assignment is the run's, the driver's, not any seat's.
-  let repricedOnReassignment = isValueAddNP && not bookingRaw.isScheduled && not (Trip.hasSharedRouteTrip bookingRaw.tripCategory) && bookingRaw.status == DRB.AWAITING_REASSIGNMENT
+  let repricedOnReassignment = isValueAddNP && not bookingRaw'.isScheduled && not (Trip.hasSharedRouteTrip bookingRaw'.tripCategory) && bookingRaw'.status == DRB.AWAITING_REASSIGNMENT
   booking <- case mbUpdatedFare of
     Just updatedFare
-      | repricedOnReassignment && updatedFare.amount /= bookingRaw.estimatedFare.amount -> do
-        QRB.updateEstimatedFare bookingRaw.id updatedFare.amount
-        pure bookingRaw {DRB.estimatedFare = updatedFare, DRB.estimatedTotalFare = updatedFare}
-    _ -> pure bookingRaw
+      | repricedOnReassignment && updatedFare.amount /= bookingRaw'.estimatedFare.amount -> do
+        QRB.updateEstimatedFare bookingRaw'.id updatedFare.amount
+        pure bookingRaw' {DRB.estimatedFare = updatedFare, DRB.estimatedTotalFare = updatedFare}
+    _ -> pure bookingRaw'
   let isSynchronousOnUpdateProcessing =
         isValueAddNP
           && case booking.tripCategory of

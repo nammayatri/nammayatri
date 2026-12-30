@@ -144,7 +144,8 @@ data RideAssignedInfo = RideAssignedInfo
     -- | The fee the driver's BPP offers for an AC upgrade on this ride (Nothing: not offered).
     offeredAcUpgradeCharge :: Maybe HighPrecMoney,
     driverCallIdentity :: Maybe Text,
-    bppInvoiceProviderInfo :: BPPInvoiceProviderInfo
+    bppInvoiceProviderInfo :: BPPInvoiceProviderInfo,
+    isUpcoming :: Bool
   }
 
 data ValidatedOnConfirmReq

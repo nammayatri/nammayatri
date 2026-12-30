@@ -2925,11 +2925,11 @@
         "common": "common_2"
       },
       "locked": {
-        "lastModified": 1798538626,
-        "narHash": "sha256-iHWtnqBaURfHBY7iNWoc8ucxozWJx/13iFGgFs6Yb6Q=",
+        "lastModified": 1798636011,
+        "narHash": "sha256-L2+1tKpX0iRG2B7b3QEogNNenW/CvjTVOl4jX6Y1F+E=",
         "owner": "nammayatri",
         "repo": "namma-dsl",
-        "rev": "10a0f85b02c7ef8dbceac0817ba95719f022aec5",
+        "rev": "a8b68dcb2edc3ecf1e8d773b321c61d61dd67e7f",
         "type": "github"
       },
       "original": {

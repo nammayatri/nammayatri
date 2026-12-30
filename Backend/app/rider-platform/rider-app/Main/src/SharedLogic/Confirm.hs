@@ -70,12 +70,10 @@ import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Payment.Domain.Action as Fields
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
-import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.SessionizerMetrics.Types.Event
 import qualified Lib.Yudhishthira.Types as LYT
 import qualified SharedLogic.DisplayBookingId as DBI
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
-import SharedLogic.JobScheduler
 import SharedLogic.MerchantPaymentMethod
 import qualified SharedLogic.Offer as SOffer
 import SharedLogic.OneShotAssignTimer (OneShotTimerFlow, StepTimer, oneShotStepTimer, timeOneShotStep)
@@ -269,7 +267,8 @@ confirm DConfirmReq {..} = do
   let merchantOperatingCityId = searchRequest.merchantOperatingCityId
   city <- timeOneShotStep isOneShot "createBooking.readCity" $ CQMOC.findById merchantOperatingCityId >>= fmap (.city) . fromMaybeM (MerchantOperatingCityNotFound merchantOperatingCityId.getId)
   exophone <- timeOneShotStep isOneShot "createBooking.findExophone" $ findRandomExophone (oneShotStepTimer isOneShot "createBooking.findExophone") merchantOperatingCityId
-  let isScheduled = (maybe False not searchRequest.isMultimodalSearch) && merchant.scheduleRideBufferTime `addUTCTime` now < searchRequest.startTime
+  -- the driver platform decides what is a scheduled ride (its buffer before the pickup); it said so in its on_search
+  let isScheduled = searchRequest.isScheduled == Just True
   let driverPreference = extractDriverPreference person.customerNammaTags
   -- A quote confirm carries the counts itself; an estimate booking has them from select.
   let searchRequestWithLuggage =
@@ -354,13 +353,6 @@ confirm DConfirmReq {..} = do
     QRideB.updateRequiresPaymentBeforeConfirm booking.id True
   whenJust planned.depositAmount $ \amount ->
     QRideB.updateBookingDepositAmount booking.id (Just amount)
-  when isScheduled $ do
-    let scheduledRideReminderTime = addUTCTime (- (merchant.scheduleRideBufferTime + 10 * 60)) booking.startTime
-    let scheduleAfter = diffUTCTime scheduledRideReminderTime now
-    when (scheduleAfter > 0) $ do
-      let dfCalculationJobTs = max 2 scheduleAfter
-          scheduledRidePopupToRiderJobData = ScheduledRidePopupToRiderJobData {bookingId = booking.id}
-      createJobIn @_ @'ScheduledRidePopupToRider (Just searchRequest.merchantId) (Just merchantOperatingCityId) dfCalculationJobTs (scheduledRidePopupToRiderJobData :: ScheduledRidePopupToRiderJobData)
   riderPhone <- timeOneShotStep isOneShot "createBooking.riderPhone" $ confirmRiderPhone (oneShotStepTimer isOneShot "createBooking.riderPhone") searchRequest person booking
   timeOneShotStep isOneShot "createBooking.bookingCreatedEvent" $ triggerBookingCreatedEvent BookingEventData {booking = booking}
   whenJust mbBookingOfferEntity $ \bookingOfferEntity -> do

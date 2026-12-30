@@ -246,8 +246,10 @@ listDriverRides driverId mocId mbLimit mbOffset mbOnlyActive rideStatuses mbDay 
     (True, Just True) -> QRide.getActiveBookingAndRideByDriverId driverId
     (False, Just True) -> return []
     _ -> QRide.findAllByDriverId driverId mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays timeDiffFromUtc
+  -- a scheduled ride whose activation time has passed is activated by this read when the scheduler's job did not run
+  rides' <- forM rides $ \(ride, booking) -> (,booking) <$> ScheduledRideAssignedOnUpdate.activateScheduledRideIfDue ride booking
 
-  driverRideLis <- forM rides $ buildDriverRideResItem (mbOnlyActive == Just True) driverPerson.clientFeatures driverId driverInfo driverLanguage mbEarningsLabels transporterConfig
+  driverRideLis <- forM rides' $ buildDriverRideResItem (mbOnlyActive == Just True) driverPerson.clientFeatures driverId driverInfo driverLanguage mbEarningsLabels transporterConfig
   filteredRides <- case mbFleetOwnerId of
     Just fleetOwnerId -> do
       isFleetDriver <- FDV.findByDriverIdAndFleetOwnerId driverId fleetOwnerId True
@@ -274,13 +276,22 @@ getDriverRideById driverId mocId rideId mbFinanceData = do
   ride <- runInReplica (QRide.findById rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
   unless (ride.driverId == driverId) $ throwError (RideDoesNotExist rideId.getId)
   booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
-  buildDriverRideResItem True driverPerson.clientFeatures driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride, booking)
+  -- a scheduled ride whose activation time has passed is activated by this read when the scheduler's job did not run
+  ride' <- ScheduledRideAssignedOnUpdate.activateScheduledRideIfDue ride booking
+  buildDriverRideResItem True driverPerson.clientFeatures driverId driverInfo driverLanguage mbEarningsLabels transporterConfig (ride', booking)
 
-arrivedAtPickup :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, HasShortDurationRetryCfg r c, HasFlowEnv m r '["nwAddress" ::: BaseUrl], HasHttpClientOptions r c, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], HasFlowEnv m r '["ondcTokenHashMap" ::: HM.HashMap KeyConfig TokenConfig], HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl], Hedis.HedisLTSFlowEnv r, Alloc.SchedulerJobFlow r) => Id DRide.Ride -> ArrivedAtPickupReq -> m APISuccess
+arrivedAtPickup :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, HasShortDurationRetryCfg r c, HasFlowEnv m r '["nwAddress" ::: BaseUrl], HasHttpClientOptions r c, HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl], HasFlowEnv m r '["kafkaProducerTools" ::: KafkaProducerTools], HasFlowEnv m r '["ondcTokenHashMap" ::: HM.HashMap KeyConfig TokenConfig], HasFlowEnv m r '["fabricGatewayBaseUrl" ::: BaseUrl], Hedis.HedisLTSFlowEnv r, Alloc.SchedulerJobFlow r, ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c) => Id DRide.Ride -> ArrivedAtPickupReq -> m APISuccess
 arrivedAtPickup rideId req = do
-  ride <- runInReplica (QRide.findById rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
-  unless (isValidRideStatus (ride.status)) $ throwError $ RideInvalidStatus ("The ride has already started." <> Text.pack (show ride.status))
-  booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
+  ride0 <- runInReplica (QRide.findById rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
+  booking <- runInReplica $ QBooking.findById ride0.bookingId >>= fromMaybeM (BookingDoesNotExist ride0.bookingId.getId)
+  -- a scheduled ride the driver reaches before its activation ran is activated first: an arrival is of a ride that is NEW
+  ride <- ScheduledRideAssignedOnUpdate.activateScheduledRideIfDue ride0 booking
+  unless (isValidRideStatus (ride.status)) $
+    throwError $
+      RideInvalidStatus $
+        if ride.status == DRide.UPCOMING
+          then "The scheduled ride is not active yet; it is activated before its pickup time, or at the pickup (activateScheduledRide)."
+          else "The ride has already started." <> Text.pack (show ride.status)
   let pickupLoc = getCoordinates booking.fromLocation
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
   let distance = distanceBetweenInMeters (LatLong req.lat req.lon) pickupLoc

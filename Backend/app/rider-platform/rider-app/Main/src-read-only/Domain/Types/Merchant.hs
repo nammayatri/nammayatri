@@ -57,7 +57,6 @@ data MerchantD (s :: UsageSafety) = Merchant
     onlinePayment :: Kernel.Prelude.Bool,
     publicMediaFileUrlPattern :: Kernel.Prelude.Text,
     registryUrl :: Kernel.Types.Common.BaseUrl,
-    scheduleRideBufferTime :: Kernel.Prelude.NominalDiffTime,
     shortId :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant,
     signatureExpiry :: Kernel.Prelude.Int,
     signingPrivateKey :: Kernel.Prelude.Maybe Kernel.Types.Base64.Base64,
