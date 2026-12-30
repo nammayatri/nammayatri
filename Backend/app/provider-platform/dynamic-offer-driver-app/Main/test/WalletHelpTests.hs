@@ -8,6 +8,7 @@ import qualified API.Types.UI.DriverWallet as DW
 import qualified API.Types.UI.WalletHelp as WH
 import Data.List (nub, sort)
 import qualified Data.Text as T
+import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
 import Domain.Types.TranslationKeys (WalletHelpAnswerText (..), WalletHelpQuestionText)
 import Kernel.Prelude
 import Kernel.Types.Common (Currency (INR))
@@ -22,6 +23,7 @@ tests =
     [ testGroup "line kinds" lineKindTests,
       testGroup "questions" questionTests,
       testGroup "answers" answerTests,
+      testGroup "more than once" duplicateTests,
       testGroup "texts" textTests
     ]
 
@@ -41,7 +43,7 @@ questionTests :: [TestTree]
 questionTests =
   [ testCase "a plan fee offers the plan fee doubts" $
       lineQuestions planFeeLine
-        @?= [WH.DEDUCTED_WHY, WH.TOWARDS_SUBSCRIPTION_DUES, WH.AMOUNT_DIFFERENT, WH.DEBITED_DUES_STILL_SHOWING, WH.DONT_RECOGNISE, WH.NOT_IN_LIST],
+        @?= [WH.DEDUCTED_WHY, WH.TOWARDS_SUBSCRIPTION_DUES, WH.DEDUCTED_MORE_THAN_ONCE, WH.AMOUNT_DIFFERENT, WH.DEBITED_DUES_STILL_SHOWING, WH.DONT_RECOGNISE, WH.NOT_IN_LIST],
     testCase "a debit that took the balance below zero asks why it is negative" $
       assertBool "BALANCE_NEGATIVE" (WH.BALANCE_NEGATIVE `elem` lineQuestions planFeeLine {balanceAfter = Just (-5)}),
     testCase "old dues ask about the launch" $
@@ -147,11 +149,66 @@ answerTests =
         assertBool (show q) ((answerForGeneral q (GeneralFacts INR (Just 200) (Just 100))).headline /= HelpText NotInListHeadline [])
   ]
 
+duplicateTests :: [TestTree]
+duplicateTests =
+  [ testCase "an entry of the same kind, direction and amount within the window is a duplicate" $
+      map (.ref) (findDuplicates 10 (candidate "a" 0) [candidate "a" 0, candidate "b" 120, candidate "c" 900, (candidate "d" 60) {amount = 30}, (candidate "e" 60) {isCredit = True}, (candidate "f" 60) {counts = False}, (candidate "g" 60) {referenceType = "ParkingCharges"}])
+        @?= ["b"],
+    testCase "it says how far apart and whether it was for the same thing" $
+      findDuplicates 10 (candidate "a" 0) [(candidate "b" 120) {referenceId = "ride-2"}, candidate "c" 180]
+        @?= [DuplicateFacts "b" 2 False, DuplicateFacts "c" 3 True],
+    testCase "a line that was voided or reversed has no duplicates" $
+      findDuplicates 10 (candidate "a" 0) {counts = False} [candidate "b" 60] @?= [],
+    testCase "a duplicate puts the doubt first; without one it stays in its place" $ do
+      take 1 (lineQuestions planFeeLine {duplicates = [DuplicateFacts "entry-1" 2 False]}) @?= [WH.DEDUCTED_MORE_THAN_ONCE]
+      take 3 (lineQuestions planFeeLine) @?= [WH.DEDUCTED_WHY, WH.TOWARDS_SUBSCRIPTION_DUES, WH.DEDUCTED_MORE_THAN_ONCE],
+    testCase "without the city's window the doubt is not offered" $ do
+      assertBool "debit" (WH.DEDUCTED_MORE_THAN_ONCE `notElem` lineQuestions planFeeLine {duplicateCheck = False})
+      assertBool "credit" (WH.CREDITED_MORE_THAN_ONCE `notElem` lineQuestions topUpLine {duplicateCheck = False}),
+    testCase "only a done top-up or AutoPay asks if it was added twice" $ do
+      assertBool "top-up" (WH.CREDITED_MORE_THAN_ONCE `elem` lineQuestions topUpLine)
+      assertBool "waiting" (WH.CREDITED_MORE_THAN_ONCE `notElem` lineQuestions topUpLine {status = DW.WAITING})
+      assertBool "bonus" (WH.CREDITED_MORE_THAN_ONCE `notElem` lineQuestions topUpLine {kind = Bonus}),
+    testCase "a top-up paid twice was added twice, and that is sure" $ do
+      let plan = answerForLine WH.CREDITED_MORE_THAN_ONCE topUpLine {duplicates = [DuplicateFacts "entry-1" 3 False]}
+      plan.headline @?= HelpText PaidTwiceHeadline [("count", "2")]
+      plan.unsure @?= False
+      plan.relatedRefs @?= ["entry-0", "entry-1"],
+    testCase "the same airport trip charged twice looks like a mistake and goes to support" $ do
+      let plan = answerForLine WH.DEDUCTED_MORE_THAN_ONCE planFeeLine {kind = AirportFee, planFee = Nothing, duplicates = [DuplicateFacts "entry-1" 2 True, DuplicateFacts "entry-2" 9 False]}
+      plan.headline @?= HelpText DuplicateTripHeadline []
+      take 1 plan.body @?= [HelpText DuplicateTripBody [("count", "2"), ("minutes", "2")]]
+      plan.relatedRefs @?= ["entry-0", "entry-1"]
+      plan.unsure @?= True
+      (.action) <$> plan.nextStep @?= Just WH.SEND_TO_SUPPORT,
+    testCase "another debit taken twice goes to support with both entries" $ do
+      let plan = answerForLine WH.DEDUCTED_MORE_THAN_ONCE planFeeLine {kind = Penalty, planFee = Nothing, duplicates = [DuplicateFacts "entry-1" 4 False]}
+      plan.headline @?= HelpText DuplicateDebitHeadline [("count", "2")]
+      plan.relatedTitle @?= Just (HelpText RelatedBothEntries [])
+      plan.unsure @?= True,
+    testCase "a plan fee found once says it is taken once a day" $
+      (answerForLine WH.DEDUCTED_MORE_THAN_ONCE planFeeLine).body @?= [HelpText PlanFeeOncePerDay []],
+    testCase "without the city's window the answer goes to support" $
+      (answerForLine WH.DEDUCTED_MORE_THAN_ONCE planFeeLine {duplicateCheck = False}).unsure @?= True
+  ]
+  where
+    candidate ref seconds =
+      DuplicateCandidate
+        { ref,
+          referenceType = "AirportEntryFee",
+          referenceId = "ride-1",
+          amount = 50,
+          time = addUTCTime seconds start,
+          isCredit = False,
+          counts = True
+        }
+    start = UTCTime (fromGregorian 2026 12 16) 36000
+
 textTests :: [TestTree]
 textTests =
   [ testCase "every answer fills exactly the placeholders its English uses" $
       for_ allPlans $ \plan -> for_ (planTexts plan) $ \(HelpText k values) ->
-        sort (map fst values) @?= sort (placeholders (englishAnswer k)),
+        sort (map fst values) @?= sort (nub (placeholders (englishAnswer k))),
     testCase "every question and answer key has English" $ do
       assertBool "questions" (all (not . T.null . englishQuestion) ([minBound .. maxBound] :: [WalletHelpQuestionText]))
       assertBool "answers" (all (not . T.null . englishAnswer) ([minBound .. maxBound] :: [WalletHelpAnswerText])),
@@ -190,7 +247,8 @@ dailyPlan = PlanFeeFacts {forDate = Just "16 Dec", planName = Just "Daily Unlimi
 planFeeLine :: LineFacts
 planFeeLine =
   LineFacts
-    { kind = PlanFee,
+    { lineRef = "entry-0",
+      kind = PlanFee,
       isCredit = False,
       status = DW.DONE,
       amount = 25,
@@ -209,7 +267,9 @@ planFeeLine =
       scheduledAt = Nothing,
       waitingTooLong = False,
       failedRefundWorkingDays = Nothing,
-      reversalRef = Nothing
+      reversalRef = Nothing,
+      duplicateCheck = True,
+      duplicates = []
     }
 
 topUpLine :: LineFacts
@@ -262,5 +322,9 @@ sampleLines =
     withdrawalLine {status = DW.WAITING, waitingTooLong = True},
     withdrawalLine {status = DW.MONEY_RETURNED, reversalRef = Just "entry-2"},
     withdrawalLine {isCredit = True, status = DW.MONEY_RETURNED, reversalRef = Just "entry-1"},
-    planFeeLine {currentBalance = Just (-40), minimumBalance = Nothing}
+    planFeeLine {currentBalance = Just (-40), minimumBalance = Nothing},
+    planFeeLine {kind = AirportFee, planFee = Nothing, duplicates = [DuplicateFacts "entry-1" 2 True]},
+    planFeeLine {kind = Penalty, planFee = Nothing, duplicates = [DuplicateFacts "entry-1" 4 False]},
+    topUpLine {duplicates = [DuplicateFacts "entry-1" 3 False]},
+    planFeeLine {duplicateCheck = False}
   ]

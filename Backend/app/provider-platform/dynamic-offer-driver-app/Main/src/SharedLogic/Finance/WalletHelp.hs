@@ -20,6 +20,8 @@ module SharedLogic.Finance.WalletHelp
     LineFacts (..),
     PlanFeeFacts (..),
     PayoutFacts (..),
+    DuplicateFacts (..),
+    DuplicateCandidate (..),
     GeneralFacts (..),
     HelpText (..),
     AnswerPlan (..),
@@ -27,6 +29,7 @@ module SharedLogic.Finance.WalletHelp
     NextStepPlan (..),
     BalancePlan (..),
     lineKindOf,
+    findDuplicates,
     lineQuestions,
     generalQuestions,
     isGeneralQuestion,
@@ -45,6 +48,7 @@ import qualified API.Types.UI.WalletHelp as WH
 import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
 import qualified Data.Text as T
+import Data.Time (diffUTCTime)
 import Domain.Types.TranslationKey (KeyText, TranslatedText, textAsReceived, translatedTextToText, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..), WalletHelpAnswerText (..), WalletHelpQuestionText (..))
 import Kernel.Prelude
@@ -101,9 +105,49 @@ data PayoutFacts = PayoutFacts
     withdrawalFee :: Maybe HighPrecMoney
   }
 
+-- | Another entry like the line's: same kind, direction and amount, close in time.
+data DuplicateFacts = DuplicateFacts
+  { ref :: Text,
+    minutesApart :: Int,
+    -- | Posted for the same thing (the same ride, the same fee) as the line.
+    sameReference :: Bool
+  }
+  deriving stock (Eq, Show)
+
+-- | What the duplicate check reads of a ledger entry.
+data DuplicateCandidate = DuplicateCandidate
+  { ref :: Text,
+    referenceType :: Text,
+    referenceId :: Text,
+    amount :: HighPrecMoney,
+    time :: UTCTime,
+    isCredit :: Bool,
+    -- | Not voided or reversed: money that really moved.
+    counts :: Bool
+  }
+
+-- | The entries like the line within the city's window, in minutes. A line that was voided or
+--   reversed has none: its money did not stay moved.
+findDuplicates :: Int -> DuplicateCandidate -> [DuplicateCandidate] -> [DuplicateFacts]
+findDuplicates windowMinutes line others
+  | not line.counts = []
+  | otherwise =
+    [ DuplicateFacts {ref = o.ref, minutesApart = round (gap o / 60), sameReference = o.referenceId == line.referenceId}
+      | o <- others,
+        o.ref /= line.ref,
+        o.counts,
+        o.referenceType == line.referenceType,
+        o.isCredit == line.isCredit,
+        o.amount == line.amount,
+        gap o <= fromIntegral (windowMinutes * 60)
+    ]
+  where
+    gap o = abs (diffUTCTime o.time line.time)
+
 -- | What the answers to one line are built from. Dates and times come formatted in city time.
 data LineFacts = LineFacts
-  { kind :: LineKind,
+  { lineRef :: Text,
+    kind :: LineKind,
     isCredit :: Bool,
     status :: DW.WalletLineStatus,
     amount :: HighPrecMoney,
@@ -126,7 +170,10 @@ data LineFacts = LineFacts
     waitingTooLong :: Bool,
     failedRefundWorkingDays :: Maybe Int,
     -- | The entry that reversed this one, or the one this one reversed.
-    reversalRef :: Maybe Text
+    reversalRef :: Maybe Text,
+    -- | The city has a duplicate window, so "more than once" can be checked.
+    duplicateCheck :: Bool,
+    duplicates :: [DuplicateFacts]
   }
 
 -- | What the general answers are built from: the city's numbers, left out when unset.
@@ -177,12 +224,13 @@ data AnswerPlan = AnswerPlan
 -- Questions
 --------------------------------------------------------------------------------
 
--- | The doubts a line offers, the likeliest first; "not in the list" always last. The checks for
---   money taken or added twice come with the duplicate rules.
+-- | The doubts a line offers, the likeliest first; "not in the list" always last. "More than once"
+--   is offered where the city has a duplicate window, first when a duplicate was found.
 lineQuestions :: LineFacts -> [WH.WalletHelpQuestion]
 lineQuestions f
   | f.isCredit =
-    [WH.WHEN_WILL_MONEY_COME | isPayIn && f.status == DW.WAITING]
+    [WH.CREDITED_MORE_THAN_ONCE | creditTwice && found]
+      <> [WH.WHEN_WILL_MONEY_COME | isPayIn && f.status == DW.WAITING]
       <> [WH.WHY_PAYMENT_FAILED | isPayIn && f.status == DW.PAYMENT_FAILED]
       <> [WH.MONEY_NOT_REACHED_UPI | f.kind == Withdrawal]
       <> [WH.CREDITED_WHY]
@@ -190,11 +238,14 @@ lineQuestions f
       <> [WH.LESS_CREDIT_THAN_PAID | isPayIn && f.status == DW.DONE]
       <> [WH.REFUND_TO_WALLET | f.kind == Refund]
       <> [WH.CREDIT_DUES_NOT_REDUCED | f.kind `elem` [TopUp, AutoPay, Bonus] && f.status == DW.DONE]
+      <> [WH.CREDITED_MORE_THAN_ONCE | creditTwice && not found]
       <> [WH.NOT_IN_LIST]
   | otherwise =
-    [WH.MONEY_NOT_REACHED_UPI | f.kind == Withdrawal]
+    [WH.DEDUCTED_MORE_THAN_ONCE | f.duplicateCheck && found]
+      <> [WH.MONEY_NOT_REACHED_UPI | f.kind == Withdrawal]
       <> [WH.DEDUCTED_WHY]
       <> [WH.TOWARDS_SUBSCRIPTION_DUES | f.kind `elem` [PlanFee, OldDues, Penalty]]
+      <> [WH.DEDUCTED_MORE_THAN_ONCE | f.duplicateCheck && not found]
       <> [WH.AMOUNT_DIFFERENT | f.kind == PlanFee]
       <> [WH.DEBITED_DUES_STILL_SHOWING | f.kind `elem` [PlanFee, OldDues]]
       <> [WH.DONT_RECOGNISE]
@@ -203,6 +254,8 @@ lineQuestions f
       <> [WH.NOT_IN_LIST]
   where
     isPayIn = f.kind `elem` [TopUp, AutoPay]
+    found = not (null f.duplicates)
+    creditTwice = f.duplicateCheck && isPayIn && f.status == DW.DONE
 
 -- | The questions of "Know about wallet".
 generalQuestions :: [WH.WalletHelpQuestion]
@@ -290,10 +343,9 @@ answerForLine question f = withLineDefaults f $ case question of
   WH.REFUND_TO_WALLET -> answer (plain RefundToWalletHeadline) (withdrawAboveMinimum f.currency f.minimumBalance)
   WH.MONEY_NOT_REACHED_UPI -> withdrawalAnswer f
   WH.NOT_IN_LIST -> notInListAnswer
-  -- The duplicate checks and the request status come with their own rules; until then the line
-  -- goes to support.
-  WH.DEDUCTED_MORE_THAN_ONCE -> notInListAnswer
-  WH.CREDITED_MORE_THAN_ONCE -> notInListAnswer
+  WH.DEDUCTED_MORE_THAN_ONCE -> duplicateAnswer f
+  WH.CREDITED_MORE_THAN_ONCE -> duplicateAnswer f
+  -- The request status comes with the support requests; until then the line goes to support.
   WH.REQUEST_STATUS -> notInListAnswer
   generalQuestion -> answerForGeneral generalQuestion (GeneralFacts f.currency f.minimumBalance Nothing)
 
@@ -373,6 +425,34 @@ withdrawalAnswer f = case f.status of
           <> [DetailPlan (plain LabelAmountSent) (Just a) Nothing False | a <- maybeToList p.amountSent]
           <> [DetailPlan (plain LabelWithdrawalFee) (Just fee) Nothing False | fee <- maybeToList p.withdrawalFee, fee > 0]
           <> [DetailPlan (plain LabelTakenFromWallet) (Just f.amount) Nothing True | not f.isCredit]
+
+-- | Money taken or added more than once. A top-up paid twice was added twice, and that is sure; a
+--   debit taken twice may be a mistake, so the answer offers support first, with both entries. The
+--   same airport trip charged twice says plainly that it looks like a mistake.
+duplicateAnswer :: LineFacts -> AnswerPlan
+duplicateAnswer f
+  | not f.duplicateCheck = notInListAnswer
+  | null f.duplicates = answer (plain NoDuplicateHeadline) [plain (if f.kind == PlanFee then PlanFeeOncePerDay else NoDuplicateBody)]
+  | f.isCredit =
+    (answer (HelpText PaidTwiceHeadline [("count", countOf f.duplicates)]) [plain PaidTwiceBody])
+      { relatedTitle = Just (plain RelatedBothEntries),
+        relatedRefs = f.lineRef : map (.ref) f.duplicates
+      }
+  | f.kind == AirportFee,
+    sameTrip@(_ : _) <- filter (.sameReference) f.duplicates =
+    toSupport sameTrip (answer (plain DuplicateTripHeadline) [HelpText DuplicateTripBody [("count", countOf sameTrip), ("minutes", show (nearest sameTrip))], plain NoProofNeeded])
+  | otherwise = toSupport f.duplicates (answer (HelpText DuplicateDebitHeadline [("count", countOf f.duplicates)]) [plain DuplicateDebitBody])
+  where
+    countOf dups = show (length dups + 1)
+    nearest dups = foldr (min . (.minutesApart)) maxBound dups
+    toSupport dups plan =
+      plan
+        { unsure = True,
+          unsureText = Just (plain UnsureSendToSupport),
+          relatedTitle = Just (plain RelatedBothEntries),
+          relatedRefs = f.lineRef : map (.ref) dups,
+          nextStep = Just (step WH.SEND_TO_SUPPORT NextSendToSupport)
+        }
 
 -- | A line that was reversed, or the reversal itself: the other entry is shown with it.
 moneyReturnedAnswer :: LineFacts -> AnswerPlan
@@ -669,6 +749,17 @@ englishAnswer = \case
   LabelAddedToWallet -> "Balance after"
   RelatedWhatHappenedNext -> "What happened next"
   RelatedFirstEntry -> "The first entry"
+  RelatedBothEntries -> "Both entries"
+  DuplicateTripHeadline -> "This looks like a mistake."
+  DuplicateTripBody -> "The same airport trip was charged {#count#} times, {#minutes#} minutes apart. One trip should have one parking fee."
+  NoProofNeeded -> "You do not need to prove anything. Send it to support and an agent will check it."
+  DuplicateDebitHeadline -> "This amount was taken {#count#} times."
+  DuplicateDebitBody -> "The entries are below. If you did not expect this, send it to support."
+  PaidTwiceHeadline -> "You paid {#count#} times, so it was added {#count#} times."
+  PaidTwiceBody -> "The extra money stays in your wallet. You can use it like any other money."
+  NoDuplicateHeadline -> "We found this amount only once around this time."
+  NoDuplicateBody -> "If you see another entry, it is for something else. Tap it to see what it was for."
+  PlanFeeOncePerDay -> "Your plan fee is taken once a day, so there is one entry for each day."
   GeneralBalanceHeadline -> "Your balance is the money that came in minus the money that went out."
   GeneralBalanceBody -> "Online rides, top-ups and AutoPay add money. Plan fees, dues and withdrawals take money out."
   GeneralAddMoneyHeadline -> "Tap Add money in your wallet."

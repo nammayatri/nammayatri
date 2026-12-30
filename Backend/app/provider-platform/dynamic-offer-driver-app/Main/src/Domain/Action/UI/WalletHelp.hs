@@ -221,9 +221,13 @@ lineFacts ctx line = do
     Just e | kind == PlanFee -> planFeeFacts ctx dateText (Id e.referenceId)
     _ -> pure Nothing
   payout <- if kind == Withdrawal then payoutFacts item else pure Nothing
+  duplicates <- case (line.entry, dwc.walletHelpDuplicateWindowMinutes) of
+    (Just e, Just minutes) -> duplicatesOf ctx minutes e
+    _ -> pure []
   pure
     LineFacts
-      { kind,
+      { lineRef = item.lineRef,
+        kind,
         isCredit = item.isCredit,
         status = item.displayStatus,
         amount = item.itemValue,
@@ -242,8 +246,28 @@ lineFacts ctx line = do
         scheduledAt = (\t -> dateText t <> ", " <> timeText t) <$> (item.payment >>= (.scheduledAt)),
         waitingTooLong,
         failedRefundWorkingDays = dwc.walletHelpFailedRefundWorkingDays,
-        reversalRef = (.getId) <$> (line.entry >>= \e -> e.reversedBy <|> e.reversalOf)
+        reversalRef = (.getId) <$> (line.entry >>= \e -> e.reversedBy <|> e.reversalOf),
+        duplicateCheck = isJust line.entry && isJust dwc.walletHelpDuplicateWindowMinutes,
+        duplicates
       }
+
+-- | The wallet's entries like this one within the city's window.
+duplicatesOf :: HelpContext -> Int -> FLedgerEntry.LedgerEntry -> Environment.Flow [DuplicateFacts]
+duplicatesOf ctx minutes e = do
+  let window = fromIntegral (minutes * 60)
+  nearby <- QLedgerEntry.findByAccountsWithOptions [ctx.walletAcc.id] [e.referenceType] (Just (Data.Time.addUTCTime (negate window) e.timestamp)) (Just (Data.Time.addUTCTime window e.timestamp)) Nothing Nothing
+  pure (findDuplicates minutes (candidate e) (map candidate nearby))
+  where
+    candidate entry =
+      DuplicateCandidate
+        { ref = entry.id.getId,
+          referenceType = entry.referenceType,
+          referenceId = entry.referenceId,
+          amount = entry.amount,
+          time = entry.timestamp,
+          isCredit = entry.toAccountId == ctx.walletAcc.id,
+          counts = entry.status /= FLedgerEntry.VOIDED && isNothing entry.reversedBy && isNothing entry.reversalOf
+        }
 
 -- | The plan fee a line paid, from its driver fee (the entry's reference) and plan.
 planFeeFacts :: HelpContext -> (UTCTime -> Text) -> Id DDF.DriverFee -> Environment.Flow (Maybe PlanFeeFacts)

@@ -537,6 +537,17 @@ data WalletHelpAnswerText
   | LabelAddedToWallet
   | RelatedWhatHappenedNext
   | RelatedFirstEntry
+  | RelatedBothEntries
+  | DuplicateTripHeadline
+  | DuplicateTripBody
+  | NoProofNeeded
+  | DuplicateDebitHeadline
+  | DuplicateDebitBody
+  | PaidTwiceHeadline
+  | PaidTwiceBody
+  | NoDuplicateHeadline
+  | NoDuplicateBody
+  | PlanFeeOncePerDay
   | GeneralBalanceHeadline
   | GeneralBalanceBody
   | GeneralAddMoneyHeadline
