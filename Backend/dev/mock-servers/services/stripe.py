@@ -27,7 +27,8 @@ Test card behaviors:
 import json
 import uuid
 import time
-from urllib.parse import unquote_plus
+import os
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from ._env import MOCK_SERVER_PORT
 from status_store import deep_merge, register_body_decoder
@@ -411,6 +412,48 @@ def _mk_account(params):
     return acc, 200
 
 
+def _public_cc_base():
+    """The Control Centre's public address when this mock runs on a dev-box.
+
+    A phone or laptop reaches a dev-box only through hopper's gateway, which
+    passes the testers' apps (control centre included) and nothing else, so
+    a link to this mock (localhost:<port>) never opens there. The dev-box
+    writes its gateway path prefix to data/cc-prefix; MOCK_PUBLIC_CC_URL
+    overrides. None off a dev-box (a laptop), where localhost is fine.
+    """
+    explicit = os.environ.get("MOCK_PUBLIC_CC_URL", "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    root = os.environ.get("FLAKE_ROOT") or ".."
+    try:
+        with open(os.path.join(root, "data", "cc-prefix")) as f:
+            prefix = f.read().strip().rstrip("/")
+    except OSError:
+        return None
+    if not prefix:
+        return None
+    gateway = os.environ.get("HOPPER_GATEWAY_URL", "https://service-discovery.devenv.movingtech.net").rstrip("/")
+    return f"{gateway}{prefix}/control-centre"
+
+
+def _account_link_url(return_url):
+    """Where the onboarding link sends the person.
+
+    Real Stripe shows its own page, then sends them to return_url. This mock
+    marks the account done when the link is made, so there is nothing to fill
+    in: send them straight to return_url, moved from localhost onto the
+    dev-box's public Control Centre address when there is one (the configured
+    return URLs are Control Centre paths: /onboard/app, /fleet/dashboard, ...).
+    """
+    base = _public_cc_base()
+    if base and return_url:
+        parts = urlsplit(return_url)
+        if parts.hostname in ("localhost", "127.0.0.1"):
+            pub = urlsplit(base)
+            return urlunsplit((pub.scheme, pub.netloc, pub.path + parts.path, parts.query, parts.fragment))
+    return f"http://localhost:{MOCK_SERVER_PORT}/stripe/connect/mock/{uuid.uuid4().hex[:8]}"
+
+
 # ── Router ──
 
 def handle(handler, path, body):
@@ -614,7 +657,7 @@ def handle(handler, path, body):
             linked.update({"charges_enabled": True, "details_submitted": True, "payouts_enabled": True})
         return handler._json({
             "object": "account_link",
-            "url": f"http://localhost:{MOCK_SERVER_PORT}/stripe/connect/mock/{uuid.uuid4().hex[:8]}",
+            "url": _account_link_url(params.get("return_url")),
             "expires_at": _now() + 3600,
             "created": _now(),
         })
