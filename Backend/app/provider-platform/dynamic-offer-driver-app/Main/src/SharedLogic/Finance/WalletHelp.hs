@@ -22,6 +22,8 @@ module SharedLogic.Finance.WalletHelp
     PayoutFacts (..),
     DuplicateFacts (..),
     DuplicateCandidate (..),
+    RequestFacts (..),
+    SupportFacts (..),
     GeneralFacts (..),
     HelpText (..),
     AnswerPlan (..),
@@ -30,6 +32,10 @@ module SharedLogic.Finance.WalletHelp
     BalancePlan (..),
     lineKindOf,
     findDuplicates,
+    requestStage,
+    isOpenStage,
+    cleanNote,
+    supportDescription,
     lineQuestions,
     generalQuestions,
     isGeneralQuestion,
@@ -51,6 +57,8 @@ import qualified Data.Text as T
 import Data.Time (diffUTCTime)
 import Domain.Types.TranslationKey (KeyText, TranslatedText, textAsReceived, translatedTextToText, translatedTextWithFallback)
 import Domain.Types.TranslationKeys (TranslationKey (..), WalletHelpAnswerText (..), WalletHelpQuestionText (..))
+import qualified Domain.Types.WalletHelpRequest as DWHR
+import qualified IssueManagement.Common as IssueCommon
 import Kernel.Prelude
 import Kernel.Types.Common (Currency (..), HighPrecMoney (..))
 import qualified SharedLogic.Finance.Wallet as Wallet
@@ -144,6 +152,72 @@ findDuplicates windowMinutes line others
   where
     gap o = abs (diffUTCTime o.time line.time)
 
+-- | A request the driver sent to support about the line. Times come formatted in city time.
+data RequestFacts = RequestFacts
+  { stage :: WH.WalletHelpRequestStage,
+    sentOn :: Text,
+    -- | When the reply is due, while support has not replied and the city sets reply hours.
+    replyBy :: Maybe Text
+  }
+  deriving stock (Eq, Show)
+
+-- | Where a request is, from its issue report. Reopened counts as sent again.
+requestStage :: IssueCommon.IssueStatus -> WH.WalletHelpRequestStage
+requestStage = \case
+  IssueCommon.OPEN -> WH.SENT
+  IssueCommon.REOPENED -> WH.SENT
+  IssueCommon.PENDING_INTERNAL -> WH.CHECKING
+  IssueCommon.PENDING_EXTERNAL -> WH.CHECKING
+  IssueCommon.IN_PROGRESS -> WH.CHECKING
+  IssueCommon.RESOLVED -> WH.REPLIED
+  IssueCommon.CLOSED -> WH.REPLIED
+  IssueCommon.NOT_APPLICABLE -> WH.REPLIED
+
+-- | Support has not replied yet: a new request for the line would be a second ticket.
+isOpenStage :: WH.WalletHelpRequestStage -> Bool
+isOpenStage = (/= WH.REPLIED)
+
+-- | The driver's note as the ticket keeps it: trimmed, at most 500 characters, none when blank.
+cleanNote :: Maybe Text -> Maybe Text
+cleanNote mbNote = do
+  note <- T.take 500 . T.strip . T.filter (/= '\NUL') <$> mbNote
+  guard (not (T.null note))
+  pure note
+
+-- | What the ticket says, for the agent: the doubt, what the driver says is wrong, the line, how to
+--   reply and the driver's note. Built here, so it is never empty.
+data SupportFacts = SupportFacts
+  { question :: WH.WalletHelpQuestion,
+    problem :: DWHR.WalletHelpProblem,
+    replyChannel :: DWHR.WalletHelpReplyChannel,
+    note :: Maybe Text,
+    line :: LineFacts
+  }
+
+supportDescription :: SupportFacts -> Text
+supportDescription s =
+  T.intercalate "\n" $
+    [ "Wallet help request",
+      "Doubt: " <> englishQuestion (questionKey s.question),
+      "What is wrong: " <> problemText,
+      "Line: " <> s.line.itemName <> ", " <> (if s.line.isCredit then "+" else "-") <> money s.line.currency s.line.amount <> ", " <> s.line.lineDate <> ", " <> show s.line.status,
+      "Line reference: " <> s.line.lineRef,
+      "Reply by: " <> replyText
+    ]
+      <> ["Balance after: " <> money s.line.currency b | Just b <- [s.line.balanceAfter]]
+      <> ["Balance now: " <> money s.line.currency b | Just b <- [s.line.currentBalance]]
+      <> ["Possible duplicates: " <> T.intercalate ", " (map (.ref) s.line.duplicates) | not (null s.line.duplicates)]
+      <> ["Driver note: " <> n | Just n <- [s.note]]
+  where
+    problemText = case s.problem of
+      DWHR.AMOUNT_WRONG -> "The amount is wrong"
+      DWHR.DID_NOT_DO_THIS -> "I did not do this"
+      DWHR.MONEY_NOT_COME -> "The money has not come"
+      DWHR.SOMETHING_ELSE -> "Something else"
+    replyText = case s.replyChannel of
+      DWHR.CALL -> "Call the driver"
+      DWHR.IN_APP -> "Message in the app"
+
 -- | What the answers to one line are built from. Dates and times come formatted in city time.
 data LineFacts = LineFacts
   { lineRef :: Text,
@@ -173,7 +247,9 @@ data LineFacts = LineFacts
     reversalRef :: Maybe Text,
     -- | The city has a duplicate window, so "more than once" can be checked.
     duplicateCheck :: Bool,
-    duplicates :: [DuplicateFacts]
+    duplicates :: [DuplicateFacts],
+    -- | The latest request the driver sent about the line.
+    request :: Maybe RequestFacts
   }
 
 -- | What the general answers are built from: the city's numbers, left out when unset.
@@ -229,7 +305,8 @@ data AnswerPlan = AnswerPlan
 lineQuestions :: LineFacts -> [WH.WalletHelpQuestion]
 lineQuestions f
   | f.isCredit =
-    [WH.CREDITED_MORE_THAN_ONCE | creditTwice && found]
+    [WH.REQUEST_STATUS | isJust f.request]
+      <> [WH.CREDITED_MORE_THAN_ONCE | creditTwice && found]
       <> [WH.WHEN_WILL_MONEY_COME | isPayIn && f.status == DW.WAITING]
       <> [WH.WHY_PAYMENT_FAILED | isPayIn && f.status == DW.PAYMENT_FAILED]
       <> [WH.MONEY_NOT_REACHED_UPI | f.kind == Withdrawal]
@@ -241,7 +318,8 @@ lineQuestions f
       <> [WH.CREDITED_MORE_THAN_ONCE | creditTwice && not found]
       <> [WH.NOT_IN_LIST]
   | otherwise =
-    [WH.DEDUCTED_MORE_THAN_ONCE | f.duplicateCheck && found]
+    [WH.REQUEST_STATUS | isJust f.request]
+      <> [WH.DEDUCTED_MORE_THAN_ONCE | f.duplicateCheck && found]
       <> [WH.MONEY_NOT_REACHED_UPI | f.kind == Withdrawal]
       <> [WH.DEDUCTED_WHY]
       <> [WH.TOWARDS_SUBSCRIPTION_DUES | f.kind `elem` [PlanFee, OldDues, Penalty]]
@@ -345,8 +423,7 @@ answerForLine question f = withLineDefaults f $ case question of
   WH.NOT_IN_LIST -> notInListAnswer
   WH.DEDUCTED_MORE_THAN_ONCE -> duplicateAnswer f
   WH.CREDITED_MORE_THAN_ONCE -> duplicateAnswer f
-  -- The request status comes with the support requests; until then the line goes to support.
-  WH.REQUEST_STATUS -> notInListAnswer
+  WH.REQUEST_STATUS -> requestAnswer f
   generalQuestion -> answerForGeneral generalQuestion (GeneralFacts f.currency f.minimumBalance Nothing)
 
 -- | What the line was for.
@@ -518,13 +595,30 @@ notInListAnswer =
       nextStep = Just (step WH.SEND_TO_SUPPORT NextSendToSupport)
     }
 
+-- | Where the driver's request about the line is.
+requestAnswer :: LineFacts -> AnswerPlan
+requestAnswer f = case f.request of
+  Nothing -> notInListAnswer
+  Just r ->
+    let replyBy = [HelpText RequestReplyBy [("due", due)] | Just due <- [r.replyBy]]
+        plan = case r.stage of
+          WH.SENT -> answer (plain RequestSentHeadline) (HelpText RequestSentBody [("date", r.sentOn)] : replyBy)
+          WH.CHECKING -> answer (plain RequestCheckingHeadline) (plain RequestCheckingBody : replyBy)
+          WH.REPLIED -> answer (plain RequestRepliedHeadline) [plain RequestRepliedBody]
+     in plan {nextStep = Just (step WH.SEE_REQUEST NextSeeRequest)}
+
+-- | The balance strip and the default step of every line answer. While a request about the line is
+--   open, "send to support" becomes "see my request": the line has a ticket already.
 withLineDefaults :: LineFacts -> AnswerPlan -> AnswerPlan
 withLineDefaults f plan =
   plan
     { balance = balanceStrip,
-      nextStep = plan.nextStep <|> addMoneyStep
+      nextStep = (toOpenRequest <$> plan.nextStep) <|> addMoneyStep
     }
   where
+    toOpenRequest s
+      | s.action == WH.SEND_TO_SUPPORT, maybe False (isOpenStage . (.stage)) f.request = step WH.SEE_REQUEST NextSeeRequest
+      | otherwise = s
     balanceStrip = do
       before <- f.balanceBefore
       after <- f.balanceAfter
@@ -760,6 +854,14 @@ englishAnswer = \case
   NoDuplicateHeadline -> "We found this amount only once around this time."
   NoDuplicateBody -> "If you see another entry, it is for something else. Tap it to see what it was for."
   PlanFeeOncePerDay -> "Your plan fee is taken once a day, so there is one entry for each day."
+  RequestSentHeadline -> "Your request has reached support."
+  RequestSentBody -> "You sent it on {#date#}. An agent will look at it soon."
+  RequestReplyBy -> "You will get a reply by {#due#}."
+  RequestCheckingHeadline -> "An agent is checking your request."
+  RequestCheckingBody -> "You do not need to do anything now. We will tell you when it is done."
+  RequestRepliedHeadline -> "Support has replied to your request."
+  RequestRepliedBody -> "Open your request to see the reply."
+  NextSeeRequest -> "See your request."
   GeneralBalanceHeadline -> "Your balance is the money that came in minus the money that went out."
   GeneralBalanceBody -> "Online rides, top-ups and AutoPay add money. Plan fees, dues and withdrawals take money out."
   GeneralAddMoneyHeadline -> "Tap Add money in your wallet."

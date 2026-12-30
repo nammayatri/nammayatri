@@ -49,9 +49,26 @@ type API =
     :> Get
          ('[JSON])
          API.Types.UI.WalletHelp.WalletHelpAnswerRes
+    :<|> TokenAuth
+    :> "wallet"
+    :> "help"
+    :> "support"
+    :> ReqBody
+         ('[JSON])
+         API.Types.UI.WalletHelp.WalletHelpSupportReq
+    :> Post
+         ('[JSON])
+         API.Types.UI.WalletHelp.WalletHelpSupportRes
+    :<|> TokenAuth
+    :> "wallet"
+    :> "help"
+    :> "requests"
+    :> Get
+         ('[JSON])
+         API.Types.UI.WalletHelp.WalletHelpRequestsRes
 
 handler :: Environment.FlowServer API
-handler = getWalletHelpLine :<|> getWalletHelpGeneral :<|> getWalletHelpAnswer
+handler = getWalletHelpLine :<|> getWalletHelpGeneral :<|> getWalletHelpAnswer :<|> postWalletHelpSupport :<|> getWalletHelpRequests
 
 getWalletHelpLine ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -79,3 +96,20 @@ getWalletHelpAnswer ::
   API.Types.UI.WalletHelp.WalletHelpQuestion ->
   Environment.FlowHandler API.Types.UI.WalletHelp.WalletHelpAnswerRes
 getWalletHelpAnswer auth lineRef question = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WalletHelp.getWalletHelpAnswer (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) lineRef question
+
+postWalletHelpSupport ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  API.Types.UI.WalletHelp.WalletHelpSupportReq ->
+  Environment.FlowHandler API.Types.UI.WalletHelp.WalletHelpSupportRes
+postWalletHelpSupport auth req = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WalletHelp.postWalletHelpSupport (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) req
+
+getWalletHelpRequests ::
+  ( Kernel.Types.Id.Id Domain.Types.Person.Person,
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
+    Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
+  ) ->
+  Environment.FlowHandler API.Types.UI.WalletHelp.WalletHelpRequestsRes
+getWalletHelpRequests auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.WalletHelp.getWalletHelpRequests (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)

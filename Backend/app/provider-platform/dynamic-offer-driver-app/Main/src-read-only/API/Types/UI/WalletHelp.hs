@@ -5,7 +5,9 @@ module API.Types.UI.WalletHelp where
 import qualified API.Types.UI.DriverWallet
 import Data.Aeson
 import Data.OpenApi (ToSchema)
+import qualified Data.Time
 import qualified Domain.Types.TranslationKey
+import qualified Domain.Types.WalletHelpRequest
 import EulerHS.Prelude hiding (id)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Common
@@ -34,6 +36,7 @@ data WalletHelpAnswerRes = WalletHelpAnswerRes
     questionText :: Domain.Types.TranslationKey.TranslatedText,
     related :: [API.Types.UI.DriverWallet.WalletTransactionHistoryItem],
     relatedTitle :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    request :: Kernel.Prelude.Maybe WalletHelpRequestItem,
     unsure :: Kernel.Prelude.Bool,
     unsureText :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText
   }
@@ -119,6 +122,47 @@ data WalletHelpQuestion
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
 data WalletHelpQuestionItem = WalletHelpQuestionItem {question :: WalletHelpQuestion, text :: Domain.Types.TranslationKey.TranslatedText}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data WalletHelpRequestItem = WalletHelpRequestItem
+  { lineRef :: Kernel.Prelude.Text,
+    note :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText,
+    problem :: Domain.Types.WalletHelpRequest.WalletHelpProblem,
+    question :: WalletHelpQuestion,
+    questionText :: Domain.Types.TranslationKey.TranslatedText,
+    replyChannel :: Domain.Types.WalletHelpRequest.WalletHelpReplyChannel,
+    replyDueAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
+    requestId :: Kernel.Prelude.Text,
+    requestNumber :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    sentAt :: Data.Time.UTCTime,
+    stage :: WalletHelpRequestStage
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data WalletHelpRequestStage
+  = SENT
+  | CHECKING
+  | REPLIED
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data WalletHelpRequestsRes = WalletHelpRequestsRes {requests :: [WalletHelpRequestItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data WalletHelpSupportReq = WalletHelpSupportReq
+  { lineRef :: Kernel.Prelude.Text,
+    note :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    problem :: Domain.Types.WalletHelpRequest.WalletHelpProblem,
+    question :: WalletHelpQuestion,
+    replyChannel :: Domain.Types.WalletHelpRequest.WalletHelpReplyChannel
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data WalletHelpSupportRes = WalletHelpSupportRes {alreadySent :: Kernel.Prelude.Bool, request :: WalletHelpRequestItem}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

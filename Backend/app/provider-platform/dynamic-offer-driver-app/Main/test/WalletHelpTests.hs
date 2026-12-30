@@ -10,6 +10,8 @@ import Data.List (nub, sort)
 import qualified Data.Text as T
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
 import Domain.Types.TranslationKeys (WalletHelpAnswerText (..), WalletHelpQuestionText)
+import qualified Domain.Types.WalletHelpRequest as DWHR
+import qualified IssueManagement.Common as IssueCommon
 import Kernel.Prelude
 import Kernel.Types.Common (Currency (INR))
 import SharedLogic.Finance.WalletHelp
@@ -24,6 +26,7 @@ tests =
       testGroup "questions" questionTests,
       testGroup "answers" answerTests,
       testGroup "more than once" duplicateTests,
+      testGroup "send to support" supportTests,
       testGroup "texts" textTests
     ]
 
@@ -204,6 +207,51 @@ duplicateTests =
         }
     start = UTCTime (fromGregorian 2026 12 16) 36000
 
+supportTests :: [TestTree]
+supportTests =
+  [ testCase "a request is sent, being checked, or replied to, from its issue's status" $ do
+      map requestStage [IssueCommon.OPEN, IssueCommon.REOPENED] @?= [WH.SENT, WH.SENT]
+      map requestStage [IssueCommon.PENDING_INTERNAL, IssueCommon.PENDING_EXTERNAL, IssueCommon.IN_PROGRESS] @?= replicate 3 WH.CHECKING
+      map requestStage [IssueCommon.RESOLVED, IssueCommon.CLOSED, IssueCommon.NOT_APPLICABLE] @?= replicate 3 WH.REPLIED,
+    testCase "only a replied request lets the line be sent again" $
+      map isOpenStage [WH.SENT, WH.CHECKING, WH.REPLIED] @?= [True, True, False],
+    testCase "the note is trimmed, kept to 500 characters, and dropped when blank" $ do
+      cleanNote (Just "  wrong amount  ") @?= Just "wrong amount"
+      cleanNote (Just "   ") @?= Nothing
+      cleanNote Nothing @?= Nothing
+      T.length <$> cleanNote (Just (T.replicate 600 "a")) @?= Just 500,
+    testCase "the ticket says the doubt, the problem, the line, how to reply and the note" $ do
+      let ticket = supportDescription SupportFacts {question = WH.DEDUCTED_MORE_THAN_ONCE, problem = DWHR.AMOUNT_WRONG, replyChannel = DWHR.CALL, note = Just "Charged twice at the airport", line = planFeeLine {duplicates = [DuplicateFacts "entry-1" 2 True]}}
+      mapM_
+        (\part -> assertBool (T.unpack part) (part `T.isInfixOf` ticket))
+        [ "Doubt: " <> englishQuestion (questionKey WH.DEDUCTED_MORE_THAN_ONCE),
+          "What is wrong: The amount is wrong",
+          "Line reference: entry-0",
+          "Reply by: Call the driver",
+          "Possible duplicates: entry-1",
+          "Driver note: Charged twice at the airport"
+        ],
+    testCase "the ticket is never empty, even without a note" $ do
+      let ticket = supportDescription SupportFacts {question = WH.NOT_IN_LIST, problem = DWHR.SOMETHING_ELSE, replyChannel = DWHR.IN_APP, note = Nothing, line = topUpLine}
+      assertBool "has the line" ("Line reference: " `T.isInfixOf` ticket)
+      assertBool "no note line" (not ("Driver note" `T.isInfixOf` ticket)),
+    testCase "a line with a request asks about it first" $ do
+      take 1 (lineQuestions planFeeLine {request = Just sentRequest}) @?= [WH.REQUEST_STATUS]
+      take 1 (lineQuestions topUpLine {request = Just sentRequest}) @?= [WH.REQUEST_STATUS]
+      assertBool "no request" (WH.REQUEST_STATUS `notElem` lineQuestions planFeeLine),
+    testCase "a sent request says when it was sent and when the reply is due" $ do
+      let plan = answerForLine WH.REQUEST_STATUS planFeeLine {request = Just sentRequest}
+      plan.headline @?= HelpText RequestSentHeadline []
+      plan.body @?= [HelpText RequestSentBody [("date", "16 Dec, 10:00 AM")], HelpText RequestReplyBy [("due", "17 Dec, 10:00 AM")]]
+      (.action) <$> plan.nextStep @?= Just WH.SEE_REQUEST,
+    testCase "a replied request says to open it" $
+      (answerForLine WH.REQUEST_STATUS planFeeLine {request = Just sentRequest {stage = WH.REPLIED}}).headline @?= HelpText RequestRepliedHeadline [],
+    testCase "while a request is open, send to support becomes see my request" $ do
+      (.action) <$> (answerForLine WH.NOT_IN_LIST planFeeLine {request = Just sentRequest}).nextStep @?= Just WH.SEE_REQUEST
+      (.action) <$> (answerForLine WH.NOT_IN_LIST planFeeLine {request = Just sentRequest {stage = WH.REPLIED}}).nextStep @?= Just WH.SEND_TO_SUPPORT
+      (.action) <$> (answerForLine WH.NOT_IN_LIST planFeeLine).nextStep @?= Just WH.SEND_TO_SUPPORT
+  ]
+
 textTests :: [TestTree]
 textTests =
   [ testCase "every answer fills exactly the placeholders its English uses" $
@@ -269,7 +317,8 @@ planFeeLine =
       failedRefundWorkingDays = Nothing,
       reversalRef = Nothing,
       duplicateCheck = True,
-      duplicates = []
+      duplicates = [],
+      request = Nothing
     }
 
 topUpLine :: LineFacts
@@ -326,5 +375,12 @@ sampleLines =
     planFeeLine {kind = AirportFee, planFee = Nothing, duplicates = [DuplicateFacts "entry-1" 2 True]},
     planFeeLine {kind = Penalty, planFee = Nothing, duplicates = [DuplicateFacts "entry-1" 4 False]},
     topUpLine {duplicates = [DuplicateFacts "entry-1" 3 False]},
-    planFeeLine {duplicateCheck = False}
+    planFeeLine {duplicateCheck = False},
+    planFeeLine {request = Just sentRequest},
+    planFeeLine {request = Just sentRequest {replyBy = Nothing}},
+    topUpLine {request = Just sentRequest {stage = WH.CHECKING}},
+    withdrawalLine {request = Just sentRequest {stage = WH.REPLIED, replyBy = Nothing}}
   ]
+
+sentRequest :: RequestFacts
+sentRequest = RequestFacts {stage = WH.SENT, sentOn = "16 Dec, 10:00 AM", replyBy = Just "17 Dec, 10:00 AM"}

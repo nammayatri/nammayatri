@@ -548,6 +548,14 @@ data WalletHelpAnswerText
   | NoDuplicateHeadline
   | NoDuplicateBody
   | PlanFeeOncePerDay
+  | RequestSentHeadline
+  | RequestSentBody
+  | RequestReplyBy
+  | RequestCheckingHeadline
+  | RequestCheckingBody
+  | RequestRepliedHeadline
+  | RequestRepliedBody
+  | NextSeeRequest
   | GeneralBalanceHeadline
   | GeneralBalanceBody
   | GeneralAddMoneyHeadline

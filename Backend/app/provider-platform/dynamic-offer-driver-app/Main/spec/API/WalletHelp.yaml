@@ -3,6 +3,8 @@ imports:
   HighPrecMoney: Kernel.Types.Common
   Currency: Kernel.Types.Common
   WalletTransactionHistoryItem: API.Types.UI.DriverWallet
+  WalletHelpProblem: Domain.Types.WalletHelpRequest
+  WalletHelpReplyChannel: Domain.Types.WalletHelpRequest
 
 module: WalletHelp
 
@@ -59,6 +61,35 @@ types:
     relatedTitle: Maybe TranslatedText # e.g. "Both entries", "What happened next", "The first entry"
     related: "[WalletTransactionHistoryItem]"
     currency: Currency
+    # The request already sent about the line, when there is one: the app shows it, not a new one.
+    request: Maybe WalletHelpRequestItem
+  # Send to support: the line, the doubt and the driver's choices. The backend writes the ticket.
+  WalletHelpSupportReq:
+    lineRef: Text
+    question: WalletHelpQuestion
+    problem: WalletHelpProblem
+    replyChannel: WalletHelpReplyChannel
+    note: Maybe Text # what the driver added, at most 500 characters kept
+  # Where a request is: sent, an agent is checking it, or support replied.
+  WalletHelpRequestStage:
+    enum: "SENT,CHECKING,REPLIED"
+  WalletHelpRequestItem:
+    requestId: "!Text"
+    requestNumber: "Maybe !Text" # the issue report's short id
+    lineRef: "!Text"
+    question: WalletHelpQuestion
+    questionText: TranslatedText
+    problem: WalletHelpProblem
+    replyChannel: WalletHelpReplyChannel
+    note: Maybe TranslatedText # as the driver typed it
+    stage: WalletHelpRequestStage
+    sentAt: UTCTime
+    replyDueAt: Maybe UTCTime # sentAt plus the city's reply hours, when set
+  WalletHelpSupportRes:
+    request: WalletHelpRequestItem
+    alreadySent: Bool # an open request for the line existed: no new ticket was made
+  WalletHelpRequestsRes:
+    requests: "[WalletHelpRequestItem]"
 
 apis:
   # The doubts for one history line, by its lineRef.
@@ -85,3 +116,17 @@ apis:
         lineRef: Text
       response:
         type: WalletHelpAnswerRes
+  # Send a line to support: one open request per line.
+  - POST:
+      endpoint: /wallet/help/support
+      auth: TokenAuth PROVIDER_TYPE
+      request:
+        type: WalletHelpSupportReq
+      response:
+        type: WalletHelpSupportRes
+  # The driver's wallet help requests, newest first.
+  - GET:
+      endpoint: /wallet/help/requests
+      auth: TokenAuth PROVIDER_TYPE
+      response:
+        type: WalletHelpRequestsRes

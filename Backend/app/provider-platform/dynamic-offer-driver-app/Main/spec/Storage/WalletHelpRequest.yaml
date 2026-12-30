@@ -1,0 +1,43 @@
+imports:
+  Merchant: Domain.Types.Merchant
+  MerchantOperatingCity: Domain.Types.MerchantOperatingCity
+  Person: Domain.Types.Person
+
+# A wallet help request a driver sent to support about one wallet history line. The issue report
+# carries the ticket and its status; this row ties it to the line, the doubt and the driver's choices.
+WalletHelpRequest:
+  tableName: wallet_help_request
+  derives: "Generic,Show"
+
+  types:
+    WalletHelpProblem:
+      enum: "AMOUNT_WRONG, DID_NOT_DO_THIS, MONEY_NOT_COME, SOMETHING_ELSE"
+    WalletHelpReplyChannel:
+      enum: "CALL, IN_APP"
+
+  fields:
+    id: Id WalletHelpRequest
+    driverId: Id Person
+    merchantId: Id Merchant
+    merchantOperatingCityId: Id MerchantOperatingCity
+    lineRef: Text # the history line's lineRef: a ledger entry id, or the driver fee of a scheduled AutoPay
+    question: Text # the doubt the driver asked, as WalletHelpQuestion names it
+    problem: WalletHelpProblem
+    replyChannel: WalletHelpReplyChannel
+    note: Maybe Text
+    issueReportId: Text
+    issueShortId: Maybe Text
+
+  constraints:
+    id: PrimaryKey
+    driverId: SecondaryKey
+
+  queries:
+    findAllByDriverId:
+      kvFunction: findAllWithKV
+      where: driverId
+
+    findAllByDriverIdAndLineRef:
+      kvFunction: findAllWithKV
+      where:
+        and: [driverId, lineRef]
