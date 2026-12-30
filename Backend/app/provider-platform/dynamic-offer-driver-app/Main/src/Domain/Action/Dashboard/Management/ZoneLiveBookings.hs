@@ -95,6 +95,7 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.Vehicle as QVehicle
 import Tools.Error
 import qualified Tools.Fields as Fields
+import qualified Tools.Notifications as TN
 
 -- Limits ------------------------------------------------------------------
 
@@ -892,9 +893,8 @@ postZoneLiveBookingsStartOtpRide merchantShortId opCity transactionId requestorI
   now <- getCurrentTime
   -- A scheduled OTP booking starts no earlier than an assigned scheduled ride may be activated (as in the driver app).
   when booking.isScheduled $
-    whenJust transporterConfig.scheduledRideConfig.driverActivationWindow $ \activationWindow -> do
-      let earliestStartTime = addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime
-      when (now < earliestStartTime) $ throwError $ ScheduledRideActivationTooEarly earliestStartTime
+    whenJust (Fields.earliestScheduledActivationTime transporterConfig booking) $ \earliestStartTime ->
+      when (now < earliestStartTime) $ throwError $ ScheduledRideActivationTooEarly (TN.showLocalTime transporterConfig.timeDiffFromUtc earliestStartTime)
   withZoneOtpStartLocks req.driverId booking.id $ do
     mbExistingRide <- QRide.findActiveByRBId booking.id
     whenJust mbExistingRide $ \_ -> throwError (InvalidRequest "A driver is already on this booking")
