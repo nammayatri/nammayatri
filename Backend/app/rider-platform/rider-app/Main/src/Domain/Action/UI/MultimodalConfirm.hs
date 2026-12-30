@@ -52,6 +52,7 @@ module Domain.Action.UI.MultimodalConfirm
     postStoreTowerInfo,
     getMultimodalTrackStopRoutes,
     postMultimodalFavouriteBusUpcoming,
+    getMultimodalRouteTraffic,
   )
 where
 
@@ -2588,7 +2589,7 @@ postMultimodalRouteServiceability (mbPersonId, merchantId) mbAllPassingRoutes re
                       locationUTCTimestamp = posixSecondsToUTCTime $ fromIntegral singleBus.busData.timestamp,
                       serviceTierType = serviceTier,
                       serviceTierName = frfsServiceTierName,
-                      currentTripId = mbCurrentTripId,
+                      currentTripId = JMRouteServiceability.currentTripIdOf singleBus.busData mbCurrentTripId,
                       serviceSubTypes = mbServiceSubTypes,
                       vehicleTagNumber = mbVehicleTagNumber,
                       vehicleVariant = mbVehicleVariant,
@@ -3668,6 +3669,20 @@ postStoreTowerInfo (mbPersonId, _) req = do
     validateAreaCode areaCode = do
       when (areaCode < 0) $
         logWarning $ "Invalid area code: " <> show areaCode
+
+getMultimodalRouteTraffic ::
+  ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
+    Kernel.Types.Id.Id Domain.Types.Merchant.Merchant
+  ) ->
+  Kernel.Prelude.Text ->
+  Environment.Flow CQMMB.RouteTraffic
+getMultimodalRouteTraffic (mbPersonId, _merchantId) routeCode = do
+  personId <- mbPersonId & fromMaybeM (InvalidRequest "Person not found")
+  person <- QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  integratedBPPConfig <-
+    fromMaybeM (InvalidRequest "Integrated BPP config not found") . listToMaybe
+      =<< SIBC.findAllIntegratedBPPConfig person.merchantOperatingCityId Enums.BUS DIBC.MULTIMODAL
+  CQMMB.getRouteTraffic routeCode integratedBPPConfig
 
 getMultimodalTrackStopRoutes ::
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),

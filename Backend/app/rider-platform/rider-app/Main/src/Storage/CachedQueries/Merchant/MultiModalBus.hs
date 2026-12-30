@@ -14,6 +14,9 @@ module Storage.CachedQueries.Merchant.MultiModalBus
     StopArrival (..),
     isStopArrivalIndexReady,
     getStopArrivals,
+    RouteTraffic (..),
+    SegmentTraffic (..),
+    getRouteTraffic,
     mkStopEtaKey,
     mkStopEtaReadyKey,
     mkRouteKey,
@@ -88,6 +91,7 @@ data BusData = BusData
     route_number :: Maybe Text,
     is_upcoming_trip :: Maybe Bool,
     previous_route_id :: Maybe Text,
+    current_trip_id :: Maybe Text,
     bearing :: Maybe Double
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
@@ -252,3 +256,32 @@ getStopArrivals stopCodes integratedBppConfig = do
         (\stopCode -> mapMaybe toStopArrival <$> Hedis.withLTSReplicaRedis (Hedis.hGetAll @StopArrivalRecord (mkStopEtaKey redisPrefix stopCode)))
         stopCodes
   pure $ filter (\a -> maybe True (\ts -> now - ts <= stopArrivalMaxAgeSeconds) a.publishedAt) arrivals
+
+-- | Traffic between two consecutive stops, as gps-processor writes it. @level@ is @normal@,
+-- @slow@, @very_slow@ or @unknown@ (no recent bus to judge by, which is not @normal@).
+data SegmentTraffic = SegmentTraffic
+  { from_stop_id :: Text,
+    to_stop_id :: Text,
+    level :: Text,
+    travel_seconds :: Maybe Int,
+    free_flow_seconds :: Maybe Int
+  }
+  deriving (Generic, Show, Eq, FromJSON, ToJSON, ToSchema)
+
+newtype RouteTraffic = RouteTraffic {segments :: [SegmentTraffic]}
+  deriving stock (Generic, Show, Eq)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+mkRouteTrafficKey :: Maybe Text -> Text -> Text
+mkRouteTrafficKey mbRedisPrefix routeId = case mbRedisPrefix of
+  Just prefix | prefix /= "" -> prefix <> ":route_traffic:" <> routeId
+  _ -> "route_traffic:" <> routeId
+
+-- | Live traffic on a route, which gps-processor rewrites every 30 s next to @route:{id}@.
+-- Empty when it isn't published for the fleet, or no bus is on the route.
+getRouteTraffic :: (MonadFlow m, CacheFlow m r, Hedis.HedisLTSFlowEnv r) => Text -> DIBC.IntegratedBPPConfig -> m RouteTraffic
+getRouteTraffic routeId integratedBppConfig = do
+  let key = mkRouteTrafficKey (busRedisPrefix integratedBppConfig) routeId
+  IM.withInMemCache ["RouteTraffic", key] 30 $
+    fromMaybe (RouteTraffic []) . listToMaybe . catMaybes
+      <$> Hedis.runInMultiCloudLTSRedisForMaybeListFromReplica ((: []) <$> Hedis.safeGet key)
