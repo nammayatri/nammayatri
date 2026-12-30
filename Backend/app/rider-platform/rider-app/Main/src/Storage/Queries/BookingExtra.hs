@@ -28,6 +28,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Sequelize as Se
 import qualified SharedLogic.LocationMapping as SLM
+import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
 import SharedLogic.Ownership ()
 import qualified Storage.Beam.Booking as BeamB
 import qualified Storage.Beam.Common as BeamCommon
@@ -43,8 +44,11 @@ createBooking' :: (MonadFlow m, EsqDBFlow m r) => Booking -> m ()
 createBooking' = createWithKV
 
 createBooking :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Booking -> m ()
-createBooking booking = do
-  processSingleLocation booking.fromLocation SLM.buildPickUpLocationMapping
+createBooking = createBookingTimed noStepTimer
+
+createBookingTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Booking -> m ()
+createBookingTimed timer booking = do
+  processSingleLocation "pickup" booking.fromLocation SLM.buildPickUpLocationMapping
   (mbToLocation, stops) <-
     case booking.bookingDetails of
       DRB.OneWayDetails detail -> return (Just detail.toLocation, DRB.ownStops booking.tripCategory detail.stops)
@@ -58,14 +62,14 @@ createBooking booking = do
       -- Same shape as RentalDetails (reused RentalBookingDetails type) — a stop
       -- location if the rider added one, no other stops, no fixed destination.
       DRB.EasyBookingDetails detail -> return (detail.stopLocation, [])
-  when (notNull stops) $ processMultipleLocations stops
-  whenJust mbToLocation $ \toLocation -> processSingleLocation toLocation SLM.buildDropLocationMapping
-  createBooking' booking
+  when (notNull stops) $ timer "stops" $ processMultipleLocations stops
+  whenJust mbToLocation $ \toLocation -> processSingleLocation "drop" toLocation (SLM.buildDropLocationMappingTimed $ \step -> timer ("drop.buildMapping." <> step))
+  timer "row" $ createBooking' booking
   where
-    processSingleLocation location locationMappingCreator = do
-      locationMap <- locationMappingCreator location.id booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId)
-      QLM.create locationMap
-      whenNothingM_ (QL.findById location.id) $ do QL.create location
+    processSingleLocation name location locationMappingCreator = do
+      locationMap <- timer (name <> ".buildMapping") $ locationMappingCreator location.id booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId)
+      timer (name <> ".saveMapping") $ QLM.create locationMap
+      whenNothingM_ (timer (name <> ".findLocation") $ QL.findById location.id) $ do timer (name <> ".saveLocation") $ QL.create location
 
     processMultipleLocations locations = do
       locationMappings <- SLM.buildStopsLocationMapping locations booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId)
@@ -93,17 +97,20 @@ activeBookingCacheTtl bookingIds = do
       else max defaultActiveBookingCacheTtl (ceiling (T.diffUTCTime (maximum scheduledExpiries) now))
 
 addActiveBookingAvailableInCache :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> m ()
-addActiveBookingAvailableInCache personId rbId = do
+addActiveBookingAvailableInCache = addActiveBookingAvailableInCacheTimed noStepTimer
+
+addActiveBookingAvailableInCacheTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Id Person -> Id Booking -> m ()
+addActiveBookingAvailableInCacheTimed timer personId rbId = do
   let cacheKey = mkActiveRidePersonIdCacheKey (getId personId)
-  getActiveRideAvailableFromCacheKey personId >>= \case
+  timer "read" (getActiveRideAvailableFromCacheKey personId) >>= \case
     Just existingBookingIds ->
       when (not (rbId `elem` existingBookingIds)) $ do
         let updatedIds = rbId : existingBookingIds
-        ttl <- activeBookingCacheTtl updatedIds
-        Hedis.setExp cacheKey (getId <$> updatedIds) ttl
+        ttl <- timer "readBookingsForTtl" $ activeBookingCacheTtl updatedIds
+        timer "write" $ Hedis.setExp cacheKey (getId <$> updatedIds) ttl
     Nothing -> do
-      ttl <- activeBookingCacheTtl [rbId]
-      Hedis.setExp cacheKey [getId rbId] ttl
+      ttl <- timer "readBookingsForTtl" $ activeBookingCacheTtl [rbId]
+      timer "write" $ Hedis.setExp cacheKey [getId rbId] ttl
 
 removeActiveBookingAvailableInCache :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> m ()
 removeActiveBookingAvailableInCache personId rbId = do
@@ -283,7 +290,10 @@ findLatestByRiderId (Id riderId) =
     <&> listToMaybe
 
 findLatestSelfAndPartyBookingByRiderId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe Booking)
-findLatestSelfAndPartyBookingByRiderId (Id riderId) =
+findLatestSelfAndPartyBookingByRiderId = findLatestSelfAndPartyBookingByRiderIdTimed noStepTimer
+
+findLatestSelfAndPartyBookingByRiderIdTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Id Person -> m (Maybe Booking)
+findLatestSelfAndPartyBookingByRiderIdTimed timer (Id riderId) =
   do
     let options =
           [ Se.And
@@ -299,13 +309,13 @@ findLatestSelfAndPartyBookingByRiderId (Id riderId) =
         sortBy' = Se.Desc BeamB.createdAt
         limit' = Just 1
     res <-
-      findAllWithOptionsKV options sortBy' limit' Nothing
+      timer "ownBooking" (findAllWithOptionsKV options sortBy' limit' Nothing)
         <&> listToMaybe
     if isNothing res
       then do
-        bookingParty <- QBPL.findOneActivePartyByRiderId (Id riderId)
+        bookingParty <- timer "bookingParty" $ QBPL.findOneActivePartyByRiderId (Id riderId)
         case bookingParty of
-          Just bp -> findById bp.bookingId
+          Just bp -> timer "partyBooking" $ findById bp.bookingId
           Nothing -> return Nothing
       else return res
 

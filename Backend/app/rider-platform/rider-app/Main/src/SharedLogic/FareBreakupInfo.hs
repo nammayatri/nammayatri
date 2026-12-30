@@ -4,6 +4,8 @@ module SharedLogic.FareBreakupInfo
     getFareBreakupsWithFallback,
     fareBreakupToItem,
     setFareBreakupInfoFromFareBreakups,
+    setFareBreakupInfoFromFareBreakupsTimed,
+    upsertFareBreakupInfoTimed,
     addFareBreakupInfoItems,
     upsertFareBreakupInfo,
     createFareBreakupInfoRow,
@@ -23,6 +25,7 @@ import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
 import qualified Storage.Queries.FareBreakupInfo as QFareBreakupInfo
 
 -- | Canonical description for the rider's tip line in a RIDE fare breakup. This is exactly the
@@ -93,9 +96,20 @@ setFareBreakupInfoFromFareBreakups ::
   Maybe (Id DMOC.MerchantOperatingCity) ->
   [DFareBreakup.FareBreakup] ->
   m ()
-setFareBreakupInfoFromFareBreakups mbMerchantId mbMocId fareBreakups = do
+setFareBreakupInfoFromFareBreakups = setFareBreakupInfoFromFareBreakupsTimed noStepTimer
+
+setFareBreakupInfoFromFareBreakupsTimed ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  StepTimer m ->
+  Maybe (Id DM.Merchant) ->
+  Maybe (Id DMOC.MerchantOperatingCity) ->
+  [DFareBreakup.FareBreakup] ->
+  m ()
+setFareBreakupInfoFromFareBreakupsTimed timer mbMerchantId mbMocId fareBreakups = do
   let grouped = Map.toList $ Map.fromListWith (\new old -> old ++ new) [((fb.entityId, fb.entityType), [fareBreakupToItem fb]) | fb <- fareBreakups]
-  forM_ grouped $ \((entityId, entityType), items) -> upsertFareBreakupInfo entityId entityType items mbMerchantId mbMocId
+  forM_ grouped $ \((entityId, entityType), items) -> do
+    let name = show entityType :: Text
+    timer name $ upsertFareBreakupInfoTimed (\step -> timer (name <> "." <> step)) entityId entityType items mbMerchantId mbMocId
 
 upsertFareBreakupInfo ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
@@ -105,10 +119,22 @@ upsertFareBreakupInfo ::
   Maybe (Id DM.Merchant) ->
   Maybe (Id DMOC.MerchantOperatingCity) ->
   m ()
-upsertFareBreakupInfo entityId entityType items mbMerchantId mbMocId =
-  Redis.withWaitAndLockMasterCloudCrossAppRedis "fareBreakupInfo" "waitForUpsertLock" (upsertLockKey entityId entityType) 10 100 $ do
-    mbExisting <- QFareBreakupInfo.findByEntityIdAndEntityType entityId entityType
-    case mbExisting of
+upsertFareBreakupInfo = upsertFareBreakupInfoTimed noStepTimer
+
+-- | The cost of taking and releasing the lock is the caller's time for the whole upsert minus "locked".
+upsertFareBreakupInfoTimed ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  StepTimer m ->
+  Text ->
+  DFareBreakup.FareBreakupEntityType ->
+  [FareBreakupInfoItem] ->
+  Maybe (Id DM.Merchant) ->
+  Maybe (Id DMOC.MerchantOperatingCity) ->
+  m ()
+upsertFareBreakupInfoTimed timer entityId entityType items mbMerchantId mbMocId =
+  Redis.withWaitAndLockMasterCloudCrossAppRedis "fareBreakupInfo" "waitForUpsertLock" (upsertLockKey entityId entityType) 10 100 . timer "locked" $ do
+    mbExisting <- timer "locked.find" $ QFareBreakupInfo.findByEntityIdAndEntityType entityId entityType
+    timer "locked.write" $ case mbExisting of
       Just _ -> QFareBreakupInfo.updateFareBreakupsByEntityIdAndEntityType items entityId entityType
       Nothing -> createFareBreakupInfoRow entityId entityType items mbMerchantId mbMocId
 
