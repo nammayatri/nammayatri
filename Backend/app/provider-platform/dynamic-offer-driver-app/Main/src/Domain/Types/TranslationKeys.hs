@@ -26,6 +26,8 @@ module Domain.Types.TranslationKeys
     coinLabelText,
     PushWord (..),
     FareSplitText (..),
+    EShramPageText (..),
+    eshramPageEnglishText,
     RcRuleFailure (..),
     DocumentRejectReason (..),
     documentRejectReasonText,
@@ -107,6 +109,7 @@ data TranslationKey
     FeedbackBadge_Name Text
   | OfferRedemption_Message DOffer.DriverRedemptionMethod
   | OfferRedemption_FareSplit FareSplitText
+  | EShram_Page EShramPageText
   | -- | Driver-facing reward type word on milestone overlays ({#rewardType#}).
     IncentiveJourney_RewardType DIJC.MilestoneRewardType
   | -- Untyped: a name held or built by a config row (a cancellation reason, a coin event, a fare
@@ -161,6 +164,7 @@ instance Show TranslationKey where
     FeedbackBadge_Name badgeKey -> dotted ["FeedbackBadge", "Name", badgeKey]
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
     OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
+    EShram_Page t -> dotted ["EShram", "Page", keyName t]
     IncentiveJourney_RewardType t -> dotted ["IncentiveJourney", "RewardType", keyName t]
     Untyped_Key name -> T.unpack name
 
@@ -200,6 +204,7 @@ instance IsTranslationKey TranslationKey where
         map PushValue_Word [minBound .. maxBound],
         map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
         map OfferRedemption_FareSplit [minBound .. maxBound],
+        map EShram_Page [minBound .. maxBound],
         map IncentiveJourney_RewardType incentiveJourneyRewardTypes
       ]
     where
@@ -265,6 +270,7 @@ instance IsTranslationKey TranslationKey where
     FeedbackBadge_Name _ -> Nothing
     OfferRedemption_Message _ -> Nothing
     OfferRedemption_FareSplit _ -> Nothing
+    EShram_Page _ -> Nothing
     IncentiveJourney_RewardType _ -> Nothing
     Untyped_Key _ -> Nothing
 
@@ -390,6 +396,26 @@ data PushWord = OfferAdjective
 -- | The text of the overlay that tells the driver of a fixed-price offer ride paid by hand to collect the fare from the customer and the booth.
 data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
   deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The text of the web page that takes a driver to eShram's site.
+data EShramPageText
+  = OpeningTitle
+  | OpeningBody
+  | ContinueToEShram
+  | LaunchLinkExpiredTitle
+  | LaunchLinkExpiredBody
+  | BackToApp
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The English text, shown when the key has no row.
+eshramPageEnglishText :: EShramPageText -> Text
+eshramPageEnglishText = \case
+  OpeningTitle -> "Opening eShram"
+  OpeningBody -> "Please wait. We are taking you to the eShram website."
+  ContinueToEShram -> "Continue to eShram"
+  LaunchLinkExpiredTitle -> "This link has expired"
+  LaunchLinkExpiredBody -> "Go back to the app and start again."
+  BackToApp -> "Open app"
 
 -- | The reason shown when a vehicle registration fails a rule.
 data RcRuleFailure

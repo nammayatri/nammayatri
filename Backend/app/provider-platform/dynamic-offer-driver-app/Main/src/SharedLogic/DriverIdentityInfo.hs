@@ -57,8 +57,11 @@ upsertDriverIdentityInfo ::
   Maybe Text ->
   Maybe DI.AddressDocumentType ->
   Maybe IndianState ->
+  Maybe Text ->
+  Maybe Text ->
+  Maybe Text ->
   m DII.DriverIdentityInfo
-upsertDriverIdentityInfo mbExisting driverId merchantId mocId driverInfo pName pRel pDob pAddr pAddrDoc pState = do
+upsertDriverIdentityInfo mbExisting driverId merchantId mocId driverInfo pName pRel pDob pAddr pAddrDoc pState pCity pPincode pFatherName = do
   now <- getCurrentTime
   let row =
         DII.DriverIdentityInfo
@@ -69,6 +72,9 @@ upsertDriverIdentityInfo mbExisting driverId merchantId mocId driverInfo pName p
             address = pAddr <|> (mbExisting >>= (.address)) <|> driverInfo.address,
             addressDocumentType = pAddrDoc <|> (mbExisting >>= (.addressDocumentType)) <|> driverInfo.addressDocumentType,
             addressState = pState <|> (mbExisting >>= (.addressState)),
+            addressCity = pCity <|> (mbExisting >>= (.addressCity)),
+            addressPincode = pPincode <|> (mbExisting >>= (.addressPincode)),
+            fatherName = pFatherName <|> (mbExisting >>= (.fatherName)),
             courtRecord = mbExisting >>= (.courtRecord),
             merchantId = merchantId,
             merchantOperatingCityId = mocId,

@@ -25,6 +25,9 @@ DriverIdentityInfo:
     address: Maybe Text
     addressDocumentType: Maybe AddressDocumentType
     addressState: Maybe IndianState
+    addressCity: Maybe Text
+    addressPincode: Maybe Text
+    fatherName: Maybe Text
     courtRecord: Maybe CourtRecordResult
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity

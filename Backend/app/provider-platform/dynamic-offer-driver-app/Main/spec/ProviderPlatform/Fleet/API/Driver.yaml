@@ -1792,6 +1792,9 @@ types:
     - nomineeDob: Maybe Day
     - nomineeRel: Maybe Text
     - addressState: Maybe IndianState
+    - addressCity: Maybe Text
+    - addressPincode: Maybe Text
+    - fatherName: Maybe Text
     - onboardingAs: Maybe OnboardingAs
     - onboardingType: Maybe Text
     - derive: "'HideSecrets"

@@ -417,6 +417,7 @@ library
       Domain.Action.UI.DriverDocument
       Domain.Action.UI.DriverFyEarnings
       Domain.Action.UI.DriverGoHomeRequest
+      Domain.Action.UI.DriverGovtScheme
       Domain.Action.UI.DriverHomeLocation
       Domain.Action.UI.DriverIncentiveCoins
       Domain.Action.UI.DriverOnboarding.AadhaarVerification
@@ -737,6 +738,7 @@ library
       SharedLogic.DriverFleetOperatorAssociation
       SharedLogic.DriverFlowStatus
       SharedLogic.DriverFyEarnings
+      SharedLogic.DriverGovtScheme
       SharedLogic.DriverIdentityInfo
       SharedLogic.DriverIdleTime
       SharedLogic.DriverOnboarding
@@ -1459,6 +1461,7 @@ library
       API.Action.UI.DriverCommunication
       API.Action.UI.DriverDocument
       API.Action.UI.DriverFyEarnings
+      API.Action.UI.DriverGovtScheme
       API.Action.UI.DriverIncentiveCoins
       API.Action.UI.DriverOnboardingV2
       API.Action.UI.DriverProfile
@@ -1680,6 +1683,7 @@ library
       API.Types.UI.DriverAreaPreference
       API.Types.UI.DriverCommunication
       API.Types.UI.DriverFyEarnings
+      API.Types.UI.DriverGovtScheme
       API.Types.UI.DriverIncentiveCoins
       API.Types.UI.DriverOnboardingV2
       API.Types.UI.DriverProfile
@@ -1777,6 +1781,7 @@ library
       Domain.Types.DriverFee
       Domain.Types.DriverFyEarnings
       Domain.Types.DriverGoHomeRequest
+      Domain.Types.DriverGovtScheme
       Domain.Types.DriverGstin
       Domain.Types.DriverGullakAssociation
       Domain.Types.DriverHomeLocation
@@ -2001,6 +2006,7 @@ library
       Storage.Beam.DriverFee
       Storage.Beam.DriverFyEarnings
       Storage.Beam.DriverGoHomeRequest
+      Storage.Beam.DriverGovtScheme
       Storage.Beam.DriverGstin
       Storage.Beam.DriverGullakAssociation
       Storage.Beam.DriverHomeLocation
@@ -2231,6 +2237,7 @@ library
       Storage.Queries.DriverFee
       Storage.Queries.DriverFyEarnings
       Storage.Queries.DriverGoHomeRequest
+      Storage.Queries.DriverGovtScheme
       Storage.Queries.DriverGstin
       Storage.Queries.DriverGullakAssociation
       Storage.Queries.DriverHomeLocation
