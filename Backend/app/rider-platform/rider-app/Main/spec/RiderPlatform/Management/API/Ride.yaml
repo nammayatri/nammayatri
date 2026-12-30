@@ -241,6 +241,7 @@ types:
     - customerId: Maybe (Id Customer)
     - paymentStatus: Maybe PaymentStatus
     - cardInfo: Maybe RideCardDetails
+    - bppRideId: "Maybe !Text"
     - isDashboardRequest: Maybe Bool
     - dashboardAgentId: "Maybe !Text"
     - dashboardAgentName: "Maybe !Text"
