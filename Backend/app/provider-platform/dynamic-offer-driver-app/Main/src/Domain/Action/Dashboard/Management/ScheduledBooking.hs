@@ -449,7 +449,9 @@ buildListPageContext includeCancelledRides txnBookings pageRows = do
 
 buildListItem :: ListPageContext -> QBookingLite.BookingLite -> Common.ScheduledBookingListItem
 buildListItem ctx booking =
-  let mbRide = HashMap.lookup booking.id.getId ctx.ridesByBookingId
+  -- a shared-route run's cancelled ride on its booking still live is the driver taken off it (the run is re-offered on the
+  -- same booking): the row shows the run awaiting a driver, not that ride or its driver; other bookings as they were
+  let mbRide = mfilter (\r -> not (DTC.isSharedRouteTrip booking.tripCategory) || r.status /= DRide.CANCELLED || booking.status == SRB.CANCELLED) $ HashMap.lookup booking.id.getId ctx.ridesByBookingId
       mbPickup = HashMap.lookup booking.id.getId ctx.pickupByBookingId
       mbRiderPhoneNo = flip HashMap.lookup ctx.phoneByRiderId . (.getId) =<< booking.riderId
       mbDriver = flip HashMap.lookup ctx.driverByDriverId . (.getId) . (.driverId) =<< mbRide

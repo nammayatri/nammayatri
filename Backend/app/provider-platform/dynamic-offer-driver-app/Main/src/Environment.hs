@@ -79,6 +79,7 @@ import Storage.CachedQueries.Merchant as CM
 import Storage.CachedQueries.RegistryMapFallback as CRM
 import Storage.DocumentVault (DocumentVault, DocumentVaultConfig, buildDocumentVault)
 import System.Environment (lookupEnv)
+import "lib-dashboard" Tools.Auth.SessionPolicy (SessionRotationConfig, assertSessionRotationConfig)
 import Tools.Metrics
 import TransactionLogs.Types hiding (ONDC)
 import qualified UrlShortner.Common as UrlShortner
@@ -147,6 +148,8 @@ data AppCfg = AppCfg
     -- Names are fixed by the HasFlowEnv constraints in lib-dashboard's Tools.Auth.Common.
     registrationTokenExpiry :: Days,
     registrationTokenInactivityTimeout :: Maybe Seconds,
+    -- | Sliding replacement of dashboard session tokens; None keeps a token for registrationTokenExpiry days.
+    dashboardSessionRotation :: Maybe SessionRotationConfig,
     authTokenCacheKeyPrefix :: Text,
     passwordExpiryDays :: Maybe Int,
     -- Per-operator limit on the dashboard routes this server serves directly.
@@ -308,6 +311,8 @@ data AppEnv = AppEnv
     authTokenCacheExpiry :: Seconds,
     registrationTokenExpiry :: Days,
     registrationTokenInactivityTimeout :: Maybe Seconds,
+    -- | Sliding replacement of dashboard session tokens; None keeps a token for registrationTokenExpiry days.
+    dashboardSessionRotation :: Maybe SessionRotationConfig,
     authTokenCacheKeyPrefix :: Text,
     passwordExpiryDays :: Maybe Int,
     -- Per-operator limit on the dashboard routes this server serves directly.
@@ -468,6 +473,7 @@ toConnectInfo config =
 
 buildAppEnv :: AppCfg -> IO AppEnv
 buildAppEnv cfg@AppCfg {searchRequestExpirationSeconds = _searchRequestExpirationSeconds, driverQuoteExpirationSeconds = _driverQuoteExpirationSeconds, searchRequestExpirationSecondsForMultimodal = _searchRequestExpirationSecondsForMultimodal, ..} = do
+  assertSessionRotationConfig registrationTokenInactivityTimeout dashboardSessionRotation
   hostname <- map T.pack <$> lookupEnv "POD_NAME"
   psqlConn <- PG.connect (toConnectInfo esqDBCfg)
   version <- lookupDeploymentVersion

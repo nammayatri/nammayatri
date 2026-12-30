@@ -52,6 +52,7 @@ instance (JobProcessor t) => FromTType'' BeamST.SchedulerJob (AnyJob t) where
             status = status,
             jobInfo = anyJobInfo,
             parentJobId = Id parentJobId,
+            revivalCount = fromMaybe 0 revivalCount,
             merchantId = Id <$> merchantId,
             merchantOperatingCityId = Id <$> merchantOperatingCityId
           }
@@ -71,6 +72,7 @@ instance (JobProcessor t) => ToTType'' BeamST.SchedulerJob (AnyJob t) where
         BeamST.currErrors = currErrors,
         BeamST.status = status,
         BeamST.parentJobId = getId parentJobId,
+        BeamST.revivalCount = Just revivalCount,
         BeamST.merchantId = getId <$> merchantId,
         BeamST.merchantOperatingCityId = getId <$> merchantOperatingCityId
       }
@@ -261,7 +263,8 @@ reSchedule (Id jobId) newScheduleTime = do
   now <- getCurrentTime
   updateWithKVScheduler
     [ Se.Set BeamST.updatedAt (T.utcToLocalTime T.utc now),
-      Se.Set BeamST.scheduledAt (T.utcToLocalTime T.utc newScheduleTime)
+      Se.Set BeamST.scheduledAt (T.utcToLocalTime T.utc newScheduleTime),
+      Se.Set BeamST.revivalCount (Just 0)
     ]
     [Se.Is BeamST.id (Se.Eq jobId)]
 
@@ -270,6 +273,7 @@ reviveJobs jobIds = do
   now <- getCurrentTime
   updateWithKVScheduler
     [ Se.Set BeamST.status Pending,
+      Se.Set BeamST.revivalCount (Just 0),
       Se.Set BeamST.scheduledAt (T.utcToLocalTime T.utc now),
       Se.Set BeamST.updatedAt (T.utcToLocalTime T.utc now)
     ]

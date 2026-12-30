@@ -8,6 +8,7 @@ import qualified FinanceAccountConfigRulesTests
 import qualified GstBreakdownTests
 import qualified HiddenServedTiersTests
 import qualified MgMetricsTimeWindowTests
+import qualified NavigationIssueTests
 import qualified NavigationRouteChecksTests
 import qualified NavigationTilesTests
 import qualified OnlineHoursTests
@@ -20,4 +21,4 @@ import qualified WalletLedgerGroupingTests
 import Prelude
 
 main :: IO ()
-main = defaultMain $ testGroup "driver-app" [NavigationRouteChecksTests.tests, NavigationTilesTests.tests, RideEditChargeTests.tests, ServedTiersLockTests.tests, ClientFeaturesTests.tests, StopChangeTests.tests, MgMetricsTimeWindowTests.tests, CollectPaymentTests.tests, UniqueFieldsTests.tests, GstBreakdownTests.tests, WalletLedgerGroupingTests.tests, OnlineHoursTests.tests, FinanceAccountConfigRulesTests.tests, EmergencyContactAddedTests.tests, HiddenServedTiersTests.tests, CampaignAutoAssignHoursTests.tests]
+main = defaultMain $ testGroup "driver-app" [NavigationIssueTests.tests, NavigationRouteChecksTests.tests, NavigationTilesTests.tests, RideEditChargeTests.tests, ServedTiersLockTests.tests, ClientFeaturesTests.tests, StopChangeTests.tests, MgMetricsTimeWindowTests.tests, CollectPaymentTests.tests, UniqueFieldsTests.tests, GstBreakdownTests.tests, WalletLedgerGroupingTests.tests, OnlineHoursTests.tests, FinanceAccountConfigRulesTests.tests, EmergencyContactAddedTests.tests, HiddenServedTiersTests.tests, CampaignAutoAssignHoursTests.tests]

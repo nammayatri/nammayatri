@@ -76,11 +76,12 @@ RiderConfig:
     ExternalSOSFlow:
       enum: "ERSS,GJ112,Trinity"
     # Corporate shuttle per-city timings, all in seconds before the rider boards (their stop's time on their trip), and
-    # the seats on one shuttle. Every field but confirmBeforeSec and planner is required: a city without this config cannot plan or show shuttle
+    # the seats on one shuttle. Every field but the Maybe ones is required: a city without this config cannot plan or show shuttle
     # rides.
     CorporateShuttleConfig:
       derive: "Eq"
       finaliseBeforeSec: Int # a session is finalised this long before its first shuttle leaves: the riders enrolled that day get their seats on the GIMS routes and the runs go to the driver platform (ops can finalise earlier from the control centre)
+      sendTripPlannedViaWhatsapp: Maybe Bool # true: when the session is finalised (by the job or by ops) each rider also gets their planned trip (stop and boarding time) on WhatsApp, through the city's WHATSAPP_SHUTTLE_TRIP_PLANNED merchant message (riders opted in only); later changes and the driver assignment stay push-only
       requireSubscription: Bool # true: only riders with a subscription covering the date are planned; false: the interest form alone confirms the rider
       allowNewStops: Bool # true: a rider may pick any location, planned into a new stop that needs approval; false: riders pick one of the company's stops in GIMS
       # the vehicles its routes run with (at least one): the planner fills the largest as its shuttle and the smallest as
@@ -88,6 +89,13 @@ RiderConfig:
       # reschedule offers a trip while its vehicle has a seat free; a route's seats are sold and its run made with its
       # vehicle's service tier (the driver platform has a SharedRoute fare product per tier)
       vehicles: "Maybe [ShuttleVehicle]"
+      # the times the rider app offers in the shuttle form, set by ops: leaving home (morning) and leaving the office
+      # (evening); none: the app offers its own. Not checked on a request: a rider keeps a time ops took off the list
+      morningSlots: "Maybe [TimeOfDay]"
+      eveningSlots: "Maybe [TimeOfDay]"
+      # when enrolment closes, set by ops: the rider app counts down to it on the splash; none or past: no countdown.
+      # Only shown: a rider can still send the form after it
+      enrolmentClosesAt: Maybe UTCTime
       planner: Maybe ShuttlePlannerConfig # what the route planner goes by; a value left out has the planner's default
     # Corporate shuttle: a vehicle its routes run with: a ride-hailing service tier, the riders it seats and the fewest it
     # runs with.
@@ -122,6 +130,7 @@ RiderConfig:
       derive: "Eq"
       cardEnabled: Maybe Bool
       maxRoutes: Maybe Int
+      maxFavouriteRoutes: Maybe Int
       maxWindowMins: Maybe Int
       routeBatchSize: Maybe Int
       maxShardsPerRoute: Maybe Int
@@ -134,6 +143,13 @@ RiderConfig:
       arrivalAlertMinSecs: Maybe Int
       maxArrivalAlerts: Maybe Int
       arrivalAlertGapSecs: Maybe Int
+      urgentEtaSecs: Maybe Int
+      highPriorityEverySecs: Maybe Int
+      liveActivityStaleAfterSecs: Maybe Int
+      tickerLockSecs: Maybe Int
+      routeLockSecs: Maybe Int
+      stallAlertSecs: Maybe Int
+      slowTickSecs: Maybe Int
     ParkingConfig:
       derive: "Eq"
       advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)

@@ -516,6 +516,18 @@ Booking:
     otpCode: "!SecondaryKey" # forcing to be a secondary key
 
   queries:
+    existsByRiderIdAndStatus:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - riderId
+          - in: [status]
+    existsByTransactionIdAndStatus:
+      kvFunction: atLeastOneExist
+      where:
+        and:
+          - transactionId
+          - in: [status]
     updateIsBookingUpdated:
       kvFunction: updateWithKV
       params:

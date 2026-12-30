@@ -45,7 +45,12 @@ data RecurringLegReq = RecurringLegReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data RecurringPauseReq = RecurringPauseReq {fromDate :: Data.Time.Day, untilDate :: Kernel.Prelude.Maybe Data.Time.Day}
+data RecurringPauseReq = RecurringPauseReq
+  { discontinueReason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    fromDate :: Data.Time.Day,
+    recurringTripId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.RecurringTrip.RecurringTrip),
+    untilDate :: Kernel.Prelude.Maybe Data.Time.Day
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -123,8 +128,12 @@ data RecurringTripResp = RecurringTripResp
   { allowNewStops :: Kernel.Prelude.Bool,
     approved :: Kernel.Prelude.Maybe RecurringTripDetails,
     currentStop :: Kernel.Prelude.Maybe RecurringStop,
+    enrolmentClosesAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    eveningSlots :: [Data.Time.LocalTime.TimeOfDay],
+    morningSlots :: [Data.Time.LocalTime.TimeOfDay],
     program :: Kernel.Prelude.Maybe RecurringProgram,
-    request :: Kernel.Prelude.Maybe RecurringTripDetails
+    request :: Kernel.Prelude.Maybe RecurringTripDetails,
+    vehicles :: [Domain.Types.ServiceTierType.ServiceTierType]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

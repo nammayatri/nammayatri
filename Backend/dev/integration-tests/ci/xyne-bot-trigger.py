@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-CI: post an alert to a Xyne channel through a Xyne bot app (Slack-compatible chat.postMessage).
+CI: post an alert to a Xyne channel through a Xyne bot app (Slack-compatible chat.postMessage),
+or to a Slack channel through a Slack bot app (the same request, sent to https://slack.com/api).
 
 Usage:
     xyne-bot-trigger.py --channel <channel-id> --title "🔴 main build FAILED" --message-file msg.txt
@@ -10,11 +11,14 @@ Usage:
 The token never goes on the command line or into the log; it is read from the environment:
     XYNE_BOT_TOKEN     the bot app's JWT (a GitHub secret)
     XYNE_API_BASE_URL  optional, default https://spaces.xyne.juspay.net/api/apps/slack
+For Slack (or any other Slack-compatible API) set these instead; when set, they win over the XYNE_ ones:
+    ALERT_BOT_TOKEN     the bot token (for Slack: the app's xoxb- token, a GitHub secret)
+    ALERT_API_BASE_URL  the API base (for Slack: https://slack.com/api)
 The script POSTs to <base>/chat.postMessage with a Slack-shaped body:
     {"channel", "text", "attachments": [{"color", "blocks": [title, body]}]}
 Like Slack, the API answers HTTP 200 even on logical failures ({"ok": false, "error": ...}), so only
 a "ts" (message id) in the reply counts as delivered.
-Exit code: 0 = delivered, 1 = not delivered (Xyne's error printed), 2 = token missing / bad arguments.
+Exit code: 0 = delivered, 1 = not delivered (the API's error printed), 2 = token missing / bad arguments.
 """
 
 import argparse, json, os, sys, urllib.error, urllib.request
@@ -60,17 +64,18 @@ def main():
         body = (a.message or "").replace("\\n", "\n")
     payload = build_payload(a.channel, a.title, body.strip(), a.color)
 
-    token = os.environ.get("XYNE_BOT_TOKEN", "")
-    url = (os.environ.get("XYNE_API_BASE_URL") or DEFAULT_BASE).rstrip("/") + "/chat.postMessage"
+    token = os.environ.get("ALERT_BOT_TOKEN") or os.environ.get("XYNE_BOT_TOKEN", "")
+    base = os.environ.get("ALERT_API_BASE_URL") or os.environ.get("XYNE_API_BASE_URL") or DEFAULT_BASE
+    url = base.rstrip("/") + "/chat.postMessage"
 
     if a.dry_run:
         print(f"POST {url}")
-        print(f"Authorization: Bearer {mask(token) if token else '<XYNE_BOT_TOKEN not set>'}")
+        print(f"Authorization: Bearer {mask(token) if token else '<ALERT_BOT_TOKEN / XYNE_BOT_TOKEN not set>'}")
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
     if not token:
-        print("xyne-bot-trigger: skipped — XYNE_BOT_TOKEN is not set (is the GitHub secret configured?)",
-              file=sys.stderr)
+        print("xyne-bot-trigger: skipped — ALERT_BOT_TOKEN / XYNE_BOT_TOKEN is not set "
+              "(is the GitHub secret configured?)", file=sys.stderr)
         return 2
 
     req = urllib.request.Request(
@@ -80,11 +85,11 @@ def main():
         with urllib.request.urlopen(req, timeout=a.timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
-        print(f"xyne-bot-trigger: HTTP {e.code} from Xyne: {e.read().decode('utf-8', 'replace')[:300]}",
+        print(f"xyne-bot-trigger: HTTP {e.code} from {url}: {e.read().decode('utf-8', 'replace')[:300]}",
               file=sys.stderr)
         return 1
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        print(f"xyne-bot-trigger: could not reach Xyne ({url}): {getattr(e, 'reason', e)}", file=sys.stderr)
+        print(f"xyne-bot-trigger: could not reach {url}: {getattr(e, 'reason', e)}", file=sys.stderr)
         return 1
 
     try:

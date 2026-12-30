@@ -114,6 +114,7 @@ data SupportRefundDetails = SupportRefundDetails
     paidOn :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     paidSameReasonNote :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     paidUtr :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    payoutVpa :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     proofFileIds :: [Kernel.Types.Id.Id IssueManagement.Domain.Types.MediaFile.MediaFile],
     proofRequired :: Kernel.Prelude.Bool,
     raisedByName :: Kernel.Prelude.Text,

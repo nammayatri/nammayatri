@@ -90,6 +90,7 @@ import Storage
 import Storage.CachedQueries.Merchant as CM
 import qualified Storage.Queries.BecknConfig as QBC
 import System.Environment as SE
+import "lib-dashboard" Tools.Auth.SessionPolicy (SessionRotationConfig, assertSessionRotationConfig)
 import Tools.Error
 import Tools.Metrics
 import Tools.Streaming.Kafka
@@ -159,6 +160,8 @@ data AppCfg = AppCfg
     -- Names are fixed by the HasFlowEnv constraints in lib-dashboard's Tools.Auth.Common.
     registrationTokenExpiry :: Days,
     registrationTokenInactivityTimeout :: Maybe Seconds,
+    -- | Sliding replacement of dashboard session tokens; None keeps a token for registrationTokenExpiry days.
+    dashboardSessionRotation :: Maybe SessionRotationConfig,
     authTokenCacheKeyPrefix :: Text,
     passwordExpiryDays :: Maybe Int,
     -- Per-operator limit on the dashboard routes this server serves directly.
@@ -315,6 +318,8 @@ data AppEnv = AppEnv
     authTokenCacheExpiry :: Seconds,
     registrationTokenExpiry :: Days,
     registrationTokenInactivityTimeout :: Maybe Seconds,
+    -- | Sliding replacement of dashboard session tokens; None keeps a token for registrationTokenExpiry days.
+    dashboardSessionRotation :: Maybe SessionRotationConfig,
     authTokenCacheKeyPrefix :: Text,
     passwordExpiryDays :: Maybe Int,
     -- Per-operator limit on the dashboard routes this server serves directly.
@@ -472,6 +477,7 @@ toConnectInfo config =
 
 buildAppEnv :: AppCfg -> IO AppEnv
 buildAppEnv cfg@AppCfg {..} = do
+  assertSessionRotationConfig registrationTokenInactivityTimeout dashboardSessionRotation
   hostname <- getPodName
   psqlConn <- PG.connect (toConnectInfo esqDBCfg)
   version <- lookupDeploymentVersion

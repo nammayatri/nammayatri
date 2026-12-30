@@ -92,8 +92,8 @@ cancelSearchUtil ::
   m CancelAPIResponse
 cancelSearchUtil (personId, merchantId) estimateId = do
   estimate <- QEstimate.findById estimateId >>= fromMaybeM (EstimateDoesNotExist estimateId.getId)
-  activeBooking <- B.runInReplica $ QRB.findByTransactionIdAndStatus estimate.requestId.getId activeBookingStatus
-  if isJust activeBooking
+  hasActiveBooking <- B.runInReplica $ QRB.existsByTransactionIdAndStatus estimate.requestId.getId activeBookingStatus
+  if hasActiveBooking
     then do
       logTagInfo "Booking already created while cancelling estimate." estimateId.getId
       throwError (ActiveBookingPresent estimateId.getId)

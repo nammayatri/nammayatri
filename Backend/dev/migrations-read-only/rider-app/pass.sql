@@ -164,3 +164,11 @@ ALTER TABLE atlas_app.pass ADD COLUMN day_count_recommendations integer[] ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.pass ADD COLUMN pass_organization_id character varying(36) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.pass ADD COLUMN terms_url text ;
+ALTER TABLE atlas_app.pass ADD COLUMN tags text[] ;
+ALTER TABLE atlas_app.pass ADD COLUMN rules jsonb ;
+CREATE INDEX CONCURRENTLY pass_idx_merchant_operating_city_id ON atlas_app.pass USING btree (merchant_operating_city_id);

@@ -31,7 +31,9 @@ createMany = traverse_ create
 findAllByServiceCategoryIdDateAndBtype ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Data.Time.Day -> (Kernel.Prelude.Maybe Domain.Types.BusinessHour.BusinessHourType -> m [Domain.Types.TicketBookingServiceCategory.TicketBookingServiceCategory]))
+  Kernel.Prelude.Maybe Data.Time.Day ->
+  Kernel.Prelude.Maybe Domain.Types.BusinessHour.BusinessHourType ->
+  m [Domain.Types.TicketBookingServiceCategory.TicketBookingServiceCategory]
 findAllByServiceCategoryIdDateAndBtype serviceCategoryId visitDate btype = do
   findAllWithKV
     [ Se.And
@@ -56,7 +58,10 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 updateCancellationDetailsById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Domain.Types.TicketBookingServiceCategory.CancelledBy -> (Kernel.Types.Id.Id Domain.Types.TicketBookingServiceCategory.TicketBookingServiceCategory -> m ())))
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Prelude.Maybe Domain.Types.TicketBookingServiceCategory.CancelledBy ->
+  Kernel.Types.Id.Id Domain.Types.TicketBookingServiceCategory.TicketBookingServiceCategory ->
+  m ()
 updateCancellationDetailsById cancelledSeats amountToRefund eventCancelledBy id = do
   _now <- getCurrentTime
   updateWithKV

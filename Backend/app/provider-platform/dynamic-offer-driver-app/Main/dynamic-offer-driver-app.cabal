@@ -443,6 +443,8 @@ library
       Domain.Action.UI.DriverProfileQuestions
       Domain.Action.UI.DriverProfileSummary
       Domain.Action.UI.DriverReferral
+      Domain.Action.UI.DriverRideRequestList
+      Domain.Action.UI.DriverRideRequestStats
       Domain.Action.UI.DriverSafetySettings
       Domain.Action.UI.DriverTag
       Domain.Action.UI.DriverWallet
@@ -1078,6 +1080,7 @@ library
       Storage.Clickhouse.Ride
       Storage.Clickhouse.RideDetails
       Storage.Clickhouse.SearchRequest
+      Storage.Clickhouse.SearchRequestDetails
       Storage.Clickhouse.SearchRequestForDriver
       Storage.Clickhouse.SubscriptionPurchase
       Storage.Clickhouse.Vehicle
@@ -1460,6 +1463,8 @@ library
       API.Action.UI.DriverOnboardingV2
       API.Action.UI.DriverProfile
       API.Action.UI.DriverProfileQuestions
+      API.Action.UI.DriverRideRequestList
+      API.Action.UI.DriverRideRequestStats
       API.Action.UI.DriverSafetySettings
       API.Action.UI.DriverTag
       API.Action.UI.DriverWallet
@@ -1679,6 +1684,8 @@ library
       API.Types.UI.DriverOnboardingV2
       API.Types.UI.DriverProfile
       API.Types.UI.DriverProfileQuestions
+      API.Types.UI.DriverRideRequestList
+      API.Types.UI.DriverRideRequestStats
       API.Types.UI.DriverSafetySettings
       API.Types.UI.DriverTag
       API.Types.UI.DriverWallet
@@ -1864,6 +1871,7 @@ library
       Domain.Types.ModuleCompletionInformation
       Domain.Types.MonetaryRewardConfig
       Domain.Types.MorthVerification
+      Domain.Types.NavigationSdkIssue
       Domain.Types.Notification
       Domain.Types.OperationHub
       Domain.Types.OperationHubRequests
@@ -2087,6 +2095,7 @@ library
       Storage.Beam.ModuleCompletionInformation
       Storage.Beam.MonetaryRewardConfig
       Storage.Beam.MorthVerification
+      Storage.Beam.NavigationSdkIssue
       Storage.Beam.Notification
       Storage.Beam.OperationHub
       Storage.Beam.OperationHubRequests
@@ -2316,6 +2325,7 @@ library
       Storage.Queries.ModuleCompletionInformation
       Storage.Queries.MonetaryRewardConfig
       Storage.Queries.MorthVerification
+      Storage.Queries.NavigationSdkIssue
       Storage.Queries.Notification
       Storage.Queries.OperationHub
       Storage.Queries.OperationHubRequests
@@ -2809,6 +2819,7 @@ test-suite driver-app-test
       GstBreakdownTests
       HiddenServedTiersTests
       MgMetricsTimeWindowTests
+      NavigationIssueTests
       NavigationRouteChecksTests
       NavigationTilesTests
       OnlineHoursTests

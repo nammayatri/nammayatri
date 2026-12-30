@@ -47,6 +47,9 @@ CallStatus:
     rideId: "!SecondaryKey" # forcing to be a secondary key
 
   queries:
+    existsByRideId:
+      kvFunction: atLeastOneExist
+      where: rideId
     findById:
       kvFunction: findOneWithKV
       where: id

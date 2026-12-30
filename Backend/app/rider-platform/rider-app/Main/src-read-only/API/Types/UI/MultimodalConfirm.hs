@@ -121,6 +121,20 @@ data ExtendLegReq = ExtendLegReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data FavouriteBusUpcomingReq = FavouriteBusUpcomingReq {stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text, userLat :: Kernel.Prelude.Double, userLon :: Kernel.Prelude.Double}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data FavouriteBusUpcomingResp = FavouriteBusUpcomingResp
+  { eta :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    isLive :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    routeCode :: Kernel.Prelude.Text,
+    stopCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    stopName :: Kernel.Prelude.Maybe Kernel.Prelude.Text
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data IntegratedQRReq = IntegratedQRReq {integratedQR :: Lib.JourneyModule.Types.UnifiedTicketQRV2, provider :: Lib.JourneyModule.Types.Provider}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

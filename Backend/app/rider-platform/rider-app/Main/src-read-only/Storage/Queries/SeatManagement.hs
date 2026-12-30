@@ -26,7 +26,8 @@ createMany = traverse_ create
 findByTicketServiceCategoryIdAndDate ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory ->
-  (Data.Time.Day -> m (Maybe Domain.Types.SeatManagement.SeatManagement))
+  Data.Time.Day ->
+  m (Maybe Domain.Types.SeatManagement.SeatManagement)
 findByTicketServiceCategoryIdAndDate ticketServiceCategoryId date = do
   findOneWithKV
     [ Se.And
@@ -35,7 +36,7 @@ findByTicketServiceCategoryIdAndDate ticketServiceCategoryId date = do
         ]
     ]
 
-safeUpdateBookedSeats :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> (Data.Time.Day -> m ()))
+safeUpdateBookedSeats :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> Data.Time.Day -> m ()
 safeUpdateBookedSeats booked ticketServiceCategoryId date = do
   _now <- getCurrentTime
   updateWithKV
@@ -47,7 +48,7 @@ safeUpdateBookedSeats booked ticketServiceCategoryId date = do
         ]
     ]
 
-updateBlockedSeats :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> (Data.Time.Day -> m ()))
+updateBlockedSeats :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> Data.Time.Day -> m ()
 updateBlockedSeats blocked ticketServiceCategoryId date = do
   _now <- getCurrentTime
   updateWithKV
@@ -61,7 +62,10 @@ updateBlockedSeats blocked ticketServiceCategoryId date = do
 updateBookedAndBlockedSeats ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Int ->
-  (Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> (Data.Time.Day -> m ())))
+  Kernel.Prelude.Int ->
+  Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory ->
+  Data.Time.Day ->
+  m ()
 updateBookedAndBlockedSeats booked blocked ticketServiceCategoryId date = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -71,7 +75,7 @@ updateBookedAndBlockedSeats booked blocked ticketServiceCategoryId date = do
     ]
     [Se.And [Se.Is Beam.ticketServiceCategoryId $ Se.Eq (Kernel.Types.Id.getId ticketServiceCategoryId), Se.Is Beam.date $ Se.Eq date]]
 
-updateBookedSeats :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> (Data.Time.Day -> m ()))
+updateBookedSeats :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> Data.Time.Day -> m ()
 updateBookedSeats booked ticketServiceCategoryId date = do
   _now <- getCurrentTime
   updateWithKV
@@ -85,7 +89,9 @@ updateBookedSeats booked ticketServiceCategoryId date = do
 updateMaxCapacity ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
-  (Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory -> (Data.Time.Day -> m ()))
+  Kernel.Types.Id.Id Domain.Types.ServiceCategory.ServiceCategory ->
+  Data.Time.Day ->
+  m ()
 updateMaxCapacity maxCapacity ticketServiceCategoryId date = do
   _now <- getCurrentTime
   updateOneWithKV

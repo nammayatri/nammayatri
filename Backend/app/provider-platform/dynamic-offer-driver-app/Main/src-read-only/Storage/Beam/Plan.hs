@@ -28,6 +28,7 @@ data PlanT f = PlanT
     freeRideCount :: B.C f Kernel.Prelude.Int,
     frequency :: B.C f Domain.Types.Plan.Frequency,
     id :: B.C f Kernel.Prelude.Text,
+    interCityRideSubscriptionByTier :: B.C f (Kernel.Prelude.Maybe Data.Aeson.Value),
     isDeprecated :: B.C f Kernel.Prelude.Bool,
     isFleetOwnerPlan :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isOfferApplicable :: B.C f Kernel.Prelude.Bool,

@@ -6,10 +6,10 @@ on:
       - "main"
   workflow_dispatch:
     inputs:
-      # Manual check that the Xyne failure alerts work (secrets, runner network, script): when ticked,
-      # both notify steps post a "TEST" message even though nothing failed.
+      # Manual check that the Xyne and Slack failure alerts work (secrets, runner network, script): when
+      # ticked, all notify steps post a "TEST" message even though nothing failed.
       alert_test:
-        description: "Send a test Xyne alert from the build and integration-test jobs"
+        description: "Send a test Xyne and Slack alert from the build and integration-test jobs"
         type: boolean
         default: false
 
@@ -221,8 +221,23 @@ jobs:
             [ -n "$ERRS" ] && printf 'Error:\n```\n%s\n```\n' "$ERRS"
             echo "Run: $REPO_URL/actions/runs/$GITHUB_RUN_ID"
           } > xyne-alert.txt
+          printf '%s\n' "$TITLE" > xyne-alert-title.txt   # the Slack step below posts the same message
           python3 Backend/dev/integration-tests/ci/xyne-bot-trigger.py \
             --channel cmv5eelin01y09nfh8wy8u1o2 --title "$TITLE" --message-file xyne-alert.txt
+
+      # The same message to Slack #ny-main-builds via the NY-CI-Alerts Slack app (bot scope chat:write; the
+      # bot must be a member of the channel). Never changes the job result.
+      - name: Notify build failure (Slack)
+        if: (failure() && github.event_name == 'push' && github.ref == 'refs/heads/main') || (always() && inputs.alert_test)
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          ALERT_BOT_TOKEN: ${{ secrets.SLACK_CI_ALERTS_BOT_TOKEN }}
+          ALERT_API_BASE_URL: https://slack.com/api
+        run: |
+          [ -s xyne-alert-title.txt ] || { echo "no alert message was built by the Xyne step"; exit 1; }
+          python3 Backend/dev/integration-tests/ci/xyne-bot-trigger.py \
+            --channel C0D0NLC87DH --title "$(cat xyne-alert-title.txt)" --message-file xyne-alert.txt
 
   minio-push:
     name: Push Build Caches to MinIO
@@ -580,8 +595,23 @@ jobs:
             [ -n "$COMPARE" ] && echo "Changes in this push: $COMPARE"
             echo "Run (per-step request/response in the log, all logs under Artifacts): $REPO_URL/actions/runs/$GITHUB_RUN_ID"
           } > xyne-alert.txt
+          printf '%s\n' "$TITLE" > xyne-alert-title.txt   # the Slack step below posts the same message
           python3 Backend/dev/integration-tests/ci/xyne-bot-trigger.py \
             --channel cmv58kurt035tczc9m49iyomu --title "$TITLE" --message-file xyne-alert.txt
+
+      # The same message to Slack #ny-integration-tests via the NY-CI-Alerts Slack app (bot scope
+      # chat:write; the bot must be a member of the channel). Never changes the job result.
+      - name: Notify integration test failure (Slack)
+        if: (failure() && github.event_name == 'push' && github.ref == 'refs/heads/main') || (always() && inputs.alert_test)
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          ALERT_BOT_TOKEN: ${{ secrets.SLACK_CI_ALERTS_BOT_TOKEN }}
+          ALERT_API_BASE_URL: https://slack.com/api
+        run: |
+          [ -s xyne-alert-title.txt ] || { echo "no alert message was built by the Xyne step"; exit 1; }
+          python3 Backend/dev/integration-tests/ci/xyne-bot-trigger.py \
+            --channel C0D0PJC8NJZ --title "$(cat xyne-alert-title.txt)" --message-file xyne-alert.txt
 
       # Always: stop the stack and free the ports for the next run.
       - name: Stop mobility stack

@@ -26,7 +26,7 @@ create = createWithKV
 createMany :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Domain.Types.ServicePeopleCategory.ServicePeopleCategory] -> m ()
 createMany = traverse_ create
 
-deleteByIdAndTimebounds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory -> (Kernel.Types.TimeBound.TimeBound -> m ())
+deleteByIdAndTimebounds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory -> Kernel.Types.TimeBound.TimeBound -> m ()
 deleteByIdAndTimebounds id timeBounds = do deleteWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id), Se.Is Beam.timeBounds $ Se.Eq (Kernel.Prelude.Just timeBounds)]]
 
 findAllById ::
@@ -47,7 +47,8 @@ findAllServicePeopleCategory id = do findAllWithKV [Se.Is Beam.id $ Se.Eq (Kerne
 findByIdAndTimebounds ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.ServicePeopleCategory.ServicePeopleCategory ->
-  (Kernel.Types.TimeBound.TimeBound -> m (Maybe Domain.Types.ServicePeopleCategory.ServicePeopleCategory))
+  Kernel.Types.TimeBound.TimeBound ->
+  m (Maybe Domain.Types.ServicePeopleCategory.ServicePeopleCategory)
 findByIdAndTimebounds id timeBounds = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id), Se.Is Beam.timeBounds $ Se.Eq (Kernel.Prelude.Just timeBounds)]]
 
 updateByIdAndTimebounds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.ServicePeopleCategory.ServicePeopleCategory -> m ()

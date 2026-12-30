@@ -1,15 +1,19 @@
 module Lib.Yudhishthira.Event.KaalChakra.Internal
   ( Handle (..),
     kaalChakraEvent,
-    clearEventData,
     clearRunState,
     clearTestRunState,
-    canRetry,
-    decrChakraBatchNumber,
+    getChakraBatchNumber,
+    registerFailedTry,
     resetRetryCounter,
     updateUserTagsHandler,
     runQueryRequestTemplate,
     validateChakraQueryForSave,
+    BatchFailures (..),
+    shouldFailBatch,
+    runEachWithRetries,
+    ruleUsesQueries,
+    emptyPageMeansFinished,
     ChakraEvent,
   )
 where
@@ -56,6 +60,7 @@ import qualified Lib.Yudhishthira.Types.UserData as DUserData
 
 data Handle m action = Handle
   { getUserTags :: Id Yudhishthira.User -> m (Maybe [Yudhishthira.TagNameValueExpiry]), -- Nothing if user not found
+    getUserTagsBatch :: [Id Yudhishthira.User] -> m [(Id Yudhishthira.User, [Yudhishthira.TagNameValueExpiry])], -- users not found are left out
     updateUserTags :: Id Yudhishthira.User -> [Yudhishthira.TagNameValueExpiry] -> m (),
     createFetchUserDataJob :: Yudhishthira.Chakra -> Yudhishthira.KaalChakraJobData -> UTCTime -> m (),
     createUpdateUserTagDataJob :: Yudhishthira.Chakra -> Yudhishthira.UpdateKaalBasedTagsData -> UTCTime -> m (),
@@ -77,6 +82,7 @@ skipUpdateUserTagsHandler :: forall m action. (Monad m, Log m, MonadThrow m, Rea
 skipUpdateUserTagsHandler =
   Handle
     { getUserTags = \userId -> logInfo ("Skip update user tags in DB selected: userId: " <> show userId) >> pure (Just []),
+      getUserTagsBatch = \userIds -> logInfo ("Skip update user tags in DB selected: users: " <> show (length userIds)) >> pure ((,[]) <$> userIds),
       updateUserTags = \userId updatedTags -> logInfo $ "Skip update user tags in DB selected: userId: " <> show userId <> "; updated tags: " <> show updatedTags,
       createFetchUserDataJob = \chakra updateTagData _scheduledTime -> logInfo $ "Skip generateUserData job for: " <> show updateTagData <> "; chakra: " <> show chakra,
       createUpdateUserTagDataJob = \chakra kaalChakraData _scheduledTime -> logInfo $ "Skip updateTag job for: " <> show kaalChakraData <> "; chakra: " <> show chakra,
@@ -105,7 +111,7 @@ kaalChakraEvent h req = do
       Yudhishthira.SCHEDULE _ -> do
         logError $ "Fetch user data job failed: " <> show err
         let (failedQueryName, failureReason) = extractChakraFailureDetail err
-        pure Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Failed, failedQueryName, failureReason, batchUsersCount = Nothing}
+        pure Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Failed, failedQueryName, failureReason, batchUsersCount = Nothing, skippedUsersCount = Nothing, failedQueries = Nothing}
 
 -- Picks out the query name when the failure came from withChakraQueryMetric;
 -- otherwise just keeps the generic error text (e.g. a Redis/DB failure
@@ -137,15 +143,24 @@ kaalChakraEventInternal h eventId req = withLogTag ("EventId-" <> eventId.getId)
       <> "; max batches: "
       <> show req.maxBatches
   chakraQueries <- QChakraQueries.findAllByChakra req.chakra
-  bn <- nextChakraBatchNumber (isTestRunAction req.action) h.merchantId h.merchantOperatingCityId req.chakra
-  let batchesNumber = bn - 1
+  let isTestRun = isTestRunAction req.action
+  batchesNumber <- getChakraBatchNumber isTestRun h.merchantId h.merchantOperatingCityId req.chakra
   batchedUserData <- fetchUserDataBatch h req eventId chakraQueries batchesNumber
+  case batchedUserData.chakraBatchState of
+    Yudhishthira.Continue _ -> setChakraBatchNumber isTestRun h.merchantId h.merchantOperatingCityId req.chakra (batchesNumber + 1)
+    -- the update tags job uses the same counter and has to start from batch 0
+    Yudhishthira.Completed -> do
+      -- If the job dies after this, it runs again from batch 0, where finished queries have data again. Left out there,
+      -- their saved rows would be deleted and not written again. So the list goes first, and only then the batch number.
+      unless isTestRun $ clearFinishedQueries h.merchantId h.merchantOperatingCityId eventId
+      setChakraBatchNumber isTestRun h.merchantId h.merchantOperatingCityId req.chakra 0
+    Yudhishthira.Failed -> pure ()
   let usersNumber = length batchedUserData.userIds
   endTime <- getCurrentTime
   let durationInSeconds = Time.nominalDiffTimeToSeconds $ diffUTCTime endTime startTime
   logInfo $ "User data fetched successfully: batches number: " <> show batchesNumber <> "; users number: " <> show usersNumber
   logDebug $ "took time: " <> show durationInSeconds
-  pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = batchedUserData.chakraBatchState, failedQueryName = Nothing, failureReason = batchedUserData.stopReason, batchUsersCount = Just usersNumber}
+  pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = batchedUserData.chakraBatchState, failedQueryName = Nothing, failureReason = batchedUserData.stopReason, batchUsersCount = Just usersNumber, skippedUsersCount = Nothing, failedQueries = if null batchedUserData.failedQueries then Nothing else Just batchedUserData.failedQueries}
 
 updateUserTagsHandler ::
   forall m r action.
@@ -162,7 +177,7 @@ updateUserTagsHandler h req = do
     errHandler eventId (err :: SomeException) = do
       logError $ "Update user tags job failed: " <> show err
       let (failedQueryName, failureReason) = extractChakraFailureDetail err
-      pure Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Failed, failedQueryName, failureReason, batchUsersCount = Nothing}
+      pure Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Failed, failedQueryName, failureReason, batchUsersCount = Nothing, skippedUsersCount = Nothing, failedQueries = Nothing}
 
 updateUserTagsHandlerInternal ::
   ChakraEvent m r action =>
@@ -181,14 +196,23 @@ updateUserTagsHandlerInternal h req = withLogTag ("EventId-" <> req.eventId.getI
     _ -> pure Nothing
 
   -- Skip LLM tags instead of throwing error
-  filteredTags <- flip filterM tags $ \tag -> case tag.rule of
+  supportedTags <- flip filterM tags $ \tag -> case tag.rule of
     Yudhishthira.RuleEngine _ -> pure True
     Yudhishthira.LLM _ -> do
       logError $ "LLM is not implemented: tag: " <> tag.name <> "; skipping."
       pure False
 
-  bn <- nextChakraBatchNumber False h.merchantId h.merchantOperatingCityId req.chakra
-  let batchNumber = bn - 1
+  -- A failed query has no data, and default values would give wrong tags, so users keep the old value of these tags.
+  let failedQueries = fromMaybe [] req.failedQueries
+      (tagsWithoutData, filteredTags) = flip partition supportedTags $ \tag -> case tag.rule of
+        Yudhishthira.RuleEngine rule -> ruleUsesQueries failedQueries rule
+        Yudhishthira.LLM _ -> False
+      tagsWithoutDataReason
+        | null tagsWithoutData = Nothing
+        | otherwise = Just $ "Tags not updated, because a query failed (" <> T.intercalate ", " failedQueries <> "): " <> T.intercalate ", " (tagsWithoutData <&> (.name))
+  whenJust tagsWithoutDataReason logError
+
+  batchNumber <- getChakraBatchNumber False h.merchantId h.merchantOperatingCityId req.chakra
   let limit = Just $ req.usersInBatch
   let offset = Just $ batchNumber * req.usersInBatch
   batchedUserData <- QUserDataE.findAllByEventIdWithLimitOffset eventId limit offset
@@ -200,31 +224,167 @@ updateUserTagsHandlerInternal h req = withLogTag ("EventId-" <> req.eventId.getI
   res <- case req.usersSet of
     Yudhishthira.ALL_USERS -> do
       if null batchedUserData
-        then pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Completed, failedQueryName = Nothing, failureReason = Nothing, batchUsersCount = Just 0}
+        then pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Completed, failedQueryName = Nothing, failureReason = tagsWithoutDataReason, batchUsersCount = Just 0, skippedUsersCount = Nothing, failedQueries = Nothing}
         else do
           if batchNumber > req.maxBatches
             then do
-              void $ decrChakraBatchNumber False h.merchantId h.merchantOperatingCityId req.chakra
               logError $ "Reached max batch size: " <> show batchNumber <> "; for updateTags job."
-              pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Completed, failedQueryName = Nothing, failureReason = Just ("Stopped at maxBatches = " <> show req.maxBatches <> "; users from this batch onward were not tagged"), batchUsersCount = Just 0}
+              pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Completed, failedQueryName = Nothing, failureReason = Just (T.intercalate "; " $ ("Stopped at maxBatches = " <> show req.maxBatches <> "; users from this batch onward were not tagged") : maybeToList tagsWithoutDataReason), batchUsersCount = Just 0, skippedUsersCount = Nothing, failedQueries = Nothing}
             else do
-              forM_ batchedUserData $
-                kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now . (.userId)
-              pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Continue req.batchDelayInSec, failedQueryName = Nothing, failureReason = Nothing, batchUsersCount = Just (length batchedUserData)}
+              -- a user can have several rows here, but has to be handled once: the tags loaded for the group are old after the first time
+              let userIds = S.toList . S.fromList $ batchedUserData <&> (.userId)
+              skippedUsers <-
+                tagBatchUsers startTime userIds (loadUsers h eventId) $ \loadedUsers ->
+                  void . kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now loadedUsers
+              setChakraBatchNumber False h.merchantId h.merchantOperatingCityId req.chakra (batchNumber + 1)
+              pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Nothing, users = Nothing, chakraBatchState = Yudhishthira.Continue req.batchDelayInSec, failedQueryName = Nothing, failureReason = Nothing, batchUsersCount = Just (length userIds - skippedUsers), skippedUsersCount = Just skippedUsers, failedQueries = Nothing}
     _ -> do
       usersAPIEntity <- forM batchedUserData $ \(DUserData.UserData {userId}) -> do
-        kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now userId
+        kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now noLoadedUsers userId
       let tagsAPIEntity = mkTagAPIEntity <$> filteredTags
-      pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Just tagsAPIEntity, users = Just usersAPIEntity, chakraBatchState = Yudhishthira.Completed, failedQueryName = Nothing, failureReason = Nothing, batchUsersCount = Just (length batchedUserData)}
+      pure $ Yudhishthira.RunKaalChakraJobRes {eventId = Just eventId, tags = Just tagsAPIEntity, users = Just usersAPIEntity, chakraBatchState = Yudhishthira.Completed, failedQueryName = Nothing, failureReason = Nothing, batchUsersCount = Just (length batchedUserData), skippedUsersCount = Nothing, failedQueries = Nothing}
   endTime <- getCurrentTime
   let durationInSeconds = Time.nominalDiffTimeToSeconds $ diffUTCTime endTime startTime
   logInfo $ "User tags updated successfully in " <> show durationInSeconds <> " seconds; batches number: " <> show batchNumber
   pure res
 
+data BatchFailures = BatchFailures
+  { failedUsers :: Int,
+    failedInARow :: Int
+  }
+  deriving (Show, Eq)
+
+-- A few failed users are skipped. When many fail, the cause is shared (e.g. Redis is down), so the whole batch has to be retried.
+-- The limit is 10% of the batch, but at least 5, so that one broken user cannot fail a small last batch.
+shouldFailBatch :: Int -> BatchFailures -> Bool
+shouldFailBatch totalUsers BatchFailures {..} =
+  failedInARow >= 20
+    || failedUsers > max 5 (totalUsers `div` 10)
+    || (totalUsers > 1 && failedUsers >= totalUsers)
+
+-- The scheduler's lock on a running job expires after 30 minutes, and then a second copy of the job can start.
+-- Retries can make a batch slow, so it has to stop before that. Users who are already tagged are quick on the next try.
+maxTagBatchDuration :: NominalDiffTime
+maxTagBatchDuration = 25 * 60
+
+-- Small, because a tag that something else changes between our read and our save gets overwritten.
+usersInGroup :: Int
+usersInGroup = 50
+
+-- Loads users in small groups, tags them one by one and returns how many were skipped because of an error.
+-- Throws when the batch as a whole should be retried.
+tagBatchUsers ::
+  MonadFlow m =>
+  UTCTime ->
+  [Id Yudhishthira.User] ->
+  ([Id Yudhishthira.User] -> m loaded) ->
+  (loaded -> Id Yudhishthira.User -> m ()) ->
+  m Int
+tagBatchUsers batchStartedAt userIds loadGroup tagUser = do
+  finalFailures <- foldlM tagGroup (BatchFailures 0 0) (chunksOf usersInGroup userIds)
+  pure finalFailures.failedUsers
+  where
+    totalUsers = length userIds
+
+    tagGroup failures groupUserIds = do
+      loaded <- loadGroup groupUserIds
+      foldlM (tagOne loaded) failures groupUserIds
+
+    tagOne loaded BatchFailures {failedUsers, failedInARow} userId = do
+      now <- getCurrentTime
+      when (diffUTCTime now batchStartedAt > maxTagBatchDuration) $
+        throwError $ InternalError $ "Update tags batch ran for too long; users in batch: " <> show totalUsers
+      -- try does not catch async exceptions, so the server can still shut down
+      try @_ @SomeException (tagUser loaded userId) >>= \case
+        Right () -> pure BatchFailures {failedUsers, failedInARow = 0}
+        Left err -> do
+          logError $ "Could not update tags, skipping user: userId: " <> userId.getId <> "; error: " <> show err
+          let newFailures = BatchFailures {failedUsers = failedUsers + 1, failedInARow = failedInARow + 1}
+          when (shouldFailBatch totalUsers newFailures) $
+            throwError $ InternalError $ "Too many users failed in update tags batch: " <> show newFailures.failedUsers <> " of " <> show totalUsers <> "; last error: " <> show err
+          pure newFailures
+
+-- User data and old tags of a group of users, by user id. kaalChakraEventUser reads a user who is missing here from the database.
+data LoadedUsers = LoadedUsers
+  { userDataRows :: M.Map (Id Yudhishthira.User) [DUserData.UserData],
+    oldTags :: M.Map (Id Yudhishthira.User) [Yudhishthira.TagNameValueExpiry]
+  }
+
+noLoadedUsers :: LoadedUsers
+noLoadedUsers = LoadedUsers M.empty M.empty
+
+-- Reads the user data and old tags of a group of users at once.
+-- If a read fails, this returns noLoadedUsers, and kaalChakraEventUser then reads each user alone.
+loadUsers :: BeamFlow m r => Handle m action -> Id Yudhishthira.Event -> [Id Yudhishthira.User] -> m LoadedUsers
+loadUsers h eventId userIds =
+  handle (\(err :: SomeException) -> logWarning ("Could not read a group of users at once, each user will be read alone: " <> show err) $> noLoadedUsers) $ do
+    userData <- QUserDataE.findAllByUserIdsAndEventId userIds eventId
+    tags <- h.getUserTagsBatch userIds
+    pure
+      LoadedUsers
+        { userDataRows = M.fromListWith (<>) $ userData <&> \row -> (row.userId, [row]),
+          oldTags = M.fromList tags
+        }
+
+-- For short problems, like a busy Redis connection pool: up to 4 tries. The last error is thrown.
+withRetries :: MonadFlow m => Text -> m a -> m a
+withRetries description action = go [200, 1000, 3000]
+  where
+    go [] = action
+    go (delay : restDelays) =
+      try @_ @SomeException action >>= \case
+        Right res -> pure res
+        Left err -> do
+          logWarning $ description <> " failed, trying again: " <> show err
+          threadDelayMilliSec delay
+          go restDelays
+
+-- Runs every item once, and only then tries the failed ones again, after each of the given delays.
+-- Returns the results, and the items that failed every time with their last error.
+runEachWithRetries :: Monad m => (delay -> m ()) -> [delay] -> (a -> m (Either err b)) -> [a] -> m ([b], [(a, err)])
+runEachWithRetries wait delays run items = do
+  attempts <- forM items $ \item -> (item,) <$> run item
+  let results = [res | (_, Right res) <- attempts]
+      failures = [(item, err) | (item, Left err) <- attempts]
+  case delays of
+    delay : restDelays | not (null failures) -> do
+      wait delay
+      (laterResults, stillFailing) <- runEachWithRetries wait restDelays run (fst <$> failures)
+      pure (results <> laterResults, stillFailing)
+    _ -> pure (results, failures)
+
+-- Rules read query data with {"var": "queryName.field"}. Every text in the rule is checked, because some operations take
+-- the name without "var". A "var" whose name is not a plain text cannot be understood, so it counts as using the queries.
+ruleUsesQueries :: [Text] -> A.Value -> Bool
+ruleUsesQueries [] _ = False
+ruleUsesQueries queryNames rule = go rule
+  where
+    go = \case
+      A.String text -> any (\queryName -> text == queryName || (queryName <> ".") `T.isPrefixOf` text) queryNames
+      A.Array values -> any go values
+      A.Object obj -> any (\(key, value) -> (T.dropWhileEnd (== '\'') (A.toText key) == "var" && not (hasPlainName value)) || go value) (A.toList obj)
+      _ -> False
+
+    hasPlainName = \case
+      A.String name -> not (T.null name)
+      A.Array values | Just (A.String name) <- values V.!? 0 -> not (T.null name)
+      _ -> False
+
+-- True when the query pages over its final rows, so that nothing can follow an empty page. A query that pages inside a
+-- subquery and filters afterwards can return an empty page in the middle, and has to be asked in every batch.
+emptyPageMeansFinished :: Text -> Bool
+emptyPageMeansFinished queryText =
+  "limit {limit} offset {offset}" `T.isSuffixOf` normalizedText
+    && T.count "{offset}" normalizedText == 1
+    && not ("union" `T.isInfixOf` normalizedText)
+  where
+    normalizedText = T.strip . T.dropWhileEnd (\c -> c == ';' || Char.isSpace c) . T.unwords . T.words $ T.toLower queryText
+
 data ChakraBatchedUserData = ChakraBatchedUserData
   { userIds :: S.Set (Id Yudhishthira.User),
     chakraBatchState :: Yudhishthira.ChakraBatchState,
-    stopReason :: Maybe Text
+    stopReason :: Maybe Text,
+    failedQueries :: [Text]
   }
   deriving (Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
@@ -241,9 +401,13 @@ fetchUserDataBatch h req eventId chakraQueries batchNumber = do
   when (req.usersInBatch < 1) $ throwError (InvalidRequest "Quantity of users in batch should be more than 0")
 
   -- 1. Separate queries by type (only run Redis path for queryType == Just REDIS, not for Nothing)
-  let (clickhouseQueries, nonClickhouseQueries) =
-        partition (\q -> q.queryType == Just YT.CLICKHOUSE) chakraQueries
-  let redisQueries = filter (\q -> q.queryType == Just YT.REDIS) nonClickhouseQueries
+  -- Queries given up on in an earlier batch are not run again: their data would be incomplete anyway
+  earlierFailedQueries <- getFailedQueries h.merchantId h.merchantOperatingCityId eventId
+  -- Queries that already returned their last page have nothing for this batch
+  finishedQueries <- getFinishedQueries h.merchantId h.merchantOperatingCityId eventId
+  let workingQueries = filter (\q -> q.queryName `notElem` (earlierFailedQueries <> finishedQueries)) chakraQueries
+      (clickhouseQueries, nonClickhouseQueries) = partition (\q -> q.queryType == Just YT.CLICKHOUSE) workingQueries
+      redisQueries = filter (\q -> q.queryType == Just YT.REDIS) nonClickhouseQueries
   logInfo $
     "Chakra batch " <> show batchNumber <> ": ClickHouse queries=" <> show (length clickhouseQueries)
       <> ", Redis queries="
@@ -255,41 +419,35 @@ fetchUserDataBatch h req eventId chakraQueries batchNumber = do
   let offset = Yudhishthira.QOffset $ batchNumber * req.usersInBatch
   let template = Template.Template {limit, offset, usersSet = req.usersSet, merchantOperatingCityId = h.merchantOperatingCityId}
 
-  clickhouseResults <- forM clickhouseQueries $ \chakraQuery ->
-    withChakraQueryMetric req.chakra chakraQuery isEmptyQueryResult $ do
-      queryResults <- runQueryRequestTemplate chakraQuery template
-      if req.parseQueryResults
-        then do
-          let notParsedObjects = queryResults.queryResultObjects
-          parsedObjects <- parseQueryResultOrFail chakraQuery notParsedObjects
-          pure $ queryResults{queryResultObjects = parsedObjects}
-        else pure queryResults
+  (clickhouseResults, clickhouseFailures) <- runQueries clickhouseQueries $ \chakraQuery -> runQueryRequestTemplate chakraQuery template
+  -- When every ClickHouse query fails there are no users, so the whole batch has to be tried again
+  case clickhouseFailures of
+    (_, err) : _ | null clickhouseResults && null finishedQueries -> throwM err
+    _ -> pure ()
 
   -- 3. Extract userIds from ClickHouse results
   let userIds = S.toList $ extractUserIdsFromClickHouseResults clickhouseResults
-  when (null clickhouseQueries && not (null redisQueries)) $
+  when (null clickhouseQueries && null finishedQueries && not (null redisQueries)) $
     logError "No ClickHouse queries: Redis queries will run with 0 userIds; need at least one ClickHouse query to define cohort"
 
   -- 4. Execute Redis queries using extracted userIds
-  redisResults <- forM redisQueries $ \chakraQuery ->
-    withChakraQueryMetric req.chakra chakraQuery isEmptyQueryResult $ do
-      redisObjects <- runRedisQueryRequest chakraQuery userIds
-      if req.parseQueryResults
-        then do
-          parsedObjects <- parseQueryResultOrFail chakraQuery redisObjects
-          pure
-            ChakraQueryResult
-              { queryName = chakraQuery.queryName,
-                queryText = chakraQuery.queryText,
-                queryResultObjects = parsedObjects
-              }
-        else
-          pure
-            ChakraQueryResult
-              { queryName = chakraQuery.queryName,
-                queryText = chakraQuery.queryText,
-                queryResultObjects = redisObjects
-              }
+  (redisResults, redisFailures) <- runQueries redisQueries $ \chakraQuery -> do
+    queryResultObjects <- runRedisQueryRequest chakraQuery userIds
+    pure ChakraQueryResult {queryName = chakraQuery.queryName, queryText = chakraQuery.queryText, queryResultObjects}
+
+  let newFailedQueries = fst <$> (clickhouseFailures <> redisFailures) <&> (.queryName)
+      failedQueries = earlierFailedQueries <> newFailedQueries
+      failedQueriesReason
+        | null failedQueries = Nothing
+        | otherwise = Just $ "Completed without the queries that kept failing: " <> T.intercalate ", " failedQueries
+  unless (null newFailedQueries) $ do
+    logError $ "Giving up on chakra queries for the rest of this run: " <> T.intercalate ", " newFailedQueries <> "; batch: " <> show batchNumber
+    saveFailedQueries h.merchantId h.merchantOperatingCityId eventId failedQueries
+
+  let newFinishedQueries = [q.queryName | q <- clickhouseQueries, emptyPageMeansFinished q.queryText, res <- clickhouseResults, res.queryName == q.queryName, isEmptyQueryResult res]
+  unless (isTestRunAction req.action || null newFinishedQueries) $ do
+    logInfo $ "Chakra queries finished: " <> T.intercalate ", " newFinishedQueries <> "; batch: " <> show batchNumber
+    saveFinishedQueries h.merchantId h.merchantOperatingCityId eventId newFinishedQueries
 
   -- 5. Combine ClickHouse and Redis results
   let allResults = clickhouseResults ++ redisResults
@@ -299,18 +457,35 @@ fetchUserDataBatch h req eventId chakraQueries batchNumber = do
   case notEmptyResults of
     [] -> do
       logError $ "Got empty result for the batchNumber:" <> show batchNumber <> ", chakra successfully finished, rescheduling for the next chakra"
-      pure $ ChakraBatchedUserData S.empty Yudhishthira.Completed Nothing
+      pure $ ChakraBatchedUserData S.empty Yudhishthira.Completed failedQueriesReason failedQueries
     _ -> do
       if batchNumber > req.maxBatches
         then do
           logError $ "Exceeded number of batched, reached:" <> show batchNumber <> ", finishing job"
-          void $ decrChakraBatchNumber (isTestRunAction req.action) h.merchantId h.merchantOperatingCityId req.chakra
-          pure $ ChakraBatchedUserData S.empty Yudhishthira.Completed (Just $ "Stopped at maxBatches = " <> show req.maxBatches <> "; users from this batch onward were not fetched")
+          pure $ ChakraBatchedUserData S.empty Yudhishthira.Completed (Just . T.intercalate "; " $ ("Stopped at maxBatches = " <> show req.maxBatches <> "; users from this batch onward were not fetched") : maybeToList failedQueriesReason) failedQueries
         else do
           userDataList <- buildUserDataList req.chakra eventId batchNumber notEmptyResults
-          QUserData.createMany userDataList
+          -- an earlier try of this batch may have saved some of its rows; a user with two rows would get no tags
+          QUserDataE.deleteByEventIdAndBatchNumber eventId batchNumber
+          QUserDataE.createManyInBulk userDataList
           let newUserIds = S.fromList $ userDataList <&> (.userId)
-          pure $ ChakraBatchedUserData newUserIds (Yudhishthira.Continue req.batchDelayInSec) Nothing
+          pure $ ChakraBatchedUserData newUserIds (Yudhishthira.Continue req.batchDelayInSec) Nothing failedQueries
+  where
+    -- A dashboard RUN is a test by a person who wants to see the error at once, so there nothing is retried or left out.
+    runQueries queries getResults = case req.action of
+      Yudhishthira.RUN -> (,[]) <$> mapM (runQuery getResults) queries
+      Yudhishthira.SCHEDULE _ -> runEachWithRetries threadDelaySec [5, 15, 30, 60] (try @_ @SomeException . runQuery getResults) queries
+
+    runQuery getResults chakraQuery =
+      withChakraQueryMetric req.chakra chakraQuery isEmptyQueryResult $ do
+        queryResults :: ChakraQueryResult <- getResults chakraQuery
+        objects <-
+          if req.parseQueryResults
+            then parseQueryResultOrFail chakraQuery queryResults.queryResultObjects
+            else pure queryResults.queryResultObjects
+        -- checked here, so that rows without a user count as a failure of this query and not of the batch
+        mapM_ parseUserId objects
+        pure $ queryResults{queryResultObjects = objects}
 
 -- Rows came back but none matched the declared results; failing here keeps a broken query from looking like the end of the data
 parseQueryResultOrFail :: (MonadThrow m, Log m) => Lib.Yudhishthira.Types.ChakraQueries.ChakraQueries -> [A.Object] -> m [A.Object]
@@ -329,23 +504,25 @@ kaalChakraEventUser ::
   Id Yudhishthira.Event ->
   [Parse.DefaultDataMap] ->
   UTCTime ->
+  LoadedUsers ->
   Id Yudhishthira.User ->
   m Yudhishthira.RunKaalChakraJobResForUser
-kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now userId = withLogTag ("UserId-" <> userId.getId) do
-  userDataList <- QUserData.findAllByUserIdAndEventId userId eventId
+kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now loadedUsers userId = withLogTag ("UserId-" <> userId.getId) do
+  userDataList <- case M.lookup userId loadedUsers.userDataRows of
+    Just rows -> pure rows
+    Nothing -> withRetries "Reading user data" $ QUserData.findAllByUserIdAndEventId userId eventId
   -- Skip current user instead of throwing error
   let eUserData = do
         userData <- foldlM appendUserDataValue (A.Object A.empty) $ userDataList <&> (.userDataValue)
         case userData of
           A.Object userDataObj -> pure . first A.Object $ Parse.appendDefaultValues userId userDataObj defaultUserDataMap
           _ -> Left $ "Object expected in user data: " <> show userData -- should never occur because appendUserDataValue always returns Object
-  mbOldTagsText <- h.getUserTags userId
-  case eUserData of
+  (userDataValue, tagValuesTuple) <- case eUserData of
     Right (userDataValue, accQueries) -> do
       unless (null accQueries) $ do
         logDebug $ "Used default objects for userId: " <> show userId <> "; query names: " <> show accQueries
 
-      logDebug $ "Processing tags for userId: " <> show userId <> "; userData: " <> show userDataValue <> "; oldTags: " <> show mbOldTagsText
+      logDebug $ "Processing tags for userId: " <> show userId <> "; userData: " <> show userDataValue
 
       let eTagValuesTuple = applyRule userId userDataValue <$> filteredTags
       -- Skip current tag for current user instead of throwing error
@@ -358,29 +535,41 @@ kaalChakraEventUser h filteredTags mbAllTags eventId defaultUserDataMap now user
             logDebug $ "User " <> show userId <> ": Tag Rule Failed -> " <> err
             logError err
             pure Nothing
-
-      case tagValuesTuple of
-        [] -> do
-          logDebug ("No tags should be applied for current user: " <> show userId)
-          finalTagsText <- updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
-          pure $ mkRunKaalChakraJobResForUser userId userDataValue mbOldTagsText finalTagsText
-        _ -> do
-          -- Skip current user instead of throwing error
-          case updateUserTagValues userId tagValuesTuple mbOldTagsText now of
-            Right (updTagsText, actionDataList) -> do
-              logDebug $ "User " <> show userId <> ": Final New Tags List -> " <> show updTagsText
-              finalTagsText <- updateUserTagsWithExtraAction h userId now mbAllTags mbOldTagsText (Just updTagsText) $ do
-                forM_ actionDataList $ \actionData -> do
-                  runTagAction h userId actionData
-              pure $ mkRunKaalChakraJobResForUser userId userDataValue mbOldTagsText finalTagsText
-            Left err -> do
-              logError err
-              finalTagsText <- updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
-              pure $ mkRunKaalChakraJobResForUser userId userDataValue mbOldTagsText finalTagsText
+      pure (userDataValue, tagValuesTuple)
     Left err -> do
       logError err
-      finalTagsText <- updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
-      pure $ mkRunKaalChakraJobResForUser userId (A.Object A.empty) mbOldTagsText finalTagsText
+      pure (A.Object A.empty, [])
+
+  -- The new tags and their actions for the given old tags. Nothing: no tag got a value, so only the expiry is updated.
+  let calculateTags mbTags
+        | null tagValuesTuple = Right Nothing
+        | otherwise = Just <$> updateUserTagValues userId tagValuesTuple mbTags now
+      wouldSave mbTags =
+        let mbNewTags = case calculateTags mbTags of
+              Right (Just (newTags, _)) -> Just newTags
+              _ -> mbAllTags >> mbTags
+         in maybe False (\newTags -> Just (showRawTags $ mkFinalTags now mbAllTags newTags) /= (showRawTags <$> mbTags)) mbNewTags
+  -- The group read can be minutes old. If it leads to a write, the tags are read again, so that the write does not undo
+  -- a change made in between, like NewUser#No.
+  mbOldTagsText <- case M.lookup userId loadedUsers.oldTags of
+    Just tags | not (wouldSave (Just tags)) -> pure $ Just tags
+    _ -> withRetries "Reading user tags" $ h.getUserTags userId
+  logDebug $ "Old tags of userId: " <> show userId <> ": " <> show mbOldTagsText
+
+  finalTagsText <- case calculateTags mbOldTagsText of
+    Right (Just (updTagsText, actionDataList)) -> do
+      logDebug $ "User " <> show userId <> ": Final New Tags List -> " <> show updTagsText
+      updateUserTagsWithExtraAction h userId now mbAllTags mbOldTagsText (Just updTagsText) $ do
+        forM_ actionDataList $ \actionData -> do
+          runTagAction h userId actionData
+    Right Nothing -> do
+      logDebug ("No tags should be applied for current user: " <> show userId)
+      updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
+    -- Skip current user instead of throwing error
+    Left err -> do
+      logError err
+      updateUserTagsExpiry h userId now mbAllTags mbOldTagsText
+  pure $ mkRunKaalChakraJobResForUser userId userDataValue mbOldTagsText finalTagsText
 
 updateUserTagsExpiry ::
   MonadFlow m =>
@@ -407,16 +596,25 @@ updateUserTagsWithExtraAction ::
 updateUserTagsWithExtraAction h userId now mbAllTags mbOldTagsText mbNewTagsText extraAction = do
   when (isNothing mbAllTags) $ do
     logDebug "User tags expiry updated only in DailyUpdateTag job"
-  let mbFinalTagsText = addExpiryIfNotPresent now mbAllTags . filterExpiredTags' now <$> mbNewTagsText
+  let mbFinalTagsText = mkFinalTags now mbAllTags <$> mbNewTagsText
   -- compare raw String, because we need to update changed value in db, even if only expiry changed
   if (showRawTags <$> mbFinalTagsText) /= (showRawTags <$> mbOldTagsText)
     then do
       -- Nothing means that user not found, so no actions required
       whenJust mbFinalTagsText $ \finalTagsText -> do
-        h.updateUserTags userId finalTagsText
+        -- retried here and not only with the batch: a half-done update has already saved the tags on the person, so the next batch try would see no change and skip the rest
+        withRetries "Updating user tags" $ h.updateUserTags userId finalTagsText
         extraAction
     else logDebug $ "Tags did not changed for current user: " <> show userId
   pure mbFinalTagsText
+
+-- The tags as they are saved: without the expired ones, and with an expiry where one is missing
+mkFinalTags ::
+  UTCTime ->
+  Maybe [DNTv2.NammaTagV2] ->
+  [Yudhishthira.TagNameValueExpiry] ->
+  [Yudhishthira.TagNameValueExpiry]
+mkFinalTags now mbAllTags = addExpiryIfNotPresent now mbAllTags . filterExpiredTags' now
 
 -- backfilling: here we make sure that expiry is present for all tags, and add it if not present
 -- it will work for all users with userData in DailyUpdateTag job
@@ -1101,26 +1299,6 @@ checkForMissingFieldsInQueryResponse queryResults (obj : _) = do
     [] -> pure ()
     _ : _ -> throwError (InvalidRequest $ "Missing fields in clickhouse response: " <> show missingResults)
 
-clearEventData ::
-  (BeamFlow m r, CH.HasClickhouseEnv CH.APP_SERVICE_CLICKHOUSE m) =>
-  Bool ->
-  Maybe (Id Yudhishthira.Merchant) ->
-  Maybe (Id Yudhishthira.MerchantOperatingCity) ->
-  Yudhishthira.Chakra ->
-  Maybe (Id Yudhishthira.Event) ->
-  m ()
-clearEventData isTestRun merchantId merchantOperatingCityId chakra (Just eventId) = do
-  logInfo $ "finished update tag job for event " <> show eventId
-  resetChakraBatchNumber isTestRun merchantId merchantOperatingCityId chakra
-  logInfo "batch number reset now"
-  delChakraEventId isTestRun merchantId merchantOperatingCityId chakra
-  QUserDataE.deleteUserDataWithEventId eventId
-  logInfo "deleted all event user data"
-clearEventData isTestRun merchantId merchantOperatingCityId chakra Nothing = do
-  logInfo "finished get user data job"
-  resetChakraBatchNumber isTestRun merchantId merchantOperatingCityId chakra
-  logInfo "batch number reset now"
-
 -- Drops everything an abandoned (cancelled/deleted) scheduled run left behind, so
 -- the next scheduled run of this chakra starts from batch 0 with a fresh eventId.
 clearRunState ::
@@ -1223,19 +1401,67 @@ retryCounter isTestRun merchantId merchantOperatingCityId chakra =
 resetChakraBatchNumber :: (CacheFlow m r, Monad m, Log m, MonadFlow m) => Bool -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Yudhishthira.Chakra -> m ()
 resetChakraBatchNumber isTestRun merchantId merchantOperatingCityId = Hedis.withCrossAppRedis . Hedis.del . batchNumberKey isTestRun merchantId merchantOperatingCityId
 
+-- The batch to run now (0 for a new run).
+-- Adding 0 (incrby) is used only to read the number. Unlike Hedis.get, it throws when Redis is down, so we retry instead of wrongly starting again from batch 0.
+getChakraBatchNumber :: (CacheFlow m r, Monad m, Log m, MonadFlow m) => Bool -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Yudhishthira.Chakra -> m Int
+getChakraBatchNumber isTestRun merchantId merchantOperatingCityId chakra =
+  fmap fromIntegral . Hedis.withCrossAppRedis $ Hedis.incrby Hedis.ApproxCounter (batchNumberKey isTestRun merchantId merchantOperatingCityId chakra) 0
+
+-- Called only after the batch's work is done, so a pod that dies or an error in the middle repeats the batch instead of skipping it.
+-- Hedis.setExp only logs a failed write, so the value is read back.
+setChakraBatchNumber :: (CacheFlow m r, Monad m, Log m, MonadFlow m) => Bool -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Yudhishthira.Chakra -> Int -> m ()
+setChakraBatchNumber isTestRun merchantId merchantOperatingCityId chakra batchNumber = do
+  Hedis.withCrossAppRedis $ Hedis.setExp (batchNumberKey isTestRun merchantId merchantOperatingCityId chakra) batchNumber 64800
+  storedBatchNumber <- getChakraBatchNumber isTestRun merchantId merchantOperatingCityId chakra
+  when (storedBatchNumber /= batchNumber) $
+    throwError $ InternalError $ "Could not move the chakra batch number to " <> show batchNumber <> "; stored: " <> show storedBatchNumber
+
+-- Names of queries that later batches of this run leave out. The key holds the event id, so every run starts without them.
+leftOutQueriesKey :: Text -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Id Yudhishthira.Event -> Text
+leftOutQueriesKey kind merchantId merchantOperatingCityId eventId =
+  chakraKeyPrefix False merchantId merchantOperatingCityId <> "chakra_" <> kind <> "_queries:" <> eventId.getId
+
+getFailedQueries, getFinishedQueries :: (CacheFlow m r, MonadFlow m) => Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Id Yudhishthira.Event -> m [Text]
+getFailedQueries merchantId merchantOperatingCityId = getLeftOutQueries . leftOutQueriesKey "failed" merchantId merchantOperatingCityId
+getFinishedQueries merchantId merchantOperatingCityId = getLeftOutQueries . leftOutQueriesKey "finished" merchantId merchantOperatingCityId
+
+saveFailedQueries, saveFinishedQueries :: (CacheFlow m r, MonadFlow m) => Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Id Yudhishthira.Event -> [Text] -> m ()
+saveFailedQueries merchantId merchantOperatingCityId = saveLeftOutQueries . leftOutQueriesKey "failed" merchantId merchantOperatingCityId
+saveFinishedQueries merchantId merchantOperatingCityId = saveLeftOutQueries . leftOutQueriesKey "finished" merchantId merchantOperatingCityId
+
+-- Hedis.del only logs a failed delete, so the value is read back.
+clearFinishedQueries :: (CacheFlow m r, MonadFlow m) => Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Id Yudhishthira.Event -> m ()
+clearFinishedQueries merchantId merchantOperatingCityId eventId = do
+  let key = leftOutQueriesKey "finished" merchantId merchantOperatingCityId eventId
+  Hedis.withCrossAppRedis $ Hedis.del key
+  storedNames <- getLeftOutQueries key
+  unless (null storedNames) $
+    throwError $ InternalError $ "Could not clear chakra query names: " <> key
+
+-- Hedis.sMembers throws when Redis is down, so a failed query is never taken for a working one.
+getLeftOutQueries :: (CacheFlow m r, MonadFlow m) => Text -> m [Text]
+getLeftOutQueries = Hedis.withCrossAppRedis . Hedis.sMembers
+
+-- Hedis.sAddExp only logs a failed write, so the value is read back.
+saveLeftOutQueries :: (CacheFlow m r, MonadFlow m) => Text -> [Text] -> m ()
+saveLeftOutQueries key queryNames = do
+  Hedis.withCrossAppRedis $ Hedis.sAddExp key queryNames 64800
+  storedNames <- getLeftOutQueries key
+  unless (all (`elem` storedNames) queryNames) $
+    throwError $ InternalError $ "Could not save chakra query names: " <> key
+
 resetRetryCounter :: (CacheFlow m r, Monad m, Log m, MonadFlow m) => Bool -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Yudhishthira.Chakra -> m ()
 resetRetryCounter isTestRun merchantId merchantOperatingCityId = Hedis.withCrossAppRedis . Hedis.del . retryCounter isTestRun merchantId merchantOperatingCityId
 
-decrChakraBatchNumber :: (CacheFlow m r, Monad m, Log m, MonadFlow m) => Bool -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Yudhishthira.Chakra -> m Int
-decrChakraBatchNumber isTestRun merchantId merchantOperatingCityId =
-  fmap fromIntegral . (\a -> Hedis.withCrossAppRedis $ Hedis.decr Hedis.ApproxCounter a <* Hedis.expire a 64800) . batchNumberKey isTestRun merchantId merchantOperatingCityId
-
-nextChakraBatchNumber :: (CacheFlow m r, Monad m, Log m, MonadFlow m) => Bool -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Yudhishthira.Chakra -> m Int
-nextChakraBatchNumber isTestRun merchantId merchantOperatingCityId =
-  fmap fromIntegral . (\a -> Hedis.withCrossAppRedis $ Hedis.incr Hedis.ApproxCounter a <* Hedis.expire a 64800) . batchNumberKey isTestRun merchantId merchantOperatingCityId
-
-canRetry :: (CacheFlow m r, Monad m, Log m, MonadFlow m) => Bool -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Yudhishthira.Chakra -> m Bool
-canRetry isTestRun merchantId merchantOperatingCityId chakra = do
-  retriedTimes :: Integer <- (\a -> Hedis.withCrossAppRedis $ Hedis.incr Hedis.ApproxCounter a <* Hedis.expire a 64800) $ retryCounter isTestRun merchantId merchantOperatingCityId chakra
-  maxRetriesAllowed :: Integer <- fromMaybe 5 <$> Hedis.safeGet maxRetriesAllowedKey
-  pure $ retriedTimes < maxRetriesAllowed
+-- Counts a failed batch. Just n: this was failure number n, and the batch may be tried again. Nothing: no tries left.
+-- When Redis is down the failure cannot be counted. Giving up then would end the whole run, so the batch is tried again.
+registerFailedTry :: (CacheFlow m r, Monad m, Log m, MonadFlow m) => Bool -> Maybe (Id Yudhishthira.Merchant) -> Maybe (Id Yudhishthira.MerchantOperatingCity) -> Yudhishthira.Chakra -> m (Maybe Int)
+registerFailedTry isTestRun merchantId merchantOperatingCityId chakra =
+  handle countingFailed $ do
+    failedTimes :: Integer <- (\a -> Hedis.withCrossAppRedis $ Hedis.incr Hedis.ApproxCounter a <* Hedis.expire a 64800) $ retryCounter isTestRun merchantId merchantOperatingCityId chakra
+    maxRetriesAllowed :: Integer <- fromMaybe 5 <$> Hedis.safeGet maxRetriesAllowedKey
+    pure $ if failedTimes < maxRetriesAllowed then Just (fromIntegral failedTimes) else Nothing
+  where
+    countingFailed (err :: SomeException) = do
+      logError $ "Could not count the failed chakra batch, trying it again: " <> show err
+      pure $ Just 1

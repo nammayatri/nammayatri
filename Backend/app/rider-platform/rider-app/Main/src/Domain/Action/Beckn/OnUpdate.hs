@@ -129,6 +129,7 @@ import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
 import SharedLogic.JobScheduler
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Person as SLP
+import qualified SharedLogic.PickupEtaNotification as PickupEta
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import qualified SharedLogic.SharedRoute.Seats as Seats
@@ -602,7 +603,12 @@ onUpdate ::
   ValidatedOnUpdateReq ->
   m ()
 onUpdate validated
-  | not (Seats.isSeat booking) = onUpdate' validated
+  | not (Seats.isSeat booking) = do
+    onUpdate' validated
+    case validated of
+      OUValidatedScheduledRideAssignedReq req | req.isScheduledRideActivated -> startEtaJob req
+      OUValidatedRideAssignedReq req | req.isScheduledRideActivated -> startEtaJob req
+      _ -> pure ()
   -- a shared-route run's callback (one BPP booking and ride; a booking and ride per seat here) reaches every seat it
   -- concerns, each seat's request being the run's retargeted, and then does what the run itself owes
   | otherwise = case runDispatch booking validated of
@@ -613,6 +619,10 @@ onUpdate validated
     NotForSeats why -> logInfo $ "shared-route run " <> Seats.runKey booking <> ": " <> why
   where
     booking = validatedBooking validated
+    startEtaJob req =
+      withTryCatch "PickupEta:start" (PickupEta.startPickupEtaJob booking req.bookingDetails.bppRideId) >>= \case
+        Left err -> logError $ "pickup ETA: job not started for booking " <> booking.id.getId <> ": " <> show err
+        Right () -> pure ()
 
 onUpdate' ::
   ( HasFlowEnv m r '["nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig],
@@ -982,8 +992,8 @@ data RunDispatch = ToSeats Seats.Concern (Flow ()) | NotForSeats Text
 
 runDispatch :: DRB.Booking -> ValidatedOnUpdateReq -> RunDispatch
 runDispatch booking = \case
-  OUValidatedScheduledRideAssignedReq req -> toSeats (Seats.Unassigned req.isScheduledRideActivated)
-  OUValidatedRideAssignedReq req -> toSeats (Seats.Unassigned req.isScheduledRideActivated)
+  OUValidatedScheduledRideAssignedReq req -> rideAssigned req
+  OUValidatedRideAssignedReq req -> rideAssigned req
   -- the run left its first stop: the seats boarding there are on board, and the stop's progress is written (the driver
   -- platform sends no stop event for the first stop, its arrival and departure being the ride's own)
   OUValidatedRideStartedReq _ -> ToSeats Seats.Boarding (Seats.firstStopLeft booking)
@@ -1001,6 +1011,11 @@ runDispatch booking = \case
   _ -> NotForSeats "callback not applied to seats (the run's stops are followed through its stop events)"
   where
     toSeats concern = ToSeats concern (pure ())
+    -- the run's driver is activated: its waiting riders start getting ETA pushes
+    rideAssigned :: Common.ValidatedRideAssignedReq -> RunDispatch
+    rideAssigned req =
+      ToSeats (Seats.Unassigned req.isScheduledRideActivated) $
+        when req.isScheduledRideActivated $ Seats.safely "pickup ETA job" (PickupEta.startPickupEtaJob booking req.bookingDetails.bppRideId)
 
 -- | The ride a callback was validated with, and the BPP ride it names.
 validatedRide :: ValidatedOnUpdateReq -> (Maybe DRide.Ride, Maybe (Id DRide.BPPRide))

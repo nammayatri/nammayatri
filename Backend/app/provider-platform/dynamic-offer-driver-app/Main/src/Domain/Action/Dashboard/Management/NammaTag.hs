@@ -728,7 +728,7 @@ postNammaTagRunJob merchantShortId opCity req = do
       kaalChakraHandle.createFetchUserDataJob req.chakra jobData scheduledTime
 
       logInfo $ "Scheduled new " <> show req.chakra <> " job"
-      pure $ LYT.RunKaalChakraJobRes {eventId = Nothing, tags = Nothing, users = Nothing, chakraBatchState = LYT.Completed, failedQueryName = Nothing, failureReason = Nothing, batchUsersCount = Nothing}
+      pure $ LYT.RunKaalChakraJobRes {eventId = Nothing, tags = Nothing, users = Nothing, chakraBatchState = LYT.Completed, failedQueryName = Nothing, failureReason = Nothing, batchUsersCount = Nothing, skippedUsersCount = Nothing, failedQueries = Nothing}
   where
     castChakra :: AllocatorJobType -> Maybe LYT.Chakra
     castChakra Daily = Just LYT.Daily

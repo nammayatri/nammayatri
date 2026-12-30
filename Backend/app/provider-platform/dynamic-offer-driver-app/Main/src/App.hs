@@ -75,6 +75,8 @@ import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant as Storage
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
 import System.Environment (lookupEnv)
+import qualified "lib-dashboard" Tools.Auth.Common as DashboardAuth
+import "lib-dashboard" Tools.Auth.RotatedToken (rotatedTokenMiddleware)
 import Tools.Beam.UtilsTH (HasSchemaName (..), currentSchemaName)
 import qualified Tools.Fields as Fields
 import qualified "utils" Utils.Common.CrossCloudProxy as CCP
@@ -191,7 +193,9 @@ runDynamicOfferDriverApp' appCfg = do
       runFlowR flowRt' appEnv $ logInfo "CROSS_CLOUD_FORWARD_SECRET is not set: logins are served on this cloud, not routed"
     logForwardFailure <- CCP.throttledLogger (runFlowR flowRt' appEnv . logError)
     let forwardedClientIp = CCP.forwardedClientIpMiddleware forwardSigning logForwardFailure
-    runSettings settings $ timeoutMiddleware (forwardedClientIp (rateLimitMiddleware (App.run proxyManager forwardSigning (App.EnvR flowRt' appEnv))))
+    -- Hands a dashboard session token replaced during the request back in its response.
+    let rotatedToken = rotatedTokenMiddleware (runFlowR flowRt' appEnv . DashboardAuth.currentSuccessor)
+    runSettings settings $ timeoutMiddleware (forwardedClientIp (rateLimitMiddleware (rotatedToken (App.run proxyManager forwardSigning (App.EnvR flowRt' appEnv)))))
 
 convertToHashMap :: Map.Map String Http.ManagerSettings -> HashMap.HashMap Text Http.ManagerSettings
 convertToHashMap = HashMap.fromList . map convert . Map.toList

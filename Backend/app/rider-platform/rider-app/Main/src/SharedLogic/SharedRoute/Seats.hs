@@ -233,6 +233,13 @@ firstStopLeft seat = do
   firstStopReached seat
   now <- getCurrentTime
   QSI.updateByStopOrderAndRideId (Just now) (cast (runBookingId seat)) 0
+  -- the run is on its way to the next stop: its riders see the driver coming (after a later stop, its stop event does this)
+  stops <- runStops seat
+  seats <- fellowSeats seat
+  whenJust (find (\stop -> any (seatBoardsAt stop) seats) (drop 1 stops)) $ \nextStop ->
+    forM_ (filter (seatBoardsAt nextStop) seats) $ \s ->
+      safely "next stop on the way" $
+        QRide.findActiveByRBId s.id >>= mapM_ (\ride -> when (seatWaiting ride) $ notifySeatArrival s ride DRide.DRIVER_ON_THE_WAY)
 
 -- | The seat gets in at this stop of the run.
 seatBoardsAt :: DL.Location -> DRB.Booking -> Bool

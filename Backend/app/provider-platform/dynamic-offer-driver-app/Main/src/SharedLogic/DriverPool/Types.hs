@@ -154,6 +154,10 @@ data DriverPoolResult = DriverPoolResult
     latestScheduledBooking :: Maybe UTCTime,
     latestScheduledPickup :: Maybe Maps.LatLong,
     customerTags :: Maybe A.Value,
+    -- | The search's trip category, copied onto every driver by makeTaggedDriverPool (like
+    -- customerTags) so a POOLING rule's per-driver map/filter lambda can read it: in JsonLogic the
+    -- lambda only sees the driver element, never the enclosing input. Nothing until then.
+    tripCategory :: Maybe DTC.TripCategory,
     driverTags :: A.Value,
     selectedAutoAcceptTiers :: [DVST.ServiceTierType],
     score :: Maybe A.Value,
@@ -199,6 +203,7 @@ instance Default DriverPoolResult where
         latestScheduledBooking = Nothing,
         latestScheduledPickup = Nothing,
         customerTags = Nothing,
+        tripCategory = Nothing,
         driverTags = A.emptyObject,
         selectedAutoAcceptTiers = [],
         score = Nothing,
