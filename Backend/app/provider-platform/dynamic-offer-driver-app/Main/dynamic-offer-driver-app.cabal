@@ -623,6 +623,8 @@ library
       Lib.LocationUpdates
       Lib.Schema
       SharedLogic.ActiveDriversList
+      SharedLogic.AcUpgrade
+      SharedLogic.AcUpgradeFlow
       SharedLogic.AddOn
       SharedLogic.AirportEntryFee
       SharedLogic.Allocator
@@ -1123,6 +1125,7 @@ library
       Storage.Queries.Booking.Internal
       Storage.Queries.BookingCancellationReasonExtra
       Storage.Queries.BookingExtra
+      Storage.Queries.BookingUpdateRequestExtra
       Storage.Queries.BusinessEventExtra
       Storage.Queries.BusinessLicenseExtra
       Storage.Queries.CallStatusExtra
@@ -2334,6 +2337,7 @@ library
       Storage.Queries.OrphanInstances.BecknConfig
       Storage.Queries.OrphanInstances.Booking
       Storage.Queries.OrphanInstances.BookingCancellationReason
+      Storage.Queries.OrphanInstances.BookingUpdateRequest
       Storage.Queries.OrphanInstances.BusinessEvent
       Storage.Queries.OrphanInstances.CallStatus
       Storage.Queries.OrphanInstances.CancellationDuesDetails
@@ -2811,6 +2815,7 @@ test-suite driver-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      AcUpgradeTests
       CampaignAutoAssignHoursTests
       ClientFeaturesTests
       CollectPaymentTests

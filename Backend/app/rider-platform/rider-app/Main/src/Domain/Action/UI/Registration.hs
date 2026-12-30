@@ -57,6 +57,8 @@ module Domain.Action.UI.Registration
     findAuthPerson,
     restorePassesInBackground,
     blockIfDeviceBlocked,
+    authHitsCountKey,
+    verifyHitsCountKey,
   )
 where
 

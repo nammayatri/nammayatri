@@ -45,7 +45,12 @@ findByIdLite :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.
 findByIdLite id = findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findBookingsFromDBLite :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [Kernel.Types.Id.Id BookingLite] -> m [BookingLite]
-findBookingsFromDBLite bookingIds = findAllWithKV [Se.Is Beam.id $ Se.In (Kernel.Types.Id.getId <$> bookingIds)]
+findBookingsFromDBLite [] = pure []
+findBookingsFromDBLite bookingIds =
+  findAllWithKVInBatch (clauseFor ids) Beam.id ids clauseFor
+  where
+    ids = Kernel.Types.Id.getId <$> bookingIds
+    clauseFor idTexts = [Se.Is Beam.id $ Se.In idTexts]
 
 -- Lite list read for the ops "scheduled bookings" dashboard: scalar columns only, NO
 -- LocationMapping/Location joins (pickup is resolved per-page in the handler).

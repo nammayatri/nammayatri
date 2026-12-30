@@ -32,6 +32,7 @@ import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import qualified Kernel.Types.Registry.Subscriber as Subscriber
 import Kernel.Utils.Common
+import qualified SharedLogic.AcUpgradeFlow as AcUpgradeFlow
 import Tools.Error (GenericError (InvalidRequest))
 
 buildUpdateReq ::
@@ -77,6 +78,7 @@ parseEvent merchantId reqMsg context = do
     "UPDATE_STOPS" -> parseUpdateStopsEvent bookingId fulfillment
     "CHANGE_SERVICE_TIER" -> parseChangeServiceTierEvent bookingId fulfillment
     "ADD_BAGGAGE" -> parseAddBaggageEvent bookingId
+    "AC_UPGRADE" -> parseAcUpgradeEvent bookingId fulfillment
     _ -> throwError (InvalidRequest "Invalid event type")
   where
     parseAddStopEvent bookingId fulfillment = do
@@ -158,6 +160,13 @@ parseEvent merchantId reqMsg context = do
               newVehicleServiceTier = newServiceTier,
               bppQuoteId
             }
+
+    parseAcUpgradeEvent bookingId fulfillment = do
+      rideId <- fmap Id fulfillment.fulfillmentId & fromMaybeM (InvalidRequest "Fulfillment id (rideId) not found in AC_UPGRADE event")
+      orderStatus <- reqMsg.updateReqMessageOrder.orderStatus & fromMaybeM (InvalidRequest "orderStatus not found")
+      status <- castOrderStatus orderStatus
+      bapBookingUpdateRequestId <- Utils.getMessageId context
+      pure $ DUpdate.UAcUpgradeReq AcUpgradeFlow.AcUpgradeReq {bookingId, rideId, status, bapBookingUpdateRequestId}
 
     parseAddBaggageEvent bookingId = do
       let mbLuggageText = Utils.getTag Tag.NUMBER_OF_LUGGAGE reqMsg.updateReqMessageOrder.orderTags

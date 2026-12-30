@@ -49,6 +49,7 @@ module SharedLogic.FareCalculator
     componentAmount,
     clampDiscountToDiscountable,
     isManualOfferRedemption,
+    hasFixedPriceOfferDiscount,
     includedChargesDiscount,
     ComponentMap,
     entryFeeForGateId,
@@ -221,6 +222,9 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       minimumFareAdditionCaption = show Enums.MINIMUM_FARE_ADDITION
       mbMinimumFareAdditionItem = mkBreakupItem minimumFareAdditionCaption . mkPrice <$> fareParams.minimumFareAddition
 
+      acUpgradeChargeCaption = show Enums.AC_UPGRADE_CHARGE
+      mbAcUpgradeChargeItem = mkBreakupItem acUpgradeChargeCaption . mkPrice <$> fareParams.acUpgradeCharge
+
       detailsBreakups = processFareParamsDetails fareParams.fareParametersDetails
       additionalChargesBreakup = map (\addCharges -> mkBreakupItem (show $ castAdditionalChargeCategoriesToEnum addCharges.chargeCategory) $ mkPrice addCharges.charge) fareParams.conditionalCharges
       gateFeeItemsBreakup =
@@ -257,6 +261,7 @@ mkFareParamsBreakups isValueAddNP mkPrice mkBreakupItem fareParams = do
       mbBoothChargeItem,
       mbSchedulingChargeItem,
       mbRideEditChargeItem,
+      mbAcUpgradeChargeItem,
       mbAirportEntryFeeItem,
       mbFareRoundOffItem,
       mbMinimumFareAdditionItem
@@ -422,6 +427,7 @@ fareSum fareParams conditionalChargeCategories =
         + fromMaybe 0.0 fareParams.rideEditCharge
         + fromMaybe 0.0 fareParams.fareRoundOff
         + fromMaybe 0.0 fareParams.minimumFareAddition
+        + fromMaybe 0.0 fareParams.acUpgradeCharge
         + fromMaybe 0.0 (fareParams.cardCharge >>= (.onFare))
         + fromMaybe 0.0 (fareParams.cardCharge >>= (.fixed))
         + fromMaybe 0.0 fareParams.paymentProcessingFee
@@ -451,7 +457,8 @@ netRideFare fareParams total =
 
 customerCancellationFareBasis :: FareParameters -> HighPrecMoney -> HighPrecMoney
 customerCancellationFareBasis fareParams total =
-  max 0 (netRideFare fareParams total - fromMaybe 0.0 fareParams.customerCancellationDues)
+  -- The AC upgrade fee is for AC on the ride itself: a cancellation fee is never a share of it (and no ride tax, below).
+  max 0 (netRideFare fareParams total - fromMaybe 0.0 fareParams.customerCancellationDues - fromMaybe 0.0 fareParams.acUpgradeCharge)
 
 perRideKmFareParamsSum :: FareParameters -> HighPrecMoney
 perRideKmFareParamsSum fareParams = do
@@ -527,6 +534,8 @@ data CalculateFareParametersParams = CalculateFareParametersParams
     negotiatedFareDelta :: Maybe HighPrecMoney,
     -- | Charge for a rider's edit during the ride (no ride tax, commission or discount; otherwise the driver's ride earnings) -- see FareParameters.rideEditCharge.
     rideEditCharge :: Maybe HighPrecMoney,
+    -- | AC upgrade fee, passed through unchanged (no ride tax, commission or discount) -- see FareParameters.acUpgradeCharge.
+    acUpgradeCharge :: Maybe HighPrecMoney,
     shouldApplyBusinessDiscount :: Bool,
     shouldApplyPersonalDiscount :: Bool,
     merchantOperatingCityId :: Id DMOC.MerchantOperatingCity,
@@ -656,7 +665,9 @@ calculateFareParametersHandler transporterConfig params = do
         fullRideCostN
           + fromMaybe 0 govtCharges
       cardChargeOnFare = countCardChargeOnFare fullCompleteRideCost <$> (fp.cardCharge >>= (.perDistanceUnitMultiplier))
-      minimumFareAddition = if isDropped MinimumFareAdditionComponent then Nothing else mfilter (> 0) $ (\minFare -> minFare - fareSum fareParams {minimumFareAddition = Nothing, businessDiscount = Nothing, personalDiscount = Nothing} Nothing) <$> fp.minimumFare
+      -- The AC upgrade fee sits on top of the minimum fare, so it doesn't count towards it: otherwise working the fare
+      -- out again after an accept would shrink the addition by the fee.
+      minimumFareAddition = if isDropped MinimumFareAdditionComponent then Nothing else mfilter (> 0) $ (\minFare -> minFare - fareSum fareParams {minimumFareAddition = Nothing, acUpgradeCharge = Nothing, businessDiscount = Nothing, personalDiscount = Nothing} Nothing) <$> fp.minimumFare
       businessDiscount = if params.shouldApplyBusinessDiscount then fp.businessDiscountPercentage >>= computeRideDiscount fareParametersDetails baseFare (Just finalCongestionCharge) resultNightShiftCharge stopCharges minimumFareAddition else Nothing
       personalDiscount = if params.shouldApplyPersonalDiscount then fp.personalDiscountPercentage >>= computeRideDiscount fareParametersDetails baseFare (Just finalCongestionCharge) resultNightShiftCharge stopCharges minimumFareAddition else Nothing
       fareParams =
@@ -753,6 +764,7 @@ calculateFareParametersHandler transporterConfig params = do
             rideEditCharge = params.rideEditCharge,
             fareRoundOff = Nothing,
             minimumFareAddition = minimumFareAddition,
+            acUpgradeCharge = params.acUpgradeCharge,
             -- Filled in by 'calculateFareParameters' once the full params exist.
             bufferedFare = Nothing,
             rideTaxCgst = Nothing,
@@ -1313,7 +1325,7 @@ applyRideTaxWith transporterConfig policyRideTaxConfig fareParams =
 
 taxableRideFare :: FareParameters -> HighPrecMoney
 taxableRideFare fareParams =
-  -- No ride tax on the ride edit charge.
+  -- No ride tax on the ride edit charge, nor on the AC upgrade fee (already out of the cancellation basis).
   max 0 (customerCancellationFareBasis fareParams (fareSum fareParams Nothing) - platformFee - cardCharges - fromMaybe 0 fareParams.rideEditCharge)
   where
     (_, _, platformFee) = countFullFareOfParamsDetails fareParams.fareParametersDetails
@@ -1745,6 +1757,9 @@ isManualOfferRedemption ::
   Bool
 isManualOfferRedemption fixedPriceIncludedCharges redemptionMethod discount =
   isJust fixedPriceIncludedCharges && discount > 0 && redemptionMethod /= Just DOffer.CREDIT_TO_WALLET
+
+hasFixedPriceOfferDiscount :: Maybe [Text] -> HighPrecMoney -> Bool
+hasFixedPriceOfferDiscount fixedPriceIncludedCharges discount = isJust fixedPriceIncludedCharges && discount > 0
 
 -- | The parts of a fixed-price discount taken off each charge it includes and that charge's tax, worked out on
 --   the same fare lines the discount is capped on.

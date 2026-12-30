@@ -150,6 +150,7 @@ RiderConfig:
       routeLockSecs: Maybe Int
       stallAlertSecs: Maybe Int
       slowTickSecs: Maybe Int
+      excludedServiceTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]" # bus types left out of favourite bus reminders; null = none
     ParkingConfig:
       derive: "Eq"
       advanceBookingMaxDays: Maybe Int # days ahead a parking slot can be booked; null = 0 (today only)
@@ -386,6 +387,7 @@ RiderConfig:
     invoiceLogoUrl: Maybe Text
     externalSOSConfig: Maybe ExternalSOSConfig
     maxNumberOfLuggages: Maybe Int
+    enableAcUpgrade: Maybe Bool # riders on a non-AC tier may ask their driver for AC, for a fee
     sosTrackingLink: Maybe Text
     maxLiveVehiclesPerRoute: Int
     maxAlternateRouteVehicles: Int

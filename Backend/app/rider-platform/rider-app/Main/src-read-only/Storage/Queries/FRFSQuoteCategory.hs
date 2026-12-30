@@ -34,17 +34,18 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 updateFinalPriceByQuoteCategoryId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Common.Price ->
-  (Kernel.Types.Id.Id Domain.Types.FRFSQuoteCategory.FRFSQuoteCategory -> m ())
+  Kernel.Types.Id.Id Domain.Types.FRFSQuoteCategory.FRFSQuoteCategory ->
+  m ()
 updateFinalPriceByQuoteCategoryId finalPrice id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.finalPrice (Kernel.Prelude.fmap Kernel.Types.Price.getPriceAmount finalPrice), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateOfferedPriceByQuoteId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Common.Price -> (Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote -> m ())
+updateOfferedPriceByQuoteId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Common.Price -> Kernel.Types.Id.Id Domain.Types.FRFSQuote.FRFSQuote -> m ()
 updateOfferedPriceByQuoteId offeredPrice quoteId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.offeredPrice (Kernel.Types.Price.getPriceAmount offeredPrice), Se.Set Beam.updatedAt _now] [Se.Is Beam.quoteId $ Se.Eq (Kernel.Types.Id.getId quoteId)]
 
-updateQuantityByQuoteCategoryId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> (Kernel.Types.Id.Id Domain.Types.FRFSQuoteCategory.FRFSQuoteCategory -> m ())
+updateQuantityByQuoteCategoryId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Int -> Kernel.Types.Id.Id Domain.Types.FRFSQuoteCategory.FRFSQuoteCategory -> m ()
 updateQuantityByQuoteCategoryId selectedQuantity id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.selectedQuantity (Kernel.Prelude.Just selectedQuantity), Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]

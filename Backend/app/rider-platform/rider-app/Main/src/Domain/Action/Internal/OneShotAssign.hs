@@ -42,6 +42,7 @@ import Kernel.Utils.Common
 import Kernel.Utils.DatastoreLatencyCalculator (withTimeAPI)
 import qualified SharedLogic.Confirm as SConfirm
 import qualified SharedLogic.FareBreakupInfo as SFareBreakupInfo
+import SharedLogic.OneShotAssignTimer (oneShotStepTimer)
 import SharedLogic.Type (BillingCategory)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.Queries.Booking as QRideB
@@ -87,7 +88,9 @@ data OneShotAssignReq = OneShotAssignReq
     assignedServiceTierName :: Maybe Text,
     billingCategory :: BillingCategory,
     oldBppBookingId :: Maybe Text,
-    betterDriverAbortRadiusMeters :: Maybe Meters
+    betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | The fee the rider may pay to ask the driver for AC; absent from an older provider, which offers none.
+    acUpgradeOffer :: Maybe HighPrecMoney
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -139,25 +142,25 @@ oneShotAssign apiKey req = withTimeAPI "oneShotAssign" "total" $ do
     -- Master reads throughout: these are read-your-own-write checks on a row this
     -- same flow just created; a stale replica answer here would fail a successful
     -- assignment and trigger the BPP's cancel path.
-    mbExistingRide <- B.runInMasterDbAndRedis $ QRide.findByBPPRideId (Id req.bppRideId)
+    mbExistingRide <- withTimeAPI "oneShotAssign" "replayRideCheck" $ B.runInMasterDbAndRedis $ QRide.findByBPPRideId (Id req.bppRideId)
     case mbExistingRide of
       Just _ -> logInfo $ "One-shot assign: ride already exists for bppRideId " <> req.bppRideId <> ", idempotent replay ignored"
       Nothing -> do
-        result <- withTryCatch "oneShotProcessAssignment" $ processAssignment req
+        result <- withTryCatch "oneShotProcessAssignment" . withTimeAPI "oneShotAssign" "process" $ processAssignment req
         case result of
           Right _ -> pure ()
           Left err -> do
             -- A late failure after ride creation (e.g. a post-create side effect in
             -- assignRideUpdate threw) must not surface as a callback failure — the
             -- assignment is real, and an error answer would make the BPP cancel it.
-            mbRideAfter <- B.runInMasterDbAndRedis $ QRide.findByBPPRideId (Id req.bppRideId)
+            mbRideAfter <- withTimeAPI "oneShotAssign" "lateFailureRideCheck" $ B.runInMasterDbAndRedis $ QRide.findByBPPRideId (Id req.bppRideId)
             case mbRideAfter of
               Just _ -> logError $ "One-shot assign: late failure after ride creation for bppRideId " <> req.bppRideId <> ", treating as success: " <> show err
               Nothing -> throwM err
   -- Success must mean the ride actually exists (e.g. the waiting lock timed out
   -- without processing); otherwise answer an error so the BPP falls into its
   -- cancel-and-expire path instead of believing the callback was delivered.
-  finalRide <- B.runInMasterDbAndRedis $ QRide.findByBPPRideId (Id req.bppRideId)
+  finalRide <- withTimeAPI "oneShotAssign" "finalRideCheck" $ B.runInMasterDbAndRedis $ QRide.findByBPPRideId (Id req.bppRideId)
   when (isNothing finalRide) $
     throwError $ InternalError $ "One-shot assign not completed for bppRideId " <> req.bppRideId
   pure Success
@@ -168,19 +171,19 @@ oneShotAssignLockKey transactionId = "Customer:OneShotAssign:TxnId-" <> transact
 processAssignment :: OneShotAssignReq -> Flow ()
 processAssignment req = do
   now <- getCurrentTime
-  estimate <- QEstimate.findByBPPEstimateId (Id req.bppEstimateId) >>= fromMaybeM (EstimateDoesNotExist $ "bppEstimateId-" <> req.bppEstimateId)
-  searchRequest <- QSRLite.findByIdLite estimate.requestId >>= fromMaybeM (SearchRequestDoesNotExist estimate.requestId.getId)
-  person <- QPerson.findById searchRequest.riderId >>= fromMaybeM (PersonNotFound searchRequest.riderId.getId)
-  merchant <- CQM.findById searchRequest.merchantId >>= fromMaybeM (MerchantNotFound searchRequest.merchantId.getId)
+  estimate <- withTimeAPI "oneShotAssign" "lookup.estimate" $ QEstimate.findByBPPEstimateId (Id req.bppEstimateId) >>= fromMaybeM (EstimateDoesNotExist $ "bppEstimateId-" <> req.bppEstimateId)
+  searchRequest <- withTimeAPI "oneShotAssign" "lookup.searchRequest" $ QSRLite.findByIdLite estimate.requestId >>= fromMaybeM (SearchRequestDoesNotExist estimate.requestId.getId)
+  person <- withTimeAPI "oneShotAssign" "lookup.person" $ QPerson.findById searchRequest.riderId >>= fromMaybeM (PersonNotFound searchRequest.riderId.getId)
+  merchant <- withTimeAPI "oneShotAssign" "lookup.merchant" $ CQM.findById searchRequest.merchantId >>= fromMaybeM (MerchantNotFound searchRequest.merchantId.getId)
   -- One-shot skips init/on_confirm, where online (Stripe) payment parameters are
   -- exchanged, so it must not be used for online-payment merchants — failing here makes
   -- the BPP cancel and the customer's search expire instead of silently breaking payment.
   when merchant.onlinePayment $
     throwError $ InvalidRequest "One-shot assignment is not supported for online-payment merchants"
-  mbOldBooking <- mapM (\oldId -> QRideB.findByBPPBookingId (Id oldId) >>= fromMaybeM (BookingDoesNotExist $ "oldBppBookingId-" <> oldId)) req.oldBppBookingId
+  mbOldBooking <- withTimeAPI "oneShotAssign" "lookup.oldBooking" $ mapM (\oldId -> QRideB.findByBPPBookingId (Id oldId) >>= fromMaybeM (BookingDoesNotExist $ "oldBppBookingId-" <> oldId)) req.oldBppBookingId
   -- Resume-safe: a previous attempt may have crashed after booking creation; the BPP
   -- retry must continue from the ride step instead of failing on the duplicate guard.
-  mbExistingBooking <- QRideB.findByBPPBookingId (Id req.bppBookingId)
+  mbExistingBooking <- withTimeAPI "oneShotAssign" "lookup.existingBooking" $ QRideB.findByBPPBookingId (Id req.bppBookingId)
   booking <- case mbExistingBooking of
     Just existingBooking -> pure existingBooking
     Nothing -> do
@@ -203,7 +206,7 @@ processAssignment req = do
                   acquireInitLock (attemptsLeft - 1)
       withTimeAPI "oneShotAssign" "acquireInitLock" $ acquireInitLock 6
       creationResult <- withTimeAPI "oneShotAssign" "createBooking" . withTryCatch "oneShotBookingCreation" $ do
-        quote <- DOnSelect.buildSelectedQuote estimate (mkProviderInfo estimate) now searchRequest (mkQuoteInfo estimate)
+        quote <- withTimeAPI "oneShotAssign" "createBooking.buildQuote" $ DOnSelect.buildSelectedQuote estimate (mkProviderInfo estimate) now searchRequest (mkQuoteInfo estimate)
         -- @hemant: The BPP priced this ride without any BAP-side offer, so applying one here would
         -- make the customer's fare diverge from the driver's. Offers stay off for one-shot
         -- until the discount is carried in the round trip.
@@ -212,9 +215,10 @@ processAssignment req = do
         -- except that Driver's Cash Collection from custoemr would be less, handled in UI for International use case,
         -- which NY also can use in Future.
         -- let quote = quote' {DQuote.selectedOfferId = Nothing}
-        triggerQuoteEvent QuoteEventData {quote = quote, person = person, merchantId = searchRequest.merchantId}
-        QQuote.createMany [quote]
-        unless (null quoteFareBreakupItems) $ SFareBreakupInfo.upsertFareBreakupInfo quote.id.getId DFareBreakup.QUOTE quoteFareBreakupItems (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
+        withTimeAPI "oneShotAssign" "createBooking.quoteEvent" $ triggerQuoteEvent QuoteEventData {quote = quote, person = person, merchantId = searchRequest.merchantId}
+        -- not createMany: it swallows a failed write, and the booking below would then point at a quote that was never saved
+        withTimeAPI "oneShotAssign" "createBooking.insertQuote" $ QQuote.createQuote' (oneShotStepTimer True "createBooking.insertQuote") quote
+        unless (null quoteFareBreakupItems) . withTimeAPI "oneShotAssign" "createBooking.saveQuoteFareBreakup" $ SFareBreakupInfo.upsertFareBreakupInfoTimed (oneShotStepTimer True "createBooking.saveQuoteFareBreakup") quote.id.getId DFareBreakup.QUOTE quoteFareBreakupItems (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
         dConfirmRes <-
           SConfirm.confirm
             SConfirm.DConfirmReq
@@ -252,7 +256,7 @@ processAssignment req = do
   -- Fare breakup rows are on_init's job in the legacy relay. Runs on the resume path
   -- too; the underlying FareBreakupInfo upsert replaces rather than appends, so this
   -- is idempotent.
-  withTimeAPI "oneShotAssign" "createFareBreakup" $ DOnInit.createFareBreakup booking dFareBreakups
+  withTimeAPI "oneShotAssign" "createFareBreakup" $ DOnInit.createFareBreakup (oneShotStepTimer True "createFareBreakup") booking dFareBreakups
   withTimeAPI "oneShotAssign" "rideAssigned" $ DCommon.rideAssignedReqHandler (mkValidatedRideAssignedReq booking)
   logInfo $ "One-shot assign completed for booking " <> booking.id.getId <> ", bppRideId " <> req.bppRideId
   where
@@ -327,6 +331,7 @@ processAssignment req = do
                 isTierUpgrade = req.isTierUpgrade,
                 assignedServiceTierName = req.assignedServiceTierName,
                 betterDriverAbortRadiusMeters = req.betterDriverAbortRadiusMeters,
+                offeredAcUpgradeCharge = req.acUpgradeOffer,
                 driverCallIdentity = req.driverDetails.callIdentity
               },
           isDriverBirthDay = req.driverDetails.isDriverBirthDay,

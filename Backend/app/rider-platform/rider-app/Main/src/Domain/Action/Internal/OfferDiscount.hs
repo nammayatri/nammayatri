@@ -5,11 +5,13 @@ import qualified Data.Aeson as A
 import Data.OpenApi (ToSchema)
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.ServiceTierType as DVST
+import Domain.Types.TranslationKey (storedText)
+import Domain.Types.TranslationKeys (RiderTranslationKey (..))
 import EulerHS.Prelude hiding (id)
 import Kernel.Beam.Functions as B
 import Kernel.External.Maps.Types (LatLong)
 import qualified Kernel.External.Payment.Interface.Types as Fields
-import Kernel.External.Types (ServiceFlow)
+import Kernel.External.Types (Language, ServiceFlow)
 import Kernel.Storage.Esqueleto.Config (EsqDBReplicaFlow)
 import Kernel.Types.Common
 import Kernel.Types.Error
@@ -22,6 +24,7 @@ import Lib.Yudhishthira.Storage.Beam.BeamFlow
 import qualified SharedLogic.InternalAuth as SIA
 import qualified SharedLogic.Offer as SOffer
 import Storage.Beam.Payment ()
+import qualified Storage.CachedQueries.Translations as CQTranslations
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Ride as QRide
@@ -32,13 +35,18 @@ data OfferDiscountReq = OfferDiscountReq
     fareBreakups :: Maybe [FB.BreakupLine],
     serviceTier :: Maybe DVST.ServiceTierType,
     -- | Where the ride ended, or the drop it is moving to on an edit; the booking's drop when not sent. A fixed price holds only for a ride that ends at the drop it was booked to.
-    tripEndLocation :: Maybe LatLong
+    tripEndLocation :: Maybe LatLong,
+    -- | Asks also for the offer's fare split texts in this language, else English.
+    language :: Maybe Language,
+    -- | Finds the booking by its search instead: a swapped booking's new id reaches us later.
+    transactionId :: Maybe Text
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
 data OfferDiscountResp = OfferDiscountResp
   { discountAmount :: Maybe HighPrecMoney,
-    driverMessages :: Maybe A.Value
+    driverMessages :: Maybe A.Value,
+    fareSplitTexts :: Maybe OfferFareSplitTexts
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -59,7 +67,12 @@ getOfferDiscount ::
 getOfferDiscount apiKey bppBookingId req = do
   internalAPIKey <- asks (.internalAPIKey)
   SIA.checkInternalKey "offerDiscount" [internalAPIKey] apiKey
-  booking <- B.runInReplica $ QBooking.findByBPPBookingId (Id bppBookingId) >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId: " <> bppBookingId)
+  booking <- case req.transactionId of
+    Just transactionId -> QBooking.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "TransactionId: " <> transactionId)
+    Nothing -> B.runInReplica $ QBooking.findByBPPBookingId (Id bppBookingId) >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId: " <> bppBookingId)
+  fareSplitTexts <- case (req.language, booking.selectedOfferId) of
+    (Just language, Just offerId) -> Just <$> offerFareSplitTexts booking language offerId
+    _ -> pure Nothing
   let mbOfferBase = req.fareAmount <&> \fare -> maybe fare (\breakupLines -> if null breakupLines then fare else FB.discountableAmount fare breakupLines) (FB.withoutBoothLines (SL.edcCollectsParking booking.fareSettlementType) (.title) <$> req.fareBreakups)
   case (booking.selectedOfferId, mbOfferBase) of
     (Just offerId, Just offerBase) -> do
@@ -90,6 +103,24 @@ getOfferDiscount apiKey bppBookingId req = do
       pure $
         OfferDiscountResp
           { discountAmount = mbDiscount,
-            driverMessages = mbDriverMessages
+            driverMessages = mbDriverMessages,
+            fareSplitTexts
           }
-    _ -> pure $ OfferDiscountResp {discountAmount = Nothing, driverMessages = Nothing}
+    _ -> pure $ OfferDiscountResp {discountAmount = Nothing, driverMessages = Nothing, fareSplitTexts}
+
+data OfferFareSplitTexts = OfferFareSplitTexts
+  { title :: Maybe Text,
+    subtitle :: Maybe Text,
+    customerLabel :: Maybe Text,
+    discountLabel :: Maybe Text
+  }
+  deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+offerFareSplitTexts :: (CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> Language -> Text -> m OfferFareSplitTexts
+offerFareSplitTexts booking language offerId = do
+  let textOf key = storedText <$> CQTranslations.findTextByKey booking.merchantOperatingCityId (Just language) (key offerId)
+  title <- textOf Offer_FareSplitTitle
+  subtitle <- textOf Offer_FareSplitSubtitle
+  customerLabel <- textOf Offer_FareSplitCustomerLabel
+  discountLabel <- textOf Offer_FareSplitDiscountLabel
+  pure OfferFareSplitTexts {..}

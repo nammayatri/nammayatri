@@ -5,7 +5,6 @@ import Data.List (nubBy)
 import qualified Domain.Types.Extra.MerchantPaymentMethod as DMPM
 import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationMapping as DLM
-import Domain.Types.MerchantOperatingCity (MerchantOperatingCity)
 import Domain.Types.Person (Person)
 import qualified Domain.Types.RiderPreferredOption as DRPO
 import Domain.Types.SearchRequest
@@ -116,34 +115,6 @@ updateDisability (Id searchRequestId) disability = do
   updateOneWithKV
     [Se.Set BeamSR.disabilityTag disability]
     [Se.Is BeamSR.id (Se.Eq searchRequestId)]
-
--- | A rider's shared-route searches (a seat on a corporate shuttle run each) whose start time falls in the window.
-findAllSharedRouteByRiderIdInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> UTCTime -> UTCTime -> m [SearchRequest]
-findAllSharedRouteByRiderIdInWindow (Id personId) from to =
-  findAllWithKV
-    [ Se.And
-        [ Se.Is BeamSR.riderId $ Se.Eq personId,
-          Se.Is BeamSR.riderPreferredOption $ Se.Eq (Just DRPO.SharedRoute),
-          Se.Is BeamSR.startTime $ Se.GreaterThanOrEq from,
-          Se.Is BeamSR.startTime $ Se.LessThan to
-        ]
-    ]
-
--- | A city's shared-route searches whose start time falls in the window: the seats of one shuttle session. The city is
--- not a KV secondary key, so this reads Postgres: a search written a moment ago is missing and one changed a moment ago
--- is as it was, until the drainer writes them (SharedLogic.CorporateShuttle.Trips re-reads each by id, and reads the
--- seats a request has just written by their ids).
-findAllSharedRouteByCityInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id MerchantOperatingCity -> UTCTime -> UTCTime -> m [SearchRequest]
-findAllSharedRouteByCityInWindow (Id cityId) from to =
-  findAllWithKVAndConditionalDB
-    [ Se.And
-        [ Se.Is BeamSR.merchantOperatingCityId $ Se.Eq (Just cityId),
-          Se.Is BeamSR.riderPreferredOption $ Se.Eq (Just DRPO.SharedRoute),
-          Se.Is BeamSR.startTime $ Se.GreaterThanOrEq from,
-          Se.Is BeamSR.startTime $ Se.LessThan to
-        ]
-    ]
-    Nothing
 
 findAllById :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [Text] -> m [SearchRequest]
 findAllById srids = findAllWithKV [Se.Is BeamSR.id $ Se.In srids]

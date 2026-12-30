@@ -156,6 +156,40 @@ data CustomerOffersListReq = CustomerOffersListReq {mobileNumber :: Kernel.Prelu
 instance Kernel.Types.HideSecrets.HideSecrets CustomerOffersListReq where
   hideSecrets = Kernel.Prelude.identity
 
+data LoginLimitInfo = LoginLimitInfo
+  { kind :: LoginLimitKind,
+    used :: Kernel.Prelude.Int,
+    maxAllowed :: Kernel.Prelude.Int,
+    blocked :: Kernel.Prelude.Bool,
+    resetsAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
+    periodType :: LoginLimitPeriod,
+    periodValue :: Kernel.Prelude.Int
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data LoginLimitKind
+  = PHONE_LIMIT_1
+  | PHONE_LIMIT_2
+  | OTP_REQUEST_LIMIT
+  | OTP_VERIFY_LIMIT
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data LoginLimitPeriod
+  = PER_SECOND
+  | PER_MINUTE
+  | PER_HOUR
+  | PER_DAY
+  | PER_MONTH
+  | PER_YEAR
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data LoginLimitStatusRes = LoginLimitStatusRes {limits :: [LoginLimitInfo]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 newtype UpdatePaymentModeReq = UpdatePaymentModeReq {paymentMode :: Domain.Types.PaymentMode.PaymentMode}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -221,6 +255,10 @@ type PostCustomerEnsureExists = "ensureExists" :> ReqBody '[JSON] CustomerEnsure
 
 type PostCustomerBulkApplyOffer = "bulkApplyOffer" :> ReqBody '[JSON] BulkApplyCustomerOfferReq :> Post '[JSON] [BulkApplyCustomerOfferRes]
 
+type GetCustomerLoginLimit = Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "loginLimit" :> Get '[JSON] LoginLimitStatusRes
+
+type PostCustomerLoginLimitReset = Capture "customerId" (Kernel.Types.Id.Id Dashboard.Common.Customer) :> "loginLimit" :> "reset" :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
 data CustomerUserActionType
   = GET_CUSTOMER_LIST
   | DELETE_CUSTOMER_DELETE
@@ -236,6 +274,8 @@ data CustomerUserActionType
   | POST_CUSTOMER_APPLY_OFFER
   | POST_CUSTOMER_ENSURE_EXISTS
   | POST_CUSTOMER_BULK_APPLY_OFFER
+  | GET_CUSTOMER_LOGIN_LIMIT
+  | POST_CUSTOMER_LOGIN_LIMIT_RESET
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

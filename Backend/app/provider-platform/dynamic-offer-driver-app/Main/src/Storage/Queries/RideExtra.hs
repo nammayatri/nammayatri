@@ -616,6 +616,16 @@ updateDestinationArrival rideId now = do
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
+-- | The ride's AC flag, set when the driver accepts an AC upgrade and cleared when the upgrade is dropped.
+updateIsAirConditioned :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Maybe Bool -> m ()
+updateIsAirConditioned rideId isAirConditioned = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.isAirConditioned isAirConditioned,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
 updateHasStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> Maybe Bool -> m ()
 updateHasStops rideId hasStops = do
   now <- getCurrentTime

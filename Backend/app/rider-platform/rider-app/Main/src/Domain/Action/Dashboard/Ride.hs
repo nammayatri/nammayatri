@@ -550,6 +550,7 @@ rideInfo merchantId mbLanguage reqRideId = do
         customerId = Just (cast booking.riderId),
         paymentStatus = Just ride.paymentStatus,
         cardInfo = (\card -> Common.RideCardDetails {cardBrand = card.cardBrand, cardType = card.cardType, cardLastFourDigits = card.cardLastFourDigits}) <$> mbCardInfo,
+        bppRideId = Just ride.bppRideId.getId,
         isDashboardRequest = booking.isDashboardRequest,
         dashboardAgentId = booking.dashboardAgentId,
         dashboardAgentName = dashboardAgentName

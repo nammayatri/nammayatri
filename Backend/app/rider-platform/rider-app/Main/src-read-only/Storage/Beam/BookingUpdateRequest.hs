@@ -13,7 +13,8 @@ import qualified Kernel.Types.Common
 import Tools.Beam.UtilsTH
 
 data BookingUpdateRequestT f = BookingUpdateRequestT
-  { bookingId :: B.C f Kernel.Prelude.Text,
+  { acUpgradeCharge :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney),
+    bookingId :: B.C f Kernel.Prelude.Text,
     bppStatus :: B.C f (Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestBppStatus),
     changeType :: B.C f (Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestChangeType),
     createdAt :: B.C f Kernel.Prelude.UTCTime,

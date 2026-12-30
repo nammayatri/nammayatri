@@ -74,7 +74,10 @@ handleErrorV2 req messageId action = do
 
 parseEventV2 :: (MonadFlow m, CacheFlow m r) => Text -> Text -> Maybe BaseUrl -> Spec.Order -> m DOnUpdate.OnUpdateReq
 parseEventV2 transactionId messageId bppUri order = do
+  let eventCode = order.orderFulfillments >>= listToMaybe >>= (.fulfillmentState) >>= (.fulfillmentStateDescriptor) >>= (.descriptorCode)
   case order.orderStatus of
+    -- An AC upgrade answers on the same statuses as an edit, with its own event code.
+    Just status | status `elem` ["SOFT_UPDATE", "CONFIRM_UPDATE"] && eventCode == Just (show Enums.AC_UPGRADE) -> parseAcUpgradeUpdate (status == "CONFIRM_UPDATE") order messageId
     Just "SOFT_UPDATE" -> do
       editDestinationReq <- parseEditDestinationSoftUpdate transactionId order messageId
       return editDestinationReq
@@ -294,6 +297,27 @@ parseEditDestinationSoftUpdate transactionId order messageId = do
           fareBreakups,
           fare = Utils.decimalValueToPrice currency fare,
           ..
+        }
+
+-- | The provider's fare preview for an AC upgrade, or its confirmation once the driver accepted: the fare, its lines
+-- (the AC fee among them) and the fee (AC_UPGRADE_CHARGE). The message id is the rider's booking update request id.
+parseAcUpgradeUpdate :: (MonadFlow m) => Bool -> Spec.Order -> Text -> m DOnUpdate.OnUpdateReq
+parseAcUpgradeUpdate isConfirmed order messageId = do
+  fareBreakups' <- order.orderQuote >>= (.quotationBreakup) & fromMaybeM (InvalidRequest "Quote breakup is not present in AC upgrade update.")
+  fare :: DecimalValue.DecimalValue <- order.orderQuote >>= (.quotationPrice) >>= (.priceValue) >>= DecimalValue.valueFromString & fromMaybeM (InvalidRequest "quote.price.value is not present in AC upgrade update.")
+  currency :: Currency <- order.orderQuote >>= (.quotationPrice) >>= (.priceCurrency) >>= (readMaybe . T.unpack) & fromMaybeM (InvalidRequest "quote.price.currency is not present in AC upgrade update.")
+  acUpgradeCharge :: HighPrecMoney <- Utils.getTag Tag.AC_UPGRADE_CHARGE order.orderTags >>= readMaybe . T.unpack & fromMaybeM (InvalidRequest "ac_upgrade_charge tag is not present in AC upgrade update.")
+  now <- getCurrentTime
+  let validTill = Utils.addDurationToUTCTime now <$> (order.orderQuote >>= (.quotationTtl) >>= Utils.parseISO8601Duration)
+  return $
+    DOnUpdate.OUAcUpgradeUpdateReq
+      DOnUpdate.AcUpgradeUpdateReq
+        { bookingUpdateRequestId = Id messageId,
+          isConfirmed,
+          fare = Utils.decimalValueToPrice currency fare,
+          acUpgradeCharge,
+          fareBreakups = mapMaybe Common.mkDFareBreakup fareBreakups',
+          validTill
         }
 
 parseEditDestinationConfirmUpdate :: (MonadFlow m, CacheFlow m r) => Text -> Spec.Order -> Text -> m DOnUpdate.OnUpdateReq

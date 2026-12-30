@@ -35,7 +35,9 @@ import qualified Domain.Types.VehicleVariant as DVeh
 import EulerHS.Types (EulerClient, client)
 import qualified Kernel.External.Maps.Types as Maps
 import Kernel.External.Slack.Types
+import qualified Kernel.External.Types as KET
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Error (ExternalAPICallError (..))
@@ -404,7 +406,9 @@ data OneShotAssignReq = OneShotAssignReq
     assignedServiceTierName :: Maybe Text,
     billingCategory :: SLT.BillingCategory,
     oldBppBookingId :: Maybe Text,
-    betterDriverAbortRadiusMeters :: Maybe Meters
+    betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | The fee the rider may pay to ask this driver for AC; Nothing when AC can't be asked for.
+    acUpgradeOffer :: Maybe HighPrecMoney
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -539,13 +543,17 @@ data OfferDiscountReq = OfferDiscountReq
     fareBreakups :: Maybe [FB.BreakupLine],
     serviceTier :: Maybe DVST.ServiceTierType,
     -- | Where the ride ended, or the drop it is moving to on an edit: a fixed price holds only for a ride that ends at the drop it was booked to.
-    tripEndLocation :: Maybe Maps.LatLong
+    tripEndLocation :: Maybe Maps.LatLong,
+    -- | With these, also the offer's fare split texts in that language; the booking is then found by its search.
+    language :: Maybe KET.Language,
+    transactionId :: Maybe Text
   }
   deriving (Generic, Show, ToJSON, FromJSON)
 
 data OfferDiscountResp = OfferDiscountResp
   { discountAmount :: Maybe HighPrecMoney,
-    driverMessages :: Maybe A.Value
+    driverMessages :: Maybe A.Value,
+    fareSplitTexts :: Maybe OfferFareSplitTexts
   }
   deriving (Generic, ToJSON, FromJSON)
 
@@ -612,7 +620,9 @@ refreshOfferDiscountWithTerms mbTripEndLocation booking currentDiscount mbNewSer
             { fareAmount = Just (FC.fareSum (withoutPaymentCharge newFareParams) Nothing),
               fareBreakups = Just (breakupLines newFareParams),
               serviceTier = if serviceTierChanged then mbNewServiceTier else Nothing,
-              tripEndLocation = mbTripEndLocation
+              tripEndLocation = mbTripEndLocation,
+              language = Nothing,
+              transactionId = Nothing
             }
     result <- withTryCatch "refreshOfferDiscount" $ getOfferDiscount appBackendBapInternal.apiKey appBackendBapInternal.url booking.id.getId reqBody
     case result of
@@ -621,10 +631,43 @@ refreshOfferDiscountWithTerms mbTripEndLocation booking currentDiscount mbNewSer
         logError $ "Error refreshing offer discount for booking " <> booking.id.getId <> ", keeping current discount: " <> show err
         pure (discountOnly currentDiscount)
   where
-    discountOnly amount = OfferDiscountResp {discountAmount = amount, driverMessages = Nothing}
+    discountOnly amount = OfferDiscountResp {discountAmount = amount, driverMessages = Nothing, fareSplitTexts = Nothing}
     serviceTierChanged = maybe False (/= booking.vehicleServiceTier) mbNewServiceTier
     withoutPaymentCharge fp = fp {DFP.paymentProcessingFee = Nothing, DFP.paymentProcessingFeeTax = Nothing}
     breakupLines = FC.mkFareParamsBreakups True identity FB.BreakupLine . withoutPaymentCharge
+
+data OfferFareSplitTexts = OfferFareSplitTexts
+  { title :: Maybe Text,
+    subtitle :: Maybe Text,
+    customerLabel :: Maybe Text,
+    discountLabel :: Maybe Text
+  }
+  deriving (Generic, Show, ToJSON, FromJSON)
+
+-- | The offer's fare split texts in the driver's language, cached for 5 minutes as the ride screen polls; Nothing if the rider side fails.
+getOfferFareSplitTexts ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    CacheFlow m r,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasField "appBackendBapInternal" r AppBackendBapInternal,
+    HasRequestId r
+  ) =>
+  DRB.Booking ->
+  KET.Language ->
+  m (Maybe OfferFareSplitTexts)
+getOfferFareSplitTexts booking language = do
+  let cacheKey = "OfferFareSplitTexts:" <> booking.id.getId <> ":" <> show language
+  Redis.safeGet cacheKey >>= \case
+    Just texts -> pure (Just texts)
+    Nothing -> do
+      appBackendBapInternal <- asks (.appBackendBapInternal)
+      let textsOnly = OfferDiscountReq {fareAmount = Nothing, fareBreakups = Nothing, serviceTier = Nothing, tripEndLocation = Nothing, language = Just language, transactionId = Just booking.transactionId}
+      result <- withTryCatch "getOfferFareSplitTexts" $ getOfferDiscount appBackendBapInternal.apiKey appBackendBapInternal.url booking.id.getId textsOnly
+      case (.fareSplitTexts) <$> result of
+        Right (Just texts) -> Redis.setExp cacheKey texts 300 >> pure (Just texts)
+        Right Nothing -> pure Nothing
+        Left err -> logWarning ("Offer fare split texts left out for booking " <> booking.id.getId <> ": " <> show err) >> pure Nothing
 
 -- FRFS Trip Manifest (proxy to rider-app only - needs FRFS ticket tables)
 

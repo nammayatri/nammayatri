@@ -1,5 +1,6 @@
 module Main (main) where
 
+import qualified AcUpgradeTests
 import qualified CampaignAutoAssignHoursTests
 import qualified ClientFeaturesTests
 import qualified CollectPaymentTests
@@ -21,4 +22,4 @@ import qualified WalletLedgerGroupingTests
 import Prelude
 
 main :: IO ()
-main = defaultMain $ testGroup "driver-app" [NavigationIssueTests.tests, NavigationRouteChecksTests.tests, NavigationTilesTests.tests, RideEditChargeTests.tests, ServedTiersLockTests.tests, ClientFeaturesTests.tests, StopChangeTests.tests, MgMetricsTimeWindowTests.tests, CollectPaymentTests.tests, UniqueFieldsTests.tests, GstBreakdownTests.tests, WalletLedgerGroupingTests.tests, OnlineHoursTests.tests, FinanceAccountConfigRulesTests.tests, EmergencyContactAddedTests.tests, CampaignAutoAssignHoursTests.tests, SearchlessFareTests.tests]
+main = defaultMain $ testGroup "driver-app" [NavigationIssueTests.tests, NavigationRouteChecksTests.tests, NavigationTilesTests.tests, RideEditChargeTests.tests, ServedTiersLockTests.tests, ClientFeaturesTests.tests, StopChangeTests.tests, MgMetricsTimeWindowTests.tests, CollectPaymentTests.tests, UniqueFieldsTests.tests, GstBreakdownTests.tests, WalletLedgerGroupingTests.tests, OnlineHoursTests.tests, FinanceAccountConfigRulesTests.tests, EmergencyContactAddedTests.tests, CampaignAutoAssignHoursTests.tests, AcUpgradeTests.tests, SearchlessFareTests.tests]

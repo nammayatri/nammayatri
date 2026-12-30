@@ -38,7 +38,8 @@ findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)
 findByTicketBookingIdTicketNumber ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking ->
-  (Kernel.Prelude.Text -> m (Maybe Domain.Types.FRFSTicket.FRFSTicket))
+  Kernel.Prelude.Text ->
+  m (Maybe Domain.Types.FRFSTicket.FRFSTicket)
 findByTicketBookingIdTicketNumber frfsTicketBookingId ticketNumber = do
   findOneWithKV
     [ Se.And
@@ -53,7 +54,10 @@ findOneByTicketNumber ticketNumber = do findOneWithKV [Se.Is Beam.ticketNumber $
 udpateQrDataAndValidTill ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> (Kernel.Prelude.Text -> m ())))
+  Kernel.Prelude.UTCTime ->
+  Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking ->
+  Kernel.Prelude.Text ->
+  m ()
 udpateQrDataAndValidTill qrData validTill frfsTicketBookingId ticketNumber = do
   _now <- getCurrentTime
   updateWithKV
@@ -67,7 +71,8 @@ udpateQrDataAndValidTill qrData validTill frfsTicketBookingId ticketNumber = do
 updateAllStatusByBookingId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.FRFSTicketStatus.FRFSTicketStatus ->
-  (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> m ())
+  Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking ->
+  m ()
 updateAllStatusByBookingId status frfsTicketBookingId = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.And [Se.Is Beam.frfsTicketBookingId $ Se.Eq (Kernel.Types.Id.getId frfsTicketBookingId)]]
@@ -75,7 +80,10 @@ updateAllStatusByBookingId status frfsTicketBookingId = do
 updateRefreshTicketQRByTBookingIdAndTicketNumber ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Text ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> (Kernel.Prelude.Text -> m ())))
+  Kernel.Prelude.Maybe Kernel.Prelude.UTCTime ->
+  Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking ->
+  Kernel.Prelude.Text ->
+  m ()
 updateRefreshTicketQRByTBookingIdAndTicketNumber qrData qrRefreshAt frfsTicketBookingId ticketNumber = do
   _now <- getCurrentTime
   updateWithKV
@@ -88,7 +96,10 @@ updateRefreshTicketQRByTBookingIdAndTicketNumber qrData qrRefreshAt frfsTicketBo
 updateStatusByTBookingIdAndTicketNumber ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.FRFSTicketStatus.FRFSTicketStatus ->
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> (Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking -> (Kernel.Prelude.Text -> m ())))
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Domain.Types.FRFSTicketBooking.FRFSTicketBooking ->
+  Kernel.Prelude.Text ->
+  m ()
 updateStatusByTBookingIdAndTicketNumber status scannedByVehicleNumber frfsTicketBookingId ticketNumber = do
   _now <- getCurrentTime
   updateWithKV

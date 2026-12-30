@@ -1474,6 +1474,15 @@ mkTierUpgradeTagGroupV2 isTierUpgrade mbAssignedTierType mbAssignedTierName
         Tags.ASSIGNED_SERVICE_TIER_NAME ~=? mbAssignedTierName
       ]
 
+-- | The rider may ask this driver to turn the AC on, for this fee.
+mkAcUpgradeTagGroupV2 :: Maybe HighPrecMoney -> Maybe [Spec.TagGroup]
+mkAcUpgradeTagGroupV2 mbCharge =
+  mbCharge >>= \charge ->
+    Tags.buildTagGroups
+      [ Tags.AC_UPGRADE_AVAILABLE ~= show True,
+        Tags.AC_UPGRADE_CHARGE ~= show charge
+      ]
+
 mkBetterDriverAbortRadiusTagGroupV2 :: Maybe Meters -> Maybe [Spec.TagGroup]
 mkBetterDriverAbortRadiusTagGroupV2 mbAbortRadius =
   mbAbortRadius >>= \radius ->

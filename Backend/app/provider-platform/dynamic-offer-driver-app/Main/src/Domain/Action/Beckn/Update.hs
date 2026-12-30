@@ -74,6 +74,7 @@ import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import Lib.LocationUpdates (editDestinationSnapEntityIdSuffix)
 import Lib.LocationUpdates.Internal
 import qualified Lib.Types.SpecialLocation as SL
+import qualified SharedLogic.AcUpgradeFlow as AcUpgradeFlow
 import SharedLogic.CallBAP
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.ClientFeatures as SClientFeatures
@@ -123,6 +124,7 @@ data DUpdateReq
   | UUpdateStopsReq UpdateStopsReq
   | UChangeServiceTierReq ChangeServiceTierReq
   | UAddBaggageReq AddBaggageReq
+  | UAcUpgradeReq AcUpgradeFlow.AcUpgradeReq
 
 data PaymentCompletedReq = PaymentCompletedReq
   { bookingId :: Id DBooking.Booking,
@@ -187,6 +189,7 @@ getBookingId (UEditStopReq req) = req.bookingId
 getBookingId (UUpdateStopsReq req) = req.bookingId
 getBookingId (UChangeServiceTierReq req) = req.bookingId
 getBookingId (UAddBaggageReq req) = req.bookingId
+getBookingId (UAcUpgradeReq req) = req.bookingId
 
 data PaymentStatus = PAID | NOT_PAID
 
@@ -361,6 +364,7 @@ handler (UAddBaggageReq AddBaggageReq {..}) = do
             addOnCharges = origFareParams.addOnCharges,
             negotiatedFareDelta = origFareParams.negotiatedFareDelta,
             rideEditCharge = origFareParams.rideEditCharge,
+            acUpgradeCharge = origFareParams.acUpgradeCharge,
             nightShiftCharge = origFareParams.nightShiftCharge,
             customerCancellationDues = origFareParams.customerCancellationDues,
             customerCancellationDuesTaxBreakup = (FC.fareTaxesOf origFareParams).cancellationFee,
@@ -395,6 +399,7 @@ handler (UAddBaggageReq AddBaggageReq {..}) = do
 
   -- Send on_update to BAP so BAP mirrors the new luggage count + fare + breakup on its booking row
   sendAddBaggageUpdateToBAP booking numberOfLuggages newEstimatedFare newFareParams
+handler (UAcUpgradeReq req) = AcUpgradeFlow.requestAcUpgrade req
 handler (UEditLocationReq EditLocationReq {..}) = do
   when (isNothing origin' && isNothing destination') $
     throwError PickupOrDropLocationNotFound
@@ -575,6 +580,8 @@ handler (UEditLocationReq EditLocationReq {..}) = do
             mbExcessLuggageHalfUnits <- SPL.findExcessLuggageHalfUnits booking.merchantOperatingCityId booking.vehicleServiceTier booking.numberOfCheckInBags booking.numberOfCabinBags
             -- Worked out afresh on every edit against the accepted distance, so it replaces any earlier edit's charge.
             rideEditCharge <- SRideEditCharge.getRideEditCharge booking mbRide (if isJust mbStopChange then DBUR.STOPS else DBUR.DESTINATION) estimatedDistance
+            -- A slab AC fee follows the new distance left; a flat one stays as agreed.
+            acUpgradeCharge <- AcUpgradeFlow.acUpgradeChargeForEdit booking estimatedDistance
             fareParameters <-
               FC.calculateFareParameters
                 CalculateFareParametersParams
@@ -599,6 +606,7 @@ handler (UEditLocationReq EditLocationReq {..}) = do
                     addOnCharges = booking.fareParams.addOnCharges,
                     negotiatedFareDelta = booking.fareParams.negotiatedFareDelta,
                     rideEditCharge,
+                    acUpgradeCharge,
                     customerExtraFee = booking.fareParams.customerExtraFee,
                     negativeFareAdjustment = booking.fareParams.negativeFareAdjustment,
                     nightShiftCharge = booking.fareParams.nightShiftCharge,

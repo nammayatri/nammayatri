@@ -174,8 +174,8 @@ getInvoiceList (mbPersonId, _) mbInvoiceType mbLimit mbOffset mbReferenceId = do
 -- | The fare items an invoice can show, in invoice order, as (fare breakup tag, title).
 --   The app invoice and the dashboard invoice both use this list, so they show the same lines.
 --   The caller passes in the titles that depend on the booking.
-invoiceBreakupItems :: Text -> Text -> Text -> [(Text, Text)]
-invoiceBreakupItems govtChargesLabel rideEditChargeLabel fareRoundOffLabel =
+invoiceBreakupItems :: Text -> Text -> Text -> Text -> [(Text, Text)]
+invoiceBreakupItems govtChargesLabel rideEditChargeLabel acUpgradeChargeLabel fareRoundOffLabel =
   [ ("BASE_FARE", "Base Fare"),
     ("CUSTOMER_SELECTED_FARE", "Customer Selected Fare"),
     ("DEAD_KILOMETER_FARE", "Dead Kilometer Fare"),
@@ -205,7 +205,8 @@ invoiceBreakupItems govtChargesLabel rideEditChargeLabel fareRoundOffLabel =
     ("RETURN_FEE", "Return Fee"),
     ("BOOTH_CHARGE", "Booth Charge"),
     ("SCHEDULING_CHARGE", "Scheduling Charge"),
-    (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel)
+    (show Enums.RIDE_EDIT_CHARGE, rideEditChargeLabel),
+    (show Enums.AC_UPGRADE_CHARGE, acUpgradeChargeLabel)
   ]
     <> taxBreakupItems govtChargesLabel
     <> [(show Enums.FARE_ROUND_OFF, fareRoundOffLabel)]
@@ -232,10 +233,11 @@ invoiceFareLines :: DM.Merchant -> Maybe Language -> CHB.Booking -> [(Text, Text
 invoiceFareLines merchant mbLanguage booking fareAmounts = do
   govtChargesLabel <- govtChargesTitle merchant booking
   rideEditChargeLabel <- rideEditChargeTitle mbLanguage booking
+  acUpgradeChargeLabel <- acUpgradeChargeTitle mbLanguage booking
   fareRoundOffLabel <- fareRoundOffTitle mbLanguage booking
   let itemLines =
         [ (title, price)
-          | (tag, title) <- invoiceBreakupItems govtChargesLabel rideEditChargeLabel fareRoundOffLabel,
+          | (tag, title) <- invoiceBreakupItems govtChargesLabel rideEditChargeLabel acUpgradeChargeLabel fareRoundOffLabel,
             Just price <- [snd <$> Kernel.Prelude.find ((== tag) . fst) fareAmounts]
         ]
       gateFeeLines =
@@ -258,6 +260,11 @@ govtChargesTitle merchant booking = do
 --   (English when the city has no row for it, or the booking carries no city).
 rideEditChargeTitle :: Maybe Language -> CHB.Booking -> Flow Text
 rideEditChargeTitle = fareLineTitle FareBreakup_Title_RideEditCharge "Ride Edit Charge"
+
+-- | Invoice title of the fee an AC upgrade adds to the fare, in the rider's language
+--   (English when the city has no row for it, or the booking carries no city).
+acUpgradeChargeTitle :: Maybe Language -> CHB.Booking -> Flow Text
+acUpgradeChargeTitle = fareLineTitle FareBreakup_Title_AcUpgradeCharge "AC Charge"
 
 fareRoundOffTitle :: Maybe Language -> CHB.Booking -> Flow Text
 fareRoundOffTitle = fareLineTitle FareBreakup_Title_FareRoundOff "Round Off"

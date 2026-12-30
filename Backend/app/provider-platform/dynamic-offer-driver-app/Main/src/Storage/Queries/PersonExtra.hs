@@ -78,10 +78,10 @@ updateAcceptedPolicies (Id personId) acceptedPolicies = do
     [Se.Is BeamP.id (Se.Eq personId)]
 
 getDriversByIdIn :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Person] -> m [Person]
-getDriversByIdIn personIds = findAllWithKV [Se.Is BeamP.id $ Se.In $ getId <$> personIds]
+getDriversByIdIn = getDriversByIdInBatch
 
--- | Same rows as 'getDriversByIdIn', but Redis is read once and Postgres is queried only for
--- the persons with no row in Redis. id is the primary key, so a person found in Redis is complete.
+-- | Redis is read once and Postgres is queried only for the persons with no row in Redis.
+-- id is the primary key, so a person found in Redis is complete.
 getDriversByIdInBatch :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Person] -> m [Person]
 getDriversByIdInBatch personIds =
   if null personIds

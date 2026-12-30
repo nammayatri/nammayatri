@@ -26,7 +26,9 @@ createMany = traverse_ create
 findByCategoryVehicleAndCity ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.FRFSQuoteCategoryType.FRFSQuoteCategoryType ->
-  (BecknV2.FRFS.Enums.VehicleCategory -> (Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity -> m (Maybe Domain.Types.FRFSTicketCategoryMetadataConfig.FRFSTicketCategoryMetadataConfig)))
+  BecknV2.FRFS.Enums.VehicleCategory ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m (Maybe Domain.Types.FRFSTicketCategoryMetadataConfig.FRFSTicketCategoryMetadataConfig)
 findByCategoryVehicleAndCity category vehicleCategory merchantOperatingCityId = do
   findOneWithKV
     [ Se.And

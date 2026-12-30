@@ -153,6 +153,8 @@ Ride:
     sosId: Maybe (Id Sos)
     isTierUpgrade: Maybe Bool
     assignedServiceTierName: Maybe Text
+    acUpgradeOffer: Maybe HighPrecMoney # the fee the rider may pay to ask this driver for AC; set at assignment when the city allows it
+    acUpgradeCharge: Maybe HighPrecMoney # the AC fee on the fare, once the driver accepted
     enableOtpLessRide: Maybe Bool
     rideTags: Maybe [Text]
     driverCallIdentity: Maybe Text
@@ -198,6 +200,8 @@ Ride:
     tipAmount: numeric(30,2) # numeric
     collectedFare: numeric(30,2) # numeric
     collectedFareDiscount: numeric(30,2) # numeric
+    acUpgradeOffer: numeric(30,2) # numeric
+    acUpgradeCharge: numeric(30,2) # numeric
     rideTags: "text[]"
     cancellationChargesOnCancel: double precision # numeric
     cancellationFeeIfCancelled: double precision # numeric
@@ -431,6 +435,10 @@ Ride:
     updateSosId:
       kvFunction: updateOneWithKV
       params: [sosId]
+      where: id
+    updateAcUpgradeById:
+      kvFunction: updateOneWithKV
+      params: [acUpgradeOffer, acUpgradeCharge]
       where: id
 
   excludedDefaultQueries:

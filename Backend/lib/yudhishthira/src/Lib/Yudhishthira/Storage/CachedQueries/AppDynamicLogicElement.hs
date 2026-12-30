@@ -4,6 +4,7 @@ module Lib.Yudhishthira.Storage.CachedQueries.AppDynamicLogicElement where
 
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Hedis
+import qualified Kernel.Storage.InMem as IM
 import Kernel.Utils.Common (CacheConfig (..))
 import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as BeamFlow
 import qualified Lib.Yudhishthira.Storage.Queries.AppDynamicLogicElement as Queries
@@ -28,12 +29,18 @@ findByDomain domain = do
 findByDomainAndVersion ::
   (BeamFlow.BeamFlow m r) =>
   (Lib.Yudhishthira.Types.LogicDomain -> Kernel.Prelude.Int -> m ([Lib.Yudhishthira.Types.AppDynamicLogicElement.AppDynamicLogicElement]))
-findByDomainAndVersion domain version = do
-  Hedis.withCrossAppRedis (Hedis.safeGet $ domainAndVersionCacheKey domain version)
-    >>= ( \case
-            Just a -> if null a then fetchAndCase else pure a
-            Nothing -> fetchAndCase
-        )
+findByDomainAndVersion domain version =
+  -- A (domain, version) rule set is immutable: every dashboard update writes a new version
+  -- (latest + 1), it never edits an existing one. The list is large (the dynamic pricing rules
+  -- are >100KB of JSON) and callers ask for it once per service tier, so without this each
+  -- search fetched and decoded it from Redis on every tier. The short TTL only bounds how
+  -- long an empty result (version not written yet) can be remembered.
+  IM.withInMemCache ["AppDynamicLogicElement", show domain, show version] 60 $ do
+    Hedis.withCrossAppRedis (Hedis.safeGet $ domainAndVersionCacheKey domain version)
+      >>= ( \case
+              Just a -> if null a then fetchAndCase else pure a
+              Nothing -> fetchAndCase
+          )
   where
     fetchAndCase =
       ( \dataToBeCached -> do

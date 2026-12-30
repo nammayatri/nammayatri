@@ -278,6 +278,7 @@ seatDetails seat ride =
       isTierUpgrade = False,
       assignedServiceTierName = Nothing,
       betterDriverAbortRadiusMeters = Nothing,
+      offeredAcUpgradeCharge = Nothing,
       driverCallIdentity = ride.driverCallIdentity
     }
 

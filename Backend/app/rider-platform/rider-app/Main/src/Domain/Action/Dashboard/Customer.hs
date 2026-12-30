@@ -16,6 +16,8 @@ module Domain.Action.Dashboard.Customer
   ( deleteCustomerDelete,
     postCustomerBlock,
     postCustomerUnblock,
+    getCustomerLoginLimit,
+    postCustomerLoginLimitReset,
     getCustomerList,
     getCustomerInfo,
     getCustomerCancellationDuesDetails,
@@ -52,7 +54,7 @@ import qualified Domain.Types.MerchantConfig as Fields
 import qualified Domain.Types.Person as DP
 import Environment
 import Kernel.Beam.Functions
-import Kernel.External.Encryption (decrypt, getDbHash)
+import Kernel.External.Encryption (EncryptedHashed (..), decrypt, getDbHash)
 import Kernel.External.Types (Language)
 import Kernel.Prelude
 import Kernel.Storage.Hedis (withCrossAppRedis)
@@ -60,11 +62,13 @@ import Kernel.Types.APISuccess
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Error
 import Kernel.Types.Id
+import qualified Kernel.Types.SlidingWindowCounters as SWT
 import Kernel.Utils.Common
 import qualified Kernel.Utils.SlidingWindowCounters as SWC
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified Lib.Yudhishthira.Tools.Utils as LYTU
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified LoginLimit.Counters as LoginLimit
 import qualified Safety.Domain.Types.SafetySettings as Fields
 import qualified Safety.Storage.Queries.SafetySettingsExtra as Lib
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
@@ -418,3 +422,65 @@ mkCustomerOfferEntity SOffer.OfferRespAPIEntity {..} =
       amountSaved = amountSaved,
       postOfferAmount = postOfferAmount
     }
+
+findCustomerForLoginLimit :: ShortId DM.Merchant -> Context.City -> Id Common.Customer -> Flow (DP.Person, [(CommonC.LoginLimitKind, Text, SWT.SlidingWindowOptions, Int)])
+findCustomerForLoginLimit merchantShortId opCity customerId = do
+  merchant <- QM.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
+  merchantOpCity <- CQMOC.findByMerchantIdAndCity merchant.id opCity >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-Id-" <> merchant.id.getId <> "-city-" <> show opCity)
+  let personId = cast @Common.Customer @DP.Person customerId
+  customer <- runInReplica $ QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  unless (merchant.id == customer.merchantId && customer.merchantOperatingCityId == merchantOpCity.id) $ throwError (PersonDoesNotExist personId.getId)
+  merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = customer.merchantOperatingCityId.getId}) Nothing
+  let phoneLimits = case (.hash) <$> customer.mobileNumber >>= LoginLimit.phoneHashText of
+        Nothing -> []
+        Just phoneHash ->
+          [ (kind, SMC.mkPhoneAuthCounterKey windowTag phoneHash, window, threshold)
+            | Just merchantConfig <- [listToMaybe merchantConfigs],
+              (kind, windowTag, Just window, Just threshold) <-
+                [ (CommonC.PHONE_LIMIT_1, "W1", merchantConfig.authPhoneNumberCountWindow1, merchantConfig.authPhoneNumberCountThreshold1),
+                  (CommonC.PHONE_LIMIT_2, "W2", merchantConfig.authPhoneNumberCountWindow2, merchantConfig.authPhoneNumberCountThreshold2)
+                ]
+          ]
+  pure (customer, phoneLimits)
+
+getCustomerLoginLimit :: ShortId DM.Merchant -> Context.City -> Id Common.Customer -> Flow CommonC.LoginLimitStatusRes
+getCustomerLoginLimit merchantShortId opCity customerId = do
+  (customer, phoneLimits) <- findCustomerForLoginLimit merchantShortId opCity customerId
+  options <- asks (.apiRateLimitOptions)
+  phoneUsage <- forM phoneLimits $ \(kind, key, window, threshold) ->
+    mkLoginLimitInfo kind <$> LoginLimit.readPhoneLimit key window threshold
+  requestUsage <- LoginLimit.readOtpLimit (Registration.authHitsCountKey customer) options
+  verifyUsage <- LoginLimit.readOtpLimit (Registration.verifyHitsCountKey customer.id) options
+  pure $
+    CommonC.LoginLimitStatusRes
+      { limits = phoneUsage <> [mkLoginLimitInfo CommonC.OTP_REQUEST_LIMIT requestUsage, mkLoginLimitInfo CommonC.OTP_VERIFY_LIMIT verifyUsage]
+      }
+
+postCustomerLoginLimitReset :: ShortId DM.Merchant -> Context.City -> Id Common.Customer -> Flow APISuccess
+postCustomerLoginLimitReset merchantShortId opCity customerId = do
+  (customer, phoneLimits) <- findCustomerForLoginLimit merchantShortId opCity customerId
+  forM_ phoneLimits $ \(_, key, window, _) -> LoginLimit.resetPhoneLimit key window
+  LoginLimit.resetOtpLimit (Registration.authHitsCountKey customer)
+  LoginLimit.resetOtpLimit (Registration.verifyHitsCountKey customer.id)
+  logTagInfo "dashboard -> resetCustomerLoginLimit : " customer.id.getId
+  pure Success
+
+mkLoginLimitInfo :: CommonC.LoginLimitKind -> LoginLimit.LimitUsage -> CommonC.LoginLimitInfo
+mkLoginLimitInfo kind usage =
+  CommonC.LoginLimitInfo
+    { kind = kind,
+      used = usage.used,
+      maxAllowed = usage.maxAllowed,
+      blocked = usage.blocked,
+      resetsAt = usage.resetsAt,
+      periodType = maybe CommonC.PER_SECOND castLoginLimitPeriod usage.periodType,
+      periodValue = usage.periodValue
+    }
+
+castLoginLimitPeriod :: SWT.PeriodType -> CommonC.LoginLimitPeriod
+castLoginLimitPeriod = \case
+  SWT.Minutes -> CommonC.PER_MINUTE
+  SWT.Hours -> CommonC.PER_HOUR
+  SWT.Days -> CommonC.PER_DAY
+  SWT.Months -> CommonC.PER_MONTH
+  SWT.Years -> CommonC.PER_YEAR

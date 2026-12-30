@@ -29,22 +29,36 @@ findAllByBookingId bookingId = do findAllWithKV [Se.And [Se.Is Beam.bookingId $ 
 findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m (Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequest)
 findById id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
+updateAcUpgradeChargeById ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  m ()
+updateAcUpgradeChargeById acUpgradeCharge id = do
+  _now <- getCurrentTime
+  updateOneWithKV [Se.Set Beam.acUpgradeCharge acUpgradeCharge, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateBppStatusById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.BookingUpdateRequestBppStatus ->
-  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  m ()
 updateBppStatusById bppStatus id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.bppStatus bppStatus, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateDiscountAmountById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
-  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
-updateDiscountAmountById discountAmount id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.discountAmount discountAmount, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  m ()
+updateDiscountAmountById discountAmount id = do
+  _now <- getCurrentTime
+  updateOneWithKV [Se.Set Beam.discountAmount discountAmount, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateErrorObjById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Domain.Types.BookingUpdateRequest.ErrorObj ->
-  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  m ()
 updateErrorObjById errorObj id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -57,7 +71,14 @@ updateErrorObjById errorObj id = do
 updateMultipleById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters ->
-  (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney -> (Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Prelude.Maybe Kernel.Prelude.Double -> (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())))))))
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters ->
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMeters ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Double ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Double ->
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  m ()
 updateMultipleById travelledDistance estimatedDistance estimatedFare discountAmount totalDistance currentPointLat currentPointLon id = do
   _now <- getCurrentTime
   updateOneWithKV
@@ -75,10 +96,11 @@ updateMultipleById travelledDistance estimatedDistance estimatedFare discountAmo
 updateStatusById ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.BookingUpdateRequest.BookingUpdateRequestStatus ->
-  (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+  Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest ->
+  m ()
 updateStatusById status id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.status status, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-updateValidTillById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> (Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ())
+updateValidTillById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.UTCTime -> Kernel.Types.Id.Id Domain.Types.BookingUpdateRequest.BookingUpdateRequest -> m ()
 updateValidTillById validTill id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.validTill validTill, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 findByPrimaryKey ::
@@ -91,7 +113,8 @@ updateByPrimaryKey :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Type
 updateByPrimaryKey (Domain.Types.BookingUpdateRequest.BookingUpdateRequest {..}) = do
   _now <- getCurrentTime
   updateWithKV
-    [ Se.Set Beam.bookingId (Kernel.Types.Id.getId bookingId),
+    [ Se.Set Beam.acUpgradeCharge acUpgradeCharge,
+      Se.Set Beam.bookingId (Kernel.Types.Id.getId bookingId),
       Se.Set Beam.bppStatus bppStatus,
       Se.Set Beam.changeType changeType,
       Se.Set Beam.currentPointLat currentPointLat,
@@ -119,7 +142,8 @@ instance FromTType' Beam.BookingUpdateRequest Domain.Types.BookingUpdateRequest.
     pure $
       Just
         Domain.Types.BookingUpdateRequest.BookingUpdateRequest
-          { bookingId = Kernel.Types.Id.Id bookingId,
+          { acUpgradeCharge = acUpgradeCharge,
+            bookingId = Kernel.Types.Id.Id bookingId,
             bppStatus = bppStatus,
             changeType = changeType,
             createdAt = createdAt,
@@ -145,7 +169,8 @@ instance FromTType' Beam.BookingUpdateRequest Domain.Types.BookingUpdateRequest.
 instance ToTType' Beam.BookingUpdateRequest Domain.Types.BookingUpdateRequest.BookingUpdateRequest where
   toTType' (Domain.Types.BookingUpdateRequest.BookingUpdateRequest {..}) = do
     Beam.BookingUpdateRequestT
-      { Beam.bookingId = Kernel.Types.Id.getId bookingId,
+      { Beam.acUpgradeCharge = acUpgradeCharge,
+        Beam.bookingId = Kernel.Types.Id.getId bookingId,
         Beam.bppStatus = bppStatus,
         Beam.changeType = changeType,
         Beam.createdAt = createdAt,

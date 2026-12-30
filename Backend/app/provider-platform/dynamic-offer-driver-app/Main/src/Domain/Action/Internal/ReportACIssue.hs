@@ -22,6 +22,7 @@ import Kernel.Types.APISuccess
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Yudhishthira.Types as LYT
+import qualified SharedLogic.AcUpgrade as AcUpgrade
 import qualified SharedLogic.BehaviourManagement.RecordOffence as RecordOffence
 import SharedLogic.BehaviourManagement.RideFacts (mkRideFacts)
 import SharedLogic.DriverOnboarding
@@ -45,6 +46,10 @@ reportACIssue rideId apiKey = do
   -- '1' when support falls back here after reportIssue already counted the complaint.
   fork "RF record offence" $ RecordOffence.recordOffence LYT.AC_RESTRICTION_BEHAVIOR (mkRideFacts ride booking.vehicleServiceTier)
 
-  cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId ride.merchantOperatingCityId Nothing
-  incrementDriverAcUsageRestrictionCount cityVehicleServiceTiers ride.merchantOperatingCityId ride.driverId
+  -- An AC complaint on a non-AC ride (the rider didn't pay for AC) doesn't count against the driver's AC score
+  -- where riders can ask for AC; elsewhere the complaint counts as it always did.
+  notAcRide <- if ride.isAirConditioned == Just False then AcUpgrade.acUpgradeEnabledFor ride.merchantOperatingCityId booking.vehicleServiceTier else pure False
+  unless notAcRide $ do
+    cityVehicleServiceTiers <- CQVST.findAllByMerchantOpCityId ride.merchantOperatingCityId Nothing
+    incrementDriverAcUsageRestrictionCount cityVehicleServiceTiers ride.merchantOperatingCityId ride.driverId
   return Success

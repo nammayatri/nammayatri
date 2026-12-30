@@ -84,13 +84,10 @@ updateIdleTime (Id driverId) = do
     [Se.Is BeamDS.driverId (Se.Eq driverId)]
 
 findAllByDriverIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Driver] -> m [DriverStats]
-findAllByDriverIds person = findAllWithKV [Se.Is BeamDS.driverId $ Se.In (getId <$> (person <&> (.id)))]
+findAllByDriverIds person = findAllByDriverIdListInBatch (person <&> (.id))
 
 findAllByDriverIdList :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Driver] -> m [DriverStats]
-findAllByDriverIdList driverIds =
-  if null driverIds
-    then pure []
-    else findAllWithKV [Se.Is BeamDS.driverId $ Se.In (getId <$> driverIds)]
+findAllByDriverIdList = findAllByDriverIdListInBatch
 
 -- | Sum of online_duration (seconds) for the given drivers. Postgres only, so seconds still in Redis are not included.
 -- Nothing is a query failure. Just 0 is a successful sum, including an empty driver list.
@@ -121,8 +118,8 @@ sumOnlineDurationSeconds driverIds =
           logTagError "DriverStats" $ "sumOnlineDurationSeconds failed: " <> show err
           pure Nothing
 
--- | Same rows as 'findAllByDriverIdList', but Redis is read once and Postgres is queried only for
--- the drivers with no stats row in Redis. driverId is the primary key, so a driver found in Redis is complete.
+-- | Redis is read once and Postgres is queried only for the drivers with no stats row in Redis.
+-- driverId is the primary key, so a driver found in Redis is complete.
 findAllByDriverIdListInBatch :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Driver] -> m [DriverStats]
 findAllByDriverIdListInBatch driverIds =
   if null driverIds
