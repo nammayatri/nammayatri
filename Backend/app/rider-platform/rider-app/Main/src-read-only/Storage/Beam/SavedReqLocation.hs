@@ -3,6 +3,7 @@
 
 module Storage.Beam.SavedReqLocation where
 
+import qualified BecknV2.FRFS.Enums
 import qualified Database.Beam as B
 import Domain.Types.Common ()
 import qualified Domain.Types.SavedReqLocation
@@ -38,6 +39,7 @@ data SavedReqLocationT f = SavedReqLocationT
     preferredServiceTierType :: B.C f (Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType),
     recurrenceRuleDays :: B.C f (Kernel.Prelude.Maybe [Kernel.Prelude.Int]),
     reminderScheduleVersion :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    reminderServiceTiers :: B.C f (Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType]),
     reminderTime :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     reminderWindowMins :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     riderGeoHash :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

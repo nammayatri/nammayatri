@@ -53,9 +53,10 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn, createJobInWithCheck)
+import SharedLogic.FavouriteBusCard (sortUniqueTiers, tiersFromStored, tiersToStored)
 import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, cardWindowSeconds, defaultWindowMins, endCard)
 import SharedLogic.FavouriteBusLive.Store (modifyLiveRider, removeLiveRider, withLock)
-import SharedLogic.FavouriteBusLive.Types (LiveRider (..), startLockKey)
+import SharedLogic.FavouriteBusLive.Types (LiveRider (..), startLockKey, withServiceTiers)
 import SharedLogic.FavouriteBusSchedule (isInWindow, mkScheduleKey, nextStartTime)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.JobScheduler (FavouriteBusCardStartJobData (..), RiderJobType (FavouriteBusCardStart))
@@ -187,6 +188,8 @@ createFavouriteBus riderId req = do
     when (windowMins > maxWindowMinsOf riderConfig) $
       throwError $ InvalidRequest $ "reminderWindowMins must be at most " <> show (maxWindowMinsOf riderConfig)
   let tag = favouriteBusTag req.routeCode
+      -- Any real bus type is kept, even one the route does not list today.
+      tiers = sortUniqueTiers (fromMaybe [] req.serviceTiers)
       once = req.notifyOnce == Just True
   now <- getCurrentTime
   let inWindow = isInWindow (secondsToNominalDiffTime riderConfig.timeDiffFromUtc) now req.reminderTime (fromMaybe defaultWindowMins req.reminderWindowMins) once (sort (nub req.weekDays))
@@ -200,6 +203,8 @@ createFavouriteBus riderId req = do
   case filter ((== Just SavedReqLocation.BUS_ROUTE) . (.kind)) existing of
     (row : _) -> do
       let days = sort (nub req.weekDays)
+          -- An edit without the field keeps the saved choice; an empty list clears it.
+          newTiers = maybe (tiersFromStored row.reminderServiceTiers) sortUniqueTiers req.serviceTiers
           oldKey = mkScheduleKey <$> row.reminderTime <*> row.recurrenceRuleDays <*> row.fromStopCode
           stopChanged = row.fromStopCode /= Just req.fromStopCode
           running = maybe False (\startedAt -> diffUTCTime now startedAt < fromIntegral (cardWindowSeconds row)) row.activityStartedAt
@@ -222,7 +227,12 @@ createFavouriteBus riderId req = do
         scheduleStartJob now person row.id once req.reminderTime days req.fromStopCode version
       when restartCard $ scheduleStartNowJob person row.id req.reminderTime days req.fromStopCode version
       when startNow $ scheduleStartNowJob person row.id req.reminderTime days req.fromStopCode version
-      QSavedReqLocation.updateFavouriteBusDetails row.id req.fromStopCode lat lon req.reminderTime days req.reminderWindowMins once onceDate version now
+      QSavedReqLocation.updateFavouriteBusDetails row.id req.fromStopCode lat lon req.reminderTime days req.reminderWindowMins once onceDate (tiersToStored newTiers) version now
+      -- A running card picks up a tier change on its next tick. Re-read: it may have started since the row was loaded.
+      when (not stopChanged && tiersFromStored row.reminderServiceTiers /= newTiers) $
+        QSavedReqLocation.findById row.id >>= flip whenJust \current ->
+          whenJust ((,,) <$> current.routeCode <*> current.liveShard <*> current.activityStartedAt) $ \(routeCode, shard, startedAt) ->
+            void $ modifyLiveRider integratedBPPConfig.id routeCode shard row.id (\rider -> if rider.startedAt == startedAt then withServiceTiers newTiers rider else rider)
       whenJust (if isNothing row.riderGeoHash then req.riderGeoHash else Nothing) $ \geoHash ->
         QSavedReqLocation.updateRiderGeoHash row.id geoHash now
       when (running && not stopChanged && row.reminderWindowMins /= req.reminderWindowMins) $
@@ -276,7 +286,8 @@ createFavouriteBus riderId req = do
             reminderWindowMins = req.reminderWindowMins,
             notifyOnce = Just once,
             notifyOnceDate = if once then onceStart (sort (nub req.weekDays)) else Nothing,
-            liveShard = Nothing
+            liveShard = Nothing,
+            reminderServiceTiers = tiersToStored tiers
           }
   return APISuccess.Success
   where
@@ -295,7 +306,7 @@ getFavouriteBuses riderId = do
       rc <- row.routeCode
       sc <- row.fromStopCode
       rt <- row.reminderTime
-      pure FavouriteBusAPIEntity {routeCode = rc, fromStopCode = sc, reminderTime = rt, weekDays = fromMaybe [] row.recurrenceRuleDays, riderGeoHash = row.riderGeoHash, reminderWindowMins = fromMaybe defaultWindowMins row.reminderWindowMins, notifyOnce = row.notifyOnce == Just True, notifyOnceDate = row.notifyOnceDate}
+      pure FavouriteBusAPIEntity {routeCode = rc, fromStopCode = sc, reminderTime = rt, weekDays = fromMaybe [] row.recurrenceRuleDays, riderGeoHash = row.riderGeoHash, reminderWindowMins = fromMaybe defaultWindowMins row.reminderWindowMins, notifyOnce = row.notifyOnce == Just True, notifyOnceDate = row.notifyOnceDate, serviceTiers = tiersFromStored row.reminderServiceTiers}
 
 validateToken :: MonadFlow m => Text -> m ()
 validateToken token =

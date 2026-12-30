@@ -2,6 +2,7 @@
 
 module API.Types.UI.FavouriteBus where
 
+import qualified BecknV2.FRFS.Enums
 import Data.OpenApi (ToSchema)
 import qualified Data.Text
 import EulerHS.Prelude hiding (id)
@@ -16,6 +17,7 @@ data CreateFavouriteBusReq = CreateFavouriteBusReq
     reminderWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     riderGeoHash :: Kernel.Prelude.Maybe Data.Text.Text,
     routeCode :: Data.Text.Text,
+    serviceTiers :: Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType],
     weekDays :: [Kernel.Prelude.Int]
   }
   deriving stock (Generic)
@@ -29,6 +31,7 @@ data FavouriteBusAPIEntity = FavouriteBusAPIEntity
     reminderWindowMins :: Kernel.Prelude.Int,
     riderGeoHash :: Kernel.Prelude.Maybe Data.Text.Text,
     routeCode :: Data.Text.Text,
+    serviceTiers :: [BecknV2.FRFS.Enums.ServiceTierType],
     weekDays :: [Kernel.Prelude.Int]
   }
   deriving stock (Generic)
