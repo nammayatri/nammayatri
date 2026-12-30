@@ -5,10 +5,11 @@
 module SearchlessFareTests (tests) where
 
 import qualified Data.Aeson as A
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Time (UTCTime, addUTCTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import "dynamic-offer-driver-app" Domain.Action.UI.FareCalculator (CalculateFareReq (..), RouteLookup (..), SearchlessInputs (..), candidateTripCategories, noSearchlessInputs, routeLookup, trafficFreeDuration)
+import "dynamic-offer-driver-app" Domain.Action.UI.FareCalculator (CalculateFareReq (..), RouteLookup (..), SearchlessInputs (..), candidateTripCategories, noSearchlessInputs, priceLikeSearchAsked, routeLookup, trafficFreeDuration, withFetchedRoute)
 import qualified "beckn-spec" Domain.Types as DTC
 import "dynamic-offer-driver-app" Domain.Types.Common (ServiceTierType (..))
 import "dynamic-offer-driver-app" Domain.Types.FareAdjustment (FareAdjustment (..), FareAdjustmentMode (..), FareAdjustmentStatus (..))
@@ -20,7 +21,7 @@ import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 import Prelude hiding (id)
 
 tests :: TestTree
-tests = testGroup "searchless fare" [spikeTests, trafficFreeTests, negativeScaleTests, requestTests, routeLookupTests, categoryTests]
+tests = testGroup "searchless fare" [spikeTests, trafficFreeTests, negativeScaleTests, requestTests, routeLookupTests, fetchedRouteTests, categoryTests]
 
 spikeTests :: TestTree
 spikeTests =
@@ -123,22 +124,27 @@ adj adjustmentId mode status validFrom validTill =
       updatedAt = now
     }
 
--- | The internal calculateFare request: callers that predate mbWithRoute must still parse,
+-- | The internal calculateFare request: callers that predate mbPriceLikeSearch must still parse,
 -- and get no route lookup; ride recomputes keep pricing unversioned and without spikes.
 requestTests :: TestTree
 requestTests =
   testGroup
     "calculateFare request"
-    [ testCase "a request without mbWithRoute parses, with no route lookup asked" $
-        fmap (.mbWithRoute) (A.decode body :: Maybe CalculateFareReq) @?= Just Nothing,
-      testCase "mbWithRoute true is read" $
-        fmap (.mbWithRoute) (A.decode bodyWithRoute :: Maybe CalculateFareReq) @?= Just (Just True),
+    [ testCase "a request without mbPriceLikeSearch parses, as not opted in" $
+        fmap (priceLikeSearchAsked . (.mbPriceLikeSearch)) (A.decode body :: Maybe CalculateFareReq) @?= Just False,
+      testCase "only true opts in: absent and false are priced as before" $
+        map priceLikeSearchAsked [Nothing, Just False, Just True] @?= [False, False, True],
+      testCase "mbPriceLikeSearch false is read as not opted in" $
+        fmap (.mbPriceLikeSearch) (A.decode bodyNotOptedIn :: Maybe CalculateFareReq) @?= Just (Just False),
+      testCase "mbPriceLikeSearch true is read" $
+        fmap (.mbPriceLikeSearch) (A.decode bodyPriceLikeSearch :: Maybe CalculateFareReq) @?= Just (Just True),
       testCase "ride recomputes carry no pricing-logic version, no spikes, no traffic-free duration" $
         (noSearchlessInputs.mbPricingLogicVersion, fmap length noSearchlessInputs.mbSpikePins, noSearchlessInputs.mbStaticDuration) @?= (Nothing, Nothing, Nothing)
     ]
   where
     body = "{\"pickupLatLong\":{\"lat\":12.97,\"lon\":77.59},\"dropLatLong\":{\"lat\":12.99,\"lon\":77.62},\"mbDistance\":4458,\"mbDuration\":535,\"mbTripCategory\":null}"
-    bodyWithRoute = "{\"pickupLatLong\":{\"lat\":12.97,\"lon\":77.59},\"dropLatLong\":null,\"mbDistance\":null,\"mbDuration\":null,\"mbTripCategory\":null,\"mbWithRoute\":true}"
+    bodyNotOptedIn = "{\"pickupLatLong\":{\"lat\":12.97,\"lon\":77.59},\"dropLatLong\":null,\"mbDistance\":null,\"mbDuration\":null,\"mbTripCategory\":null,\"mbPriceLikeSearch\":false}"
+    bodyPriceLikeSearch = "{\"pickupLatLong\":{\"lat\":12.97,\"lon\":77.59},\"dropLatLong\":null,\"mbDistance\":null,\"mbDuration\":null,\"mbTripCategory\":null,\"mbPriceLikeSearch\":true}"
 
 -- | When calculateFare calls the maps provider.
 routeLookupTests :: TestTree
@@ -156,7 +162,28 @@ routeLookupTests =
       testCase "nothing sent: required" $
         routeLookup True Nothing Nothing False @?= RouteLookupRequired,
       testCase "no drop: no lookup, whatever was asked" $
-        map (\(d, t, w) -> routeLookup False d t w) [(dist, dur, True), (Nothing, Nothing, False), (Nothing, Nothing, True)] @?= replicate 3 NoRouteLookup
+        map (\(d, t, w) -> routeLookup False d t w) [(dist, dur, True), (Nothing, Nothing, False), (Nothing, Nothing, True)] @?= replicate 3 NoRouteLookup,
+      testCase "not opted in: the maps call happens exactly when it did before the branch" $
+        [routeLookup hasDrop d t False | (hasDrop, d, t) <- allCases] @?= [beforeBranch hasDrop d t | (hasDrop, d, t) <- allCases]
+    ]
+  where
+    dist = Just (Meters 4458)
+    dur = Just (Seconds 535)
+    allCases = [(hasDrop, d, t) | hasDrop <- [False, True], d <- [Nothing, dist], t <- [Nothing, dur]]
+    -- the rule as it stood on the base commit: look up only with a drop and something missing
+    beforeBranch hasDrop d t = if hasDrop && not (isJust d && isJust t) then RouteLookupRequired else NoRouteLookup
+
+-- | Merging what the caller sent with a fetched route.
+fetchedRouteTests :: TestTree
+fetchedRouteTests =
+  testGroup
+    "fetched route"
+    [ testCase "no lookup: the caller's distance and duration, no route" $
+        withFetchedRoute dist dur (Nothing :: Maybe (Maybe Meters, Maybe Seconds, Maybe ())) @?= (dist, dur, Nothing),
+      testCase "fetched: the caller's distance and duration still win, the route is kept" $
+        withFetchedRoute dist dur (Just (Just (Meters 9000), Just (Seconds 900), Just ())) @?= (dist, dur, Just ()),
+      testCase "fetched: what the caller left out comes from the route" $
+        withFetchedRoute Nothing Nothing (Just (Just (Meters 9000), Just (Seconds 900), Just ())) @?= (Just (Meters 9000), Just (Seconds 900), Just ())
     ]
   where
     dist = Just (Meters 4458)
@@ -176,5 +203,6 @@ categoryTests =
         candidateTripCategories Nothing True False (Just "Mysore")
           @?= [DTC.InterCity DTC.OneWayOnDemandStaticOffer (Just "Mysore"), DTC.InterCity DTC.OneWayRideOtp (Just "Mysore"), DTC.InterCity DTC.OneWayOnDemandDynamicOffer (Just "Mysore")],
       testCase "cross-city: three cross-city sub-variants" $
-        length (candidateTripCategories Nothing True True (Just "Mysore")) @?= 3
+        candidateTripCategories Nothing True True (Just "Mysore")
+          @?= [DTC.CrossCity DTC.OneWayOnDemandStaticOffer (Just "Mysore"), DTC.CrossCity DTC.OneWayRideOtp (Just "Mysore"), DTC.CrossCity DTC.OneWayOnDemandDynamicOffer (Just "Mysore")]
     ]

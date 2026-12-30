@@ -22,8 +22,9 @@ postFareCalculationCalculateFare merchantShortId opCity Common.FareCalculationRe
   merchantOperatingCity <-
     CQMOC.findByMerchantIdAndCity merchant.id opCity
       >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchant-ShortId-" <> merchantShortId.getShortId <> "-city-" <> show opCity)
+  -- False: not priced like a search, so exactly as before (no spikes, version or ATC)
   UI.FareResponse {estimatedFares} <-
-    FC.runFareCalculation merchant merchantOperatingCity pickupLatLong dropLatLong distance duration tripCategory True
+    FC.runFareCalculation merchant merchantOperatingCity pickupLatLong dropLatLong distance duration tripCategory False
   pure Common.FareCalculationRes {fares = map toCommonEstimate estimatedFares}
 
 toCommonEstimate :: UI.EstimateApi -> Common.FareCalculationEstimate
