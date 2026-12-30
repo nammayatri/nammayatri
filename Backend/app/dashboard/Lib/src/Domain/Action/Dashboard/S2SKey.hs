@@ -1,10 +1,11 @@
--- | Admin surface (DASHBOARD_ADMIN) to manage S2S callers: create a client, generate / rotate /
--- revoke keys, set IPs. Raw key returned once; only its hash is stored; every mutation is audited.
+-- | Manage S2S callers: create a client, generate / rotate / revoke keys, set IPs (SUPER_ADMIN), and let a
+-- person list and rotate their own keys. Raw key returned once; only its hash is stored; every mutation is audited.
 module Domain.Action.Dashboard.S2SKey where
 
 import Data.List (nub)
 import Domain.Action.Dashboard.Person (assertMayManagePerson, mayManageMerchantSubset, policyMerchants)
 import qualified Domain.Types.Capability as DC
+import qualified Domain.Types.DashboardActionType as DashAuth
 import qualified Domain.Types.MerchantAccess as DMA
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Role as DRole
@@ -12,6 +13,7 @@ import qualified Domain.Types.S2sApiKey as DS2SK
 import qualified Domain.Types.S2sClient as DS2SC
 import Kernel.External.Encryption (getDbHash)
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.APISuccess (APISuccess (Success))
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -21,8 +23,10 @@ import qualified Storage.Queries.MerchantAccess as QAccess
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.S2sApiKey as QS2SApiKey
 import qualified Storage.Queries.S2sClient as QS2SClient
+import qualified Tools.Auth.ApiAuth as ApiAuth
 import Tools.Auth.Capability (isSuperAdmin)
 import Tools.Auth.Dashboard
+import qualified Tools.Auth.Verify as Verify
 import Tools.Error
 import Utils.Common.RateLimit (parseIpEntry)
 
@@ -175,6 +179,20 @@ loadManagedClient tokenInfo clientId = do
 guardSuperAdmin :: BeamFlow m r => TokenInfo -> m ()
 guardSuperAdmin tokenInfo = unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
 
+-- | SUPER_ADMIN for anyone they may manage, else the person themself with access to the given endpoint.
+-- Returns the person's S2S client, if any, and whether the caller acts on themself.
+authorizeKeyAccess :: (BeamFlow m r, Redis.HedisFlow m r, HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]) => DashAuth.DashboardActionType -> TokenInfo -> Id DP.Person -> m (Maybe DS2SC.S2sClient, Bool)
+authorizeKeyAccess ownerEndpoint tokenInfo personId = do
+  superAdmin <- isSuperAdmin tokenInfo.personId
+  if superAdmin
+    then unless (personId == tokenInfo.personId) $ do
+      person <- QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+      assertMayManagePerson tokenInfo person
+    else do
+      unless (personId == tokenInfo.personId) $ throwError AccessDenied
+      void $ Verify.verifyAccessLevel (ApiAuth.showUserActionType ownerEndpoint) tokenInfo.personId
+  (,not superAdmin) <$> QS2SClient.findByPersonId personId
+
 --------------------------------------------------------------------- handlers
 
 createS2sClient :: (BeamFlow m r) => TokenInfo -> CreateS2sClientReq -> m CreateS2sClientRes
@@ -213,20 +231,24 @@ generateKey tokenInfo clientId req = do
 
 -- | Issue a new key, then put a grace expiry on the client's other currently
 -- live keys so the caller can move over without downtime before they die.
-rotateKey :: (BeamFlow m r, EncFlow m r) => TokenInfo -> Id DS2SC.S2sClient -> RotateKeyReq -> m GenerateKeyRes
-rotateKey tokenInfo clientId req = do
-  guardSuperAdmin tokenInfo
-  void $ loadManagedClient tokenInfo clientId
+rotateKey :: (BeamFlow m r, EncFlow m r, Redis.HedisFlow m r, HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]) => TokenInfo -> Id DP.Person -> RotateKeyReq -> m GenerateKeyRes
+rotateKey tokenInfo personId req = do
+  (mbClient, asOwner) <- authorizeKeyAccess DashAuth.DASHBOARD_S2S_KEY_SELF_ROTATE tokenInfo personId
+  client <- maybe (throwError $ InvalidRequest "No S2S client for this person") pure mbClient
+  -- A disabled client is switched off by an admin; its own account must not mint itself a way back.
+  when (asOwner && not client.enabled) $
+    throwError (InvalidRequest "S2S client is disabled")
   let graceDays = fromMaybe defaultGraceDays req.graceDays
   unless (graceDays >= 0 && graceDays <= maxGraceDays) $
     throwError (InvalidRequest $ "graceDays must be between 0 and " <> show maxGraceDays)
-  (keyId, rawKey) <- issueKey clientId req.label Nothing
+  (keyId, rawKey) <- issueKey client.id req.label Nothing
   now <- getCurrentTime
   let expiry = addUTCTime (fromIntegral (graceDays * 86400) :: NominalDiffTime) now
   -- One conditional update puts the grace expiry on the client's other live keys, excluding the one
   -- just issued; the "other keys" condition is enforced by the query, not by call order.
-  QS2SApiKey.setGraceExpiryForOtherLiveKeys clientId keyId expiry
-  audit tokenInfo "S2S_KEY_ROTATE" keyId.getId (Just $ "grace " <> show graceDays <> "d")
+  QS2SApiKey.setGraceExpiryForOtherLiveKeys client.id keyId expiry
+  let auditAction = if asOwner then "S2S_KEY_SELF_ROTATE" else "S2S_KEY_ROTATE"
+  audit tokenInfo auditAction keyId.getId (Just $ "grace " <> show graceDays <> "d")
   pure GenerateKeyRes {keyId, apiKey = rawKey}
 
 revokeKey :: BeamFlow m r => TokenInfo -> Id DS2SK.S2sApiKey -> m APISuccess
@@ -278,33 +300,34 @@ listClients tokenInfo = do
             -- included), applied in batch, so the list and the mutate endpoints can't disagree.
             mayManage c = mayManageMerchantSubset callerMerchants (policyMerchants (accessOf c.personId) (homeOf c.personId))
         pure $ filter mayManage clients
-  pure $ ListClientsRes $ map toEntity visible
-  where
-    toEntity c =
-      S2sClientAPIEntity
-        { clientId = c.id,
-          personId = c.personId,
-          name = c.name,
-          clientType = c.clientType,
-          allowedIps = c.allowedIps,
-          enabled = c.enabled
-        }
+  pure $ ListClientsRes $ map toClientEntity visible
 
-listKeys :: BeamFlow m r => TokenInfo -> Id DS2SC.S2sClient -> m ListKeysRes
-listKeys tokenInfo clientId = do
-  guardSuperAdmin tokenInfo
-  void $ loadManagedClient tokenInfo clientId
-  ks <- QS2SApiKey.findAllByClientId clientId
-  pure $ ListKeysRes $ map toEntity ks
-  where
-    toEntity k =
-      S2sKeyAPIEntity
-        { keyId = k.id,
-          label = k.label,
-          enabled = k.enabled,
-          expiresAt = k.expiresAt,
-          createdAt = k.createdAt
-        }
+listKeys :: (BeamFlow m r, Redis.HedisFlow m r, HasFlowEnv m r '["passwordExpiryDays" ::: Maybe Int]) => TokenInfo -> Id DP.Person -> m ListKeysRes
+listKeys tokenInfo personId = do
+  (mbClient, _) <- authorizeKeyAccess DashAuth.DASHBOARD_S2S_KEY_SELF_LIST tokenInfo personId
+  ks <- maybe (pure []) (QS2SApiKey.findAllByClientId . (.id)) mbClient
+  pure $ ListKeysRes $ map toKeyEntity ks
+
+toClientEntity :: DS2SC.S2sClient -> S2sClientAPIEntity
+toClientEntity c =
+  S2sClientAPIEntity
+    { clientId = c.id,
+      personId = c.personId,
+      name = c.name,
+      clientType = c.clientType,
+      allowedIps = c.allowedIps,
+      enabled = c.enabled
+    }
+
+toKeyEntity :: DS2SK.S2sApiKey -> S2sKeyAPIEntity
+toKeyEntity k =
+  S2sKeyAPIEntity
+    { keyId = k.id,
+      label = k.label,
+      enabled = k.enabled,
+      expiresAt = k.expiresAt,
+      createdAt = k.createdAt
+    }
 
 issueKey :: (BeamFlow m r, EncFlow m r) => Id DS2SC.S2sClient -> Text -> Maybe UTCTime -> m (Id DS2SK.S2sApiKey, Text)
 issueKey clientId label expiresAt = do

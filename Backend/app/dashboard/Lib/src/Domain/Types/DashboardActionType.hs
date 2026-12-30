@@ -37,6 +37,8 @@ data DashboardActionType
   | DASHBOARD_USER_BULK_CREATE
   | DASHBOARD_USER_PT_LIST
   | DASHBOARD_TRANSACTION_LIST
+  | DASHBOARD_S2S_KEY_SELF_LIST
+  | DASHBOARD_S2S_KEY_SELF_ROTATE
   deriving (Show, Read, Generic, ToJSON, FromJSON, ToSchema, Eq, Ord)
 
 instance Auth.IsUserActionType DashboardActionType where

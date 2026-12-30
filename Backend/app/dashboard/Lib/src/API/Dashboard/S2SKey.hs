@@ -1,8 +1,10 @@
--- | Admin management surface for S2S API keys (DashboardAuth 'DASHBOARD_ADMIN — humans only;
--- the S2S combinator is never applied here, so a key cannot manage keys).
+-- | S2S API key management, humans only (the S2S combinator is never applied here, so a key cannot
+-- manage keys). admin/s2s is SUPER_ADMIN-only; on user/s2s a SUPER_ADMIN or the person themself
+-- (holding s2s.self_key.manage) lists and rotates a person's keys.
 module API.Dashboard.S2SKey where
 
 import qualified Domain.Action.Dashboard.S2SKey as DS2S
+import qualified Domain.Types.Person as DP
 import qualified Domain.Types.S2sApiKey as DS2SK
 import qualified Domain.Types.S2sClient as DS2SC
 import Kernel.Prelude
@@ -26,13 +28,6 @@ type API =
              :> "key"
              :> ReqBody '[JSON] DS2S.GenerateKeyReq
              :> Post '[JSON] DS2S.GenerateKeyRes
-           :<|> "client"
-             :> DashboardAuth 'DASHBOARD_ADMIN
-             :> Capture "clientId" (Id DS2SC.S2sClient)
-             :> "key"
-             :> "rotate"
-             :> ReqBody '[JSON] DS2S.RotateKeyReq
-             :> Post '[JSON] DS2S.GenerateKeyRes
            :<|> "key"
              :> DashboardAuth 'DASHBOARD_ADMIN
              :> Capture "keyId" (Id DS2SK.S2sApiKey)
@@ -53,23 +48,34 @@ type API =
            :<|> "clients"
              :> DashboardAuth 'DASHBOARD_ADMIN
              :> Get '[JSON] DS2S.ListClientsRes
-           :<|> "client"
-             :> DashboardAuth 'DASHBOARD_ADMIN
-             :> Capture "clientId" (Id DS2SC.S2sClient)
-             :> "keys"
-             :> Get '[JSON] DS2S.ListKeysRes
        )
+    :<|> "user"
+      :> "s2s"
+      :> "person"
+      :> ( DashboardAuth 'DASHBOARD_USER
+             :> Capture "personId" (Id DP.Person)
+             :> "key"
+             :> "rotate"
+             :> ReqBody '[JSON] DS2S.RotateKeyReq
+             :> Post '[JSON] DS2S.GenerateKeyRes
+             :<|> DashboardAuth 'DASHBOARD_USER
+               :> Capture "personId" (Id DP.Person)
+               :> "keys"
+               :> Get '[JSON] DS2S.ListKeysRes
+         )
 
 handler :: DashboardLoginFlow r => FlowServerR r API
 handler =
-  createS2sClient
-    :<|> generateKey
-    :<|> rotateKey
-    :<|> revokeKey
-    :<|> setAllowedIps
-    :<|> setClientEnabled
-    :<|> listClients
-    :<|> listKeys
+  ( createS2sClient
+      :<|> generateKey
+      :<|> revokeKey
+      :<|> setAllowedIps
+      :<|> setClientEnabled
+      :<|> listClients
+  )
+    :<|> ( rotateKey
+             :<|> listKeys
+         )
 
 createS2sClient :: DashboardLoginFlow r => TokenInfo -> DS2S.CreateS2sClientReq -> FlowHandlerR r DS2S.CreateS2sClientRes
 createS2sClient tokenInfo = withDashboardDbFlowHandlerAPI . DS2S.createS2sClient tokenInfo
@@ -77,8 +83,8 @@ createS2sClient tokenInfo = withDashboardDbFlowHandlerAPI . DS2S.createS2sClient
 generateKey :: DashboardLoginFlow r => TokenInfo -> Id DS2SC.S2sClient -> DS2S.GenerateKeyReq -> FlowHandlerR r DS2S.GenerateKeyRes
 generateKey tokenInfo clientId = withDashboardDbFlowHandlerAPI . DS2S.generateKey tokenInfo clientId
 
-rotateKey :: DashboardLoginFlow r => TokenInfo -> Id DS2SC.S2sClient -> DS2S.RotateKeyReq -> FlowHandlerR r DS2S.GenerateKeyRes
-rotateKey tokenInfo clientId = withDashboardDbFlowHandlerAPI . DS2S.rotateKey tokenInfo clientId
+rotateKey :: DashboardLoginFlow r => TokenInfo -> Id DP.Person -> DS2S.RotateKeyReq -> FlowHandlerR r DS2S.GenerateKeyRes
+rotateKey tokenInfo personId = withDashboardDbFlowHandlerAPI . DS2S.rotateKey tokenInfo personId
 
 revokeKey :: DashboardLoginFlow r => TokenInfo -> Id DS2SK.S2sApiKey -> FlowHandlerR r APISuccess
 revokeKey tokenInfo = withDashboardDbFlowHandlerAPI . DS2S.revokeKey tokenInfo
@@ -92,5 +98,5 @@ setClientEnabled tokenInfo clientId = withDashboardDbFlowHandlerAPI . DS2S.setCl
 listClients :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DS2S.ListClientsRes
 listClients = withDashboardDbFlowHandlerAPI . DS2S.listClients
 
-listKeys :: DashboardLoginFlow r => TokenInfo -> Id DS2SC.S2sClient -> FlowHandlerR r DS2S.ListKeysRes
+listKeys :: DashboardLoginFlow r => TokenInfo -> Id DP.Person -> FlowHandlerR r DS2S.ListKeysRes
 listKeys tokenInfo = withDashboardDbFlowHandlerAPI . DS2S.listKeys tokenInfo
