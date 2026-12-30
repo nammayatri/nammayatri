@@ -57,7 +57,7 @@ import SharedLogic.FavouriteBusCard (sortUniqueTiers, tiersFromStored, tiersToSt
 import SharedLogic.FavouriteBusCardSender (FavouriteBusCardFlow, cardWindowSeconds, defaultWindowMins, endCard)
 import SharedLogic.FavouriteBusLive.Store (modifyLiveRider, removeLiveRider, withLock)
 import SharedLogic.FavouriteBusLive.Types (LiveRider (..), startLockKey, withServiceTiers)
-import SharedLogic.FavouriteBusSchedule (isInWindow, mkScheduleKey, nextStartTime)
+import SharedLogic.FavouriteBusSchedule (isInWindow, isOnceRunOver, mkScheduleKey, nextStartTime)
 import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import SharedLogic.JobScheduler (FavouriteBusCardStartJobData (..), RiderJobType (FavouriteBusCardStart))
 import Storage.Beam.SchedulerJob ()
@@ -202,20 +202,27 @@ createFavouriteBus riderId req = do
   existing <- QSavedReqLocation.findAllByRiderIdAndTag riderId tag
   case filter ((== Just SavedReqLocation.BUS_ROUTE) . (.kind)) existing of
     (row : _) -> do
+      -- Saving a finished one-time reminder again brings it back, so it needs a free slot like a new one.
+      let finished = not (isActiveReminder riderConfig now row)
+      when finished $ checkReminderLimit riderConfig now
       let days = sort (nub req.weekDays)
-          -- An edit without the field keeps the saved choice; an empty list clears it.
-          newTiers = maybe (tiersFromStored row.reminderServiceTiers) sortUniqueTiers req.serviceTiers
+          -- An edit without the field keeps the saved choice; an empty list clears it. A finished one starts clean.
+          newTiers = maybe (if finished then [] else tiersFromStored row.reminderServiceTiers) sortUniqueTiers req.serviceTiers
           oldKey = mkScheduleKey <$> row.reminderTime <*> row.recurrenceRuleDays <*> row.fromStopCode
           stopChanged = row.fromStopCode /= Just req.fromStopCode
           running = maybe False (\startedAt -> diffUTCTime now startedAt < fromIntegral (cardWindowSeconds row)) row.activityStartedAt
-          -- Restart only a card still inside its window, so nothing pops up outside the rider's window.
-          restartCard = stopChanged && running && inWindow
+          -- A running card cannot move to a new stop or start time, so it is ended and a new one takes its place.
+          replaceCard = stopChanged || row.reminderTime /= Just req.reminderTime
+          -- Restart only inside the window, so nothing pops up outside it.
+          restartCard = replaceCard && running && inWindow
           scheduleChanged = oldKey /= Just (mkScheduleKey req.reminderTime days req.fromStopCode)
           -- A finished one-time reminder is booked again on every save; a running one only when its time or kind changes,
-          -- so a stop edit mid-run restarts today's card without also booking tomorrow.
+          -- so a stop edit mid-run restarts today's card without also booking tomorrow. A finished one is always booked, even
+          -- if its card is not yet cleared.
           bookRun
-            | once = not running || row.reminderTime /= Just req.reminderTime || row.notifyOnce /= Just True || row.recurrenceRuleDays /= Just days
-            | otherwise = scheduleChanged
+            | once = finished || not running || row.reminderTime /= Just req.reminderTime || row.notifyOnce /= Just True || row.recurrenceRuleDays /= Just days
+            -- A one-time run books nothing after itself, so turning it into a repeating one books afresh.
+            | otherwise = scheduleChanged || row.notifyOnce == Just True
           version = fromMaybe 0 row.reminderScheduleVersion + (if bookRun || scheduleChanged then 1 else 0)
           onceDate
             | not once = Nothing
@@ -229,23 +236,23 @@ createFavouriteBus riderId req = do
       when startNow $ scheduleStartNowJob person row.id req.reminderTime days req.fromStopCode version
       QSavedReqLocation.updateFavouriteBusDetails row.id req.fromStopCode lat lon req.reminderTime days req.reminderWindowMins once onceDate (tiersToStored newTiers) version now
       -- A running card picks up a tier change on its next tick. Re-read: it may have started since the row was loaded.
-      when (not stopChanged && tiersFromStored row.reminderServiceTiers /= newTiers) $
+      when (not replaceCard && tiersFromStored row.reminderServiceTiers /= newTiers) $
         QSavedReqLocation.findById row.id >>= flip whenJust \current ->
           whenJust ((,,) <$> current.routeCode <*> current.liveShard <*> current.activityStartedAt) $ \(routeCode, shard, startedAt) ->
             void $ modifyLiveRider integratedBPPConfig.id routeCode shard row.id (\rider -> if rider.startedAt == startedAt then withServiceTiers newTiers rider else rider)
-      whenJust (if isNothing row.riderGeoHash then req.riderGeoHash else Nothing) $ \geoHash ->
+      -- An edit keeps the first place; a finished reminder saved again is new to the rider, so it takes this one.
+      -- With no new place sent, the old one stays.
+      whenJust (if finished || isNothing row.riderGeoHash then req.riderGeoHash else Nothing) $ \geoHash ->
         QSavedReqLocation.updateRiderGeoHash row.id geoHash now
-      when (running && not stopChanged && row.reminderWindowMins /= req.reminderWindowMins) $
+      when (running && not replaceCard && row.reminderWindowMins /= req.reminderWindowMins) $
         whenJust ((,,) <$> row.routeCode <*> row.liveShard <*> row.activityStartedAt) $ \(routeCode, shard, startedAt) -> do
           let shiftSecs = 60 * (fromMaybe defaultWindowMins req.reminderWindowMins - fromMaybe defaultWindowMins row.reminderWindowMins)
           void $ modifyLiveRider integratedBPPConfig.id routeCode shard row.id (\rider -> if rider.startedAt == startedAt then (rider :: LiveRider) {windowEnd = addUTCTime (fromIntegral shiftSecs) rider.windowEnd} else rider)
-      -- End the old stop's card last, so a failed update above leaves it alone.
-      when (stopChanged && isJust row.activityStartedAt) $ endLiveCard person row
+      -- End the replaced card last, so a failed update above leaves it alone.
+      when (replaceCard && isJust row.activityStartedAt) $ endLiveCard person row
     [] -> do
       unless (null existing) $ throwError $ InvalidRequest "A saved place already uses this name"
-      existingCount <- QSavedReqLocation.countBusRouteByRiderId riderId
-      when (existingCount >= maxAllowed riderConfig) $
-        throwError $ InvalidRequest "Favourite bus limit reached"
+      checkReminderLimit riderConfig now
       locId <- generateGUID
       -- Queued before the insert: if the insert fails, the job finds no row and drops itself.
       unless (once && inWindow) $ scheduleStartJob now person locId once req.reminderTime (sort (nub req.weekDays)) req.fromStopCode 0
@@ -291,15 +298,26 @@ createFavouriteBus riderId req = do
           }
   return APISuccess.Success
   where
-    maxAllowed :: DRC.RiderConfig -> Int
-    maxAllowed cfg = fromMaybe defaultMaxFavouriteBusRoutes (cfg.favouriteBusConfig >>= (.maxRoutes))
+    checkReminderLimit :: DRC.RiderConfig -> UTCTime -> Flow ()
+    checkReminderLimit cfg now = do
+      rows <- QSavedReqLocation.findAllBusRouteByRiderId riderId
+      when (length (filter (isActiveReminder cfg now) rows) >= fromMaybe defaultMaxFavouriteBusRoutes (cfg.favouriteBusConfig >>= (.maxRoutes))) $
+        throwError $ InvalidRequest "Favourite bus limit reached"
+
+-- | A one-time reminder that has run stays saved, but is not listed and takes no slot.
+isActiveReminder :: DRC.RiderConfig -> UTCTime -> SavedReqLocation.SavedReqLocation -> Bool
+isActiveReminder cfg now row = not (row.notifyOnce == Just True && fromMaybe False isRunOver)
+  where
+    isRunOver = isOnceRunOver (secondsToNominalDiffTime cfg.timeDiffFromUtc) now <$> row.reminderTime <*> pure (fromMaybe defaultWindowMins row.reminderWindowMins) <*> row.notifyOnceDate
 
 getFavouriteBuses :: Id Person.Person -> Flow FavouriteBusListRes
 getFavouriteBuses riderId = do
   person <- QPerson.findById riderId >>= fromMaybeM (PersonNotFound riderId.getId)
   riderConfig <- getConfig (SCRC.RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (RiderConfigDoesNotExist person.merchantOperatingCityId.getId)
   rows <- runInReplica $ QSavedReqLocation.findAllBusRouteByRiderId riderId
-  return $ FavouriteBusListRes {list = mapMaybe toEntity rows, maxWindowMins = maxWindowMinsOf riderConfig}
+  now <- getCurrentTime
+  -- A finished one-time reminder stays saved but is not listed.
+  return $ FavouriteBusListRes {list = mapMaybe toEntity (filter (isActiveReminder riderConfig now) rows), maxWindowMins = maxWindowMinsOf riderConfig}
   where
     toEntity :: SavedReqLocation.SavedReqLocation -> Maybe FavouriteBusAPIEntity
     toEntity row = do
