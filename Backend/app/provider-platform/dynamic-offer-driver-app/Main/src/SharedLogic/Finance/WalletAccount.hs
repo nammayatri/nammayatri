@@ -276,8 +276,14 @@ driverWalletConfigErrors config driverWalletClass tiers =
         (walletSubscription && not driverWalletClass.allowNegativeBalance, "subscriptionFromBalance needs negative balances allowed for the driver wallet class (finance_account_config.allow_negative_balance)"),
         (walletSubscription && dwc.forceOnlineLedger == Just True, "subscriptionFromBalance needs forceOnlineLedger = false, or cash-ride GST is never debited"),
         (enforcing && not dwc.enableDriverWallet, "enforceMinBalance (finance_account_config) needs enableDriverWallet"),
-        (enforcing && all (isNothing . (.minWalletBalanceToGoOnline)) tiers, "Set minWalletBalanceToGoOnline on at least one service tier before enforcing it")
+        (enforcing && all (isNothing . (.minWalletBalanceToGoOnline)) tiers, "Set minWalletBalanceToGoOnline on at least one service tier before enforcing it"),
+        (dwc.enableWalletHelp == Just True && not dwc.enableDriverWallet, "enableWalletHelp needs enableDriverWallet"),
+        (notPositive dwc.walletHelpDuplicateWindowMinutes, "walletHelpDuplicateWindowMinutes must be above 0"),
+        (notPositive dwc.walletHelpPayoutDelayMinutes, "walletHelpPayoutDelayMinutes must be above 0"),
+        (notPositive dwc.walletHelpSupportReplyHours, "walletHelpSupportReplyHours must be above 0"),
+        (notPositive dwc.walletHelpFailedRefundWorkingDays, "walletHelpFailedRefundWorkingDays must be above 0")
       ]
+    notPositive = maybe False (<= 0)
 
 walletMinBalanceExemptTagName :: Text
 walletMinBalanceExemptTagName = "WalletMinBalanceExempt"

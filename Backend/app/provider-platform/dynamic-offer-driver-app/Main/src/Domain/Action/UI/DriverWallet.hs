@@ -18,6 +18,8 @@ module Domain.Action.UI.DriverWallet
   ( getWalletBalance,
     getWalletTransactions,
     groupLedgerItems,
+    lineStatus,
+    scheduledAutopayLine,
     getWalletTransactions',
     getWalletTransactionHistory,
     getWalletTransactionHistory',
@@ -69,8 +71,8 @@ import Domain.Types.Plan (ServiceNames (YATRI_SUBSCRIPTION))
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideDetails as DRD
 import qualified Domain.Types.ScheduledPayoutConfig as Fields
-import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextWithFallback)
-import Domain.Types.TranslationKeys (TranslationKey (..))
+import Domain.Types.TranslationKey (TranslatedText, textAsReceived, translatedTextToText, translatedTextWithFallback)
+import Domain.Types.TranslationKeys (TranslationKey (..), WalletHelpSubtitle (..))
 import qualified Domain.Types.TransporterConfig as DTConf
 import qualified Domain.Types.Vehicle as Fields
 import qualified Domain.Types.WalletTransaction as DWT
@@ -122,6 +124,7 @@ import qualified Lib.Payment.Payout.PayoutItems as PayoutItems
 import qualified Lib.Payment.Storage.Queries.PayoutOrder as QPayoutOrder
 import qualified Lib.Payment.Storage.Queries.PayoutRequestExtra as QPayoutRequestExtra
 import SharedLogic.Allocator.Jobs.Payout.ScheduledBatchPayout (findKernelSweepRule)
+import SharedLogic.ClientFeatures (ClientFeature (WALLET_HELP), hasClientFeature, parseClientFeatures, saveClientFeatures, supportsClientFeature)
 import qualified SharedLogic.Finance.OfferPayout as OfferPayout
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Prepaid (counterpartyDriver, counterpartyFleetOwner, tdsReimbursementReferenceType)
@@ -132,6 +135,7 @@ import qualified SharedLogic.Finance.WalletAutopay as WalletAutopay
 import SharedLogic.Finance.WalletPayout (WalletPayoutParams (..), computePayoutFee, ensureInstantPayoutAllowed, ensurePayoutsEnabled, instantPayoutAllowedFor, loadPayoutContext)
 import qualified SharedLogic.Finance.WalletSubscription as WalletSubscription
 import SharedLogic.Merchant (withCityCurrencyRounding)
+import qualified SharedLogic.MessageBuilder as MessageBuilder
 import SharedLogic.Payout.Bulk.Driver (runInstantPayout)
 import SharedLogic.Payout.RetimeScheduledBatchPayout (nextQueuedSweepRunAt)
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -170,11 +174,14 @@ getWalletBalance ::
       Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
       Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
     ) ->
+    Kernel.Prelude.Maybe Kernel.Prelude.Text ->
     Environment.Flow DriverWallet.WalletBalanceResponse
   )
-getWalletBalance (mbPersonId, _merchantId, mocId) = withCityCurrencyRounding mocId $ do
+getWalletBalance (mbPersonId, _merchantId, mocId) mbClientFeatures = withCityCurrencyRounding mocId $ do
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  -- The wallet is opened before any ride is taken, so the app's features are saved here too.
+  saveClientFeatures person mbClientFeatures
   let counterparty = counterpartyFromRole person.role
   mbWalletAccount <- getWalletAccountByOwner counterparty driverId.getId
   let currentBalance = maybe 0 (.balance) mbWalletAccount
@@ -934,15 +941,22 @@ getWalletTransactionHistory ::
     Kernel.Prelude.Maybe Data.Time.UTCTime ->
     Kernel.Prelude.Maybe Kernel.Prelude.Int ->
     Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+    Kernel.Prelude.Maybe Kernel.Prelude.Text ->
     Environment.Flow DriverWallet.WalletTransactionHistoryResponse
   )
-getWalletTransactionHistory = getWalletTransactionHistory' (.walletItemGroupsConfig) Nothing
+getWalletTransactionHistory tokenInfo mbFromDate mbToDate mbLimit mbOffset mbClientFeatures =
+  getWalletTransactionHistory' (.walletItemGroupsConfig) Nothing mbClientFeatures True tokenInfo mbFromDate mbToDate mbLimit mbOffset
 
 -- | 'getWalletTransactionHistory' with the item names in the given language rather than the
--- person's: the dashboard passes its own user's.
+-- person's: the dashboard passes its own user's. The app's @x-client-features@ header is saved on
+-- the person; the dashboard sends none. The Bool lets the history show the lines that have no
+-- ledger entry yet (a scheduled AutoPay recharge), when the app shows the wallet help flow and the
+-- city has it on; the dashboard keeps to the ledger.
 getWalletTransactionHistory' ::
   (DTConf.TransporterConfig -> Maybe [WalletItemGroupNode]) ->
   Kernel.Prelude.Maybe Language ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Bool ->
   ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id DP.Person),
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
@@ -952,10 +966,11 @@ getWalletTransactionHistory' ::
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Environment.Flow DriverWallet.WalletTransactionHistoryResponse
-getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = withCityCurrencyRounding mocId $ do
+getWalletTransactionHistory' itemGroupsOf mbLanguage mbClientFeatures includeNonLedgerLines (mbPersonId, _merchantId, mocId) mbFromDate mbToDate mbLimit mbOffset = withCityCurrencyRounding mocId $ do
   validateInput
   driverId <- fromMaybeM (PersonDoesNotExist "Nothing") mbPersonId
   person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+  saveClientFeatures person mbClientFeatures
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = mocId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound mocId.getId)
   let isVat = isVatMerchant transporterConfig
   let counterParty = counterpartyFromRole person.role
@@ -965,12 +980,15 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
     Just walletAcc -> do
       entries <- filter (not . OfferPayout.isRejectedOfferAmount) <$> QLedgerEntry.findByAccountsWithOptions [walletAcc.id] [] mbFromDate mbToDate mbLimit mbOffset
       let language = fromMaybe ENGLISH (mbLanguage <|> person.language)
-      nameOf <- walletItemNamer mocId language (map (.referenceType) entries)
+      nameOf <- walletItemNamer mocId language (WalletSubscription.walletReferenceAutopayRecharge : map (.referenceType) entries)
       groupOf <- walletItemGrouper mocId language (itemGroupsOf transporterConfig)
       let referenceIdsOf refType = [e.referenceId | e <- entries, e.referenceType == refType]
           topupOrderIds = referenceIdsOf walletReferenceTopup
           payoutRequestIds = referenceIdsOf walletReferencePayout
           autopayFeeIds = map Id (referenceIdsOf WalletSubscription.walletReferenceAutopayRecharge)
+          -- A plan fee's entries (fee, its tax, its penalty) are posted under the driver fee id.
+          isPlanFee e = e.referenceType `elem` planFeeReferenceTypes
+          planFeeIds = nub [Id e.referenceId | e <- entries, isPlanFee e]
       -- Top-up and payout status comes from the kernel transfer row; wallet_transaction and
       -- payout_request are the fallbacks for rows from before the kernel owned the flow. A
       -- top-up with neither exists only because its credit ledger entry exists, i.e. it succeeded.
@@ -980,6 +998,21 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
       autopayFees <- QDF.findAllByIds autopayFeeIds
       autopayNotifications <- QNotification.findAllByDriverFeeIds autopayFeeIds
       payoutRequests <- QPayoutRequestExtra.findByIds payoutRequestIds
+      planFees <- if null planFeeIds then pure [] else QDF.findAllByIds planFeeIds
+      subtitleTexts <- CQTranslations.findTextsByKeys (Just mocId) language (map WalletHelp_Subtitle [minBound .. maxBound])
+      let planFeeStartById = Map.fromList [(fee.id.getId, fee.startTime) | fee <- planFees]
+          timeDiff = secondsToNominalDiffTime transporterConfig.timeDiffFromUtc
+          subtitleWith key english placeholder value =
+            textAsReceived . T.replace (MessageBuilder.templateText placeholder) value . translatedTextToText $
+              translatedTextWithFallback english (subtitleTexts (WalletHelp_Subtitle key))
+          subtitleOf e payment
+            | isPlanFee e =
+              (\start -> subtitleWith PlanFeeFor "Plan fee for {#date#}" "date" (T.pack (Data.Time.formatTime Data.Time.defaultTimeLocale "%-d %b" (Data.Time.addUTCTime timeDiff start))))
+                <$> Map.lookup e.referenceId planFeeStartById
+            | e.referenceType == walletReferenceBaseRide =
+              (\online -> if online then translatedTextWithFallback "Online ride" (subtitleTexts (WalletHelp_Subtitle OnlineRide)) else translatedTextWithFallback "Cash ride" (subtitleTexts (WalletHelp_Subtitle CashRide)))
+                <$> e.isOnline
+            | otherwise = subtitleWith ToUpiId "To {#upiId#}" "upiId" <$> (payment >>= (.payoutVpa))
       -- Offer amounts are posted under the booking id.
       let isRideOffer e = e.referenceType `elem` [walletReferenceOfferAmount, walletReferenceDiscounts]
           bookingIds = nub [Id e.referenceId | e <- entries, isRideOffer e]
@@ -1015,14 +1048,18 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
                             walletStatus = statusFor e.referenceId
                           }
                     else Nothing
+                payment = paymentInfoFor sources e
              in DriverWallet.WalletTransactionHistoryItem
                   { itemReference = e.referenceType,
                     itemName = translatedRowItemName nameOf isVat e.referenceType mbReason,
                     itemValue = e.amount,
                     isCredit = e.toAccountId == walletAcc.id,
                     status = e.status,
+                    lineRef = e.id.getId,
+                    subtitle = subtitleOf e payment,
+                    displayStatus = lineStatus (e.toAccountId == walletAcc.id) e payment,
                     paymentOrder = paymentOrder,
-                    payment = paymentInfoFor sources e,
+                    payment = payment,
                     date = e.timestamp,
                     reason = mbReason,
                     rideShortId = (.shortId.getShortId) <$> mbRide,
@@ -1040,12 +1077,32 @@ getWalletTransactionHistory' itemGroupsOf mbLanguage (mbPersonId, _merchantId, m
                         { WalletTransactionHistoryItem.itemReference = key,
                           WalletTransactionHistoryItem.itemName = name,
                           WalletTransactionHistoryItem.itemValue = sum (fmap ((.itemValue) . snd) parts),
+                          -- The ride or plan fee of the line is the same for every part: the first that has one.
+                          WalletTransactionHistoryItem.subtitle = Kernel.Prelude.listToMaybe (mapMaybe ((.subtitle) . snd) (NE.toList parts)),
                           WalletTransactionHistoryItem.rideShortId = Kernel.Prelude.listToMaybe (mapMaybe ((.rideShortId) . snd) (NE.toList parts)),
                           WalletTransactionHistoryItem.rideId = Kernel.Prelude.listToMaybe (mapMaybe ((.rideId) . snd) (NE.toList parts))
                         } ::
                         DriverWallet.WalletTransactionHistoryItem
                     )
-      pure DriverWallet.WalletTransactionHistoryResponse {items = map snd (mergeConfiguredLines historyLineKeyOf mergeHistoryItems [(e, mkItem e) | e <- entries])}
+      let ledgerItems = map snd (mergeConfiguredLines historyLineKeyOf mergeHistoryItems [(e, mkItem e) | e <- entries])
+          -- The header of this request first: the person was read before it was saved.
+          showsWalletHelp = maybe (supportsClientFeature WALLET_HELP person) (hasClientFeature WALLET_HELP . Just . parseClientFeatures) mbClientFeatures
+          -- Lines with no ledger entry have no place in the ledger's pages: they lead the first one.
+          isFirstPage = maybe True (== 0) mbOffset
+          inRange t = maybe True (<= t) mbFromDate && maybe True (>= t) mbToDate
+          showsNonLedgerLines = includeNonLedgerLines && showsWalletHelp && transporterConfig.driverWalletConfig.enableWalletHelp == Just True && isFirstPage
+      pendingItems <-
+        if not showsNonLedgerLines
+          then pure []
+          else
+            WalletAutopay.findOpenAutopayRecharge driverId >>= \case
+              -- Once charged, the recharge is a ledger entry on this page: shown once.
+              Just fee | inRange fee.createdAt && fee.id.getId `notElem` map (.referenceId) entries -> do
+                notifications <- QNotification.findAllByDriverFeeIds [fee.id]
+                let executionAts = [Data.Time.addUTCTime pdnNoticePeriod n.createdAt | n <- notifications]
+                pure [scheduledAutopayLine (translatedRowItemName nameOf isVat WalletSubscription.walletReferenceAutopayRecharge Nothing) fee (maximum <$> NE.nonEmpty executionAts)]
+              _ -> pure []
+      pure DriverWallet.WalletTransactionHistoryResponse {items = pendingItems <> ledgerItems}
   where
     validateInput =
       unless ((isJust mbFromDate && isJust mbToDate) || (isJust mbLimit && isJust mbOffset)) $
@@ -1118,6 +1175,67 @@ paymentInfoFor sources e
           payoutVpa = Nothing,
           transactionId = Nothing
         }
+
+-- | What the driver is told about a history line (the Bool: it credits the wallet): money came back
+-- on a reversed debit and on the reversal that credits it back; a top-up, AutoPay or withdrawal goes
+-- by its payment; any other line by its ledger status. A reversal keeps its original's reference,
+-- so a returned withdrawal's credit would otherwise read as its failed payout.
+lineStatus :: Bool -> FLedgerEntry.LedgerEntry -> Maybe DriverWallet.WalletPaymentInfo -> DriverWallet.WalletLineStatus
+lineStatus isCredit e mbPayment
+  | not isCredit && isJust e.reversedBy = DriverWallet.MONEY_RETURNED
+  | isCredit && isJust e.reversalOf = DriverWallet.MONEY_RETURNED
+  | Just payment <- mbPayment = case payment.stage of
+    DriverWallet.SUCCESS -> DriverWallet.DONE
+    DriverWallet.FAILED -> DriverWallet.PAYMENT_FAILED
+    DriverWallet.INITIATED -> DriverWallet.WAITING
+    DriverWallet.PROCESSING -> DriverWallet.WAITING
+  | otherwise = case e.status of
+    FLedgerEntry.SETTLED -> DriverWallet.DONE
+    FLedgerEntry.VOIDED -> DriverWallet.PAYMENT_FAILED
+    FLedgerEntry.PENDING -> DriverWallet.WAITING
+    FLedgerEntry.DUE -> DriverWallet.WAITING
+
+-- | A scheduled AutoPay recharge, before it is charged: a credit that is waiting, dated when it was
+-- scheduled, with the time it will be charged (when its notice has gone out). Its line is its driver fee.
+scheduledAutopayLine :: TranslatedText -> DDF.DriverFee -> Maybe Data.Time.UTCTime -> DriverWallet.WalletTransactionHistoryItem
+scheduledAutopayLine name fee mbExecutionAt =
+  DriverWallet.WalletTransactionHistoryItem
+    { itemReference = WalletSubscription.walletReferenceAutopayRecharge,
+      itemName = name,
+      -- a wallet recharge carries no tax: the fee is the amount
+      itemValue = fee.platformFee.fee,
+      isCredit = True,
+      status = FLedgerEntry.PENDING,
+      lineRef = fee.id.getId,
+      subtitle = Nothing,
+      displayStatus = DriverWallet.WAITING,
+      paymentOrder = Nothing,
+      payment =
+        Just
+          DriverWallet.WalletPaymentInfo
+            { kind = DriverWallet.AUTOPAY,
+              stage = DriverWallet.INITIATED,
+              referenceId = fee.id.getId,
+              initiatedAt = Just fee.createdAt,
+              scheduledAt = mbExecutionAt,
+              completedAt = Nothing,
+              payoutVpa = Nothing,
+              transactionId = Nothing
+            },
+      date = fee.createdAt,
+      reason = Nothing,
+      rideShortId = Nothing,
+      rideId = Nothing
+    }
+
+-- | The entries a plan fee is debited as, each posted under the driver fee id.
+planFeeReferenceTypes :: [Text]
+planFeeReferenceTypes =
+  [ WalletSubscription.walletReferenceSubscriptionFee,
+    WalletSubscription.walletReferenceSubscriptionPenalty,
+    WalletSubscription.walletReferenceSubscriptionTax Tax.GST,
+    WalletSubscription.walletReferenceSubscriptionTax Tax.VAT
+  ]
 
 transferStage :: DTransfer.TransferStatus -> DriverWallet.WalletPaymentStage
 transferStage = \case

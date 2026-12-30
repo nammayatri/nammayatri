@@ -38,6 +38,9 @@ data ClientFeature
   | -- | Shows a rider's AC upgrade request (the AC_UPGRADE_REQUEST overlay) and answers it, so a rider may ask
     -- this driver to turn the AC on for a fee.
     AC_UPGRADE
+  | -- | Shows the wallet help flow, and the history lines that have no ledger entry yet (a scheduled
+    -- AutoPay recharge).
+    WALLET_HELP
   deriving stock (Show, Eq, Ord, Enum, Bounded)
 
 -- | The names in an @x-client-features@ header value, trimmed and without empty or repeated ones.

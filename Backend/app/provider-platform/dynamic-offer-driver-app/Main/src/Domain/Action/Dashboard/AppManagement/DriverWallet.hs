@@ -40,7 +40,7 @@ getDriverWalletWalletBalance ::
 getDriverWalletWalletBalance merchantShortId opCity driverId = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
-  DDriverWallet.getWalletBalance (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId)
+  DDriverWallet.getWalletBalance (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) Kernel.Prelude.Nothing
 
 getDriverWalletWalletTransactions ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -120,7 +120,7 @@ getDriverWalletWalletTransactionHistory ::
 getDriverWalletWalletTransactionHistory merchantShortId opCity language driverId mbFromDate mbToDate mbLimit mbOffset = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Kernel.Prelude.Nothing merchant (Kernel.Prelude.Just opCity)
-  DDriverWallet.getWalletTransactionHistory' DTC.walletItemGroupsDashboardConfig (Kernel.Prelude.Just language) (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset
+  DDriverWallet.getWalletTransactionHistory' DTC.walletItemGroupsDashboardConfig (Kernel.Prelude.Just language) Kernel.Prelude.Nothing Kernel.Prelude.False (Kernel.Prelude.Just driverId, merchant.id, merchantOpCityId) mbFromDate mbToDate mbLimit mbOffset
 
 getDriverWalletWalletLedgerHistory ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->

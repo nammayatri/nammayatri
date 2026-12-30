@@ -204,6 +204,15 @@ data WalletLedgerTotal = WalletLedgerTotal
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data WalletLineStatus
+  = DONE
+  | WAITING
+  | PAYMENT_FAILED
+  | MONEY_RETURNED
+  | BEING_CHECKED
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data WalletPaymentInfo = WalletPaymentInfo
   { completedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
     initiatedAt :: Kernel.Prelude.Maybe Data.Time.UTCTime,
@@ -266,16 +275,19 @@ data WalletSummaryResponse = WalletSummaryResponse
 
 data WalletTransactionHistoryItem = WalletTransactionHistoryItem
   { date :: Data.Time.UTCTime,
+    displayStatus :: WalletLineStatus,
     isCredit :: Kernel.Prelude.Bool,
     itemName :: Domain.Types.TranslationKey.TranslatedText,
     itemReference :: Kernel.Prelude.Text,
     itemValue :: Kernel.Types.Common.HighPrecMoney,
+    lineRef :: Kernel.Prelude.Text,
     payment :: Kernel.Prelude.Maybe WalletPaymentInfo,
     paymentOrder :: Kernel.Prelude.Maybe PaymentOrderInfo,
     reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rideId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     rideShortId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
-    status :: Lib.Finance.Domain.Types.LedgerEntry.EntryStatus
+    status :: Lib.Finance.Domain.Types.LedgerEntry.EntryStatus,
+    subtitle :: Kernel.Prelude.Maybe Domain.Types.TranslationKey.TranslatedText
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)

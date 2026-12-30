@@ -28,11 +28,18 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 
 type API =
-  (TokenAuth :> "wallet" :> "balance" :> Get '[JSON] API.Types.UI.DriverWallet.WalletBalanceResponse) :<|> TokenAuth :> "wallet" :> "transactions"
+  ( TokenAuth :> "wallet" :> "balance" :> Header "x-client-features" Kernel.Prelude.Text
+      :> Get
+           ('[JSON])
+           API.Types.UI.DriverWallet.WalletBalanceResponse
+  )
+    :<|> TokenAuth
+    :> "wallet"
+    :> "transactions"
+    :> QueryParam "fromDate" Data.Time.UTCTime
     :> QueryParam
-         "fromDate"
+         "toDate"
          Data.Time.UTCTime
-    :> QueryParam "toDate" Data.Time.UTCTime
     :> QueryParam
          "aggBy"
          API.Types.UI.DriverWallet.AggregationLevel
@@ -40,22 +47,22 @@ type API =
          "fetchEarnings"
          Kernel.Prelude.Bool
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.DriverWallet.WalletSummaryResponse
     :<|> TokenAuth
     :> "wallet"
     :> "payout"
     :> Post
-         '[JSON]
+         ('[JSON])
          Kernel.Types.APISuccess.APISuccess
     :<|> TokenAuth
     :> "wallet"
     :> "topup"
     :> ReqBody
-         '[JSON]
+         ('[JSON])
          API.Types.UI.DriverWallet.TopUpRequest
     :> Post
-         '[JSON]
+         ('[JSON])
          Domain.Action.UI.Plan.PlanSubscribeRes
     :<|> TokenAuth
     :> "wallet"
@@ -76,7 +83,7 @@ type API =
          "offset"
          Kernel.Prelude.Int
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.DriverWallet.PayoutHistoryResponse
     :<|> TokenAuth
     :> "wallet"
@@ -93,8 +100,11 @@ type API =
     :> QueryParam
          "offset"
          Kernel.Prelude.Int
+    :> Header
+         "x-client-features"
+         Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.DriverWallet.WalletTransactionHistoryResponse
     :<|> TokenAuth
     :> "wallet"
@@ -115,7 +125,7 @@ type API =
          "entityId"
          Kernel.Prelude.Text
     :> Get
-         '[JSON]
+         ('[JSON])
          API.Types.UI.DriverWallet.WalletLedgerEntriesResponse
 
 handler :: Environment.FlowServer API
@@ -126,8 +136,9 @@ getWalletBalance ::
     Kernel.Types.Id.Id Domain.Types.Merchant.Merchant,
     Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity
   ) ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.DriverWallet.WalletBalanceResponse
-getWalletBalance auth = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletBalance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth)
+getWalletBalance auth xClientFeatures = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletBalance (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) xClientFeatures
 
 getWalletTransactions ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,
@@ -180,8 +191,9 @@ getWalletTransactionHistory ::
   Kernel.Prelude.Maybe Data.Time.UTCTime ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
   Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
   Environment.FlowHandler API.Types.UI.DriverWallet.WalletTransactionHistoryResponse
-getWalletTransactionHistory auth fromDate toDate limit offset = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletTransactionHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fromDate toDate limit offset
+getWalletTransactionHistory auth fromDate toDate limit offset xClientFeatures = withFlowHandlerAPI $ Tools.ActorInfo.withPersonIdActorInfo (Control.Lens.view Control.Lens._1 auth) $ Domain.Action.UI.DriverWallet.getWalletTransactionHistory (Control.Lens.over Control.Lens._1 Kernel.Prelude.Just auth) fromDate toDate limit offset xClientFeatures
 
 getWalletLedgerHistory ::
   ( Kernel.Types.Id.Id Domain.Types.Person.Person,

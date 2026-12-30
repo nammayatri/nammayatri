@@ -2832,6 +2832,8 @@ test-suite driver-app-test
       StopChangeTests
       UniqueFieldsTests
       WalletLedgerGroupingTests
+      WalletLineStatusTests
+      WalletScheduledAutopayLineTests
       Paths_dynamic_offer_driver_app
   hs-source-dirs:
       test

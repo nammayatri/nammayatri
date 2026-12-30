@@ -129,12 +129,18 @@ types:
     completedAt: Maybe UTCTime
     payoutVpa: "Maybe !Text"
     transactionId: "Maybe !Text"
+  # What the driver is told about a history line, beside the ledger 'status' the app already reads.
+  WalletLineStatus:
+    enum: "DONE,WAITING,PAYMENT_FAILED,MONEY_RETURNED,BEING_CHECKED"
   WalletTransactionHistoryItem:
     itemReference: "!Text"
     itemName: TranslatedText
     itemValue: HighPrecMoney
     isCredit: Bool
     status: EntryStatus
+    lineRef: "!Text" # the line's id, sent back to the wallet help APIs: the (first) ledger entry's id
+    subtitle: Maybe TranslatedText # the second line under the name, e.g. "Plan fee for 16 Dec"
+    displayStatus: WalletLineStatus
     paymentOrder: Maybe PaymentOrderInfo
     payment: Maybe WalletPaymentInfo
     date: UTCTime
@@ -197,6 +203,8 @@ apis:
   - GET:
       endpoint: /wallet/balance
       auth: TokenAuth PROVIDER_TYPE
+      headers:
+        x-client-features: Text
       response:
         type: WalletBalanceResponse
   - GET:
@@ -235,6 +243,8 @@ apis:
   - GET:
       endpoint: /wallet/transactionHistory
       auth: TokenAuth PROVIDER_TYPE
+      headers:
+        x-client-features: Text
       query:
         - fromDate: UTCTime
         - toDate: UTCTime

@@ -26,6 +26,7 @@ module Domain.Types.TranslationKeys
     coinLabelText,
     PushWord (..),
     FareSplitText (..),
+    WalletHelpSubtitle (..),
     RcRuleFailure (..),
     DocumentRejectReason (..),
     documentRejectReasonText,
@@ -109,6 +110,8 @@ data TranslationKey
   | OfferRedemption_FareSplit FareSplitText
   | -- | Driver-facing reward type word on milestone overlays ({#rewardType#}).
     IncentiveJourney_RewardType DIJC.MilestoneRewardType
+  | -- | The second line under a wallet history line's name.
+    WalletHelp_Subtitle WalletHelpSubtitle
   | -- Untyped: a name held or built by a config row (a cancellation reason, a coin event, a fare
     -- sub-item). Stored and read under the name as given.
     Untyped_Key Text
@@ -162,6 +165,7 @@ instance Show TranslationKey where
     OfferRedemption_Message m -> dotted ["OfferRedemption", "Message", keyName m]
     OfferRedemption_FareSplit t -> dotted ["OfferRedemption", "FareSplit", keyName t]
     IncentiveJourney_RewardType t -> dotted ["IncentiveJourney", "RewardType", keyName t]
+    WalletHelp_Subtitle s -> dotted ["WalletHelp", "Subtitle", keyName s]
     Untyped_Key name -> T.unpack name
 
 -- | A key named by free text is left out of 'allKeys', which lists only what the code can enumerate;
@@ -200,7 +204,8 @@ instance IsTranslationKey TranslationKey where
         map PushValue_Word [minBound .. maxBound],
         map OfferRedemption_Message [DOffer.CREDIT_TO_WALLET, DOffer.MANUAL_REDEMPTION],
         map OfferRedemption_FareSplit [minBound .. maxBound],
-        map IncentiveJourney_RewardType incentiveJourneyRewardTypes
+        map IncentiveJourney_RewardType incentiveJourneyRewardTypes,
+        map WalletHelp_Subtitle [minBound .. maxBound]
       ]
     where
       documentTypes = [minBound .. maxBound]
@@ -266,6 +271,7 @@ instance IsTranslationKey TranslationKey where
     OfferRedemption_Message _ -> Nothing
     OfferRedemption_FareSplit _ -> Nothing
     IncentiveJourney_RewardType _ -> Nothing
+    WalletHelp_Subtitle _ -> Nothing
     Untyped_Key _ -> Nothing
 
 allDocumentOnboardingStages :: [DocumentOnboardingStage]
@@ -389,6 +395,11 @@ data PushWord = OfferAdjective
 
 -- | The text of the overlay that tells the driver of a fixed-price offer ride paid by hand to collect the fare from the customer and the booth.
 data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
+  deriving stock (Show, Eq, Ord, Bounded, Enum)
+
+-- | The second line under a wallet history line's name: "Plan fee for {#date#}", "Cash ride",
+-- "Online ride", "To {#upiId#}".
+data WalletHelpSubtitle = PlanFeeFor | CashRide | OnlineRide | ToUpiId
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The reason shown when a vehicle registration fails a rule.
