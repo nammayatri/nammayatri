@@ -985,6 +985,7 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
       DriverPoolResult
         { distanceToPickup = distanceToDriver,
           customerTags = Nothing,
+          tripCategory = Nothing,
           minRideDistance = Nothing,
           maxRideDistance = Nothing,
           maxPickupDistance = Nothing,
@@ -1059,6 +1060,7 @@ filterOutGoHomeDriversAccordingToHomeLocation randomDriverPool CalculateGoHomeDr
         { distanceToPickup = distanceToDriver,
           serviceTier = serviceTier',
           customerTags = Nothing,
+          tripCategory = Nothing,
           minRideDistance = Nothing,
           maxRideDistance = Nothing,
           maxPickupDistance = Nothing,
@@ -1218,6 +1220,7 @@ makeDriverPoolResult QP.NearestDriversResult {..} =
   DriverPoolResult
     { distanceToPickup = distanceToDriver,
       customerTags = Nothing,
+      tripCategory = Nothing,
       minRideDistance = tripDistanceMinThreshold,
       maxRideDistance = tripDistanceMaxThreshold,
       driverGender = Just driverGender,
@@ -1706,6 +1709,7 @@ calculateDriverCurrentlyOnRideWithActualDist CalculateDriverPoolReq {..} onRideD
         { lat = previousRideDropLat,
           lon = previousRideDropLon,
           customerTags = Nothing,
+          tripCategory = Nothing,
           onRide = Just True,
           previousRideDropLat = Just previousRideDropLat,
           previousRideDropLon = Just previousRideDropLon,
@@ -1715,7 +1719,7 @@ calculateDriverCurrentlyOnRideWithActualDist CalculateDriverPoolReq {..} onRideD
         }
 
     calculateActualDistanceCurrently _driverToDestinationDistanceThreshold DriverPoolResultCurrentlyOnRide {..} = do
-      let temp = DriverPoolResult {customerTags = Nothing, onRide = Just True, previousRideDropLat = Just previousRideDropLat, previousRideDropLon = Just previousRideDropLon, distanceFromDriverToDestination = Just distanceFromDriverToDestination, selectedAutoAcceptTiers = fromMaybe [] selectedAutoAcceptTiers, ..}
+      let temp = DriverPoolResult {customerTags = Nothing, tripCategory = Nothing, onRide = Just True, previousRideDropLat = Just previousRideDropLat, previousRideDropLon = Just previousRideDropLon, distanceFromDriverToDestination = Just distanceFromDriverToDestination, selectedAutoAcceptTiers = fromMaybe [] selectedAutoAcceptTiers, ..}
       computeActualDistanceOneToOne driverPoolCfg.distanceUnit merchantId merchantOperatingCityId (Just $ LatLong previousRideDropLat previousRideDropLon) (LatLong previousRideDropLat previousRideDropLon) temp currentSearchInfo
     combine driverToDestinationDistanceThreshold (DriverPoolWithActualDistResult {actualDistanceToPickup = x, actualDurationToPickup = y, previousDropGeoHash = pDGeoHash}, DriverPoolWithActualDistResult {..}) =
       if actualDistanceToPickup < driverToDestinationDistanceThreshold
@@ -1730,7 +1734,7 @@ calculateDriverCurrentlyOnRideWithActualDist CalculateDriverPoolReq {..} onRideD
               }
         else Nothing
     calculateActualDistanceCurrentlyOneToOneSrcAndDestMapping driverPoolCurrentlyOnRide = do
-      let driverPoolResultsWithDriverLocationAsCurrentLocation = map (\DriverPoolResultCurrentlyOnRide {..} -> DriverPoolResult {customerTags = Nothing, onRide = Just True, previousRideDropLat = Just previousRideDropLat, previousRideDropLon = Just previousRideDropLon, distanceFromDriverToDestination = Just distanceFromDriverToDestination, selectedAutoAcceptTiers = fromMaybe [] selectedAutoAcceptTiers, ..}) driverPoolCurrentlyOnRide
+      let driverPoolResultsWithDriverLocationAsCurrentLocation = map (\DriverPoolResultCurrentlyOnRide {..} -> DriverPoolResult {customerTags = Nothing, tripCategory = Nothing, onRide = Just True, previousRideDropLat = Just previousRideDropLat, previousRideDropLon = Just previousRideDropLon, distanceFromDriverToDestination = Just distanceFromDriverToDestination, selectedAutoAcceptTiers = fromMaybe [] selectedAutoAcceptTiers, ..}) driverPoolCurrentlyOnRide
       let mbPreviousRideDropLatLn = NE.toList $ map (\DriverPoolResultCurrentlyOnRide {previousRideDropLat = lat, previousRideDropLon = lon} -> Just $ LatLong lat lon) driverPoolCurrentlyOnRide
       let previousRideDropLatLn = NE.fromList $ catMaybes mbPreviousRideDropLatLn
       computeActualDistanceOneToOneSrcAndDestMapping driverPoolCfg.distanceUnit merchantId merchantOperatingCityId previousRideDropLatLn mbPreviousRideDropLatLn driverPoolResultsWithDriverLocationAsCurrentLocation currentSearchInfo
