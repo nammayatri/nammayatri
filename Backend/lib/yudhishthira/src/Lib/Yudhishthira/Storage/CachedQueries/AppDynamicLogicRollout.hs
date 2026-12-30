@@ -74,8 +74,19 @@ findByMerchantOpCityAndDomain merchantOperatingCityId domain =
   do
     Hedis.safeGet $ domainCacheKey merchantOperatingCityId domain
     >>= ( \case
-            Just a -> if null a then fetchAndCase else pure a
-            Nothing -> fetchAndCase
+            Just a | not (null a) -> pure a
+            -- Nothing cached, or an empty list cached. An empty list is the normal answer for a
+            -- city that has not set a domain up (and 'WithFallback' then asks again for
+            -- "default"). It is treated as a miss so that a rollout written without a cache
+            -- clear is still found, but that made every search re-read Postgres for each such
+            -- domain. So remember "found nothing" for a few seconds.
+            _ ->
+              Hedis.safeGet (emptyDomainMarkerKey merchantOperatingCityId domain) >>= \case
+                Just True -> pure []
+                _ -> do
+                  rows <- fetchAndCase
+                  when (null rows) $ Hedis.setExp (emptyDomainMarkerKey merchantOperatingCityId domain) True emptyLookupTtlSeconds
+                  pure rows
         )
   where
     fetchAndCase =
@@ -178,7 +189,9 @@ clearCityConfigsCache :: BeamFlow.BeamFlow m r => Kernel.Types.Id.Id Lib.Yudhish
 clearCityConfigsCache cityId = Hedis.runInMultiCloudRedisWrite $ Hedis.del $ cityConfigsCacheKey cityId
 
 clearDomainCache :: BeamFlow.BeamFlow m r => Kernel.Types.Id.Id Lib.Yudhishthira.Types.MerchantOperatingCity -> Lib.Yudhishthira.Types.LogicDomain -> m ()
-clearDomainCache cityId domain = Hedis.runInMultiCloudRedisWrite $ Hedis.del $ domainCacheKey cityId domain
+clearDomainCache cityId domain = Hedis.runInMultiCloudRedisWrite $ do
+  Hedis.del $ domainCacheKey cityId domain
+  Hedis.del $ emptyDomainMarkerKey cityId domain
 
 createMany :: BeamFlow.BeamFlow m r => [Lib.Yudhishthira.Types.AppDynamicLogicRollout.AppDynamicLogicRollout] -> m ()
 createMany = Queries.createMany
@@ -188,6 +201,13 @@ create = Queries.create
 
 cityConfigsCacheKey :: Kernel.Types.Id.Id Lib.Yudhishthira.Types.MerchantOperatingCity -> Text
 cityConfigsCacheKey cityId = "yudhishthira-CachedQueries:AppDynamicLogicRollout:" <> ":MerchantOperatingCityId-" <> Kernel.Types.Id.getId cityId
+
+-- | Set for a short while after a lookup of (city, domain) found no rollout rows.
+emptyDomainMarkerKey :: Kernel.Types.Id.Id Lib.Yudhishthira.Types.MerchantOperatingCity -> Lib.Yudhishthira.Types.LogicDomain -> Text
+emptyDomainMarkerKey cityId domain = "yudhishthira-CachedQueries:AppDynamicLogicRollout:" <> ":EmptyDomain:MerchantOperatingCityId-" <> Kernel.Types.Id.getId cityId <> ":Domain-" <> show domain
+
+emptyLookupTtlSeconds :: Int
+emptyLookupTtlSeconds = 10
 
 domainCacheKey :: Kernel.Types.Id.Id Lib.Yudhishthira.Types.MerchantOperatingCity -> Lib.Yudhishthira.Types.LogicDomain -> Text
 domainCacheKey cityId domain = "yudhishthira-CachedQueries:AppDynamicLogicRollout:" <> ":MerchantOperatingCityId-" <> Kernel.Types.Id.getId cityId <> ":Domain-" <> show domain
