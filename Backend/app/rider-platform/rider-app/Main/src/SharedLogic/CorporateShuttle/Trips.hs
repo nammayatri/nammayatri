@@ -143,6 +143,7 @@ import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import SharedLogic.CorporateShuttle.PlanTrip (planRiders, routeRiders, sessionKey)
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import qualified SharedLogic.LocationMapping as SLM
+import SharedLogic.OneShotAssignTimer (noStepTimer)
 import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SharedRoute.Seats as Seats
@@ -651,8 +652,8 @@ newSeat ctx@Ctx {..} trip pickup dropOff mbReplaced = do
   person <- QPerson.findById trip.personId >>= fromMaybeM (PersonNotFound trip.personId.getId)
   sr <- searchRequestOf ctx person trip pickup dropOff
   quote <- seatQuoteOf ctx trip sr now
-  exophone <- SConfirm.findRandomExophone trip.merchantOperatingCityId
-  (built, parties) <- SConfirm.buildBooking merchant trip.personId sr (runKeyOf trip) quote pickup (Just dropOff) exophone now Nothing Nothing Nothing True Nothing [] Nothing Nothing False Nothing Nothing Nothing
+  exophone <- SConfirm.findRandomExophone noStepTimer trip.merchantOperatingCityId
+  (built, parties) <- SConfirm.buildBooking noStepTimer merchant trip.personId sr (runKeyOf trip) quote pickup (Just dropOff) exophone now Nothing Nothing Nothing True Nothing [] Nothing Nothing False Nothing Nothing Nothing
   let (boardAt, duration) = seatTimes timeDiff trip
       booking0 = built {DRB.startTime = boardAt, DRB.estimatedDuration = duration, DRB.status = bookingStatusOf trip.status, DRB.routeCode = trip.routeId, DRB.slotTime = Just (slotTime timeDiff trip)}
       -- the seat this one replaces hands over what a replacement keeps (SharedLogic.Reschedule), and is superseded by it
@@ -662,7 +663,7 @@ newSeat ctx@Ctx {..} trip pickup dropOff mbReplaced = do
   -- only once its booking can be (exophone, drop) so no quote is left without a booking. The seat's locations are written
   -- with it (createBooking) when they are new.
   when (isNothing mbReplaced) $ QSR.createDSReq sr
-  QQuote.createQuote' quote
+  QQuote.createQuote' noStepTimer quote
   QRB.createBooking booking
   QBPL.createMany parties
   -- a seat the driver platform still holds ends here, superseded; one that ended already (its run was dropped to be
@@ -1066,7 +1067,7 @@ sendSeatInit moc merchant booking spec = do
   dropOff <- Seats.seatDrop booking & fromMaybeM (InternalError $ "corporate shuttle: seat " <> booking.id.getId <> " has no drop")
   sr <- searchRequestOf ctx person trip (Seats.seatPickup booking) dropOff
   quote <- (\q -> q {DQuote.id = fromMaybe q.id booking.quoteId}) <$> seatQuoteOf ctx trip sr now
-  riderPhone <- SConfirm.confirmRiderPhone sr person booking
+  riderPhone <- SConfirm.confirmRiderPhone noStepTimer sr person booking
   paymentChargeDetails <- Settlement.resolvePaymentChargeDetails moc.id Nothing
   -- the confirm's answer for the seat, as a rider's confirm would build it, naming the run
   let res = SConfirm.mkDConfirmRes merchant person sr quote booking (Seats.runKey booking) moc.city riderPhone (SConfirm.ConfirmPayment {paymentMethodInfo = Nothing, isStripe = False, paymentInstrument = Nothing, paymentChargeDetails}) Nothing Nothing Nothing False (Nothing, Nothing, Nothing) (Just spec)
