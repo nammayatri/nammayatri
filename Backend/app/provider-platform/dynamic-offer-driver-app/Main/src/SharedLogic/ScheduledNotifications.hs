@@ -81,12 +81,16 @@ reminderDueIn booking ride now DRN.RideRelatedNotificationConfig {..} = do
 
 -- | A row's reminder for this ride. At the event (its time is now or past): sent here, as the ride's own push is, no
 -- job. After it: one job for that time ('queueReminderUpdate'). One row is one reminder: several reminders before the
--- pickup are several rows (30, 20 and 10 minutes before), never a repeat of one.
+-- pickup are several rows (30, 20 and 10 minutes before), never a repeat of one. A send that fails here is logged and
+-- dropped: a reminder must never fail the assignment or start it is sent from.
 pushReminderUpdatesInScheduler :: (ScheduleNotificationFlow m r, HasKafkaProducer r, HasField "blackListedJobs" r [Text]) => DB.Booking -> DR.Ride -> UTCTime -> Id DP.Person -> DRN.RideRelatedNotificationConfig -> m ()
 pushReminderUpdatesInScheduler booking ride now driverId row =
   whenJust (reminderDueIn booking ride now row) $ \dueIn ->
     if dueIn <= 0
-      then sendDriverReminderNow booking driverId row
+      then
+        withTryCatch "sendDriverReminderNow" (sendDriverReminderNow booking driverId row) >>= \case
+          Left err -> logError $ "driver reminder " <> row.notificationKey <> " not sent for booking " <> booking.id.getId <> ": " <> show err
+          Right () -> pure ()
       else queueReminderUpdate booking ride now driverId row
 
 -- | A row's reminder for this ride as a job at its time, at the event too: for a caller that cannot send itself (the

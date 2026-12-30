@@ -45,7 +45,8 @@ forTripCategory tripCategory rows =
 
 -- | A row's reminder for this ride: the row's time around its event (ride assigned, pickup, start, end). At the event
 -- (the time is now or past): sent here, no job. After it: queued for then. A PreEvent row whose time has passed is not
--- sent. PICKUP_ETA rows are the pickup ETA job's.
+-- sent. PICKUP_ETA rows are the pickup ETA job's. A send that fails here is logged and dropped: a reminder must never
+-- fail the ride event it is sent from.
 pushReminderUpdatesInScheduler :: ReminderFlow m r => DB.Booking -> DR.Ride -> UTCTime -> DRN.RideRelatedNotificationConfig -> m ()
 pushReminderUpdatesInScheduler booking ride now row@DRN.RideRelatedNotificationConfig {..} = whenJust mbEventAt $ \eventAt -> do
   let currentTimeDiffFromEventTime = diffUTCTime eventAt now
@@ -53,7 +54,10 @@ pushReminderUpdatesInScheduler booking ride now row@DRN.RideRelatedNotificationC
       scheduleAfter = if eventTime == DRN.PostEvent then (currentTimeDiffFromEventTime + timeDiff) else (currentTimeDiffFromEventTime - timeDiff)
   when (toSchedule && (eventTime /= DRN.PreEvent || currentTimeDiffFromEventTime >= timeDiff)) do
     if scheduleAfter <= 0
-      then sendRiderReminderNow booking ride row
+      then
+        withTryCatch "sendRiderReminderNow" (sendRiderReminderNow booking ride row) >>= \case
+          Left err -> logError $ "rider reminder " <> notificationKey <> " not sent for booking " <> booking.id.getId <> ": " <> show err
+          Right () -> pure ()
       else
         createJobIn @_ @'ScheduledRideNotificationsToRider (Just booking.merchantId) (Just booking.merchantOperatingCityId) (max 2 scheduleAfter) $
           ScheduledRideNotificationsToRiderJobData

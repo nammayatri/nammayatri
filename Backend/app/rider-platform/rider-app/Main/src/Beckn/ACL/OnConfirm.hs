@@ -110,7 +110,10 @@ buildOnConfirmReqV2 req isValueAddNP = do
                   then readMaybe . T.unpack =<< BecknV2Utils.getTag Tag.AC_UPGRADE_CHARGE tagGroupsFullfillment
                   else Nothing
               driverCallIdentity = BecknV2Utils.getTag Tag.DRIVER_CALL_IDENTITY tagGroups
-              isUpcoming = (fulf >>= (.fulfillmentState) >>= (.fulfillmentStateDescriptor) >>= (.descriptorCode)) == Just "SCHEDULED_RIDE_ASSIGNED"
+              -- the tag, because a BPP sticking to ONDC codes reports an upcoming ride as RIDE_ASSIGNED
+              isUpcoming =
+                isJust (BecknV2Utils.getTag Tag.IS_SCHEDULED_RIDE_UPCOMING tagGroups)
+                  || (fulf >>= (.fulfillmentState) >>= (.fulfillmentStateDescriptor) >>= (.descriptorCode)) == Just "SCHEDULED_RIDE_ASSIGNED"
           rideOtp <- maybe (Left "Missing rideOtp in on_confirm") Right mbRideOtp
           bppRideId <- fulf >>= (.fulfillmentId) & maybe (Left "Missing fulfillmentId") (Right . Id)
           driverName <- fulf >>= (.fulfillmentAgent) >>= (.agentPerson) >>= (.personName) & maybe (Left "Missing fulfillment.agent.person.name in on_confirm") Right
