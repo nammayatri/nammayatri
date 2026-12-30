@@ -167,11 +167,16 @@ types:
     latency: Maybe Int
     derive: "Show"
 
+  FRFSPassInstantBookCategoryReq:
+    category: FRFSQuoteCategoryType
+    quantity: Int
+
   FRFSPassInstantBookReq:
     purchasedPassPaymentId: Id PurchasedPassPayment
     sourceStopCode: Text
     destinationStopCode: Text
     quantity: Maybe Int
+    categories: Maybe [FRFSPassInstantBookCategoryReq]
     serviceTier: Maybe ServiceTierType
     routeCode: Maybe Text
     vehicleNumber: Maybe Text
