@@ -94,5 +94,6 @@ sendFleetAlert Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) do
             callAttempt = Just SCS.Resolved,
             callError = Nothing,
             createdAt = now,
-            aiCallAnalyzed = Nothing
+            aiCallAnalyzed = Nothing,
+            entityType = Nothing
           }

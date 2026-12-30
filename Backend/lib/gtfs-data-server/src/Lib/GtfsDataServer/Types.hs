@@ -513,7 +513,8 @@ instance ToJSON GimsEmployeeRole where
 data GimsEmployeeLoginResp = GimsEmployeeLoginResp
   { verified :: Bool,
     token :: Maybe Text,
-    role :: Maybe GimsEmployeeRole
+    role :: Maybe GimsEmployeeRole,
+    mobile_no :: Maybe Text
   }
   deriving (Generic, FromJSON, ToJSON, Show)
 
@@ -675,3 +676,13 @@ data MonitoringTripHour = MonitoringTripHour
     completed :: Int
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
+
+data GimsStartingTrip = GimsStartingTrip
+  { waybill_no :: Text,
+    duty_date :: Text,
+    waybill_status :: Text,
+    driver_token_no :: Maybe Text,
+    trip_number :: Int,
+    schedule_start :: UTCTime
+  }
+  deriving (Generic, Show, FromJSON, ToJSON)

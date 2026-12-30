@@ -23,6 +23,7 @@ import Data.Aeson
 import qualified Domain.Types.Booking as Fields
 import Domain.Types.CallStatus as DCallStatus
 import qualified Domain.Types.CallStatus as SCS
+import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.Ride as Ride
 import Kernel.Beam.Functions (runInReplica)
 import qualified Kernel.External.Call.Interface.Types as CallTypes
@@ -56,16 +57,16 @@ data CallEventReq = CallEventReq
 logCallEvent :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EventStreamFlow m r, JobCreatorEnv r, HasField "schedulerType" r SchedulerType, HasField "maxShards" r Int) => CallEventReq -> m APISuccess.APISuccess
 logCallEvent CallEventReq {..} = do
   callOnClickTracker rideId
-  sendCallDataToKafka Nothing (Just rideId) (Just "ANONYMOUS_CALLER") Nothing Nothing User (Just exophoneNumber)
+  sendCallDataToKafka Nothing (Just rideId) Nothing (Just "ANONYMOUS_CALLER") Nothing Nothing User (Just exophoneNumber)
   pure APISuccess.Success
 
-sendCallDataToKafka :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EventStreamFlow m r) => Maybe Text -> Maybe (Id Ride.Ride) -> Maybe Text -> Maybe Text -> Maybe Text -> EventTriggeredBy -> Maybe Text -> m ()
-sendCallDataToKafka vendor mRideId callType callSid callStatus triggeredBy exophoneNumber = do
+sendCallDataToKafka :: (EncFlow m r, CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EventStreamFlow m r) => Maybe Text -> Maybe (Id Ride.Ride) -> Maybe (Id DM.Merchant) -> Maybe Text -> Maybe Text -> Maybe Text -> EventTriggeredBy -> Maybe Text -> m ()
+sendCallDataToKafka vendor mRideId mbMerchantId callType callSid callStatus triggeredBy exophoneNumber = do
   case mRideId of
     Just rideId -> do
       ride <- runInReplica $ QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
       triggerExophoneEvent $ ExophoneEventData vendor callType (Just rideId) callSid callStatus ride.merchantId triggeredBy (Just ride.driverId) exophoneNumber
-    Nothing -> triggerExophoneEvent $ ExophoneEventData vendor callType Nothing callSid callStatus Nothing triggeredBy Nothing exophoneNumber
+    Nothing -> triggerExophoneEvent $ ExophoneEventData vendor callType Nothing callSid callStatus mbMerchantId triggeredBy Nothing exophoneNumber
 
 callOnClickTracker :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r, JobCreatorEnv r, HasField "schedulerType" r SchedulerType, HasField "maxShards" r Int) => Id Ride.Ride -> m ()
 callOnClickTracker rideId = do
@@ -102,5 +103,6 @@ callOnClickTracker rideId = do
             callError = Nothing,
             callAttempt = Just DCallStatus.Attempted,
             createdAt = now,
-            aiCallAnalyzed = Nothing
+            aiCallAnalyzed = Nothing,
+            entityType = Nothing
           }

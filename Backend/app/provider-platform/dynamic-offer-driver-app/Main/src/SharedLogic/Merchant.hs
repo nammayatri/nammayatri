@@ -57,3 +57,6 @@ getCurrencyAndDistanceUnitByMerchantOpCity :: (CacheFlow m r, EsqDBFlow m r) => 
 getCurrencyAndDistanceUnitByMerchantOpCity merchantOpCityId = do
   merchantOperatingCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityNotFound merchantOpCityId.getId)
   pure (merchantOperatingCity.currency, merchantOperatingCity.distanceUnit)
+
+defaultCountryDialCode :: Text
+defaultCountryDialCode = "+91"

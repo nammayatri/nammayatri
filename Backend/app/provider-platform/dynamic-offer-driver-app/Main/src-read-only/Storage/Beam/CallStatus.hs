@@ -23,6 +23,7 @@ data CallStatusT f = CallStatusT
     createdAt :: B.C f Kernel.Prelude.UTCTime,
     dtmfNumberUsed :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     entityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    entityType :: B.C f (Kernel.Prelude.Maybe Domain.Types.CallStatus.CallEntityType),
     id :: B.C f Kernel.Prelude.Text,
     merchantId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     merchantOperatingCityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),

@@ -22,6 +22,7 @@ import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.Types.Beckn.Context as Context
 import Kernel.Types.Id
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import SharedLogic.Merchant (defaultCountryDialCode)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
@@ -43,7 +44,7 @@ listCities mId = do
         DTC.CityRes
           { code = city,
             name = show city,
-            countryDialCode = fromMaybe "+91" countryDialCode,
+            countryDialCode = fromMaybe defaultCountryDialCode countryDialCode,
             subscription = maybe False (.subscription) mbTransporterConfig,
             ..
           }
@@ -65,6 +66,6 @@ listCityMerchants reqCity = do
                   { merchantId = merchantId.getId,
                     merchantShortId = merchantShortId.getShortId,
                     merchantName = merchant.name,
-                    countryDialCode = fromMaybe "+91" countryDialCode,
+                    countryDialCode = fromMaybe defaultCountryDialCode countryDialCode,
                     ..
                   }

@@ -11,6 +11,8 @@ CallStatus:
   types:
     CallAttemptStatus:
       enum: "Attempted, Resolved, Failed, Pending"
+    CallEntityType:
+      enum: "Ride, WaybillTrip"
 
   fields:
     id : Id CallStatus
@@ -27,6 +29,7 @@ CallStatus:
     callAttempt : Maybe CallAttemptStatus
     createdAt: UTCTime
     aiCallAnalyzed: Maybe Bool
+    entityType: Maybe CallEntityType
 
   constraints:
     id: PrimaryKey

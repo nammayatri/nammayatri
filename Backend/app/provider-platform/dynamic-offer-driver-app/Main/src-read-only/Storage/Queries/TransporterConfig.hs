@@ -551,6 +551,7 @@ updateByPrimaryKey (Domain.Types.TransporterConfig.TransporterConfig {..}) = do
       Se.Set Beam.volunteerSmsSendingLimit (Kernel.Prelude.toJSON <$> volunteerSmsSendingLimit),
       Se.Set Beam.walletItemGroupsConfig (Kernel.Prelude.toJSON <$> walletItemGroupsConfig),
       Se.Set Beam.walletItemGroupsDashboardConfig (Kernel.Prelude.toJSON <$> walletItemGroupsDashboardConfig),
+      Se.Set Beam.waybillTripReminderConfig (Data.Aeson.toJSON <$> waybillTripReminderConfig),
       Se.Set Beam.weeklyConditionCooldownTimeHours weeklyConditionCooldownTimeHours,
       Se.Set Beam.weeklyMinRidesForBlocking weeklyMinRidesForBlocking,
       Se.Set Beam.weeklyMinRidesForNudging weeklyMinRidesForNudging,

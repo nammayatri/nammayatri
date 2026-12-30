@@ -45,7 +45,7 @@ instance FromJSON TdsConfig where
           fail $ "TdsConfig.rate must be a decimal fraction in [0,1] (0.001 = 0.1%), got: " <> show r
         | otherwise = pure cfg
 
-data AppletKey = SosAppletID | RentalAppletID | FleetAppletID deriving (Show, Read, Eq, Ord, Generic)
+data AppletKey = SosAppletID | RentalAppletID | FleetAppletID | WaybillTripReminderAppletID deriving (Show, Read, Eq, Ord, Generic)
 
 instance Hashable AppletKey
 
@@ -55,12 +55,14 @@ appletKeyToString = \case
   SosAppletID -> "SosAppletID"
   RentalAppletID -> "RentalAppletID"
   FleetAppletID -> "FleetAppletID"
+  WaybillTripReminderAppletID -> "WaybillTripReminderAppletID"
 
 stringToAppletKey :: Text -> Maybe AppletKey
 stringToAppletKey = \case
   "SosAppletID" -> Just SosAppletID
   "RentalAppletID" -> Just RentalAppletID
   "FleetAppletID" -> Just FleetAppletID
+  "WaybillTripReminderAppletID" -> Just WaybillTripReminderAppletID
   _ -> Nothing
 
 instance ToJSON AppletKey where
