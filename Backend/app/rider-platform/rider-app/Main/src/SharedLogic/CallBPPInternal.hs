@@ -966,6 +966,7 @@ refundLedger ::
   ( MonadFlow m,
     CoreMetrics m,
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    EC.HasShortDurationRetryCfg r c,
     HasRequestId r
   ) =>
   Text ->
@@ -975,9 +976,9 @@ refundLedger ::
   m ()
 refundLedger apiKey internalUrl bppRideId req = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
-  res <- try @_ @SomeException $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (refundLedgerClient bppRideId (Just apiKey) req) "RefundLedger" refundLedgerApi
+  res <- try @_ @SomeException . EC.withShortRetry $ EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (refundLedgerClient bppRideId (Just apiKey) req) "RefundLedger" refundLedgerApi
   case res of
-    Left err -> logError $ "refundLedger: BPP call " <> show req.refundRequestStatus <> " FAILED (no re-trail) for refundRequestId " <> req.refundRequestId <> " bppRideId " <> bppRideId <> ": " <> show err
+    Left err -> logError $ "refundLedger: BPP call " <> show req.refundRequestStatus <> " FAILED after retries for refundRequestId " <> req.refundRequestId <> " bppRideId " <> bppRideId <> ": " <> show err
     Right _ -> pure ()
 
 type GetDeliveryImageAPI =
