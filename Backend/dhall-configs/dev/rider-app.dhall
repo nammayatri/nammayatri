@@ -331,6 +331,7 @@ let RiderJobType =
       | ReconcileRewardInflight
       | RiderChargeDeadline
       | SilentReallocationExpiry
+      | ParkingStayEndReminder
       | SendLegalPolicyNotification
       | SendRideInvoiceEmail
       | FinaliseShuttleSessions
@@ -390,6 +391,7 @@ let jobInfoMapx =
       , { mapKey = RiderJobType.ReconcileRewardInflight, mapValue = False }
       , { mapKey = RiderJobType.RiderChargeDeadline, mapValue = True }
       , { mapKey = RiderJobType.SilentReallocationExpiry, mapValue = True }
+      , { mapKey = RiderJobType.ParkingStayEndReminder, mapValue = True }
       , { mapKey = RiderJobType.SendLegalPolicyNotification, mapValue = True }
       , { mapKey = RiderJobType.SendRideInvoiceEmail, mapValue = True }
       , { mapKey = RiderJobType.FavouriteBusCardStart, mapValue = True }
