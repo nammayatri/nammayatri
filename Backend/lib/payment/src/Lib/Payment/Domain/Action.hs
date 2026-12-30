@@ -837,7 +837,7 @@ getRefundStatusService orderId mbRefundsId merchantOpCityId getRefundStatusCall 
 updateShortId :: Maybe DOrder.PaymentServiceType -> Bool -> Text -> Text
 updateShortId mbPaymentServiceType isTestTransaction shortId =
   let shortId' = if mbPaymentServiceType == Just DOrder.FRFSPassPurchase then "P-" <> shortId else shortId
-      shortId'' = if isTestTransaction then "test-" <> shortId' else shortId'
+      shortId'' = if isTestTransaction && not ("test-" `T.isPrefixOf` shortId') then "test-" <> shortId' else shortId'
    in shortId''
 
 createOrderService ::
