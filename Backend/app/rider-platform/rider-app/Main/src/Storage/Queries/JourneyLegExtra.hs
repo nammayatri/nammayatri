@@ -2,9 +2,11 @@ module Storage.Queries.JourneyLegExtra where
 
 import qualified BecknV2.FRFS.Enums
 import Control.Monad.Extra (mapMaybeM)
+import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Journey as Journey
 import qualified Domain.Types.JourneyLeg as JL
 import qualified Domain.Types.JourneyLegMapping as DJLM
+import qualified Domain.Types.SearchRequest as DSR
 import Kernel.Beam.Functions
 import Kernel.Prelude
 import qualified Kernel.Types.Common as Common
@@ -65,6 +67,24 @@ create journeyLeg = do
             createdAt = journeyLeg.createdAt,
             updatedAt = journeyLeg.updatedAt
           }
+
+-- | Whether a ride search can have a journey leg. A leg is linked only to a search made for a journey, and that search
+-- always sets these fields. Rows older than the fields have isMultimodalSearch = Nothing, so they count as "can have".
+canHaveJourneyLeg :: Maybe Bool -> Maybe Text -> Bool
+canHaveJourneyLeg isMultimodalSearch multimodalSearchRequestId = isMultimodalSearch /= Just False || isJust multimodalSearchRequestId
+
+-- | Journey leg of a ride search. No query for a normal ride: it has no leg, so Redis never has one and the lookup
+-- would always reach Postgres.
+findByRideSearchRequest :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => DSR.SearchRequest -> m (Maybe JL.JourneyLeg)
+findByRideSearchRequest searchRequest
+  | canHaveJourneyLeg searchRequest.isMultimodalSearch searchRequest.multimodalSearchRequestId = findOneWithKV [Se.Is Beam.legId $ Se.Eq (Just searchRequest.id.getId)]
+  | otherwise = pure Nothing
+
+-- | Same as 'findByRideSearchRequest', for a ride booking: it copies the fields from its search.
+findByRideBooking :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => DRB.Booking -> m (Maybe JL.JourneyLeg)
+findByRideBooking booking
+  | canHaveJourneyLeg booking.isMultimodalSearch booking.multimodalSearchRequestId = findOneWithKV [Se.Is Beam.legId $ Se.Eq (Just booking.transactionId)]
+  | otherwise = pure Nothing
 
 findByGroupCode :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [JL.JourneyLeg])
 findByGroupCode groupCode = do

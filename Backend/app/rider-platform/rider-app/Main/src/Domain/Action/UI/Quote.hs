@@ -112,7 +112,6 @@ import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.Estimate as QEstimate
 import qualified Storage.Queries.Journey as QJourney
-import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.Quote as QQuote
 import qualified Storage.Queries.Ride as QRide
@@ -710,8 +709,7 @@ getJourneys searchRequest hasMultimodalSearch = do
       allJourneys :: [DJ.Journey] <- QJourney.findBySearchId searchRequest.id.getId
       journeyData <-
         forM allJourneys \journey -> do
-          legs <- QJourneyLeg.getJourneyLegs journey.id
-          legsInfo <- JM.getAllLegsInfoWithoutSearch searchRequest.riderId journey.id
+          (legs, legsInfo) <- JM.getAllLegsWithInfoWithoutSearch searchRequest.riderId journey.id
           journeyLegs <- do
             forM legs \journeyLeg -> do
               let legInfo = find (\leg -> Just leg.searchId == journeyLeg.legSearchId) legsInfo

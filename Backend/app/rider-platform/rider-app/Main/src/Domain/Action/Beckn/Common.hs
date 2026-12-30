@@ -2032,7 +2032,7 @@ updateAndNotifyDriverArrivalStatus booking ride newStatus =
             DRide.DRIVER_REACHED -> JMState.Arrived
       legResult <- withTryCatch "updateAndNotifyDriverArrivalStatus:journeyLeg" $ do
         now <- getCurrentTime
-        mbJourneyLeg <- QJL.findByLegSearchId (Just booking.transactionId)
+        mbJourneyLeg <- QJL.findByRideBooking booking
         whenJust mbJourneyLeg $ \journeyLeg -> JMState.setJourneyLegTrackingStatus journeyLeg Nothing trackingStatus now
       case legResult of
         Left err -> logError $ "journey leg arrival status update failed for ride " <> ride.id.getId <> ": " <> show err
