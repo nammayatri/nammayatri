@@ -694,7 +694,10 @@ TicketBooking:
     getAllBookingsByPersonIdAndStatus:
       kvFunction: findAllWithOptionsKV
       where:
-        and: [personId, merchantOperatingCityId, status]
+        and:
+          - personId
+          - in: [merchantOperatingCityId]
+          - status
     getAllBookingsByPlaceIdAndVisitDate:
       kvFunction: findAllWithKV
       where:
@@ -710,7 +713,9 @@ TicketBooking:
     getAllBookingsByPersonId:
       kvFunction: findAllWithOptionsKV
       where:
-        and: [personId, merchantOperatingCityId]
+        and:
+          - personId
+          - in: [merchantOperatingCityId]
       orderBy:
         field: createdAt
         order: desc
