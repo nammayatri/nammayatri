@@ -13,25 +13,28 @@
 -}
 
 -- | Corporate shuttle trips (Domain.Types.ShuttleTrip): one employee's trip on one date and session, kept as the rows a
--- ride is kept in. A trip is a search request, a quote and a booking of the employee's, trip category SharedRoute; the
--- booking is a seat on the run of the trip (SharedLogic.SharedRoute.Seats): the run is one booking and ride on the
--- driver platform, and the seat gets a ride of its own on it once a driver takes the run.
+-- ride is kept in. A trip is a booking of the employee's, trip category SharedRoute, whose transaction id is the trip's
+-- id: the booking is a seat on the run of the trip (SharedLogic.SharedRoute.Seats): the run is one booking and ride on
+-- the driver platform, and the seat gets a ride of its own on it once a driver takes the run. The seat's search request
+-- and quote are written as any ride's are, for the rider flows that read a booking's search or quote while it is recent,
+-- but nothing here reads them back: a search or quote lives hours in production, a trip days. The Beckn init of the seat
+-- is built from the booking.
 --
 -- Where each part of the trip is kept:
 --
---   * the employee: the search's rider; the city and merchant: its city and merchant
---   * their stop and the office: the search's pickup and drop (stop to office in the morning, office to stop in the
---     evening), location rows whose title is the stop's name and whose address extras hold its code; the stop codes
---     also as the search's origin and destination stop codes, in the same order; the route: the search's route code
---   * the session and the slot the employee rides at: the search's start time (the slot on the date; a trip with no
+--   * the employee: the booking's rider; the city and merchant: its city and merchant
+--   * their stop and the office: the booking's pickup and drop (stop to office in the morning, office to stop in the
+--     evening), location rows whose title is the stop's name and whose address extras hold its code (Seats.stopCodeOf);
+--     the route: the booking's route code
+--   * the session and the slot the employee rides at: the booking's slot time (the slot on the date; a trip with no
 --     route yet is at the session's start). Mornings are before noon local time, evenings from noon
---   * the trip: the quote's item (the booking's bppEstimateId); the run (sharedRunKey of route, trip and date, the
---     driver platform's quote and booking for it): the quote's BPP quote id, the booking's fulfillment id, and its BPP
---     booking id once the driver platform has acknowledged the seat
+--   * the trip: the booking's bppEstimateId (the run's trip id); the run (sharedRunKey of route, trip and date, the
+--     driver platform's quote and booking for it): the booking's fulfillment id, and its BPP booking id once the driver
+--     platform has acknowledged the seat
 --   * when the employee boards and gets off: the booking's start time and estimated duration
 --   * status: the booking's (NEW: scheduled, waiting for the session's plan; CONFIRMED and on: confirmed, the seat is
 --     the driver's run's; CANCELLED: cancelled). A re-planned seat the driver platform already holds is cancelled and
---     the trip gets a fresh quote and booking: a trip is read through its latest live booking
+--     the trip gets a fresh booking: a trip is read through its latest live booking
 --   * the plan it was confirmed on: by its trip id, MANUAL-… or <trip>-D<yyyymmdd>-<FR|DR> ('planTagOf')
 --   * the driver platform's ride carrying them: the seat's ride
 --   * a no-show (ops marked they did not turn up at their stop): the seat cancelled as any booking is, with the reason
@@ -47,7 +50,7 @@ module SharedLogic.CorporateShuttle.Trips
     updateByPrimaryKey,
     updateByPrimaryKeyAs,
     Replacement (..),
-    loadRows,
+    tripRows,
     TripRow (..),
     Seat (..),
     SentRuns (..),
@@ -113,6 +116,7 @@ import qualified Domain.Types.Merchant as DM
 import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Quote as DQuote
+import qualified Domain.Types.RecurringTrip as DRT
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRide
 import qualified Domain.Types.RiderPreferredOption as DRPO
@@ -125,7 +129,6 @@ import qualified Domain.Types.VehicleCategory as DVC
 import qualified Domain.Types.VehicleVariant as DV
 import qualified Domain.Utils as DU
 import Environment
-import Kernel.Beam.Functions (updateOneWithKV)
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -134,16 +137,15 @@ import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
 import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError (BecknAPICallError (..))
-import qualified Sequelize as Se
 import qualified SharedLogic.CallBPP as CallBPP
 import qualified SharedLogic.Confirm as SConfirm
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
+import SharedLogic.CorporateShuttle.PlanTrip (planRiders, routeRiders, sessionKey)
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
 import qualified SharedLogic.LocationMapping as SLM
 import qualified SharedLogic.Reschedule as SReschedule
 import qualified SharedLogic.Settlement as Settlement
 import qualified SharedLogic.SharedRoute.Seats as Seats
-import qualified Storage.Beam.SearchRequest as BeamSR
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.Person.PersonFlowStatus as QPFS
@@ -155,6 +157,7 @@ import qualified Storage.Queries.Location as QL
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Quote as QQuote
+import qualified Storage.Queries.RecurringTrip as QRT
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSR
 import Tools.Error
@@ -164,44 +167,81 @@ import qualified Tools.Notifications as Notify
 
 findByPersonIdAndServiceDateAndSession :: Id DP.Person -> Day -> DShuttleTrip.ShuttleSession -> Flow (Maybe DShuttleTrip.ShuttleTrip)
 findByPersonIdAndServiceDateAndSession personId serviceDate session = do
-  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
-  let (from, to) = sessionWindow timeDiff serviceDate session
-  rows <- QSR.findAllSharedRouteByRiderIdInWindow personId from to >>= loadRows timeDiff
+  timeDiff <- riderTimeDiff personId
+  rows <- uncurry (riderRows timeDiff personId) (sessionWindow timeDiff serviceDate session)
   -- one trip per employee, date and session; were there two, the one written last
   pure (listToMaybe (map (.trip) (sortOn (Down . (.trip.updatedAt)) rows)))
 
 findAllByMerchantOperatingCityIdAndServiceDateAndSession :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow [DShuttleTrip.ShuttleTrip]
 findAllByMerchantOperatingCityIdAndServiceDateAndSession cityId serviceDate session = map (.trip) <$> sessionRows cityId serviceDate session
 
+-- | A session's rows, read rider by rider ('riderRows'): a trip's search is read by id only, and its seats by their
+-- rider, a key of both the KV store and the database, so nothing lists search requests by city or time. The riders are
+-- those who may have a row ('sessionRiders').
 sessionRows :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow [TripRow]
 sessionRows cityId serviceDate session = do
   timeDiff <- SShuttleConfig.cityTimeDiff cityId
-  let (from, to) = sessionWindow timeDiff serviceDate session
-  QSR.findAllSharedRouteByCityInWindow cityId from to >>= currentSearches from to >>= loadRows timeDiff
+  riders <- sessionRiders cityId serviceDate session
+  concat . concat <$> mapM (DU.mapConcurrently (\rider -> uncurry (riderRows timeDiff rider) (sessionWindow timeDiff serviceDate session))) (chunksOf16 riders)
 
--- | The searches as they are now. A city listing reads Postgres only (the city is not a KV secondary key), so a search
--- changed a moment ago (a confirmed plan's route and stops, a rescheduled trip) comes back as it was until the drainer
--- writes it: each is read again by id, from the KV store, and one whose time has left the window is dropped.
-currentSearches :: UTCTime -> UTCTime -> [DSR.SearchRequest] -> Flow [DSR.SearchRequest]
-currentSearches from to searches = do
-  fresh <- zipWith fromMaybe searches <$> searchesByIds (map (.id) searches)
-  pure [sr | sr <- fresh, sr.startTime >= from, sr.startTime < to]
+-- | A date's rows, both sessions.
+dayRows :: Id DMOC.MerchantOperatingCity -> Day -> Flow [TripRow]
+dayRows cityId date = do
+  timeDiff <- SShuttleConfig.cityTimeDiff cityId
+  riders <- nubOrd . concat <$> mapM (sessionRiders cityId date) [DShuttleTrip.MORNING, DShuttleTrip.EVENING]
+  let (from, to) = (fst (sessionWindow timeDiff date DShuttleTrip.MORNING), snd (sessionWindow timeDiff date DShuttleTrip.EVENING))
+  concat . concat <$> mapM (DU.mapConcurrently (\rider -> riderRows timeDiff rider from to)) (chunksOf16 riders)
 
--- | Searches by id: the primary key, read from the KV store first, so a search written a moment ago is read too.
-searchesByIds :: [Id DSR.SearchRequest] -> Flow [Maybe DSR.SearchRequest]
-searchesByIds ids = concat <$> mapM (DU.mapConcurrently QSR.findById) (chunksOf16 ids)
+-- | Who may have a row in a session: the riders whose form is in force in the city (one read of their rows; a rider is
+-- planned, and so written, only while approved) and every rider a row was made for ('rowRidersKey': a guest has no form,
+-- a rider whose form ended may keep a seat). Whether a rider has a route is on their legs, a read per rider that would
+-- cost what the seat read it saves costs, so it is not asked.
+--
+-- A session none of whose rows went into the set (every row of it written before the set was kept, or no row at all):
+-- the riders placed are read from what else is kept of the session, its plan ('sessionKey') and the routes ops made or
+-- changed for the day (routeEntry), which name every rider placed by the planner, by ops or on a run typed in, and the
+-- riders ops added (riderEntry). A session with a row in the set has every row in it ('create' adds each one).
+sessionRiders :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow [Id DP.Person]
+sessionRiders cityId date session = do
+  withForms <- map DRT.riderId . filter ((== DRT.APPROVED) . DRT.status) <$> QRT.findAllByMerchantOperatingCityId Nothing Nothing cityId
+  withRows <- Redis.sMembers (rowRidersKey cityId date session)
+  kept <- if null withRows then keptRiders else pure []
+  pure (nubOrd (withForms <> map Id (withRows <> kept)))
+  where
+    keptRiders = do
+      planned <- maybe [] planRiders <$> Redis.safeGet (sessionKey cityId date session)
+      entries <- crewEntries cityId date session
+      let onDayRoutes = concatMap routeRiders (mapMaybe decodeFromText [v | (k, v) <- Map.toList entries, routeEntry `T.isPrefixOf` k])
+          added = [name | k <- Map.keys entries, Just name <- [T.stripPrefix riderEntry k]]
+      pure (planned <> onDayRoutes <> added)
 
--- | The trip's rows: its search, and its current seat (quote and booking) when it has one.
+-- | A rider's rows whose seat boards in the window: their shared-route seats of the window, read by rider (a key of the
+-- KV store and an index of the database both) with the trip category and the window in the query. A seat boards within
+-- its session.
+riderRows :: Seconds -> Id DP.Person -> UTCTime -> UTCTime -> Flow [TripRow]
+riderRows timeDiff personId from to = QRB.findAllSharedRouteByRiderIdInWindow personId from to >>= rowsOfBookings timeDiff
+
+-- | These trips' rows, read by their ids: the rows just written are read by their key of the KV store, so they are seen
+-- at once, before they reach the database.
+tripRows :: Seconds -> [Id DShuttleTrip.ShuttleTrip] -> Flow [TripRow]
+tripRows timeDiff tripIds = do
+  seats <- concat . concat <$> mapM (DU.mapConcurrently tripSeats) (chunksOf16 (nubOrd tripIds))
+  rowsOfBookings timeDiff seats
+
+riderTimeDiff :: Id DP.Person -> Flow Seconds
+riderTimeDiff personId = do
+  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
+
+-- | The trip's rows: the trip, read from its current seat.
 data TripRow = TripRow
   { trip :: DShuttleTrip.ShuttleTrip,
-    search :: DSR.SearchRequest,
     seat :: Maybe Seat
   }
 
+-- | A trip's seat: its booking.
 data Seat = Seat
-  { quote :: DQuote.Quote,
-    booking :: DRB.Booking
+  { booking :: DRB.Booking
   }
 
 chunksOf16 :: [a] -> [[a]]
@@ -209,63 +249,62 @@ chunksOf16 xs = case splitAt 16 xs of
   ([], _) -> []
   (c, rest) -> c : chunksOf16 rest
 
--- | The search's current seat: its latest booking still live, else its latest booking (a re-planned seat the driver
--- platform held is cancelled and replaced, so a search can have had several).
-currentSeat :: DSR.SearchRequest -> Flow (Maybe Seat)
-currentSeat sr = do
-  quotes <- QQuote.findAllBySRId sr.id
-  seats <- fmap catMaybes . forM quotes $ \quote -> fmap (Seat quote) <$> QRB.findByQuoteId (Just quote.id)
-  let live = filter (not . Seats.seatEnded . (.booking.status)) seats
-  pure (listToMaybe (sortOn (Down . (.booking.createdAt)) (if null live then seats else live)))
+-- | A trip's seats: every booking written for it (the trip's id is their transaction id, a key of the KV store).
+tripSeats :: Id DShuttleTrip.ShuttleTrip -> Flow [DRB.Booking]
+tripSeats tripId = QRB.findAllByTransactionId tripId.getId
+
+-- | The current one of a trip's seats: the latest still live, else the latest (a re-planned seat the driver platform
+-- held is cancelled and replaced, so a trip can have had several).
+currentOf :: [DRB.Booking] -> Maybe DRB.Booking
+currentOf seats = listToMaybe (sortOn (Down . (.createdAt)) (if null live then seats else live))
+  where
+    live = filter (not . Seats.seatEnded . (.status)) seats
+
+-- | The trip's current seat booking, while it has one that has not ended: what the app opens the ride by (rideBooking/{id}).
+seatBookingIdOf :: DShuttleTrip.ShuttleTrip -> Flow (Maybe (Id DRB.Booking))
+seatBookingIdOf trip = do
+  mbSeat <- currentOf <$> tripSeats trip.id
+  pure $ do
+    booking <- mbSeat
+    guard (not (Seats.seatEnded booking.status))
+    pure booking.id
 
 -- | The fare of the trip's seat, as the driver platform priced it in its on_init (the seat's own leg at the run's
 -- occupancy); none before that (the seat is made at 0) or once the seat ended.
--- | The trip's current seat booking, while it has one that has not ended: what the app opens the ride by (rideBooking/{id}).
-seatBookingIdOf :: DShuttleTrip.ShuttleTrip -> Flow (Maybe (Id DRB.Booking))
-seatBookingIdOf trip =
-  QSR.findById (cast trip.id) >>= \case
-    Nothing -> pure Nothing
-    Just sr -> do
-      mbSeat <- currentSeat sr
-      pure $ do
-        Seat {booking} <- mbSeat
-        guard (not (Seats.seatEnded booking.status))
-        pure booking.id
-
 seatFareOf :: DShuttleTrip.ShuttleTrip -> Flow (Maybe Price)
-seatFareOf trip =
-  QSR.findById (cast trip.id) >>= \case
-    Nothing -> pure Nothing
-    Just sr -> do
-      mbSeat <- currentSeat sr
-      pure $ do
-        Seat {booking} <- mbSeat
-        guard (not (Seats.seatEnded booking.status) && booking.estimatedFare.amount > 0)
-        pure booking.estimatedFare
+seatFareOf trip = do
+  mbSeat <- currentOf <$> tripSeats trip.id
+  pure $ do
+    booking <- mbSeat
+    guard (not (Seats.seatEnded booking.status) && booking.estimatedFare.amount > 0)
+    pure booking.estimatedFare
 
-loadRows :: Seconds -> [DSR.SearchRequest] -> Flow [TripRow]
-loadRows timeDiff searches = do
-  -- each search's seat and ride are read at the same time (16 at once): one after another a session's riders took longer
-  -- than a dashboard request may run
-  let seatOf sr = do
-        mbSeat <- currentSeat sr
-        mbRide <- case mbSeat of
-          Nothing -> pure Nothing
-          Just seat -> listToMaybe . sortOn (Down . (.createdAt)) . filter ((/= DRide.CANCELLED) . (.status)) <$> QRide.findAllByRBId seat.booking.id
+-- | The trips these seats are, one row per trip (a trip's seats share its id as their transaction id), each read from
+-- its current seat with the seat's ride and, when cancelled, whether as a no-show. The seats' rides are read 16 trips at
+-- a time: one after another a session's riders took longer than a dashboard request may run.
+rowsOfBookings :: Seconds -> [DRB.Booking] -> Flow [TripRow]
+rowsOfBookings timeDiff seats = do
+  let trips = Map.elems (Map.fromListWith (<>) [(seat.transactionId, [seat]) | seat <- seats])
+      rowOf tripSeats' = forM (currentOf tripSeats') $ \booking -> do
+        -- a seat gets its ride when a driver takes its run (TRIP_ASSIGNED); none before
+        mbRide <-
+          if booking.status `elem` [DRB.NEW, DRB.CONFIRMED]
+            then pure Nothing
+            else listToMaybe . sortOn (Down . (.createdAt)) . filter ((/= DRide.CANCELLED) . (.status)) <$> QRide.findAllByRBId booking.id
         -- a cancelled seat's reason: a no-show ops marked reads NO_SHOW
-        noShow <- case mbSeat of
-          Just seat | seat.booking.status == DRB.CANCELLED -> maybe False ((== Just Seats.noShowReason) . (.reasonCode)) <$> QBCR.findByRideBookingId seat.booking.id
-          _ -> pure False
-        pure (sr, mbSeat, mbRide, noShow)
-  seats <- concat <$> mapM (DU.mapConcurrently seatOf) (chunksOf16 searches)
-  unless (length seats == length searches) $ throwError (InternalError "corporate shuttle: some trips' seats could not be read")
-  pure [TripRow {trip = toTrip timeDiff sr mbSeat mbRide noShow, search = sr, seat = mbSeat} | (sr, mbSeat, mbRide, noShow) <- seats]
+        noShow <-
+          if booking.status == DRB.CANCELLED
+            then maybe False ((== Just Seats.noShowReason) . (.reasonCode)) <$> QBCR.findByRideBookingId booking.id
+            else pure False
+        pure TripRow {trip = toTrip timeDiff (minimum (map (.createdAt) tripSeats')) booking mbRide noShow, seat = Just (Seat booking)}
+  catMaybes . concat <$> mapM (DU.mapConcurrently rowOf) (chunksOf16 trips)
 
-toTrip :: Seconds -> DSR.SearchRequest -> Maybe Seat -> Maybe DRide.Ride -> Bool -> DShuttleTrip.ShuttleTrip
-toTrip timeDiff sr mbSeat mbRide noShow =
+-- | The trip a seat is, as the booking says: madeAt is when the trip's first seat was made.
+toTrip :: Seconds -> UTCTime -> DRB.Booking -> Maybe DRide.Ride -> Bool -> DShuttleTrip.ShuttleTrip
+toTrip timeDiff madeAt booking mbRide noShow =
   DShuttleTrip.ShuttleTrip
-    { id = cast sr.id,
-      personId = sr.riderId,
+    { id = Id booking.transactionId,
+      personId = booking.riderId,
       serviceDate = day,
       session = session,
       status = status,
@@ -279,37 +318,41 @@ toTrip timeDiff sr mbSeat mbRide noShow =
       officeLat = fst <$> (officeLocation >>= coordinates),
       officeLon = snd <$> (officeLocation >>= coordinates),
       officeTime = snd <$> stopAndOfficeTimes,
-      timeSlot = if hasLeg then Just (hhmm (localMinutes timeDiff day sr.startTime)) else Nothing,
-      routeId = sr.routeCode,
+      timeSlot = if hasLeg then Just (hhmm (localMinutes timeDiff day slot)) else Nothing,
+      routeId = booking.routeCode,
       tripId = tripId,
-      vehicleServiceTier = (.quote.vehicleServiceTierType) <$> mbSeat,
+      vehicleServiceTier = Just booking.vehicleServiceTierType,
       chosenPlan = chosenPlan,
       bppRideId = (.bppRideId.getId) <$> mbRide,
-      merchantId = sr.merchantId,
-      merchantOperatingCityId = sr.merchantOperatingCityId,
-      createdAt = sr.createdAt,
-      updatedAt = maybe sr.createdAt (.booking.updatedAt) mbSeat
+      merchantId = booking.merchantId,
+      merchantOperatingCityId = booking.merchantOperatingCityId,
+      createdAt = madeAt,
+      updatedAt = booking.updatedAt
     }
   where
-    (day, session) = dayAndSession timeDiff sr.startTime
-    booked = maybe DShuttleTrip.SCHEDULED (statusOf . (.booking.status)) mbSeat
+    -- the slot the trip asked for; a seat written before slots were kept on it boards in the same session
+    slot = fromMaybe booking.startTime booking.slotTime
+    (day, session) = dayAndSession timeDiff slot
+    booked = statusOf booking.status
     status
       | booked == DShuttleTrip.CANCELLED && noShow = DShuttleTrip.NO_SHOW
       | otherwise = booked
-    hasLeg = isJust sr.routeCode
-    tripId = mfilter (not . T.null) ((.quote.itemId) <$> mbSeat)
-    (stopLoc, officeLoc, stopCode, officeStopCode) = case session of
-      DShuttleTrip.MORNING -> (Just sr.fromLocation, sr.toLocation, sr.originStopCode, sr.destinationStopCode)
-      DShuttleTrip.EVENING -> (sr.toLocation, Just sr.fromLocation, sr.destinationStopCode, sr.originStopCode)
-    -- a stop or office is read only while the trip has its code (a trip with no route has neither)
+    hasLeg = isJust booking.routeCode
+    tripId = mfilter (not . T.null) (Just booking.bppEstimateId)
+    (stopLoc, officeLoc) = case session of
+      DShuttleTrip.MORNING -> (Just (Seats.seatPickup booking), Seats.seatDrop booking)
+      DShuttleTrip.EVENING -> (Seats.seatDrop booking, Just (Seats.seatPickup booking))
+    -- a stop's code rides in its location's address extras; a location at 0,0 with none stands for a trip with no route,
+    -- and a stop or office is read only while the trip has its code
+    stopCode = stopLoc >>= Seats.stopCodeOf
+    officeStopCode = officeLoc >>= Seats.stopCodeOf
     stopLocation = stopCode >> stopLoc
     officeLocation = officeStopCode >> officeLoc
     -- when the employee boards (their stop in the morning, the office in the evening) and gets off, from the seat
     stopAndOfficeTimes = do
       guard hasLeg
-      seat <- mbSeat
-      let board = localMinutes timeDiff day seat.booking.startTime
-          alight = board + maybe 0 ((`div` 60) . (.getSeconds)) seat.booking.estimatedDuration
+      let board = localMinutes timeDiff day booking.startTime
+          alight = board + maybe 0 ((`div` 60) . (.getSeconds)) booking.estimatedDuration
       pure $ case session of
         DShuttleTrip.MORNING -> (hhmm board, hhmm alight)
         DShuttleTrip.EVENING -> (hhmm alight, hhmm board)
@@ -447,7 +490,7 @@ tripContext trip = do
   vehicles <- SShuttleConfig.getVehicles trip.merchantOperatingCityId
   pure Ctx {replacement = Swapped, ..}
 
--- | A new trip: its search with its pickup and drop, and its quote and booking.
+-- | A new trip: its seat, with its pickup and drop.
 create :: DShuttleTrip.ShuttleTrip -> Flow ()
 create trip = do
   ctx <- tripContext trip
@@ -455,80 +498,64 @@ create trip = do
   let (pickupPoint, dropPoint) = tripEnds trip
   pickup <- newLocation trip now pickupPoint
   dropOff <- newLocation trip now dropPoint
-  sr <- searchRequestOf ctx trip pickup dropOff
-  QSR.createDSReq sr
-  newSeat ctx trip sr Nothing
+  newSeat ctx trip pickup dropOff Nothing
+  -- so the session's rows are found by rider when the rider has no form in the city (a guest)
+  Redis.sAddExp (rowRidersKey trip.merchantOperatingCityId trip.serviceDate trip.session) [trip.personId.getId] =<< keptUntilAfter trip.serviceDate
 
--- | The trip as it is now: its search's route, codes, slot and locations, and its seat, which is replaced when the
--- driver platform already holds it on another run (or no longer in the plan).
+-- | The trip as it is now: its seat's route, slot and locations, and the seat itself, which is replaced when the driver
+-- platform already holds it on another run (or no longer in the plan).
 updateByPrimaryKey :: DShuttleTrip.ShuttleTrip -> Flow ()
 updateByPrimaryKey = updateByPrimaryKeyAs Swapped
 
 -- | updateByPrimaryKey saying why a seat the driver platform holds is replaced, when it is.
 updateByPrimaryKeyAs :: Replacement -> DShuttleTrip.ShuttleTrip -> Flow ()
 updateByPrimaryKeyAs replacement trip =
-  QSR.findById (cast trip.id) >>= \case
-    Nothing -> logError $ "corporate shuttle: no search request for trip " <> trip.id.getId <> "; not updated"
-    Just sr -> do
+  currentOf <$> tripSeats trip.id >>= \case
+    Nothing -> logError $ "corporate shuttle: no seat for trip " <> trip.id.getId <> "; not updated"
+    Just booking -> do
       ctx <- (\c -> c {replacement}) <$> tripContext trip
       now <- getCurrentTime
       let (pickupPoint, dropPoint) = tripEnds trip
-      refreshLocation now sr.fromLocation pickupPoint
-      whenJust sr.toLocation $ \dropOff -> refreshLocation now dropOff dropPoint
-      let startTime = slotTime ctx.timeDiff trip
-          validTill = snd (sessionWindow ctx.timeDiff trip.serviceDate trip.session)
-          (originStopCode, destinationStopCode) = tripStopCodes trip
-      updateOneWithKV
-        [ Se.Set BeamSR.startTime startTime,
-          Se.Set BeamSR.validTill validTill,
-          Se.Set BeamSR.routeCode trip.routeId,
-          Se.Set BeamSR.originStopCode originStopCode,
-          Se.Set BeamSR.destinationStopCode destinationStopCode
-        ]
-        [Se.Is BeamSR.id $ Se.Eq sr.id.getId]
-      let sr' = sr {DSR.startTime = startTime, DSR.validTill = validTill, DSR.routeCode = trip.routeId, DSR.originStopCode = originStopCode, DSR.destinationStopCode = destinationStopCode}
-      currentSeat sr >>= reseat ctx trip sr'
+      -- the seat's ends set to the trip's points; the booking in hand still says where they were
+      pickup <- refreshLocation now (Seats.seatPickup booking) pickupPoint
+      dropOff <- maybe (newLocation trip now dropPoint) (\dropOff -> refreshLocation now dropOff dropPoint) (Seats.seatDrop booking)
+      reseat ctx trip pickup dropOff booking
 
 -- | The trip's seat as the trip says now. A seat the driver platform holds (its init acknowledged) cannot change run
--- or leave the plan in place: it leaves its run and, unless the trip is cancelled, a fresh quote and booking take its
--- place, for the next send. A cancelled seat is replaced too when the trip comes back. Any other seat is updated.
-reseat :: Ctx -> DShuttleTrip.ShuttleTrip -> DSR.SearchRequest -> Maybe Seat -> Flow ()
-reseat ctx trip sr = \case
+-- or leave the plan in place: it leaves its run and, unless the trip is cancelled, a fresh booking takes its place, for
+-- the next send. A cancelled seat is replaced too when the trip comes back. Any other seat is updated. pickup and
+-- dropOff are the trip's ends as they are now; the booking's own say where they were before this write.
+reseat :: Ctx -> DShuttleTrip.ShuttleTrip -> DL.Location -> DL.Location -> DRB.Booking -> Flow ()
+reseat ctx trip pickup dropOff booking
   -- a no-show's seat was cancelled for it ('markNoShows'): it stays so
-  _ | trip.status == DShuttleTrip.NO_SHOW -> logInfo $ "corporate shuttle: trip " <> trip.id.getId <> " is a no-show; its seat is left as it is"
-  Nothing -> newSeat ctx trip sr Nothing
-  Just Seat {quote, booking}
-    | booking.status == DRB.COMPLETED -> logInfo $ "corporate shuttle: trip " <> trip.id.getId <> " rode already; not changed"
-    -- a seat that ended (its run dropped to be sent again, or the trip cancelled and back) is named as superseded by
-    -- the new one, so the rider's app moves from it to the new seat
-    | Seats.seatEnded booking.status -> unless (trip.status == DShuttleTrip.CANCELLED) $ newSeat ctx trip sr (Just booking)
-    -- the driver platform holds the seat: cancelled by the rider when they cancelled the trip, else superseded by the
-    -- seat on the trip's new run (another run, or the same run with another vehicle or stop), as a booking swapped for another
-    -- is. A run is made with one vehicle: the new seat joins a run of the trip's vehicle, or its init is refused until
-    -- the run is dropped and sent again
-    | isJust booking.bppBookingId && (Seats.runKey booking /= key || booking.vehicleServiceTierType /= tier || stopChanged || trip.status /= DShuttleTrip.CONFIRMED) ->
-      if trip.status == DShuttleTrip.CANCELLED
-        then QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide SBCR.ByUser
-        else newSeat ctx trip sr (Just booking)
-    | otherwise -> do
-      now <- getCurrentTime
-      when (quote.itemId /= item || bppQuoteIdOf quote /= key || quote.validTill /= validTill || quote.vehicleServiceTierType /= tier) $
-        QQuote.updateByPrimaryKey quote {DQuote.itemId = item, DQuote.quoteDetails = seatQuoteDetails key, DQuote.validTill = validTill, DQuote.vehicleServiceTierType = tier, DQuote.updatedAt = now}
-      when (booking.fulfillmentId /= Just key || booking.bppEstimateId /= item || booking.startTime /= boardAt || booking.estimatedDuration /= duration || booking.vehicleServiceTierType /= tier) $
-        QRB.updateRunSeat booking.id key item boardAt duration booking.estimatedFare tier
-      if trip.status == DShuttleTrip.CANCELLED
-        then QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide SBCR.ByUser
-        else when (statusOf booking.status /= trip.status) $ QRB.updateStatus booking.riderId booking.id (bookingStatusOf trip.status)
+  | trip.status == DShuttleTrip.NO_SHOW = logInfo $ "corporate shuttle: trip " <> trip.id.getId <> " is a no-show; its seat is left as it is"
+  | booking.status == DRB.COMPLETED = logInfo $ "corporate shuttle: trip " <> trip.id.getId <> " rode already; not changed"
+  -- a seat that ended (its run dropped to be sent again, or the trip cancelled and back) is named as superseded by
+  -- the new one, so the rider's app moves from it to the new seat
+  | Seats.seatEnded booking.status = unless (trip.status == DShuttleTrip.CANCELLED) $ newSeat ctx trip pickup dropOff (Just booking)
+  -- the driver platform holds the seat: cancelled by the rider when they cancelled the trip, else superseded by the
+  -- seat on the trip's new run (another run, or the same run with another vehicle or stop), as a booking swapped for another
+  -- is. A run is made with one vehicle: the new seat joins a run of the trip's vehicle, or its init is refused until
+  -- the run is dropped and sent again
+  | isJust booking.bppBookingId && (Seats.runKey booking /= key || booking.vehicleServiceTierType /= tier || stopChanged || trip.status /= DShuttleTrip.CONFIRMED) =
+    if trip.status == DShuttleTrip.CANCELLED
+      then QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide SBCR.ByUser
+      else newSeat ctx trip pickup dropOff (Just booking)
+  | otherwise = do
+    when (booking.fulfillmentId /= Just key || booking.bppEstimateId /= item || booking.startTime /= boardAt || booking.estimatedDuration /= duration || booking.vehicleServiceTierType /= tier || booking.routeCode /= trip.routeId || booking.slotTime /= Just slot) $
+      QRB.updateRunSeat booking.id key item boardAt duration booking.estimatedFare tier trip.routeId (Just slot)
+    if trip.status == DShuttleTrip.CANCELLED
+      then QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide SBCR.ByUser
+      else when (statusOf booking.status /= trip.status) $ QRB.updateStatus booking.riderId booking.id (bookingStatusOf trip.status)
   where
     key = runKeyOf trip
-    -- the search is as it was before this write
     (pickupPoint, dropPoint) = tripEnds trip
     changedFrom location = maybe False ((/= Seats.stopCodeOf location) . Just . (.pointCode))
-    stopChanged = ctx.replacement == Moved && (changedFrom sr.fromLocation pickupPoint || maybe False (`changedFrom` dropPoint) sr.toLocation)
+    stopChanged = ctx.replacement == Moved && (changedFrom (Seats.seatPickup booking) pickupPoint || maybe False (`changedFrom` dropPoint) (Seats.seatDrop booking))
     item = fromMaybe "" trip.tripId
     tier = seatTierOf ctx.vehicles trip
     (boardAt, duration) = seatTimes ctx.timeDiff trip
-    validTill = snd (sessionWindow ctx.timeDiff trip.serviceDate trip.session)
+    slot = slotTime ctx.timeDiff trip
 
 bookingStatusOf :: DShuttleTrip.ShuttleTripStatus -> DRB.BookingStatus
 bookingStatusOf = \case
@@ -540,15 +567,6 @@ bookingStatusOf = \case
 -- | The run of the trip, when it has one: 'sharedRunKey' of its route, trip and date; empty without a route or trip.
 runKeyOf :: DShuttleTrip.ShuttleTrip -> Text
 runKeyOf trip = maybe "" (\(routeCode, tripId) -> sharedRunKey routeCode tripId trip.serviceDate) ((,) <$> trip.routeId <*> trip.tripId)
-
-bppQuoteIdOf :: DQuote.Quote -> Text
-bppQuoteIdOf quote = case quote.quoteDetails of
-  DQuote.OneWayDetails details -> details.quoteId
-  _ -> ""
-
--- | The seat's offer: the run (the driver platform's quote), at no distance to a driver (the run comes to the stop).
-seatQuoteDetails :: Text -> DQuote.QuoteDetails
-seatQuoteDetails key = DQuote.OneWayDetails DQuote.OneWayQuoteDetails {distanceToNearestDriver = convertMetersToDistance Meter (Meters 0), quoteId = key}
 
 -- | The vehicle a seat is sold as, and the run made with (its SharedRoute fare product on the driver platform): the one
 -- the trip's route runs with (the route decides it; a rider's own preference is a hint for ops). A trip with no route
@@ -566,9 +584,12 @@ becknCategoryOf tier = case DV.castServiceTierToVehicleCategory tier of
 -- SharedLogic.Confirm), the booking in the trip's status: NEW until the session's plan is confirmed. The fare is the
 -- driver platform's to quote: it prices the seat's own leg in the on_init (SharedLogic.SharedRoute.Run.priceSeat),
 -- as any quote's; until then 0.
-newSeat :: Ctx -> DShuttleTrip.ShuttleTrip -> DSR.SearchRequest -> Maybe DRB.Booking -> Flow ()
-newSeat Ctx {..} trip sr mbReplaced = do
-  now <- getCurrentTime
+-- | The seat's quote, as the driver platform's on_search would give it: the run (its quote id the run's key) for the
+-- trip's vehicle, at no fare (the driver platform prices the seat in its on_init). Written with the seat, never read back:
+-- the booking carries what the trip reads (bppEstimateId, fulfillmentId, vehicleServiceTierType), and the init is built
+-- from it again.
+seatQuoteOf :: Ctx -> DShuttleTrip.ShuttleTrip -> DSR.SearchRequest -> UTCTime -> Flow DQuote.Quote
+seatQuoteOf Ctx {..} trip sr now = do
   deploymentVersion <- asks (.version)
   bppSubscriberId <- ownDriverPlatformSubscriberId merchant
   let key = runKeyOf trip
@@ -621,16 +642,26 @@ newSeat Ctx {..} trip sr mbReplaced = do
             area = Nothing,
             navigationInstruction = Nothing
           }
-  quote <- OnSearch.buildQuote sr.id provider now sr deploymentVersion quoteInfo
+  OnSearch.buildQuote sr.id provider now sr deploymentVersion quoteInfo
+
+-- | A new seat for the trip, on the run the trip says, between pickup and dropOff, replacing mbReplaced when given.
+newSeat :: Ctx -> DShuttleTrip.ShuttleTrip -> DL.Location -> DL.Location -> Maybe DRB.Booking -> Flow ()
+newSeat ctx@Ctx {..} trip pickup dropOff mbReplaced = do
+  now <- getCurrentTime
+  person <- QPerson.findById trip.personId >>= fromMaybeM (PersonNotFound trip.personId.getId)
+  sr <- searchRequestOf ctx person trip pickup dropOff
+  quote <- seatQuoteOf ctx trip sr now
   exophone <- SConfirm.findRandomExophone trip.merchantOperatingCityId
-  dropOff <- sr.toLocation & fromMaybeM (InternalError $ "corporate shuttle: search " <> sr.id.getId <> " has no drop")
-  (built, parties) <- SConfirm.buildBooking merchant trip.personId sr key quote sr.fromLocation (Just dropOff) exophone now Nothing Nothing Nothing True Nothing [] Nothing Nothing False Nothing Nothing Nothing
+  (built, parties) <- SConfirm.buildBooking merchant trip.personId sr (runKeyOf trip) quote pickup (Just dropOff) exophone now Nothing Nothing Nothing True Nothing [] Nothing Nothing False Nothing Nothing Nothing
   let (boardAt, duration) = seatTimes timeDiff trip
-      booking0 = built {DRB.startTime = boardAt, DRB.estimatedDuration = duration, DRB.status = bookingStatusOf trip.status}
+      booking0 = built {DRB.startTime = boardAt, DRB.estimatedDuration = duration, DRB.status = bookingStatusOf trip.status, DRB.routeCode = trip.routeId, DRB.slotTime = Just (slotTime timeDiff trip)}
       -- the seat this one replaces hands over what a replacement keeps (SharedLogic.Reschedule), and is superseded by it
       booking = maybe booking0 (`SReschedule.forReplacementOf` booking0) mbReplaced
-  -- the quote is written only once its booking can be: a write that fails before (no exophone, no drop) must not leave a
-  -- quote without a booking, which every later read of the seat goes through
+  -- the trip's search is written with its first seat (the id is the trip's; a replacement seat shares it), and each
+  -- seat's quote with the seat, for any rider flow that reads a recent booking's search or quote; the quote is written
+  -- only once its booking can be (exophone, drop) so no quote is left without a booking. The seat's locations are written
+  -- with it (createBooking) when they are new.
+  when (isNothing mbReplaced) $ QSR.createDSReq sr
   QQuote.createQuote' quote
   QRB.createBooking booking
   QBPL.createMany parties
@@ -661,10 +692,10 @@ ownDriverPlatformSubscriberId merchant =
       . find (("/" <> merchant.driverOfferMerchantId) `T.isSuffixOf`)
 
 -- | The trip's search, built as the rider's own search is (Domain.Action.UI.Search.buildSearchRequest): the trip's id,
--- its route and stop codes, its slot as the start, no client. It lives for its session, not a search's minutes.
-searchRequestOf :: Ctx -> DShuttleTrip.ShuttleTrip -> DL.Location -> DL.Location -> Flow DSR.SearchRequest
-searchRequestOf Ctx {..} trip pickup dropOff = do
-  person <- QPerson.findById trip.personId >>= fromMaybeM (PersonNotFound trip.personId.getId)
+-- its route and stop codes, its slot as the start, no client. It lives for its session, not a search's minutes. Written
+-- with the trip's first seat, never read back.
+searchRequestOf :: Ctx -> DP.Person -> DShuttleTrip.ShuttleTrip -> DL.Location -> DL.Location -> Flow DSR.SearchRequest
+searchRequestOf Ctx {..} person trip pickup dropOff = do
   let (originStopCode, destinationStopCode) = tripStopCodes trip
       -- the seat's leg as the crow flies between its ends (0 while it has no leg); the driver platform prices it on the
       -- road in the seat's on_init
@@ -713,27 +744,30 @@ newLocation trip now point = do
         merchantOperatingCityId = Just trip.merchantOperatingCityId
       }
 
--- | One end of a trip's search set to the trip's point, when it has one and the location says otherwise.
-refreshLocation :: UTCTime -> DL.Location -> Maybe TripPoint -> Flow ()
+-- | One end of a trip's seat set to the trip's point, when it has one and the location says otherwise: the location as
+-- it is now.
+refreshLocation :: UTCTime -> DL.Location -> Maybe TripPoint -> Flow DL.Location
 refreshLocation now location = \case
-  Nothing -> pure ()
+  Nothing -> pure location
   Just point -> do
     let targetLat = fromMaybe 0 point.pointLat
         targetLon = fromMaybe 0 point.pointLon
         targetAddress = pointAddress (Just point.pointCode) point.pointName
-    unless (location.lat == targetLat && location.lon == targetLon && location.address == targetAddress) $
-      -- built whole rather than updated: Domain.Types.Location has another record with these field names
-      QL.updateByPrimaryKey
-        DL.Location
-          { id = location.id,
-            lat = targetLat,
-            lon = targetLon,
-            address = targetAddress,
-            createdAt = location.createdAt,
-            updatedAt = now,
-            merchantId = location.merchantId,
-            merchantOperatingCityId = location.merchantOperatingCityId
-          }
+        -- built whole rather than updated: Domain.Types.Location has another record with these field names
+        target =
+          DL.Location
+            { id = location.id,
+              lat = targetLat,
+              lon = targetLon,
+              address = targetAddress,
+              createdAt = location.createdAt,
+              updatedAt = now,
+              merchantId = location.merchantId,
+              merchantOperatingCityId = location.merchantOperatingCityId
+            }
+    if location.lat == targetLat && location.lon == targetLon && location.address == targetAddress
+      then pure location
+      else target <$ QL.updateByPrimaryKey target
 
 -- | A stop's address: its name, and its code in the extras (where a seat is matched to the run's stops, Seats.stopCodeOf).
 pointAddress :: Maybe Text -> Maybe Text -> LocationAddress
@@ -792,19 +826,16 @@ openTripsAhead = 30 * 24 * 3600
 -- | The rider's trips from now on (openTripsAhead), for a form change to place them afresh.
 findAllOpenByPersonId :: Id DP.Person -> UTCTime -> Flow [DShuttleTrip.ShuttleTrip]
 findAllOpenByPersonId personId now = do
-  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
-  rows <- QSR.findAllSharedRouteByRiderIdInWindow personId now (addUTCTime openTripsAhead now) >>= loadRows timeDiff
-  pure (map (.trip) rows)
+  timeDiff <- riderTimeDiff personId
+  map (.trip) <$> riderRows timeDiff personId now (addUTCTime openTripsAhead now)
 
 -- | The rider's trips from now on (openTripsAhead) with their seats, and those whose slot has begun but that board later:
 -- after midnight, the evening before's too.
 findAllSeatsAhead :: Id DP.Person -> UTCTime -> Flow [TripRow]
 findAllSeatsAhead personId now = do
-  person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
-  rows <- QSR.findAllSharedRouteByRiderIdInWindow personId (addUTCTime (-24 * 3600) now) (addUTCTime openTripsAhead now) >>= loadRows timeDiff
-  pure [row | row <- rows, row.search.startTime >= now || maybe False (\seat -> boardingTime timeDiff row.trip seat.booking > now) row.seat]
+  timeDiff <- riderTimeDiff personId
+  rows <- riderRows timeDiff personId (addUTCTime (-24 * 3600) now) (addUTCTime openTripsAhead now)
+  pure [row | row <- rows, Just seat <- [row.seat], fromMaybe seat.booking.startTime seat.booking.slotTime >= now || boardingTime timeDiff row.trip seat.booking > now]
 
 -- | When a trip's seat boards ('TripRules.boardingFrom').
 boardingTime :: Seconds -> DShuttleTrip.ShuttleTrip -> DRB.Booking -> UTCTime
@@ -832,9 +863,18 @@ crewEntries cityId date session = fromMaybe Map.empty <$> Redis.safeGet (crewKey
 
 -- | Kept until three days after the service date.
 setCrewEntries :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Map.Map Text Text -> Flow ()
-setCrewEntries cityId date session entries = do
+setCrewEntries cityId date session entries = Redis.setExp (crewKey cityId date session) entries =<< keptUntilAfter date
+
+-- | How long a session's entries are kept: until three days after the service date.
+keptUntilAfter :: Day -> Flow Redis.ExpirationTime
+keptUntilAfter date = do
   now <- getCurrentTime
-  Redis.setExp (crewKey cityId date session) entries ((3 + max 0 (fromInteger (diffDays date (utctDay now)))) * 24 * 3600)
+  pure ((3 + max 0 (fromInteger (diffDays date (utctDay now)))) * 24 * 3600)
+
+-- | The riders a row was made for in a session ('create'), a set of person ids: read with the city's riders by
+-- 'sessionRiders', so a rider with no form in the city (a guest ops placed) is listed too.
+rowRidersKey :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
+rowRidersKey cityId date session = "CorporateShuttle:RowRiders:" <> cityId.getId <> ":" <> show date <> ":" <> show session
 
 -- | What is kept under a prefix (vehicleEntry, routeEntry, ...), by what follows it.
 sessionEntries :: Text -> Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Flow (Map.Map Text Text)
@@ -886,8 +926,7 @@ sendManualTrips :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSess
 sendManualTrips moc date session tripIds drivers = do
   let driverOf = Map.fromList drivers
   timeDiff <- SShuttleConfig.cityTimeDiff moc.id
-  searches <- catMaybes <$> searchesByIds (map cast tripIds)
-  rows <- filter (\row -> row.trip.status == DShuttleTrip.CONFIRMED && maybe False (`Map.member` driverOf) row.trip.tripId) <$> loadRows timeDiff searches
+  rows <- filter (\row -> row.trip.status == DShuttleTrip.CONFIRMED && maybe False (`Map.member` driverOf) row.trip.tripId) <$> tripRows timeDiff tripIds
   res <- sendRuns moc.id date session driverOf rows
   logInfo $ "corporate shuttle " <> show date <> " " <> show session <> " (manual): " <> show (length rows) <> " trips sent, " <> show res.created <> " runs created, " <> show res.existing <> " already there, failures " <> show res.failures
   pure res
@@ -898,8 +937,7 @@ sendTripsByIds :: DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSessi
 sendTripsByIds moc date session tripIds = do
   timeDiff <- SShuttleConfig.cityTimeDiff moc.id
   crew <- sessionCrew moc.id date session
-  searches <- catMaybes <$> searchesByIds (map cast (nubOrd tripIds))
-  rows <- filter ((== DShuttleTrip.CONFIRMED) . (.trip.status)) <$> loadRows timeDiff searches
+  rows <- filter ((== DShuttleTrip.CONFIRMED) . (.trip.status)) <$> tripRows timeDiff tripIds
   res <- sendRuns moc.id date session crew rows
   logInfo $ "corporate shuttle " <> show date <> " " <> show session <> ": " <> show (length rows) <> " trips sent again, " <> show res.created <> " runs created, " <> show res.existing <> " already there, failures " <> show res.failures
   pure res
@@ -1019,9 +1057,15 @@ saveRunStops moc key spec = do
 sendSeatInit :: DMOC.MerchantOperatingCity -> DM.Merchant -> DRB.Booking -> SharedRunSpec -> Flow ()
 sendSeatInit moc merchant booking spec = do
   person <- QPerson.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
-  sr <- QSR.findById (Id booking.transactionId) >>= fromMaybeM (SearchRequestNotFound booking.transactionId)
-  quoteId <- booking.quoteId & fromMaybeM (InternalError $ "corporate shuttle: seat " <> booking.id.getId <> " has no quote")
-  quote <- QQuote.findById quoteId >>= fromMaybeM (QuoteNotFound quoteId.getId)
+  -- the seat's search and quote, as its booking was built from them ('newSeat'): built again from the booking, since
+  -- neither is read back (in production they are gone within hours)
+  timeDiff <- SShuttleConfig.cityTimeDiff moc.id
+  now <- getCurrentTime
+  let trip = toTrip timeDiff booking.createdAt booking Nothing False
+  ctx <- tripContext trip
+  dropOff <- Seats.seatDrop booking & fromMaybeM (InternalError $ "corporate shuttle: seat " <> booking.id.getId <> " has no drop")
+  sr <- searchRequestOf ctx person trip (Seats.seatPickup booking) dropOff
+  quote <- (\q -> q {DQuote.id = fromMaybe q.id booking.quoteId}) <$> seatQuoteOf ctx trip sr now
   riderPhone <- SConfirm.confirmRiderPhone sr person booking
   paymentChargeDetails <- Settlement.resolvePaymentChargeDetails moc.id Nothing
   -- the confirm's answer for the seat, as a rider's confirm would build it, naming the run
@@ -1108,7 +1152,7 @@ tellRunsSeatsLeft :: DMOC.MerchantOperatingCity -> [(DRB.Booking, Maybe DRide.Ri
 tellRunsSeatsLeft _ [] _ = pure ()
 tellRunsSeatsLeft moc before tripIds = do
   timeDiff <- SShuttleConfig.cityTimeDiff moc.id
-  rows <- searchesByIds (map cast (nubOrd tripIds)) >>= loadRows timeDiff . catMaybes
+  rows <- tripRows timeDiff tripIds
   let seatsNow = [seat.booking | row <- rows, Just seat <- [row.seat], not (Seats.seatEnded seat.booking.status)]
   forM_ before $ \(booking, mbRide) ->
     withTryCatch "corporateShuttle:seatLeft" (tellIfLeft seatsNow booking mbRide) >>= \case
@@ -1131,9 +1175,7 @@ dropSessionRuns :: DMOC.MerchantOperatingCity -> Day -> [Text] -> Flow ()
 dropSessionRuns _ _ [] = pure ()
 dropSessionRuns moc date tripIds = do
   merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
-  timeDiff <- SShuttleConfig.cityTimeDiff moc.id
-  let (from, to) = (fst (sessionWindow timeDiff date DShuttleTrip.MORNING), snd (sessionWindow timeDiff date DShuttleTrip.EVENING))
-  rows <- QSR.findAllSharedRouteByCityInWindow moc.id from to >>= currentSearches from to >>= loadRows timeDiff
+  rows <- dayRows moc.id date
   let held = [seat.booking | row <- rows, maybe False (`elem` tripIds) row.trip.tripId, Just seat <- [row.seat], isJust seat.booking.bppBookingId, not (Seats.seatEnded seat.booking.status)]
       runs = Map.elems (Map.fromListWith (<>) [(Seats.runKey booking, [booking]) | booking <- held])
   results <- forM runs $ \seats ->

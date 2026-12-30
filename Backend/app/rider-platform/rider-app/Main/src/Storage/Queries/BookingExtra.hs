@@ -168,12 +168,14 @@ updateRequiresPaymentBeforeConfirm rbId flag = do
 
 -- | A seat on a shared-route run re-planned before the BPP knew it: its run (fulfillmentId, the run's key), its trip
 -- (bppEstimateId, the item), when it boards and for how long, at what fare.
-updateRunSeat :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Text -> Text -> UTCTime -> Maybe Seconds -> Price -> ServiceTierType -> m ()
-updateRunSeat (Id bookingId) runKey tripId startTime estimatedDuration fare vehicleServiceTier = do
+updateRunSeat :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Text -> Text -> UTCTime -> Maybe Seconds -> Price -> ServiceTierType -> Maybe Text -> Maybe UTCTime -> m ()
+updateRunSeat (Id bookingId) runKey tripId startTime estimatedDuration fare vehicleServiceTier routeCode slotTime = do
   now <- getCurrentTime
   updateOneWithKV
     [ Se.Set BeamB.fulfillmentId (Just runKey),
       Se.Set BeamB.itemId tripId,
+      Se.Set BeamB.routeCode routeCode,
+      Se.Set BeamB.slotTime slotTime,
       Se.Set BeamB.vehicleVariant vehicleServiceTier,
       Se.Set BeamB.startTime startTime,
       Se.Set BeamB.estimatedDuration estimatedDuration,
@@ -342,6 +344,19 @@ findCountByRideIdStatusAndVehicleServiceTierType (Id personId) status vehicleSer
     ]
     <&> length
 
+-- | A rider's seats on corporate shuttle runs (SharedLogic.CorporateShuttle.Trips) that board in the window, whatever
+-- their status: by rider (the KV secondary key and the database index), the category and the window all in the query.
+findAllSharedRouteByRiderIdInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> UTCTime -> UTCTime -> m [Booking]
+findAllSharedRouteByRiderIdInWindow (Id riderId) from to =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is BeamB.riderId $ Se.Eq riderId,
+          Se.Is BeamB.tripCategory $ Se.Eq (Just (SharedRoute OnDemandStaticOffer)),
+          Se.Is BeamB.startTime $ Se.GreaterThanOrEq from,
+          Se.Is BeamB.startTime $ Se.LessThan to
+        ]
+    ]
+
 findByRiderIdAndStatus :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> [BookingStatus] -> m [Booking]
 findByRiderIdAndStatus (Id personId) statusList = findAllWithKV [Se.And [Se.Is BeamB.riderId $ Se.Eq personId, Se.Is BeamB.status $ Se.In statusList]]
 
@@ -468,12 +483,6 @@ updateRentalStops bookingId mbNextStopLocationId = do
       Se.Set BeamB.updatedAt now
     ]
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
-
-findAllByPersonIdLimitOffset :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> m [Booking]
-findAllByPersonIdLimitOffset (Id personId) mlimit moffset = do
-  let limit' = fmap fromIntegral $ mlimit <|> Just 100
-      offset' = fmap fromIntegral $ moffset <|> Just 0
-  findAllWithOptionsKV [Se.Is BeamB.riderId $ Se.Eq personId] (Se.Desc BeamB.createdAt) limit' offset'
 
 findStuckBookings :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Merchant -> DMOC.MerchantOperatingCity -> [Id Booking] -> UTCTime -> m [Booking]
 findStuckBookings merchant moCity bookingIds now =

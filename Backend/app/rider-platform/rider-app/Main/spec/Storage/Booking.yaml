@@ -276,6 +276,10 @@ Booking:
     # Set on the OLD booking after a swap: the new Booking to switch to. Untyped to
     # avoid a self-import.
     supersededByBookingId: Maybe Text
+    # A corporate shuttle seat's trip (SharedLogic.CorporateShuttle.Trips): the route the trip rides and the slot it asked
+    # for. Nothing on any other booking, and on a trip with no route yet.
+    routeCode: Maybe Text
+    slotTime: Maybe UTCTime
     commission: Maybe HighPrecMoney
     paymentCharge: Maybe HighPrecMoney
     paymentChargeBearer: Maybe Text

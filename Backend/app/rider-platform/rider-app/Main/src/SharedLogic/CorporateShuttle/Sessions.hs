@@ -75,7 +75,6 @@ import qualified Domain.Types.PassType as DPassType
 import qualified "this" Domain.Types.Person as DPerson
 import qualified Domain.Types.PurchasedPass as DPurchasedPass
 import qualified Domain.Types.PurchasedPassPayment as DPurchasedPassPayment
-import qualified Domain.Types.Quote as DQuote
 import qualified Domain.Types.RecurringTrip as DRT
 import qualified Domain.Types.RecurringTripLeg as DRTL
 import qualified Domain.Types.Ride as DRide
@@ -97,6 +96,7 @@ import Kernel.Utils.Common (Price, Seconds (..), addUTCTime, decodeFromText, enc
 import Lib.ShuttleRoutePlanner.RoutePlanner (ReplanPlan (..), SessionReplanConfig, bufferMaxOf, bufferWarnOf, dynamicLimits, maxPickupShiftOf, minRidersToRunOf, parsePlan, planText, selectedPlanOf, testModeOf)
 import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
+import SharedLogic.CorporateShuttle.PlanTrip (Plan, PlannedRoute (..), PlannedStop (..), plannerVersion, sessionKey)
 import qualified SharedLogic.CorporateShuttle.PlanTrip as DPlanTrip
 import SharedLogic.CorporateShuttle.Planning (Driving (..), Pickup (..), Rider (..), Sides (..), Traffic (..), Unserved (..), chunksOf, closestOn, driveThrough, everyInParallel, fillInTime, fleetLimits, googleRoutes, inParallel, legRiders, matrixChunk, nearestRoad, nextDeparture, noRoadsYet, onTheWay, osrmDriving, pickupPoints, placeLabel, plannerConfigOf, riderOfLeg, roadDistances, roadMatrix, sessionReplanConfigOf, sideOf, trafficMatrix, unnamedStop, walkDistances)
 import qualified SharedLogic.CorporateShuttle.Riders as Riders
@@ -116,7 +116,6 @@ import qualified Storage.Queries.PassOrganization as QPassOrganization
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.PurchasedPassPayment as QPurchasedPassPayment
 import qualified Storage.Queries.Ride as QRide
-import qualified Storage.Queries.SearchRequest as QSR
 import qualified Storage.Queries.StopInformation as QSI
 import Tools.Error
 import qualified Tools.Maps as Maps
@@ -344,26 +343,12 @@ weekDays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 dayIndex :: Text -> Int
 dayIndex d = fromMaybe 7 (elemIndex d weekDays)
 
--- | A planned route: one company's, in the city's corp feed: one direction (a morning route and an evening route are two
--- routes, two route ids).
--- tripSlots: per trip id, the slot time its employees asked for (HH:MM) and its direction (TO_OFFICE / FROM_OFFICE).
--- tripRiders: per trip id and day, the riders on it (the plan for the riders coming keeps every route and trip id).
--- vehicleServiceTier: the vehicle the route runs with: the one ops set on the route in GIMS (its route tag) when the base
--- was read from there, else the planner's (by its fullest trip); Nothing only in a plan kept before routes had one. Read
--- it with 'routeTier'.
-data PlannedRoute = PlannedRoute {routeCode :: Text, routeKind :: Text, passOrganizationId :: Id.Id DPassOrganization.PassOrganization, name :: Text, stops :: [PlannedStop], shape :: [[Double]], distanceMeters :: Int, tripSlots :: Map.Map Text (Text, Text), tripRiders :: Map.Map (Text, Text) [Text], vehicleServiceTier :: Maybe DVST.ServiceTierType}
-  deriving (Generic, ToJSON, FromJSON)
-
 -- | The vehicle a route runs with: the one ops set on it in GIMS (the route's tag, a service tier), else the planner's,
 -- the smallest of the city's shuttle vehicles (corporate_shuttle_config.vehicles) that seats its fullest trip. Its seats are sold and its run made with
 -- this service tier (the driver platform's SharedRoute fare product of the tier). The route decides: a rider's own
 -- vehicle preference is a hint for ops only.
 routeTier :: SShuttleConfig.Vehicles -> PlannedRoute -> DVST.ServiceTierType
 routeTier vehicles route = fromMaybe (SShuttleConfig.vehicleFor vehicles (maximum (0 : map length (Map.elems route.tripRiders)))) route.vehicleServiceTier
-
--- | stopRiders: the route's riders who board or leave at the stop (none at the office).
-data PlannedStop = PlannedStop {stopCode :: Text, name :: Text, lat :: Double, lon :: Double, minutesFromStart :: Int, isOffice :: Bool, stopRiders :: [Text]}
-  deriving (Generic, ToJSON, FromJSON)
 
 -- | Every company's routes in the city, each with its trips (one row per trip and day), planned from the interest forms.
 -- A company without an office location has no routes yet.
@@ -534,10 +519,6 @@ planningMessage = "The shuttle routes are still being planned; they will show in
 -- | Bumped whenever the planner changes, so a plan cached by an older planner is not used.
 planVersion :: Text
 planVersion = "v49"
-
--- | The version of what is kept beside the plans (the sessions and the saved base): a new planner leaves them as they are.
-plannerVersion :: Text
-plannerVersion = "v15"
 
 -- | The slot times each way (minutes after midnight).
 data DaySlots = DaySlots {morningSlots :: [Int], eveningSlots :: [Int]}
@@ -998,8 +979,7 @@ enrolledOn shuttleCfg date riders = do
 covers :: Day -> DPurchasedPassPayment.PurchasedPassPayment -> Bool
 covers date t = t.status `elem` [DPurchasedPass.Active, DPurchasedPass.PreBooked] && t.startDate <= date && date <= t.endDate
 
-sessionKey, sessionLockKey :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
-sessionKey cityId date session = "CorporateShuttle:Session:" <> plannerVersion <> ":" <> cityId.getId <> ":" <> show date <> ":" <> show session
+sessionLockKey :: Id.Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> Text
 sessionLockKey cityId date session = "CorporateShuttle:SessionLock:" <> cityId.getId <> ":" <> show date <> ":" <> show session
 
 -- | Set while some of a session's routes are sent ahead of its finalisation.
@@ -1069,8 +1049,6 @@ sessionStatusOf merchantShortId opCity serviceDate session = do
         cancelled = count DShuttleTrip.CANCELLED,
         confirmed = count DShuttleTrip.CONFIRMED
       }
-
-type Plan = [(PlannedRoute, [DPlanTrip.PlanTrip])]
 
 -- | The plan the session is confirmed on: as fixed (kept in Redis while the session lives), else as its confirmed trip
 -- rows say (planFromRows); Nothing until it is confirmed.
@@ -1663,7 +1641,8 @@ discontinueTrip person mbTripId reason = do
   let ofTheTrip trip seat = do
         added <- Trips.sessionEntries Trips.riderEntry trip.merchantOperatingCityId trip.serviceDate trip.session
         let byHand = isManualTrip trip || Map.member person.id.getId added
-        pure (maybe False (\endedAt -> TripRules.seatOfEndedTrip endedAt byHand seat.booking.createdAt seat.quote.updatedAt) plan.endedAt)
+        -- placed when the seat was last written: made, or set on its run in place (Trips.reseat)
+        pure (maybe False (\endedAt -> TripRules.seatOfEndedTrip endedAt byHand seat.booking.createdAt seat.booking.updatedAt) plan.endedAt)
   -- from yesterday: its evening's seats can board after midnight
   if plan.cancelsRides then cancelSeatsFrom person (addDays (-1) (TripRules.localDay timeDiff now)) Nothing ofTheTrip else pure (0, 0)
 
@@ -1687,16 +1666,14 @@ finishDiscontinues cityId = do
       Right result -> forM_ result $ \(cancelled, _) -> when (cancelled > 0) $ logInfo ("Corporate shuttle: " <> show cancelled <> " seats left by the discontinue of " <> t.id.getId <> " cancelled")
       Left err -> logError ("Corporate shuttle: could not finish the discontinue of " <> t.id.getId <> ": " <> show err)
 
--- | The rider's trip a seat booking is: the trip of the seat's search (a seat is the booking of its trip's search).
--- Nothing when the booking is not a seat of the rider's.
+-- | The rider's trip a seat booking is (a seat is a booking of its trip, the trip's id its transaction id). Nothing when
+-- the booking is not a seat of the rider's.
 tripOfSeat :: DPerson.Person -> DBooking.Booking -> Environment.Flow (Maybe DShuttleTrip.ShuttleTrip)
 tripOfSeat person booking
   | booking.riderId /= person.id || not (Seats.isSeat booking) = pure Nothing
   | otherwise = do
     timeDiff <- SShuttleConfig.cityTimeDiff person.merchantOperatingCityId
-    QSR.findById (Id.Id booking.transactionId) >>= \case
-      Nothing -> pure Nothing
-      Just sr -> fmap (.trip) . listToMaybe <$> Trips.loadRows timeDiff [sr]
+    fmap (.trip) . listToMaybe <$> Trips.tripRows timeDiff [Id.Id booking.transactionId]
 
 -- | The rider moves the ride a seat booking is onto another trip of its date and session (one of rescheduleOptions).
 rescheduleSeat :: DPerson.Person -> Id.Id DBooking.Booking -> Text -> Environment.Flow ()
