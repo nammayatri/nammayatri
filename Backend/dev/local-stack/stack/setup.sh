@@ -422,6 +422,12 @@ seed_maps() {
   $PG -q -v ON_ERROR_STOP=1 -f /tmp/osrm-config.sql >/dev/null \
     || die "could not apply osrm-config.sql"
 
+  # Upstream's migrations name a WhatsApp provider that Mova does not use.
+  # Before two_countries, which copies this row for the second merchant.
+  docker cp db/whatsapp-provider.sql ny-postgres:/tmp/whatsapp-provider.sql
+  $PG -q -v ON_ERROR_STOP=1 -f /tmp/whatsapp-provider.sql >/dev/null \
+    || die "could not apply whatsapp-provider.sql"
+
   # Both apps cache merchant config in Redis, so without this they keep calling
   # whatever the previous configuration said -- mock-google, which has no
   # /directions/json and therefore no routes.
