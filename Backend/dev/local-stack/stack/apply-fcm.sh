@@ -13,9 +13,21 @@
 #
 #     [FCM] |> error while sending message to person with id … : "Bad RSA key!"
 #
-# on every single send. So this changes three columns and restarts two
+# on every single send. So this changes the key on both sides and restarts three
 # containers. No rebuild, no new service, nothing added to the compose file --
 # the same trick that gave us maps and routing for nothing.
+#
+# ── The key, and never the address (2026-12-30) ─────────────────────────────
+# Since 2026-09-16 `fcm_url` is not Google's address: it is our relay's, one per
+# side, and the relay is what makes the iPhones ring (maps-shim/push-relay.js).
+# Written before the relay, this script put Google's own address back in both
+# tables, and every iPhone would have gone silent with no error anywhere. Now it
+# leaves the address alone, and stops if it is not the relay's:
+#
+#     ./apply-fcm.sh --set-relay KEY.json      a new stack: write it as well
+#
+# It also stops when the key is of another Firebase project than the one in the
+# address: the phones are registered with that project and no other.
 #
 # ── BOTH sides, deliberately ────────────────────────────────────────────────
 # The rider config lives on `atlas_app.merchant`; the driver config lives on
@@ -41,12 +53,16 @@
 #   * A 200 from anything here proves nothing. Every write is read back.
 set -euo pipefail
 
+SET_RELAY=0
+if [ "${1:-}" = --set-relay ]; then SET_RELAY=1; shift; fi
 SA="${1:-}"
+REDIS="${REDIS:-ny-redis}"
+RELAY="http://localhost:8030/push"
 PG="${PG:-ny-postgres}"
 DB="${DB:-atlas_dev}"
 
 if [ -z "$SA" ] || [ ! -f "$SA" ]; then
-  echo "usage: ./apply-fcm.sh /path/to/service-account.json" >&2
+  echo "usage: ./apply-fcm.sh [--set-relay] /path/to/service-account.json" >&2
   echo >&2
   echo "Firebase console -> Project settings -> Service accounts" >&2
   echo "  -> Generate new private key" >&2
@@ -69,31 +85,42 @@ print(d["project_id"])
 PY
 )
 
-# The endpoint the binary posts to. It builds no path of its own -- there is no
-# `projects` or `messages:send` string anywhere in either executable -- so the
-# whole endpoint, project id included, has to be in this column.
-URL="${FCM_URL:-https://fcm.googleapis.com/v1/projects/${PROJECT}/messages:send}"
+# One address per side: the relay needs to know who is being told.
+url_for() { echo "$RELAY/$1/v1/projects/$PROJECT/messages:send"; }
+psql_q() { docker exec "$PG" psql -U postgres -d "$DB" -X -At -c "$1"; }
+
+if [ "$SET_RELAY" = 0 ]; then
+  for side in rider driver; do
+    [ "$side" = rider ] && table=atlas_app.merchant || table=atlas_driver_offer_bpp.transporter_config
+    now=$(psql_q "select distinct coalesce(fcm_url, '') from $table") || { echo "could not read $table" >&2; exit 1; }
+    if [ "$now" != "$(url_for "$side")" ]; then
+      echo "STOP, nothing changed: the $side side does not point at our relay for the project $PROJECT." >&2
+      echo "  there now : $now" >&2
+      echo "  expected  : $(url_for "$side")" >&2
+      echo "Another project in the address: this is the wrong key. Another address: see --set-relay above." >&2
+      exit 1
+    fi
+  done
+fi
 
 echo "project : $PROJECT"
-echo "endpoint: $URL"
+[ "$SET_RELAY" = 1 ] && echo "address : our relay's, written on both sides" || echo "address : our relay's, unchanged"
 echo
 
 B64=$(base64 -w 0 "$SA")
+rider_url=""; driver_url=""
+if [ "$SET_RELAY" = 1 ]; then
+  rider_url=", fcm_url = '$(url_for rider)'"
+  driver_url=", fcm_url = '$(url_for driver)'"
+fi
 
 SQL=$(mktemp /tmp/fcm-XXXXXX.sql)
 trap 'rm -f "$SQL"' EXIT
 cat > "$SQL" <<SQLEOF
 \\set ON_ERROR_STOP on
 begin;
-
-update atlas_app.merchant
-   set fcm_service_account = '${B64}',
-       fcm_url             = '${URL}';
-
-update atlas_driver_offer_bpp.transporter_config
-   set fcm_service_account = '${B64}',
-       fcm_url             = '${URL}';
-
+update atlas_app.merchant set fcm_service_account = '${B64}'${rider_url};
+update atlas_driver_offer_bpp.transporter_config set fcm_service_account = '${B64}'${driver_url};
 commit;
 
 -- Read back through a decode, so a wrapped or truncated value cannot pass.
@@ -111,18 +138,29 @@ select 'driver',
 SQLEOF
 
 docker cp "$SQL" "$PG:/tmp/fcm.sql" >/dev/null
-docker exec "$PG" psql -U postgres -d "$DB" -f /tmp/fcm.sql
+rc=0
+docker exec "$PG" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -f /tmp/fcm.sql || rc=$?
 docker exec "$PG" rm -f /tmp/fcm.sql
+[ "$rc" = 0 ] || { echo "the key was NOT changed" >&2; exit 1; }
 
+# The engine keeps, in Redis, a copy of the row and the access token made with
+# the old key; a restart alone would go on using both.
 echo
-echo "restarting the two services that read this at boot..."
-docker restart ny-rider ny-driver >/dev/null
+echo "removing the copies in Redis..."
+for pattern in '*:mobility:fcm_token' '*CachedQueries:Merchant:*' '*CachedQueries:TransporterConfig:*'; do
+  docker exec "$REDIS" redis-cli --scan --pattern "$pattern" | while IFS= read -r key; do
+    [ -n "$key" ] && docker exec "$REDIS" redis-cli DEL "$key" >/dev/null
+  done || true
+done
+
+echo "restarting what keeps them in memory..."
+docker restart ny-rider ny-driver ny-maps-shim >/dev/null
 echo "done."
 echo
-echo "Next: send one notification and read the log."
-echo "  docker logs ny-rider --since 5m 2>&1 | grep -i fcm"
+echo "Next: send one notification to an Android and one to an iPhone, and read the log."
+echo "  docker logs ny-maps-shim --since 5m 2>&1 | grep '\[push\]'"
 echo
-echo "  'Bad RSA key!'            -> the key did not take"
-echo "  404                       -> \$URL is wrong; override with FCM_URL="
+echo "  fcm 200 / ios ... 200     -> accepted by Google / by Apple"
+echo "  'Bad RSA key!' (ny-rider) -> the key did not take"
 echo "  INVALID_ARGUMENT / 404 on"
-echo "  the TOKEN, not the URL    -> config is CORRECT, the device token is fake"
+echo "  the TOKEN                 -> config is CORRECT, the device token is fake"

@@ -32,15 +32,17 @@ async function backends() {
 /**
  * Moosyl and Chargily, one server. Every checkout it creates is answered from
  * `paid` (a set of ids): paid -> completed/paid, else open/pending. `refuse`
- * makes creation fail, as a gateway down or a bad key would.
+ * makes creation fail, as a gateway down or a bad key would; `silent` cuts every
+ * connection; `over` maps an id to another word (expired, failed, canceled...).
  */
 async function gateways() {
-  const g = { paid: new Set(), refuse: false, created: [], asked: [] };
+  const g = { paid: new Set(), over: new Map(), refuse: false, silent: false, created: [], asked: [] };
   let n = 0;
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
+      if (g.silent) { g.asked.push(req.url); return req.socket.destroy(); }
       const json = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
       if (req.method === 'POST') {
         if (g.refuse) return json(500, { error: 'refused (test)' });
@@ -54,9 +56,9 @@ async function gateways() {
       }
       g.asked.push(req.url);
       let m = /^\/checkout-session\/public\/(.+)$/.exec(req.url);
-      if (m) return json(200, { data: { status: g.paid.has(decodeURIComponent(m[1])) ? 'completed' : 'open' } });
+      if (m) return json(200, { data: { status: g.paid.has(decodeURIComponent(m[1])) ? 'completed' : g.over.get(decodeURIComponent(m[1])) || 'open' } });
       m = /^\/checkouts\/(.+)$/.exec(req.url);
-      if (m) return json(200, { id: m[1], status: g.paid.has(decodeURIComponent(m[1])) ? 'paid' : 'pending' });
+      if (m) return json(200, { id: m[1], status: g.paid.has(decodeURIComponent(m[1])) ? 'paid' : g.over.get(decodeURIComponent(m[1])) || 'pending' });
       return json(404, {});
     });
   });

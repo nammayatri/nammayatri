@@ -159,6 +159,24 @@ internet therefore cannot put money in a wallet — a stronger property than
 verifying a signature we would have had to guess. Proven: a forged `completed`
 webhook returned 200 and created zero entries.
 
+### No top-up stays « pending » for ever — `maps-shim/topup-check.js`, since 2026-12-30
+
+A payment is credited when the webhook arrives, or when the app asks from its
+wallet screen. Until 2026-12-30 nothing else asked: with the webhook lost **and**
+the app closed during the payment, a driver could pay and never be credited (it
+had not happened). Now the shim reads the unfinished rows again, two minutes
+after it starts and then every five minutes:
+
+| The row | What it does |
+|---|---|
+| has a number at the gateway, from 2 minutes to 7 days old | asks the gateway: paid is credited, by the same `creditIfPaid`, so never twice; `expired`, `failed` or `cancelled` is written, once the row is an hour old |
+| has none (the gateway did not answer when the page was asked for) | after an hour: `failed`. The driver was never sent to a page, so nothing was paid |
+| the gateway is silent, or says a word we do not know | nothing is written |
+
+A row it closed can still be credited, by a late webhook or by the app: what
+prevents a second credit is `credited_at`, not the status. Log: `[topup-check]`.
+`tests/topup-check.test.js`.
+
 ### The ledger is the truth, the balance is a cache
 
 `wallet_entry.amount` is signed — a top-up positive, a day negative — and

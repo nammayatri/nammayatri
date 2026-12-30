@@ -789,6 +789,6 @@ const configured = () => Boolean(SECRET && PUBLIC_URL);
 const gateways = () => ({ MR: configuredFor(COUNTRIES.MR), DZ: configuredFor(COUNTRIES.DZ) });
 
 module.exports = {
-  status, workState, topup, topupState, webhook, history, done,
+  status, workState, topup, topupState, webhook, history, done, creditIfPaid,
   chargeStartedRides, configured, gateways, PRICE, MIN_TOPUP, CURRENCY, DAY_HOURS, COUNTRIES,
 };

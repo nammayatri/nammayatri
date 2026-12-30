@@ -31,7 +31,7 @@ copy of the 488-line script (driver papers, the `movin` schema), with git and
 *« This remote uses rclone's shared Google Drive client_id, which is being
 retired and will stop working during 2026. »* When it stops, every backup stays
 on the VPS — the script says `upload failed` in the journal, which nobody
-reads. The fix is a Google Cloud client id of the company's own, set once in
+reads (the night is also marked failed since 2026-12-30). The fix is a Google Cloud client id of the company's own, set once in
 `rclone config` (https://rclone.org/drive/#making-your-own-client-id); it needs
 the Google account that owns the Drive.
 
@@ -51,6 +51,30 @@ rclone: the backups up to 2026-10-08 — and phase 6's
 browser, not with `rclone`. New backups go to a fresh `movin-backups`. The
 narrow scope is kept on purpose: this server's key cannot read anything else
 in that Drive.
+
+### The copies off the server: 30 days, and a failure is seen (2026-12-30)
+
+- **Copies older than 30 days are removed from the Drive every night** (the
+  owner's decision; `KEEP_OFFSITE_DAYS`, `0` keeps everything). Before that
+  nothing ever removed one. The date is the one in the file's name, and only
+  files named exactly like our backups are touched.
+- **It removes nothing** when the night's own copy did not arrive, when the list
+  cannot be read, or when fewer than 7 recent copies would remain: if uploads
+  stop, the old copies are all there is.
+- **What is removed stays 30 more days in the Drive's bin**, which Google empties
+  itself. A mistake can be undone there, from a browser.
+- **A copy that does not leave marks the night as failed.** The backup is still
+  made and kept here, but the script ends with 4 and `movin-backup.service` shows
+  *failed*, where it used to say *success*. 1 means there is no backup at all.
+  `restore.sh live` and `launch-cleanup.sh` accept a 4 for their safety backup.
+
+What the next night would remove, without removing it (on the server):
+
+    RCLONE_REMOTE=movin-drive:movin-backups ./backup.sh prune-offsite --dry-run
+
+The old folder `movin-backups-old` is invisible to the server (see above): its
+files stay until someone removes them in the browser.
+`tests/backup-offsite.test.sh`.
 
 ### It is not `pg_dump atlas_dev`, for two reasons
 

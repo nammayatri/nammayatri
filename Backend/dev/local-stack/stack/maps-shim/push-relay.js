@@ -389,4 +389,7 @@ function status() {
   return cfg ? { apns: true, topic: cfg.topic } : { apns: false, why: lastConfigError };
 }
 
-module.exports = { handle, status, iosTarget, readType, appleNotify, appleAlert };
+/** The words, for the test that compares them with the app's. */
+const WORDS = { rider: RIDER, driver: DRIVER };
+
+module.exports = { handle, status, iosTarget, readType, appleNotify, appleAlert, WORDS };

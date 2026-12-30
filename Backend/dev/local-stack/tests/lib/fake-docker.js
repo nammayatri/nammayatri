@@ -15,7 +15,10 @@
 //   docker exec [-i] NAME psql -U u -d d [-v k=v]... [-X -q -A -t -At] [-F sep] (-c SQL | -f FILE | -f -)
 //   docker cp FILE NAME:PATH       -> remembered; a later `psql -f PATH` reads it
 //   docker exec NAME redis-cli (--scan --pattern P | DEL k... | DBSIZE)
-//                                  -> an empty Redis; every call kept in `redis`
+//                                  -> an empty Redis, unless keys are put in `keys`;
+//                                     every call kept in `redis`
+//   docker exec NAME rm -f PATH    -> forgets a file copied in
+//   docker restart NAME...         -> kept in `restarted`
 // A psql that fails rolls back, as psql's connection closing would: PGlite is
 // one session that outlives the call, and an aborted BEGIN would poison the next.
 // psql's `:'name'` is substituted as a quoted literal, as psql does; its output
@@ -56,7 +59,7 @@ function parsePsql(args, stdin, copied = new Map()) {
   return { sql, sep };
 }
 
-async function handle(db, argv, stdin, copied, redis) {
+async function handle(db, argv, stdin, copied, redis, keys, restarted) {
   const [cmd, ...rest] = argv;
   if (cmd === 'inspect') return { code: 0, out: 'true\n' };
   if (cmd === 'cp') {
@@ -65,6 +68,7 @@ async function handle(db, argv, stdin, copied, redis) {
     copied.set(dest.slice(at + 1), fs.readFileSync(src, 'utf8'));
     return { code: 0, out: '' };
   }
+  if (cmd === 'restart') { restarted.push(...rest); return { code: 0, out: '' }; }
   if (cmd === 'exec') {
     const a = rest.filter((x) => x !== '-i' && x !== '-t');
     const prog = a[1];
@@ -72,9 +76,16 @@ async function handle(db, argv, stdin, copied, redis) {
       redis.push(a.slice(2));
       const op = (a[2] || '').toUpperCase();
       if (op === 'DBSIZE') return { code: 0, out: '0\n' };
-      if (op === 'DEL') return { code: 0, out: '0\n' };
-      return { code: 0, out: '' }; // --scan: an empty Redis has no keys
+      if (op === 'DEL') {
+        const gone = a.slice(3).filter((k) => keys.delete(k)).length;
+        return { code: 0, out: `${gone}\n` };
+      }
+      const p = a.indexOf('--pattern');
+      if (p < 0) return { code: 0, out: '' };
+      const re = new RegExp(`^${a[p + 1].split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+      return { code: 0, out: [...keys].filter((k) => re.test(k)).map((k) => `${k}\n`).join('') };
     }
+    if (prog === 'rm') { copied.delete(a[a.length - 1]); return { code: 0, out: '' }; }
     if (prog !== 'psql') return { code: 127, out: '', err: `fake docker: exec ${prog} is not supported\n` };
     let parsed;
     try {
@@ -105,13 +116,15 @@ async function start(db) {
   let chain = Promise.resolve();
   const copied = new Map();
   const redis = [];
+  const keys = new Set();
+  const restarted = [];
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       chain = chain.then(async () => {
         const { argv, stdin } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        const r = await handle(db, argv, stdin, copied, redis);
+        const r = await handle(db, argv, stdin, copied, redis, keys, restarted);
         res.end(JSON.stringify(r));
       }).catch((e) => { res.statusCode = 500; res.end(String(e)); });
     });
@@ -125,6 +138,9 @@ async function start(db) {
   return {
     bin,
     redis,
+    keys,
+    restarted,
+    copied,
     stop: () => new Promise((r) => { server.close(r); fs.rmSync(bin, { recursive: true, force: true }); }),
   };
 }

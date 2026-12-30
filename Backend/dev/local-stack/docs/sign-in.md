@@ -142,6 +142,10 @@ is set and no code was delivered.
   `/verify/check`, `/verify/get`). But validation runs *before* authentication,
   and `POST /verify/check` on an invented id sends nothing: a good key gets
   `404 "does not belong to this organization"`, a bad key `401`.
+- **A refusal of our key is not a wrong code (2026-12-30).** When a typed code is
+  checked, 401, 402, 403 and 429 are now treated like an outage: the person gets
+  `SMS_CHECK_FAILED`, no attempt is spent, and `/healthz` says which refusal.
+  Until then the person read « wrong code ». `tests/verify-check.test.js`.
 - **The docs are JavaScript and fetch as an empty page**, but
   `api.moorsyl.com/api-reference` carries the entire OpenAPI document inline,
   HTML-escaped in an attribute. Unescape that rather than guessing at the API.

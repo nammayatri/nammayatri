@@ -198,12 +198,18 @@ async function verifySend(number) {
  * outage at Moorsyl must not look the same: the first spends an attempt, the
  * second must not, or a bad afternoon at the gateway silently locks people out
  * of their accounts. A 400 here is the API rejecting the code's *shape*, which
- * is a wrong code and nothing more.
+ * is a wrong code and nothing more; so is a 404, a verification that is over.
+ *
+ * A refusal of OUR key or account (401, 402, 403) or of our pace (429) is an
+ * outage too, whatever the person typed (2026-12-30): until then it read as a
+ * wrong code, and one looked for the mistake on the wrong side.
  */
+const OURS_REFUSED = new Set([401, 402, 403, 429]);
 async function verifyCheck(verificationId, code) {
   const r = await moorsyl(VERIFY_CHECK_URL, { verificationId, code });
-  if (!r.reachable || (r.status >= 500)) {
-    console.error(`[guard] verify check unavailable -- ${lastSmsError || `HTTP ${r.status}`}`);
+  if (!r.reachable || r.status >= 500 || OURS_REFUSED.has(r.status)) {
+    if (r.reachable) lastSmsError = `check refused: HTTP ${r.status}`;
+    console.error(`[guard] verify check unavailable -- ${lastSmsError}`);
     return { reachable: false, approved: false };
   }
   return { reachable: true, approved: !!(r.json && r.json.status === 'approved') };

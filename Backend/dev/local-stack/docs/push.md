@@ -23,8 +23,18 @@ Three columns and a restart fixed it. **No rebuild, no new container** — the s
 trick as maps and routing.
 
 ```bash
-./apply-fcm.sh /path/to/service-account.json
+./apply-fcm.sh /path/to/service-account.json              # a new key
+./apply-fcm.sh --set-relay /path/to/service-account.json  # a new stack: the address too
 ```
+
+**It changes the key and never the address (2026-12-30).** Written before the
+relay below, it used to put Google's own address back on both sides: every
+iPhone would have gone silent, with no error. Now it leaves `fcm_url` alone and
+stops, changing nothing, when an address is not our relay's or when the key is
+of another Firebase project. It also empties what Redis keeps (the row, and the
+access token made with the old key) and restarts `ny-rider`, `ny-driver` and
+`ny-maps-shim`: a few seconds, so choose a moment with no ride in progress.
+`tests/apply-fcm.test.js`.
 
 It writes **both** sides: `atlas_app.merchant` for the rider and
 `atlas_driver_offer_bpp.transporter_config` for the driver, which carried the
@@ -41,8 +51,9 @@ assembled at runtime — the column holds the complete URL, project id included:
 https://fcm.googleapis.com/v1/projects/movin-dz/messages:send
 ```
 
-That was a guess until the first real send put the path in the log. Override with
-`FCM_URL=` if it ever changes.
+That was a guess until the first real send put the path in the log. Since
+2026-09-16 both columns hold our relay's address instead, built the same way
+(*iPhones — the push relay*, below).
 
 ### Reading the result
 
@@ -121,7 +132,9 @@ What it does with each send:
 
 The words are a **copy** of the shown entries in the app's
 `src/lib/notifications.ts` — change a word or a `shown` flag there, then in
-`push-relay.js`. A silent type answers `200` and sends nothing. Loopback callers
+`push-relay.js`. `tests/push-words.test.js` compares the two when the app's
+checkout is on the same machine (`MOVA_APP_DIR`), in the three languages
+(2026-12-30). A silent type answers `200` and sends nothing. Loopback callers
 only; the edge does not expose `/push/`.
 
 **The APNs key** is not in git: `key.p8` and `config.json`

@@ -602,8 +602,9 @@ How long the passenger takes to choose, over the 43 assignments: fastest 0 s,
 
 `atlas_driver_offer_bpp.transporter_config` carries `fcm_url`,
 `fcm_service_account` and `fcm_token_key_prefix` (note: **not** on `merchant`,
-which is where the rider side keeps them). It points at
-`https://fcm.googleapis.com/v1/projects/movin-dz/messages:send` with a real
+which is where the rider side keeps them). It pointed at
+`https://fcm.googleapis.com/v1/projects/movin-dz/messages:send` (at our own relay
+since 2026-09-16, `push.md`) with a real
 3 152-character service account — `./apply-fcm.sh` did both sides on purpose,
 and its header says why. The binary carries `NEW_RIDE_AVAILABLE`,
 `DRIVER_QUOTE_INCOMING` and `CLEARED_FARE`, and **26 of 33 driver rows already

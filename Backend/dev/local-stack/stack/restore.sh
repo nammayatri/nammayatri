@@ -403,7 +403,11 @@ live() {
 
   say "first, a backup of what is about to be replaced"
   if [ "${SKIP_SAFETY_BACKUP:-}" = 1 ]; then info "skipped (SKIP_SAFETY_BACKUP=1)"
-  else ./backup.sh || die "the safety backup failed; nothing changed"; fi
+  else
+    # 4: the backup is good and is here, only its copy elsewhere failed.
+    ./backup.sh; local rc=$?
+    [ $rc -eq 0 ] || [ $rc -eq 4 ] || die "the safety backup failed; nothing changed"
+  fi
 
   say "stopping what reads the data"
   local c u stopped_units=""

@@ -31,6 +31,7 @@ const virtualRiderRoute = require('./virtual-rider-route');
 const consoleSettings = require('./console-settings');
 const settings = require('./settings');
 const messageLog = require('./message-log');
+const topupCheck = require('./topup-check');
 const { directions, OSRM_URL } = require('./directions');
 const { send } = require('./reply');
 const places = require('./places');
@@ -516,6 +517,8 @@ http.createServer((req, res) => {
   restricted.start(pool);
   // The engine's log of Beckn messages, kept for a set number of days.
   messageLog.start(pool);
+  // Top-ups whose notice was lost, and those that are over: read again.
+  topupCheck.start(pool);
 
   /* Take the day off each driver's first ride.
      Polled rather than pushed: the shim is not in the ride flow, and the app

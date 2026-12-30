@@ -6,6 +6,13 @@
 #                          (to put one BACK, or rehearse doing so: ./restore.sh)
 #   ./backup.sh list       what we have, and how old the newest one is
 #   ./backup.sh install    install the nightly systemd timer
+#   ./backup.sh prune-offsite [--dry-run]
+#                          remove the copies off this server older than
+#                          KEEP_OFFSITE_DAYS (the nightly run does it by itself)
+#
+# Ends with 0 when all is well, 1 when there is no backup, and 4 when the backup
+# is good but is on this server only (or the old copies elsewhere could not be
+# removed): the night is then marked failed, so that it is seen.
 #
 # ── Why this is not just `pg_dump atlas_dev` ────────────────────────────────
 #
@@ -83,6 +90,13 @@ KEEP_WEEKLY="${KEEP_WEEKLY:-4}"
 # worth less than nothing.
 RCLONE_REMOTE="${RCLONE_REMOTE:-}"
 
+# Days a copy is kept there (the owner, 2026-12-30: 30). Until then nothing ever
+# removed one. 0 keeps everything. By the date in the file's name, and never
+# when fewer than KEEP_OFFSITE_MIN recent copies would remain: if the uploads
+# stop, the old ones are all there is.
+KEEP_OFFSITE_DAYS="${KEEP_OFFSITE_DAYS:-30}"
+KEEP_OFFSITE_MIN="${KEEP_OFFSITE_MIN:-7}"
+
 # The schemas this script was written for. Anything else is a stop, not a guess.
 #
 # `movin` is ours: the drivers' wallets and top-up receipts, their papers, the
@@ -154,7 +168,8 @@ take() {
   local stamp work out
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
   work=$(mktemp -d)
-  trap 'rm -rf "$work"' RETURN
+  # On EXIT as well: a `die` below leaves the function without returning.
+  trap "rm -rf '$work'" RETURN EXIT
   out="$BACKUP_DIR/movin-$stamp.tar.gz.gpg"
 
   say "dumping the data that cannot be rebuilt"
@@ -303,21 +318,73 @@ EOF
   ok "$out ($(du -h "$out" | cut -f1))"
 
   say "offsite copy"
+  local offsite=ok
   if [ -z "$RCLONE_REMOTE" ]; then
     bad "RCLONE_REMOTE is not set — this backup is still ON THIS SERVER ONLY"
     info "It survives a container rebuild. It does not survive losing the VPS,"
     info "which is the failure it exists for."
   elif ! command -v rclone >/dev/null; then
-    bad "rclone is not installed — backup stayed on this server"
+    bad "rclone is not installed — backup stayed on this server"; offsite=failed
   elif rclone copy "$out" "$RCLONE_REMOTE" --no-traverse 2>&1 | sed 's/^/       /'; then
     ok "copied to $RCLONE_REMOTE"
+    # Only on a night the new copy left: never fewer copies there than before.
+    prune_offsite "" "$(basename "$out")" || offsite=failed
   else
-    bad "upload failed — backup stayed on this server"
+    bad "upload failed — backup stayed on this server"; offsite=failed
   fi
 
   prune
   say "done"
   info "$(ls -1 "$BACKUP_DIR"/movin-*.tar.gz.gpg 2>/dev/null | wc -l) backup(s) held locally"
+  if [ "$offsite" != ok ]; then
+    bad "the backup is good, the copy off this server is not: this run is marked failed"
+    return 4
+  fi
+}
+
+# ── retention off this server ───────────────────────────────────────────────
+# $1 "--dry-run" or empty; $2 a copy that must be there, or nothing is removed.
+# Google keeps what is removed in the Drive's bin for 30 more days, and empties
+# it itself: a mistake here can still be undone from a browser.
+prune_offsite() {
+  local dry="${1:-}" must="${2:-}" listing name epoch cutoff recent=0 old=() work left
+  [ -n "$RCLONE_REMOTE" ] || { info "no RCLONE_REMOTE: nothing is kept elsewhere"; return 0; }
+  [[ "$KEEP_OFFSITE_DAYS" =~ ^[0-9]+$ ]] && { [ "$KEEP_OFFSITE_DAYS" -eq 0 ] || [ "$KEEP_OFFSITE_DAYS" -ge 7 ]; } \
+    || { bad "KEEP_OFFSITE_DAYS must be 0 or a whole number from 7: nothing removed there"; return 1; }
+  [ "$KEEP_OFFSITE_DAYS" -ne 0 ] || { info "KEEP_OFFSITE_DAYS=0: every copy is kept"; return 0; }
+
+  say "copies older than $KEEP_OFFSITE_DAYS days at $RCLONE_REMOTE"
+  listing=$(rclone lsf "$RCLONE_REMOTE" --files-only --max-depth 1) \
+    || { bad "could not list the copies: nothing removed there"; return 1; }
+  if [ -n "$must" ] && ! grep -qxF "$must" <<<"$listing"; then
+    bad "tonight's copy is not in the list: nothing removed there"; return 1
+  fi
+  cutoff=$(( $(date -u +%s) - KEEP_OFFSITE_DAYS * 86400 ))
+  # Only our own names. Anything else in that folder is someone's, not ours.
+  while IFS= read -r name; do
+    [[ "$name" =~ ^movin-([0-9]{8})T([0-9]{2})([0-9]{2})([0-9]{2})Z\.tar\.gz\.gpg$ ]] || continue
+    epoch=$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s 2>/dev/null) || continue
+    if [ "$epoch" -lt "$cutoff" ]; then old+=("$name"); else recent=$((recent + 1)); fi
+  done <<<"$listing"
+
+  if [ "${#old[@]}" -eq 0 ]; then ok "none ($recent recent)"; return 0; fi
+  if [ "$recent" -lt "$KEEP_OFFSITE_MIN" ]; then
+    bad "only $recent recent copies there, fewer than $KEEP_OFFSITE_MIN: the ${#old[@]} old ones are kept"; return 1
+  fi
+  if [ "$dry" = --dry-run ]; then
+    printf '       would remove %s\n' "${old[@]}"
+    ok "${#old[@]} to remove, $recent recent kept (dry run: nothing removed)"; return 0
+  fi
+  work=$(mktemp)
+  printf '%s\n' "${old[@]}" > "$work"
+  rclone delete "$RCLONE_REMOTE" --files-from "$work" 2>&1 | sed 's/^/       /'
+  rm -f "$work"
+  # What is there now, not what the command says.
+  listing=$(rclone lsf "$RCLONE_REMOTE" --files-only --max-depth 1) \
+    || { bad "could not list the copies again"; return 1; }
+  left=$(grep -cxF -f <(printf '%s\n' "${old[@]}") <<<"$listing")
+  [ "$left" -eq 0 ] || { bad "$left of ${#old[@]} old copies are still there"; return 1; }
+  ok "removed ${#old[@]}, $recent recent kept"
 }
 
 # ── retention ───────────────────────────────────────────────────────────────
@@ -492,8 +559,10 @@ case "${1:-take}" in
   list)     list ;;
   install)  install_timer ;;
   prune)    prune ;;
-  *)        die "unknown command: $1  (take | restore <file> | list | install)" ;;
+  prune-offsite) prune_offsite "${2:-}" ;;
+  *)        die "unknown command: $1  (take | restore <file> | list | install | prune-offsite [--dry-run])" ;;
 esac
+exit $?
 
 # ── setting it up, once ─────────────────────────────────────────────────────
 #

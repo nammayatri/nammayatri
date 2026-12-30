@@ -187,7 +187,8 @@ else printf '       these %s accounts cannot be un-erased. Type  %s  to go on: '
 TOKENS=""
 if [ "$REHEARSAL" != 1 ]; then
   say "a backup, and a dump of the account schemas"
-  ./backup.sh || die "the backup failed"
+  # 4: the backup is good and is here, only its copy elsewhere failed.
+  ./backup.sh || [ $? -eq 4 ] || die "the backup failed"
   umask 077
   mkdir -p "$SAFETY_DIR"
   chmod 700 "$SAFETY_DIR"

@@ -107,12 +107,19 @@ pass "data, extension schemas, documents, codes"
 
 export DB_CONTAINER="$P-pg" PASSETTO_CONTAINER="$P-passetto-db" DOCS_VOLUME="$P-docs" \
        PASS_FILE="$T/pass" BACKUP_DIR="$T/backups" RCLONE_REMOTE="" DRIVER_CODES="$T/codes.json"
+# Copies off the server (2026-12-30): a local folder in the place of the Drive.
+HAVE_RCLONE=0; command -v rclone >/dev/null && HAVE_RCLONE=1
+export RCLONE_CONFIG=/dev/null
+[ $HAVE_RCLONE = 1 ] && export RCLONE_REMOTE="$T/drive" && mkdir "$T/drive"
 
 echo "== 1. backup.sh takes a backup"
-"$STACK/backup.sh" > "$T/b.log" 2>&1
+"$STACK/backup.sh" > "$T/b.log" 2>&1; rc=$?
 A=$(ls "$T"/backups/movin-*.tar.gz.gpg 2>/dev/null | head -1)
 [ -n "$A" ] && pass "archive made" || { fail "no archive"; tail -15 "$T/b.log"; exit 1; }
 grep -q "Arabic place names: 2 name" "$T/b.log" && pass "it carries the 2 Arabic names, by place_id" || fail "Arabic names not in the backup"
+
+[ $rc = 0 ] && pass "and it ends with 0" || fail "backup.sh ended with $rc"
+[ $HAVE_RCLONE = 0 ] || { cmp -s "$A" "$T/drive/$(basename "$A")" && pass "the copy elsewhere is the same file" || fail "no copy elsewhere"; }
 
 echo "== 2. rehearse"
 "$STACK/restore.sh" rehearse "$A" > "$T/r.log" 2>&1; rc=$?
@@ -160,8 +167,11 @@ SKIP_SAFETY_BACKUP=1 "$STACK/restore.sh" live "$T/bad.gpg" > "$T/l1.log" 2>&1 &&
 [ "$(sql -c "SELECT count(*) FROM atlas_app.person")" = "$before" ] \
   && [ "$(sql -c "SELECT count(*) FROM atlas_app.ride")" = 0 ] && pass "the live data is exactly as it was" || fail "the failed restore changed the data"
 
-echo "== 6. live"
-"$STACK/restore.sh" live "$A" > "$T/l2.log" 2>&1; rc=$?
+echo "== 6. live, on a day the copies cannot leave"
+# The safety backup is good and stays here: that must not stop a restore.
+LOST=""; [ $HAVE_RCLONE = 1 ] && LOST="nosuchremote:x"
+RCLONE_REMOTE="$LOST" "$STACK/restore.sh" live "$A" > "$T/l2.log" 2>&1; rc=$?
+[ $HAVE_RCLONE = 0 ] || { grep -q "this run is marked failed" "$T/l2.log" && pass "the backup says its copy did not leave" || fail "a lost copy was not said"; }
 [ $rc -eq 0 ] && grep -q "restored and checked" "$T/l2.log" && pass "restored and checked" || { fail "live restore failed"; tail -25 "$T/l2.log"; }
 grep -q "first, a backup of what is about to be replaced" "$T/l2.log" && [ "$(ls "$T"/backups/movin-*.gpg | wc -l)" -ge 2 ] \
   && pass "a safety backup was taken first" || fail "no safety backup"
