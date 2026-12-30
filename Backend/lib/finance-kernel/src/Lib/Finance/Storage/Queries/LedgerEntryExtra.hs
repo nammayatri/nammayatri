@@ -13,13 +13,17 @@ import qualified Lib.Finance.Storage.Queries.Account as QAccount
 import Lib.Finance.Storage.Queries.LedgerEntry ()
 import qualified Sequelize as Se
 
+-- | Redis first: Postgres is read only for the entries with no row in Redis. id is the primary key.
 findByIds ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
   [Kernel.Types.Id.Id Domain.LedgerEntry] ->
   m [Domain.LedgerEntry]
 findByIds [] = pure []
 findByIds entryIds =
-  findAllWithKV [Se.Is Beam.id $ Se.In (map Kernel.Types.Id.getId entryIds)]
+  findAllWithKVInBatch (clauseFor ids) Beam.id ids clauseFor
+  where
+    ids = map Kernel.Types.Id.getId entryIds
+    clauseFor idTexts = [Se.Is Beam.id $ Se.In idTexts]
 
 -- | Live ledger holds against an account: PENDING entries debiting it, EXCLUDING legs
 --   whose counterpart is a GOVERNMENT account. A pending tax accrual (e.g. TDS on a
