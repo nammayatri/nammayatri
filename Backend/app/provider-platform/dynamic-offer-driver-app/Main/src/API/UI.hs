@@ -58,6 +58,7 @@ import qualified API.Action.UI.OnlineTime as OnlineTime
 import qualified API.Action.UI.OperationHub as OH
 import qualified API.Action.UI.Operator as Operator
 import qualified API.Action.UI.PaymentCustomer as PaymentCustomer
+import qualified API.Action.UI.PaymentDispute as PaymentDispute
 import qualified API.Action.UI.PayoutDriverStatus as PayoutDriverStatus
 import qualified API.Action.UI.Penalty as Penalty
 import qualified API.Action.UI.Permit as CitizenPermit
@@ -129,7 +130,7 @@ type HealthCheckAPI = Get '[JSON] Text
 -- Served at /ui/live; readiness stays on /ui/ (HealthCheckAPI, which pings DB+Redis).
 type LivenessCheckAPI = "live" :> Get '[JSON] Text
 
---for multi-cloud proxy
+---for multi-cloud proxy
 type UIAPIPrefix = "ui"
 
 uiApiPrefix :: Text
@@ -227,6 +228,7 @@ type API =
            :<|> PolicyDocument.API
            :<|> DriverFyEarnings.API
            :<|> PaymentCustomer.API
+           :<|> PaymentDispute.API
            :<|> SearchRoute.API
            :<|> OnlineTime.API
            :<|> OnlineHours.API
@@ -330,6 +332,7 @@ handler =
     :<|> PolicyDocument.handler
     :<|> DriverFyEarnings.handler
     :<|> PaymentCustomer.handler
+    :<|> PaymentDispute.handler
     :<|> SearchRoute.handler
     :<|> OnlineTime.handler
     :<|> OnlineHours.handler
