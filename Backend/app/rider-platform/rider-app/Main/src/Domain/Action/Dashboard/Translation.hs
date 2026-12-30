@@ -418,14 +418,14 @@ clearTranslationCaches merchantOpCity saved = do
   invalidateConfigInMem LYT.TranslationRider
   forM_ (List.nub [(e.key, e.language) | e <- saved]) $ \(key, language) -> CQTranslations.clearCache merchantOpCity.id key language
 
--- | One key per text of each of the city's active offers. The texts are @translations@ rows
+-- | One key per text of each of the city's offers, switched off ones too. The texts are @translations@ rows
 -- like the fixed keys'; only the key list comes from the offer rows.
 offerDomain :: Domain
 offerDomain = (translationsDomain "Offer") {domainKeys = offerKeys}
   where
     offerKeys city = do
-      offers <- QOffer.findAllActiveByMerchant city.merchantId.getId city.id.getId True
-      pure [keyRef (key offer.id.getId) | offer <- offers, key <- [Offer_Title, Offer_Description, Offer_Tnc]]
+      offers <- concat <$> mapM (QOffer.findAllActiveByMerchant city.merchantId.getId city.id.getId) [True, False]
+      pure [keyRef (key offer.id.getId) | offer <- offers, key <- [Offer_Title, Offer_Description, Offer_Tnc, Offer_FareSplitTitle, Offer_FareSplitSubtitle, Offer_FareSplitCustomerLabel, Offer_FareSplitDiscountLabel]]
 
 -- ---------------------------------------------------------------------------
 -- merchant_push_notification: a row per (key, language, trip category, sub-category)

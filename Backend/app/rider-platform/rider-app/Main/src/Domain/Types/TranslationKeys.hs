@@ -73,6 +73,10 @@ data RiderTranslationKey
     Offer_Title Text
   | Offer_Description Text
   | Offer_Tnc Text
+  | Offer_FareSplitTitle Text
+  | Offer_FareSplitSubtitle Text
+  | Offer_FareSplitCustomerLabel Text
+  | Offer_FareSplitDiscountLabel Text
   | -- The title a fare line has on the rider's invoice
     FareBreakup_Title_RideEditCharge
   | FareBreakup_Title_FareRoundOff
@@ -92,6 +96,10 @@ instance Show RiderTranslationKey where
     Offer_Title offerId -> dotted ["Offer", "Title", offerId]
     Offer_Description offerId -> dotted ["Offer", "Description", offerId]
     Offer_Tnc offerId -> dotted ["Offer", "Tnc", offerId]
+    Offer_FareSplitTitle offerId -> dotted ["Offer", "FareSplit", "Title", offerId]
+    Offer_FareSplitSubtitle offerId -> dotted ["Offer", "FareSplit", "Subtitle", offerId]
+    Offer_FareSplitCustomerLabel offerId -> dotted ["Offer", "FareSplit", "CustomerLabel", offerId]
+    Offer_FareSplitDiscountLabel offerId -> dotted ["Offer", "FareSplit", "DiscountLabel", offerId]
     Untyped_Key name -> T.unpack name
     k -> dottedConstructorName k
 
@@ -174,6 +182,10 @@ instance IsTranslationKey RiderTranslationKey where
     Offer_Title offerId -> Just ("OFFER_" <> offerId <> "_title")
     Offer_Description offerId -> Just ("OFFER_" <> offerId <> "_description")
     Offer_Tnc offerId -> Just ("OFFER_" <> offerId <> "_tnc")
+    Offer_FareSplitTitle _ -> Nothing
+    Offer_FareSplitSubtitle _ -> Nothing
+    Offer_FareSplitCustomerLabel _ -> Nothing
+    Offer_FareSplitDiscountLabel _ -> Nothing
     Untyped_Key _ -> Nothing
 
 -- | Text stored in the rider @merchant_push_notification@ table.
