@@ -19,11 +19,11 @@ Examples:
 
   # Dry run against the full CSV (prints batches, no API calls)
   python3 bulk_waive_off.py --host ... --merchant-short-id ... --city ... \
-      --token "$DASHBOARD_TOKEN" --dry-run
+      --token "$DASHBOARD_TOKEN" --csv driver_ids.csv --dry-run
 
   # Full run
   python3 bulk_waive_off.py --host ... --merchant-short-id ... --city ... \
-      --token "$DASHBOARD_TOKEN"
+      --token "$DASHBOARD_TOKEN" --csv driver_ids.csv
 
   # Re-run only the batches that failed last time
   python3 bulk_waive_off.py --host ... --merchant-short-id ... --city ... \
@@ -38,7 +38,6 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_CSV = "/Users/hemantmangla/Downloads/new_activation - final_list.c"
 FAILED_CSV = "failed_driver_ids.csv"
 
 
@@ -48,7 +47,7 @@ def parse_args():
     p.add_argument("--merchant-short-id", required=True, help="Merchant short id, e.g. NAMMA_YATRI_PARTNER")
     p.add_argument("--city", required=True, help="Operating city as used in dashboard URLs, e.g. Bangalore")
     p.add_argument("--token", required=True, help="Dashboard auth token (sent as 'token' header)")
-    p.add_argument("--csv", default=DEFAULT_CSV, help="CSV with a driver_id column (default: %(default)s)")
+    p.add_argument("--csv", default=None, help="CSV with a driver_id column (required unless --test-driver-ids is set)")
     p.add_argument("--test-driver-ids", default=None,
                    help="TEST MODE: comma-separated driver ids; CSV is ignored")
     p.add_argument("--batch-size", type=int, default=200,
@@ -65,7 +64,12 @@ def parse_args():
     p.add_argument("--dry-run", action="store_true", help="Print batches without calling the API")
     p.add_argument("--start-batch", type=int, default=1,
                    help="1-indexed batch to start from, to resume a partial run (default: %(default)s)")
-    return p.parse_args()
+    args = p.parse_args()
+    if not args.test_driver_ids and not args.csv:
+        p.error("--csv is required unless --test-driver-ids is provided")
+    if args.batch_size < 1:
+        p.error("--batch-size must be at least 1")
+    return args
 
 
 def load_driver_ids(args):
@@ -77,7 +81,7 @@ def load_driver_ids(args):
         reader = csv.DictReader(f)
         if "driver_id" not in (reader.fieldnames or []):
             sys.exit(f"ERROR: column 'driver_id' not found in {args.csv} (columns: {reader.fieldnames})")
-        ids = [row["driver_id"].strip() for row in reader if row["driver_id"].strip()]
+        ids = [(row.get("driver_id") or "").strip() for row in reader if (row.get("driver_id") or "").strip()]
     # de-duplicate, keep order
     seen, unique = set(), []
     for d in ids:
