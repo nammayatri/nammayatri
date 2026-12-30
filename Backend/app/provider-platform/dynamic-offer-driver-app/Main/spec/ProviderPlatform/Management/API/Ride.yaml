@@ -539,6 +539,9 @@ types:
     - cgstAmount: Maybe HighPrecMoney
     - sgstAmount: Maybe HighPrecMoney
     - igstAmount: Maybe HighPrecMoney
+    - vatApplicableFlag: Maybe Bool
+    - vatRate: Maybe Double
+    - vatAmount: Maybe HighPrecMoney
     - tdsApplicableFlag: Maybe Bool
     - tdsRate: Maybe Double
     - tdsAmount: Maybe HighPrecMoney
