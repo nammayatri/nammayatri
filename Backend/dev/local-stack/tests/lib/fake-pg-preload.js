@@ -90,6 +90,8 @@ class Pool {
   on() { return this; }
   async query(text, params = []) {
     const sql = String(text).replace(/\s+/g, ' ').trim();
+    // FAKE_PG_FAIL: the queries this test wants to see fail.
+    if (process.env.FAKE_PG_FAIL && new RegExp(process.env.FAKE_PG_FAIL).test(sql)) throw new Error('database unavailable (test)');
     // Only the place index is recorded: the wallet sweep and the dispatch
     // list also query on timers, at moments no test can pin down.
     if (LOG && /geo\.|atlas_app\.geometry|movin\.suggested_place/.test(sql)) {

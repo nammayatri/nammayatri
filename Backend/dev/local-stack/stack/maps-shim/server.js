@@ -98,7 +98,8 @@ async function proxyToMockGoogle(req, res) {
 }
 
 
-http.createServer((req, res) => {
+/** The router: one request, one answer. Whatever it throws goes to `failed`. */
+async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/healthz') {
     return send(res, 200, {
@@ -137,13 +138,17 @@ http.createServer((req, res) => {
     req.on('end', async () => {
       let body = {};
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* checked below */ }
-      const driverId = typeof body.driverId === 'string' ? body.driverId : '';
-      const type = typeof body.type === 'string' ? body.type : '';
-      if (!/^[0-9a-f-]{36}$/i.test(driverId) || !driverPush.TYPES.has(type) || !pool) {
-        return send(res, 400, { error: 'bad request' });
+      try {
+        const driverId = typeof body?.driverId === 'string' ? body.driverId : '';
+        const type = typeof body?.type === 'string' ? body.type : '';
+        if (!/^[0-9a-f-]{36}$/i.test(driverId) || !driverPush.TYPES.has(type) || !pool) {
+          return send(res, 400, { error: 'bad request' });
+        }
+        const r = await driverPush.notify(pool, driverId, type);
+        return send(res, r.ok ? 200 : 502, r);
+      } catch (err) {
+        return failed(res, err);
       }
-      const r = await driverPush.notify(pool, driverId, type);
-      send(res, r.ok ? 200 : 502, r);
     });
     return undefined;
   }
@@ -408,7 +413,7 @@ http.createServer((req, res) => {
           // leaving should not be stopped by a field that is optional anyway.
           body = {};
         }
-        void deletion.request(pool, backends, token, body, res);
+        deletion.request(pool, backends, token, body, res).catch((err) => failed(res, err));
       });
       return undefined;
     }
@@ -510,6 +515,27 @@ http.createServer((req, res) => {
   }
 
   return proxyToMockGoogle(req, res);
+}
+
+/** The answer when `handle` could not give one: 400 for an address that cannot
+    be read, 500 for anything else, which is also logged. */
+function failed(res, err) {
+  const bad = err instanceof URIError || err?.code === 'ERR_INVALID_URL';
+  if (!bad) console.error(`[shim] ${err?.stack || err}`);
+  if (!res.headersSent) return send(res, bad ? 400 : 500, { error: bad ? 'bad request' : 'failed' });
+  return res.destroy();
+}
+
+// Work nobody waits for (a timer, a notification) says what went wrong here and
+// the service goes on.
+process.on('unhandledRejection', (err) => console.error(`[shim] not awaited: ${err?.stack || err}`));
+
+http.createServer(async (req, res) => {
+  try {
+    await handle(req, res);
+  } catch (err) {
+    failed(res, err);
+  }
 }).listen(PORT, () => {
   // Who dispatch should skip. Published to Redis, where the driver binary
   // reads it -- see restricted.js for why the policy lives here and not there.

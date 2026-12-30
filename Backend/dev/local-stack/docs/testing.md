@@ -37,6 +37,7 @@ Three workflows, none of which deploys anything:
 ```bash
 (cd tests && npm ci) && bash tests/run-all.sh   # every test -- THE gate while CI is off
 node tests/wallet.test.js              # the money path: canWork, top-up, credit, the day
+node tests/maps-shim-bad-requests.test.js   # maps-shim answers a request it cannot read
 ./setup.sh price                       # sign in, ask for a priced ride
 ```
 
