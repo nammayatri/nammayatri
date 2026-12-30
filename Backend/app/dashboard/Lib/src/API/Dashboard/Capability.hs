@@ -41,6 +41,7 @@ type API =
     :> QueryParam "fleetIds" Text
     :> QueryParam "merchantId" (ShortId DMerchant.Merchant)
     :> QueryParam "city" City.City
+    :> QueryParam "includeDetails" Bool
     :> Get '[JSON] DCap.UserCapabilitiesRes
     :<|> "admin"
       :> "capability"
@@ -89,8 +90,8 @@ handler =
              :<|> deletePersonCapability
          )
 
-getUserCapabilities :: DashboardLoginFlow r => TokenInfo -> Maybe Text -> Maybe (ShortId DMerchant.Merchant) -> Maybe City.City -> FlowHandlerR r DCap.UserCapabilitiesRes
-getUserCapabilities tokenInfo mbFleetIds mbMerchantId = withDashboardDbFlowHandlerAPI . DCap.getUserCapabilities tokenInfo mbFleetIds mbMerchantId
+getUserCapabilities :: DashboardLoginFlow r => TokenInfo -> Maybe Text -> Maybe (ShortId DMerchant.Merchant) -> Maybe City.City -> Maybe Bool -> FlowHandlerR r DCap.UserCapabilitiesRes
+getUserCapabilities tokenInfo mbFleetIds mbMerchantId mbCity = withDashboardDbFlowHandlerAPI . DCap.getUserCapabilities tokenInfo mbFleetIds mbMerchantId mbCity
 
 listCapabilities :: DashboardLoginFlow r => TokenInfo -> FlowHandlerR r DCap.ListCapabilitiesRes
 listCapabilities = withDashboardDbFlowHandlerAPI . DCap.listCapabilities

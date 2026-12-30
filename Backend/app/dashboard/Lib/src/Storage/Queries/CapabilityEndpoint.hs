@@ -46,6 +46,13 @@ findAllByCapabilityId :: BeamFlow m r => Id DC.Capability -> m [DC.CapabilityEnd
 findAllByCapabilityId capabilityId =
   findAllWithKV [Se.Is BeamCE.capabilityId $ Se.Eq $ getId capabilityId]
 
+-- | 'findAllByCapabilityId' for several capabilities in one read (every server, as there), so a caller
+-- listing a person's whole capability set doesn't issue a query per capability.
+findAllByCapabilityIds :: BeamFlow m r => [Id DC.Capability] -> m [DC.CapabilityEndpoint]
+findAllByCapabilityIds [] = pure []
+findAllByCapabilityIds capabilityIds =
+  findAllWithKV [Se.Is BeamCE.capabilityId $ Se.In $ map getId capabilityIds]
+
 instance FromTType' BeamCE.CapabilityEndpoint DC.CapabilityEndpoint where
   fromTType' BeamCE.CapabilityEndpointT {..} = do
     return $

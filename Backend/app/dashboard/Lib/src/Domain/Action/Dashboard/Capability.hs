@@ -63,7 +63,19 @@ data UserCapabilitiesRes = UserCapabilitiesRes
     adminTier :: Text,
     -- | How the caller's merchant treats fleet scope: OFF, SHADOW or ENFORCE. The UI follows it to pick the old
     -- or the new fleet screens, so one setting per merchant switches a whole merchant.
-    fleetScopeMode :: DFSM.FleetScopeMode
+    fleetScopeMode :: DFSM.FleetScopeMode,
+    -- | Only with @includeDetails=true@: each of 'capabilities' with its catalog entry and the endpoints it gates.
+    -- Built from the same effective set, so a caller only ever sees their own capabilities.
+    details :: Maybe [UserCapabilityDetail]
+  }
+  deriving (Generic, ToJSON, FromJSON, ToSchema)
+
+-- | One of the caller's capabilities, for the profile's own-access view: its catalog entry, as
+-- @/admin/capability/list@ returns it, and the endpoints it gates. A capability id with no catalog row keeps its
+-- place with an empty domain and description, so the list always matches 'capabilities'.
+data UserCapabilityDetail = UserCapabilityDetail
+  { capability :: CapabilityAPIEntity,
+    endpoints :: [EndpointAPIEntity]
   }
   deriving (Generic, ToJSON, FromJSON, ToSchema)
 
@@ -193,8 +205,8 @@ audit tokenInfo action targetType targetId beforeValue afterValue reason = do
 -- The session names no merchant or city (one token per person), so the request may name them; without
 -- them the person's home merchant and its default city are used. Naming a merchant the person has no
 -- access to is refused, unless they are a super admin.
-getUserCapabilities :: BeamFlow m r => TokenInfo -> Maybe Text -> Maybe (ShortId DMerchant.Merchant) -> Maybe City.City -> m UserCapabilitiesRes
-getUserCapabilities tokenInfo mbFleetIds mbMerchantShortId mbCity = do
+getUserCapabilities :: BeamFlow m r => TokenInfo -> Maybe Text -> Maybe (ShortId DMerchant.Merchant) -> Maybe City.City -> Maybe Bool -> m UserCapabilitiesRes
+getUserCapabilities tokenInfo mbFleetIds mbMerchantShortId mbCity mbIncludeDetails = do
   person <- QP.findById tokenInfo.personId >>= fromMaybeM (PersonNotFound tokenInfo.personId.getId)
   tier <- adminTierOf tokenInfo.personId
   mbMerchant <- case mbMerchantShortId of
@@ -223,14 +235,33 @@ getUserCapabilities tokenInfo mbFleetIds mbMerchantShortId mbCity = do
         pure $ case perFleet of
           firstFleet : otherFleets -> Set.toList (foldl' Set.intersection firstFleet otherFleets)
           [] -> []
-  pure UserCapabilitiesRes {capabilities = effective, adminTier = tier, fleetScopeMode = scopeMode}
+  mbDetails <- if mbIncludeDetails == Just True then Just <$> capabilityDetails effective else pure Nothing
+  pure UserCapabilitiesRes {capabilities = effective, adminTier = tier, fleetScopeMode = scopeMode, details = mbDetails}
+
+-- | Catalog entry and endpoints for each id, in the order given, with two reads however many ids there are.
+capabilityDetails :: BeamFlow m r => [Text] -> m [UserCapabilityDetail]
+capabilityDetails capabilityIds = do
+  let ids = map Id capabilityIds
+  catalog <- QCap.findAllByIds ids
+  endpointRows <- QCE.findAllByCapabilityIds ids
+  let catalogOf cid = find ((== cid) . (.id.getId)) catalog
+      endpointsOf cid =
+        [EndpointAPIEntity {serverName = e.serverName, endpointId = e.endpointId} | e <- endpointRows, e.capabilityId.getId == cid]
+      uncatalogued cid = CapabilityAPIEntity {id = cid, domain = "", description = "", isSystem = False}
+      toDetail cid =
+        UserCapabilityDetail
+          { capability = maybe (uncatalogued cid) toCapabilityAPIEntity (catalogOf cid),
+            endpoints = endpointsOf cid
+          }
+  pure $ map toDetail capabilityIds
+
+toCapabilityAPIEntity :: DC.Capability -> CapabilityAPIEntity
+toCapabilityAPIEntity c = CapabilityAPIEntity {id = c.id.getId, domain = c.domain, description = c.description, isSystem = c.isSystem}
 
 listCapabilities :: BeamFlow m r => TokenInfo -> m ListCapabilitiesRes
 listCapabilities _ = do
   caps <- QCap.findAll
-  pure $
-    ListCapabilitiesRes $
-      map (\c -> CapabilityAPIEntity {id = c.id.getId, domain = c.domain, description = c.description, isSystem = c.isSystem}) caps
+  pure $ ListCapabilitiesRes $ map toCapabilityAPIEntity caps
 
 getCapabilityEndpoints :: BeamFlow m r => TokenInfo -> Text -> m CapabilityEndpointsRes
 getCapabilityEndpoints _ capabilityId = do

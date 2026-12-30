@@ -29,6 +29,11 @@ findAll = findAllWithOptionsKV [Se.Is BeamC.id $ Se.Not $ Se.Eq ""] (Se.Asc Beam
 findById :: BeamFlow m r => Id DC.Capability -> m (Maybe DC.Capability)
 findById capabilityId = findOneWithKV [Se.Is BeamC.id $ Se.Eq $ getId capabilityId]
 
+-- | The catalog rows for these ids in one read; ids with no row are simply absent from the result.
+findAllByIds :: BeamFlow m r => [Id DC.Capability] -> m [DC.Capability]
+findAllByIds [] = pure []
+findAllByIds capabilityIds = findAllWithKV [Se.Is BeamC.id $ Se.In $ map getId capabilityIds]
+
 instance FromTType' BeamC.Capability DC.Capability where
   fromTType' BeamC.CapabilityT {..} = do
     return $
