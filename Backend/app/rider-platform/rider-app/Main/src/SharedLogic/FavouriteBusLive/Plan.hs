@@ -25,7 +25,7 @@ import qualified Domain.Types.SavedReqLocation as DSRL
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Types.Version (Device (..), DeviceType (..))
-import SharedLogic.FavouriteBusCard (CardBus (..), CardMode (..), CardState (..), arrivingBuses, cardKey, isUrgent)
+import SharedLogic.FavouriteBusCard (CardBus (..), CardMode (..), CardState (..), arrivingBuses, cardKey, isUrgent, tiersFromStored)
 import SharedLogic.FavouriteBusLive.Types
 
 mkLiveRider :: DP.Person -> DSRL.SavedReqLocation -> UTCTime -> Int -> CardMode -> Maybe LiveRider
@@ -39,6 +39,7 @@ mkLiveRider person row startedAt windowSecs startMode = do
         merchantId = person.merchantId,
         cityId = person.merchantOperatingCityId,
         stopCode,
+        serviceTiers = Just (tiersFromStored row.reminderServiceTiers),
         platform,
         deviceToken = person.deviceToken,
         notificationToken = person.notificationToken,
@@ -108,13 +109,17 @@ data RoutePlan = RoutePlan
   }
   deriving (Show, Eq)
 
-planRoute :: PlanConfig -> UTCTime -> Map.Map Text CardState -> [RiderSnap] -> RoutePlan
+-- | What was last sent. It includes the tier choice, so a changed choice is sent even when the buses are the same.
+sentKey :: LiveRider -> CardState -> Text
+sentKey rider card = cardKey card <> maybe "" (\tiers -> if null tiers then "" else show tiers) rider.serviceTiers
+
+planRoute :: PlanConfig -> UTCTime -> Map.Map CardGroup CardState -> [RiderSnap] -> RoutePlan
 planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = ended}
   where
     (ended, live) = partition (\snap -> now >= snap.rider.windowEnd) snaps
     act RiderSnap {rider, runState} = do
-      card <- Map.lookup rider.stopCode cards
-      let update = canUpdate rider && (runState.lastSentKey /= Just (cardKey card) || runState.lastSentWindowEnd /= Just rider.windowEnd)
+      card <- Map.lookup (cardGroup rider) cards
+      let update = canUpdate rider && (runState.lastSentKey /= Just (sentKey rider card) || runState.lastSentWindowEnd /= Just rider.windowEnd)
           arriving =
             if length runState.arrivingVehicles < cfg.maxArrivalAlerts && maybe True (\sentAt -> diffUTCTime now sentAt >= fromIntegral cfg.arrivalAlertGapSecs) runState.lastArrivingAlertAt
               then find (\bus -> bus.vehicleNumber `notElem` runState.arrivingVehicles) (arrivingBuses cfg.arrivalAlertSecs cfg.arrivalAlertMinSecs card)
@@ -137,7 +142,7 @@ planRoute cfg now cards snaps = RoutePlan {actions = mapMaybe act live, ends = e
 nextRunState :: UTCTime -> RiderAction -> Bool -> Bool -> Bool -> RunState
 nextRunState now action updateSent arrivingSent secondSent =
   RunState
-    { lastSentKey = if updateSent then Just (cardKey action.card) else action.runState.lastSentKey,
+    { lastSentKey = if updateSent then Just (sentKey action.rider action.card) else action.runState.lastSentKey,
       lastSentWindowEnd = if updateSent then Just action.rider.windowEnd else action.runState.lastSentWindowEnd,
       arrivingVehicles = action.runState.arrivingVehicles <> [bus.vehicleNumber | arrivingSent, Just bus <- [action.arriving]],
       lastArrivingAlertAt = if arrivingSent then Just now else action.runState.lastArrivingAlertAt,

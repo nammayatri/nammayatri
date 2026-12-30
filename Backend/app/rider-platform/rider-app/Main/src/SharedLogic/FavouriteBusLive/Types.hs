@@ -1,5 +1,8 @@
 module SharedLogic.FavouriteBusLive.Types
   ( LiveRider (..),
+    CardGroup,
+    cardGroup,
+    withServiceTiers,
     RunState (..),
     emptyRunState,
     UpdatePriority (..),
@@ -28,6 +31,7 @@ module SharedLogic.FavouriteBusLive.Types
   )
 where
 
+import BecknV2.FRFS.Enums (ServiceTierType)
 import qualified Data.Text as T
 import qualified Domain.Types.IntegratedBPPConfig as DIBC
 import qualified Domain.Types.Merchant as DM
@@ -46,6 +50,8 @@ data LiveRider = LiveRider
     merchantId :: Id DM.Merchant,
     cityId :: Id DMOC.MerchantOperatingCity,
     stopCode :: Text,
+    -- | Optional: riders stored in Redis before this field must still load.
+    serviceTiers :: Maybe [ServiceTierType],
     platform :: DeviceType,
     deviceToken :: Maybe Text,
     notificationToken :: Maybe Text,
@@ -56,6 +62,15 @@ data LiveRider = LiveRider
     startMode :: Maybe CardMode
   }
   deriving (Generic, Show, Eq, ToJSON, FromJSON)
+
+-- | Riders of one group see the same card: the same stop and the same tier choice.
+type CardGroup = (Text, [ServiceTierType])
+
+cardGroup :: LiveRider -> CardGroup
+cardGroup rider = (rider.stopCode, fromMaybe [] rider.serviceTiers)
+
+withServiceTiers :: [ServiceTierType] -> LiveRider -> LiveRider
+withServiceTiers tiers LiveRider {serviceTiers = _, ..} = LiveRider {serviceTiers = Just tiers, ..}
 
 data RunState = RunState
   { lastSentKey :: Maybe Text,

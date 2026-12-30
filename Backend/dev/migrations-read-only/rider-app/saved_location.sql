@@ -77,3 +77,8 @@ ALTER TABLE atlas_app.saved_location ADD COLUMN live_shard integer ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.saved_location ADD COLUMN notify_once_date timestamp with time zone ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.saved_location ADD COLUMN reminder_service_tiers text[] ;

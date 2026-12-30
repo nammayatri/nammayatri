@@ -72,7 +72,7 @@ data CategoryInfoResponse = CategoryInfoResponse
     categoryOfferedPrice :: Kernel.Types.Common.PriceAPIEntity,
     categoryPrice :: Kernel.Types.Common.PriceAPIEntity,
     categorySelectedQuantity :: Kernel.Prelude.Int,
-    seatIds :: Data.Maybe.Maybe [(Kernel.Types.Id.Id Domain.Types.Seat.Seat)],
+    seatIds :: Data.Maybe.Maybe [Kernel.Types.Id.Id Domain.Types.Seat.Seat],
     seatLabels :: Data.Maybe.Maybe [Data.Text.Text]
   }
   deriving stock (Generic, Show)
@@ -142,7 +142,7 @@ data FRFSCancelStatus = FRFSCancelStatus {cancellationCharges :: Data.Maybe.Mayb
 data FRFSCategorySelectionReq = FRFSCategorySelectionReq
   { quantity :: Kernel.Prelude.Int,
     quoteCategoryId :: Kernel.Types.Id.Id Domain.Types.FRFSQuoteCategory.FRFSQuoteCategory,
-    seatIds :: Data.Maybe.Maybe [(Kernel.Types.Id.Id Domain.Types.Seat.Seat)]
+    seatIds :: Data.Maybe.Maybe [Kernel.Types.Id.Id Domain.Types.Seat.Seat]
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -219,7 +219,7 @@ data FRFSPassInstantBookReq = FRFSPassInstantBookReq
     purchasedPassPaymentId :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment,
     quantity :: Data.Maybe.Maybe Kernel.Prelude.Int,
     routeCode :: Data.Maybe.Maybe Data.Text.Text,
-    seatIds :: Data.Maybe.Maybe [(Kernel.Types.Id.Id Domain.Types.Seat.Seat)],
+    seatIds :: Data.Maybe.Maybe [Kernel.Types.Id.Id Domain.Types.Seat.Seat],
     serviceTier :: Data.Maybe.Maybe BecknV2.FRFS.Enums.ServiceTierType,
     sourceStopCode :: Data.Text.Text,
     tripId :: Data.Maybe.Maybe Data.Text.Text,
@@ -317,7 +317,7 @@ data FRFSQuoteCategoryAPIEntity = FRFSQuoteCategoryAPIEntity
     finalPrice :: Data.Maybe.Maybe Kernel.Types.Common.PriceAPIEntity,
     offeredPrice :: Kernel.Types.Common.PriceAPIEntity,
     price :: Kernel.Types.Common.PriceAPIEntity,
-    seatIds :: Data.Maybe.Maybe [(Kernel.Types.Id.Id Domain.Types.Seat.Seat)],
+    seatIds :: Data.Maybe.Maybe [Kernel.Types.Id.Id Domain.Types.Seat.Seat],
     seatLabels :: Data.Maybe.Maybe [Data.Text.Text],
     selectedQuantity :: Kernel.Prelude.Int
   }
@@ -362,12 +362,13 @@ data FRFSRescheduleReq = FRFSRescheduleReq
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data FRFSRescheduleSeatReq = FRFSRescheduleSeatReq {category :: Domain.Types.FRFSQuoteCategoryType.FRFSQuoteCategoryType, seatIds :: [(Kernel.Types.Id.Id Domain.Types.Seat.Seat)]}
+data FRFSRescheduleSeatReq = FRFSRescheduleSeatReq {category :: Domain.Types.FRFSQuoteCategoryType.FRFSQuoteCategoryType, seatIds :: [Kernel.Types.Id.Id Domain.Types.Seat.Seat]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data FRFSRouteAPI = FRFSRouteAPI
-  { code :: Data.Text.Text,
+  { availableServiceTiers :: Data.Maybe.Maybe [FRFSServiceTierAPI],
+    code :: Data.Text.Text,
     endPoint :: Kernel.External.Maps.Types.LatLong,
     integratedBppConfigId :: Kernel.Types.Id.Id Domain.Types.IntegratedBPPConfig.IntegratedBPPConfig,
     longName :: Data.Text.Text,
@@ -439,6 +440,10 @@ data FRFSSearchAPIReq = FRFSSearchAPIReq
 
 data FRFSSearchAPIRes = FRFSSearchAPIRes {crisSdkToken :: Data.Maybe.Maybe Data.Text.Text, quotes :: [FRFSQuoteAPIRes], searchId :: Kernel.Types.Id.Id Domain.Types.FRFSSearch.FRFSSearch}
   deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data FRFSServiceTierAPI = FRFSServiceTierAPI {name :: Data.Maybe.Maybe Data.Text.Text, serviceTierType :: BecknV2.FRFS.Enums.ServiceTierType}
+  deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data FRFSStationAPI = FRFSStationAPI
