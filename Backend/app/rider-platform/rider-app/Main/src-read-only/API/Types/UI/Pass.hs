@@ -221,7 +221,6 @@ data PurchasedPassAPIEntity = PurchasedPassAPIEntity
     isPreferredSourceAndDestinationSet :: Kernel.Prelude.Bool,
     lastVerifiedVehicleNumber :: Data.Maybe.Maybe Data.Text.Text,
     maxPhotoChangeConfigCount :: Data.Maybe.Maybe Kernel.Prelude.Int,
-    neverExpires :: Kernel.Prelude.Bool,
     onePass :: Data.Maybe.Maybe OnePassAPIEntity,
     overlappingPasses :: [PurchasedPassTransactionAPIEntity],
     passEntity :: PassDetailsAPIEntity,

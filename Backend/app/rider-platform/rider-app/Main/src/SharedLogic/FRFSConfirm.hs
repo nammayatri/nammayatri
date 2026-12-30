@@ -735,6 +735,7 @@ postFrfsQuoteV2ConfirmUtil (mbPersonId, merchantId_) quote selectedQuoteCategori
                 Left err -> do
                   void $ QFRFSTicketBooking.updateFailureReasonById (Just err) claimedBooking.id
                   void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_covered_bpp_confirm_failed" claimedBooking
+                  FRFSPassConfirm.returnPointsOnFailedConfirm claimedBooking
                 Right _ -> pure ()
             case afterClaim of
               Right () -> pure ()
@@ -742,6 +743,7 @@ postFrfsQuoteV2ConfirmUtil (mbPersonId, merchantId_) quote selectedQuoteCategori
                 logError $ "FRFSConfirm: pass-covered confirm failed after the claim bookingId=" <> claimedBooking.id.getId <> " err=" <> show err
                 void $ QFRFSTicketBooking.updateFailureReasonById (Just ("Pass confirm failed: " <> show err)) claimedBooking.id
                 void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_covered_confirm_failed_after_claim" claimedBooking
+                FRFSPassConfirm.returnPointsOnFailedConfirm claimedBooking
             FRFSUtils.releasePaymentSuccessLock claimedBooking.id
       case mbClaimed of
         Nothing -> logInfo $ "FRFSConfirm: not claiming for inline confirm (already confirming, or a payment webhook holds the booking) bookingId=" <> dConfirmRes.id.getId
