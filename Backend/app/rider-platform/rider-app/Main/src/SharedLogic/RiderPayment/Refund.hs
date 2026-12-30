@@ -56,6 +56,7 @@ module SharedLogic.RiderPayment.Refund
 
     -- * The BPP
     tellBppRaised,
+    tellBppFailed,
     mkRefundLedgerComponents,
   )
 where
@@ -313,6 +314,10 @@ onGatewayRefundStatus _order refund = landAttempt quietAfterEffects refund.id re
 -- | Ops approved a charge refund: the BPP mirrors it on its side (the driver's share, the commission).
 tellBppRaised :: (LandFlow m r) => DRefundRequest.RefundRequest -> DRide.Ride -> [RidePayment.RefundComponentSplit] -> m ()
 tellBppRaised req ride splits = tellBpp req ride.id CallBPPInternal.APPROVED (Just (mkRefundLedgerComponents splits))
+
+-- | An approved charge refund never started: the BPP voids the pending entries it wrote for it.
+tellBppFailed :: (LandFlow m r) => DRefundRequest.RefundRequest -> DRide.Ride -> m ()
+tellBppFailed req ride = tellBpp req ride.id CallBPPInternal.FAILED Nothing
 
 tellBpp :: (LandFlow m r) => DRefundRequest.RefundRequest -> Id DRide.Ride -> CallBPPInternal.RefundLedgerStatus -> Maybe [CallBPPInternal.RefundLedgerComponent] -> m ()
 tellBpp req rideId status components = do
