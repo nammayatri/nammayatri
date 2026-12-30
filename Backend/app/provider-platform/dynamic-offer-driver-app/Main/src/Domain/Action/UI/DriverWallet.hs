@@ -205,7 +205,8 @@ getWalletBalance (mbPersonId, _merchantId, mocId) mbClientFeatures = withCityCur
             withdrawableBalance = Nothing,
             showWithdrawOption = Nothing,
             autopay = Nothing,
-            pendingPayouts = Nothing
+            pendingPayouts = Nothing,
+            helpEnabled = Nothing
           }
   if not dwc.enableDriverWallet
     then pure baseResponse
@@ -229,7 +230,8 @@ getWalletBalance (mbPersonId, _merchantId, mocId) mbClientFeatures = withCityCur
             baseResponse
               { DriverWallet.withdrawableBalance = roundAmountByCurrency transporterConfig.currency <$> withdrawable,
                 DriverWallet.showWithdrawOption = dwc.showWithdrawOption,
-                DriverWallet.pendingPayouts = Just pendingPayouts
+                DriverWallet.pendingPayouts = Just pendingPayouts,
+                DriverWallet.helpEnabled = Just (dwc.enableWalletHelp == Just True)
               }
       mbVariant <- fmap (.variant) <$> QVehicle.findById driverId
       tiers <- CQVST.findAllByMerchantOpCityId person.merchantOperatingCityId Nothing

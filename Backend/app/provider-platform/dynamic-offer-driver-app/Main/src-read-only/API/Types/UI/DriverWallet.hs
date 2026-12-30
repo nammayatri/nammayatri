@@ -102,6 +102,7 @@ data WalletBalanceResponse = WalletBalanceResponse
   { autopay :: Kernel.Prelude.Maybe WalletAutopayInfo,
     blockerEnforced :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     currentBalance :: Kernel.Types.Common.HighPrecMoney,
+    helpEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isSubscriptionWalletManaged :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     minimumBalance :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     pendingPayouts :: Kernel.Prelude.Maybe [PendingPayoutInfo],

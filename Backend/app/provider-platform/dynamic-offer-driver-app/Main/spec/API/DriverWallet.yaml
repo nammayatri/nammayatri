@@ -102,6 +102,7 @@ types:
     showWithdrawOption: Maybe Bool # driverWalletConfig.showWithdrawOption: show Withdraw (when withdrawableBalance is set) even before walletStage
     autopay: Maybe WalletAutopayInfo
     pendingPayouts: Maybe [PendingPayoutInfo] # money owed to the driver that isn't sent yet, one item per kind; unset when the driver wallet is off
+    helpEnabled: Maybe Bool # the city has the wallet help flow on; unset when the driver wallet is off
   PendingPayoutInfo:
     kind: "!Text" # OFFER_AMOUNT: offer amounts waiting for ops approval
     count: Int
