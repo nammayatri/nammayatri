@@ -2297,8 +2297,11 @@ juspayWebhookService merchantOpCityId resp respDump = do
               }
       maybe
         (updateOrderTransaction merchantOpCityId order orderTxn Nothing)
-        ( \transactionUUID' ->
-            Redis.whenWithLockRedis (txnProccessingKey transactionUUID') 60 $ updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump
+        ( \transactionUUID' -> do
+            let lockKey = txnProccessingKey transactionUUID'
+            Redis.whenWithLockRedisAndReturnValue lockKey 60 (updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump) >>= \case
+              Left _ -> throwError $ InternalError ("Concurrent webhook processing in progress for lock key: " <> lockKey)
+              Right _ -> pure ()
         )
         transactionUUID
     Payment.OrderStatusResp {..} -> do
@@ -2349,8 +2352,11 @@ juspayWebhookService merchantOpCityId resp respDump = do
         let orderTxn = mkOrderTxn txnObj
         maybe
           (updateOrderTransaction merchantOpCityId order orderTxn Nothing)
-          ( \transactionUUID' ->
-              Redis.whenWithLockRedis (txnProccessingKey transactionUUID') 60 $ updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump
+          ( \transactionUUID' -> do
+              let lockKey = txnProccessingKey transactionUUID'
+              Redis.whenWithLockRedisAndReturnValue lockKey 60 (updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump) >>= \case
+                Left _ -> throwError $ InternalError ("Concurrent webhook processing in progress for lock key: " <> lockKey)
+                Right _ -> pure ()
           )
           txnObj.txnUuid
       mapM_ (upsertRefundStatus merchantOpCityId order) refunds
@@ -2411,15 +2417,21 @@ stripeWebhookService merchantOpCityId resp respDump stripeWebhookData = do
           order <- QOrder.findByShortId (ShortId orderShortId) >>= fromMaybeM (PaymentOrderNotFound orderShortId)
           maybe
             (updateOrderTransaction merchantOpCityId order orderTxn Nothing)
-            ( \transactionUUID' ->
-                Redis.whenWithLockRedis (txnStripeProccessingKey transactionUUID') 60 $ updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump
+            ( \transactionUUID' -> do
+                let lockKey = txnStripeProccessingKey transactionUUID'
+                Redis.whenWithLockRedisAndReturnValue lockKey 60 (updateOrderTransaction merchantOpCityId order orderTxn $ Just respDump) >>= \case
+                  Left _ -> throwError $ InternalError ("Concurrent webhook processing in progress for lock key: " <> lockKey)
+                  Right _ -> pure ()
             )
             orderTxn.transactionUUID
         Nothing -> throwError (InvalidRequest $ "orderShortId not found for eventId: " <> resp.id.getId)
     RefundWebhookData refundsInfo -> do
       case refundsInfo.orderShortId of
         Just orderShortId -> do
-          Redis.whenWithLockRedis (refundProccessingKey orderShortId) 60 $ updateRefundsByWebhook merchantOpCityId resp.createdAt refundsInfo -- respDump currently does not stored in refunds table
+          let lockKey = refundProccessingKey orderShortId
+          Redis.whenWithLockRedisAndReturnValue lockKey 60 (updateRefundsByWebhook merchantOpCityId resp.createdAt refundsInfo) >>= \case -- respDump currently does not stored in refunds table
+            Left _ -> throwError $ InternalError ("Concurrent refund webhook processing in progress for lock key: " <> lockKey)
+            Right _ -> pure ()
         Nothing -> throwError (InvalidRequest $ "orderShortId not found for eventId: " <> resp.id.getId)
     SkipWebhookData -> logInfo $ "Skip webhook event: " <> show resp.eventType <> "; eventId: " <> resp.id.getId
 
@@ -2470,10 +2482,14 @@ stripePayoutWebhookService merchantOperatingCityId resp respDump webhookData = d
               "order_id not found in Stripe payout metadata for eventId: " <> resp.id.getId
         Just orderId -> do
           let statusResp = mkPayoutOrderStatusRespFromPayout orderId pObj
-          Redis.whenWithLockRedis (payoutStripeWebhookLockKey orderId) 60 $ do
+              lockKey = payoutStripeWebhookLockKey orderId
+          lockRes <- Redis.whenWithLockRedisAndReturnValue lockKey 60 $ do
             payoutStatusUpdates orderId statusResp
             whenJust pObj.traceId $ \payoutTraceId ->
               QPayoutOrder.updateSettlementRefIfUnset payoutTraceId Payout.PARTNER_REF orderId
+          case lockRes of
+            Left _ -> throwError $ InternalError ("Concurrent payout webhook processing in progress for lock key: " <> lockKey)
+            Right _ -> pure ()
     PayoutStripeTransferWebhookData tObj ->
       logInfo $
         "Stripe transfer webhook (payout_order wiring pending): "
