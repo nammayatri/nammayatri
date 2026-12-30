@@ -9,6 +9,7 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Text
 import qualified Data.Time
 import qualified Domain.Types.DisplayTag
+import qualified Domain.Types.FRFSQuoteCategoryType
 import qualified Domain.Types.Pass
 import qualified Domain.Types.PassCategory
 import qualified Domain.Types.PassDetails
@@ -59,7 +60,8 @@ data FrfsOverrideConfigAPIEntity = FrfsOverrideConfigAPIEntity
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data OnePassAPIEntity = OnePassAPIEntity
-  { applicableVehicleTypes :: [BecknV2.FRFS.Enums.VehicleCategory],
+  { applicableTicketCategories :: [Domain.Types.FRFSQuoteCategoryType.FRFSQuoteCategoryType],
+    applicableVehicleTypes :: [BecknV2.FRFS.Enums.VehicleCategory],
     availablePoints :: Kernel.Types.Common.HighPrecMoney,
     grantedPoints :: Kernel.Types.Common.HighPrecMoney,
     maxFarePerTicket :: Data.Maybe.Maybe Kernel.Types.Common.HighPrecMoney,

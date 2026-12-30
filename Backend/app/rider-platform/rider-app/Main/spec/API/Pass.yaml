@@ -13,6 +13,7 @@ imports:
   HighPrecMoney: Kernel.Types.Common
   ServiceTierType: BecknV2.FRFS.Enums
   VehicleCategory: BecknV2.FRFS.Enums
+  FRFSQuoteCategoryType: Domain.Types.FRFSQuoteCategoryType
   CreateOrderResp: Kernel.External.Payment.Juspay.Types.CreateOrder
   Benefit: Domain.Types.Pass
   APISuccess: Kernel.Types.APISuccess
@@ -282,6 +283,7 @@ types:
     maxFarePerTicket: Maybe HighPrecMoney
     maxTicketsPerBooking: Maybe Int
     applicableVehicleTypes: "[VehicleCategory]"
+    applicableTicketCategories: "[FRFSQuoteCategoryType]"
     derive: "Show"
 
 apis:

@@ -245,6 +245,8 @@ validatePoints config
     Left "points: top_up_recommendations amounts must be positive"
   | maybe False (\amounts -> length (nub amounts) /= length amounts) config.topUpRecommendations =
     Left "points: top_up_recommendations amounts must be distinct"
+  | maybe False null config.applicableTicketCategories =
+    Left "points: applicable_ticket_categories is empty, so this pass could never buy a ticket"
   | maybe False (/= 100) config.percentageCovered =
     -- The purse's own debit always reserves the full fare regardless of this value, so below 100 it
     -- would drain the purse at full price while charging the rider a discounted one.

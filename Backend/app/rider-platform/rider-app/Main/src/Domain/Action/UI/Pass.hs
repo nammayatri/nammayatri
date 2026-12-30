@@ -2758,7 +2758,8 @@ buildOnePassAPIEntity purchasedPass allTerms = do
             grantedPoints = grantedPoints,
             maxFarePerTicket = config.maxFarePerTicket,
             maxTicketsPerBooking = config.maxTicketsPerBooking,
-            applicableVehicleTypes = config.applicableVehicleTypes
+            applicableVehicleTypes = config.applicableVehicleTypes,
+            applicableTicketCategories = DPassOverrideConfig.pointsTicketCategories config
           }
 
 -- ---------------------------------------------------------------------------

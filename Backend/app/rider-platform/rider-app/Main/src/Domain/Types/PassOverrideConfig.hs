@@ -3,6 +3,7 @@ module Domain.Types.PassOverrideConfig where
 import qualified BecknV2.FRFS.Enums as Spec
 import Data.Aeson
 import qualified Data.Aeson.KeyMap as KM
+import Domain.Types.FRFSQuoteCategoryType (FRFSQuoteCategoryType (ADULT))
 import Kernel.Prelude
 import Kernel.Types.Common (Currency, HighPrecMoney)
 import Kernel.Utils.JSON (constructorsWithSnakeCase)
@@ -48,9 +49,14 @@ data PointsBenefitConfig = PointsBenefitConfig
     percentageCovered :: Maybe HighPrecMoney,
     -- | Whether the purse has no trip-count limit of its own, its balance being the only meter.
     -- 'Nothing' defaults to 'True'.
-    unlimitedTripCount :: Maybe Bool
+    unlimitedTripCount :: Maybe Bool,
+    -- | Ticket categories the purse may buy. 'Nothing' defaults to adult only.
+    applicableTicketCategories :: Maybe [FRFSQuoteCategoryType]
   }
   deriving (Generic, Show, Eq, ToSchema)
+
+pointsTicketCategories :: PointsBenefitConfig -> [FRFSQuoteCategoryType]
+pointsTicketCategories config = fromMaybe [ADULT] config.applicableTicketCategories
 
 data PassTicketBenefitConfig = PassTicketBenefitConfig
   { pricing :: PassPricingConfig,
