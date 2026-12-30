@@ -560,6 +560,18 @@ updateOnlineDurationDaily fleetOperatorId driverId transporterConfig newOnlineDu
     (\_driverStats -> QFleetOpsDaily.updateOnlineDurationByFleetOperatorIdAndDate (Just newOnlineDurationDriver) fleetOperatorId driverId merchantLocalDate)
     (\stats -> stats {DFODS.onlineDuration = Just newOnlineDurationDriver})
 
+-- | A refund the driver bore comes off the fare saved at ride end: the overall total, and the
+-- ride day's fleet and driver rows.
+reduceEarningOnRefund :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r) => Text -> Text -> Day -> HighPrecMoney -> m ()
+reduceEarningOnRefund fleetOperatorId driverId rideDay amount =
+  Redis.withWaitAndLockRedis (makeFleetOperatorMetricLockKey fleetOperatorId) 10 5000 $ do
+    mbOverall <- QFleetOps.findByPrimaryKey fleetOperatorId
+    whenJust mbOverall $ \stats ->
+      QFleetOps.updateDistanceEarningAndCompletedRidesByFleetOperatorId stats.totalDistance (subtract amount <$> stats.totalEarning) stats.totalCompletedRides fleetOperatorId
+    dayRows <- QFleetOpsDailyExtra.findByFleetOperatorIdAndDateWithDriverIds fleetOperatorId driverId rideDay
+    forM_ dayRows $ \stats ->
+      QFleetOpsDaily.updateDistanceEarningAndCompletedRidesByFleetOperatorIdAndDate stats.totalDistance (subtract amount <$> stats.onlineTotalEarning) stats.cashTotalEarning stats.totalCompletedRides stats.cashPlatformFees stats.onlinePlatformFees stats.rideDuration fleetOperatorId stats.fleetDriverId rideDay
+
 -- | Batch increment total request count for multiple fleet owners at once
 -- Groups drivers by fleet owner and increments counts in batch
 incrementTotalRequestCountBatch ::

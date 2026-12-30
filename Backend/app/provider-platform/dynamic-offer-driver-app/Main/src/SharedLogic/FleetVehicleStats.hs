@@ -83,3 +83,12 @@ updateFleetVehicleDailyStats fleetOwnerId transporterConfig ride = do
       end <- ride.tripEndTime
       let diff = diffUTCTime end start
       pure $ Seconds (floor diff)
+
+-- | A refund the driver bore takes the fare given back off the vehicle's total of the ride's day.
+reduceEarningOnRefund :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r) => Text -> Ride.Ride -> Day -> HighPrecMoney -> m ()
+reduceEarningOnRefund fleetOwnerId ride rideDay amount = do
+  mbRideDetails <- QRideDetails.findById ride.id
+  whenJust (mbRideDetails >>= (.rcId)) $ \rcId ->
+    Redis.withWaitAndLockRedis (makeFleetRcMetricLockKey fleetOwnerId rcId) 10 5000 $ do
+      mbStats <- QFRDS.findByPrimaryKey fleetOwnerId rideDay rcId
+      whenJust mbStats $ \stats -> QFRDS.updateByPrimaryKey stats {DFRDS.totalEarnings = stats.totalEarnings - amount}

@@ -39,8 +39,11 @@ import qualified Lib.Finance.Invoice.Interface as InvoiceI
 import qualified Lib.Finance.Invoice.Service as InvoiceSvc
 import qualified Lib.Finance.Ledger.Service as LedgerSvc
 import qualified Lib.Finance.Storage.Queries.InvoiceExtra as QFinanceInvoiceExtra
+import qualified SharedLogic.AnalyticsExtra as SAnalytics
 import SharedLogic.Finance.PostActions (runFinance)
 import qualified SharedLogic.Finance.Wallet as Wallet
+import qualified SharedLogic.FleetOperatorStats as SFleetOperatorStats
+import qualified SharedLogic.FleetVehicleStats as SFleetVehicleStats
 import qualified Storage.CachedQueries.Merchant as QM
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QBooking
@@ -150,6 +153,14 @@ reduceSavedEarnings ride transporterConfig netDeduction grossDeduction = do
     Just stats -> QDailyStats.updateByDriverId (stats.totalEarnings - netDeduction) (stats.totalGrossEarnings - grossDeduction) stats.numRides stats.totalDistance stats.tollCharges stats.bonusEarnings stats.totalRideTime ride.driverId rideDay
     Nothing -> logError $ "refundLedger: no DailyStats of " <> show rideDay <> " to reduce for driverId " <> ride.driverId.getId
   QDriverStats.incrementTotalEarningsAndBonusEarnedAndLateNightTrip (cast ride.driverId) (negate netDeduction) (negate grossDeduction) 0 0
+  -- the fleet and operator totals hold the ride's fare, under the day the ride ended
+  when transporterConfig.analyticsConfig.enableFleetOperatorDashboardAnalytics $ do
+    let rideEndDay = utctDay $ addUTCTime (secondsToNominalDiffTime transporterConfig.timeDiffFromUtc) (fromMaybe ride.createdAt (ride.tripEndTime <|> ride.tripStartTime))
+    operatorIds <- SAnalytics.findOperatorIdForDriver ride.driverId
+    forM_ (operatorIds <> maybeToList (getId <$> ride.fleetOwnerId)) $ \fleetOperatorId ->
+      SFleetOperatorStats.reduceEarningOnRefund fleetOperatorId ride.driverId.getId rideEndDay grossDeduction
+    whenJust ride.fleetOwnerId $ \fleetOwnerId ->
+      SFleetVehicleStats.reduceEarningOnRefund fleetOwnerId.getId ride rideEndDay grossDeduction
 
 data PostMode = Pending | Settled
 
