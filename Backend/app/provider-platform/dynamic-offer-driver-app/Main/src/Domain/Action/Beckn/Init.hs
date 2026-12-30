@@ -312,6 +312,7 @@ handler merchantId req validatedReq = do
           discountAmount = req.discountAmount,
           fixedPriceIncludedCharges = req.fixedPriceIncludedCharges,
           fixedPriceRedemptionMethod = req.fixedPriceRedemptionMethod,
+          selectedOfferId = Nothing,
           paymentChargeDetails = req.paymentChargeDetails,
           paymentStatus = req.paymentStatus,
           initialStatus = initialStatus',
@@ -344,6 +345,7 @@ data BuildBookingReq = BuildBookingReq
     discountAmount :: Maybe HighPrecMoney,
     fixedPriceIncludedCharges :: Maybe [Text],
     fixedPriceRedemptionMethod :: Maybe DOffer.DriverRedemptionMethod,
+    selectedOfferId :: Maybe Text,
     paymentChargeDetails :: Maybe PaymentChargeDetails,
     paymentStatus :: Maybe Text, -- payment.status the BAP sent (Nothing => NOT_PAID on the wire)
     initialStatus :: DRB.BookingStatus,
@@ -507,6 +509,7 @@ buildBooking bArgs searchRequest driverQuote billingCategory quoteId tripCategor
         discountAmount = mbClampedDiscount,
         fixedPriceIncludedCharges = bArgs.fixedPriceIncludedCharges,
         fixedPriceRedemptionMethod = bArgs.fixedPriceRedemptionMethod,
+        selectedOfferId = bArgs.selectedOfferId,
         -- a Beckn booking is never a shared-route run; the materialiser sets these on the runs it creates
         tripId = Nothing,
         routeCode = Nothing,

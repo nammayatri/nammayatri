@@ -370,6 +370,7 @@ createNudgeBookingAndRideInDB merchant driver vehicle merchantOpCityId driverLoc
             tripId = Nothing,
             fixedPriceIncludedCharges = Nothing,
             fixedPriceRedemptionMethod = Nothing,
+            selectedOfferId = Nothing,
             isSpotRide = Nothing,
             paymentStatus = Nothing
           }

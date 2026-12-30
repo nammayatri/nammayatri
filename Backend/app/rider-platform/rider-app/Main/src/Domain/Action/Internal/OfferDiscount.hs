@@ -4,6 +4,7 @@ import qualified BecknV2.OnDemand.FareBreakup.Core as FB
 import qualified Data.Aeson as A
 import Data.OpenApi (ToSchema)
 import qualified Domain.Types.Booking as DRB
+import qualified Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.ServiceTierType as DVST
 import Domain.Types.TranslationKey (storedText)
 import Domain.Types.TranslationKeys (RiderTranslationKey (..))
@@ -18,7 +19,9 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (id)
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
+import qualified Lib.Payment.Storage.Queries.Offer as QOffer
 import qualified Lib.Types.SpecialLocation as SL
 import Lib.Yudhishthira.Storage.Beam.BeamFlow
 import qualified SharedLogic.InternalAuth as SIA
@@ -39,7 +42,9 @@ data OfferDiscountReq = OfferDiscountReq
     -- | Asks also for the offer's fare split texts in this language, else English.
     language :: Maybe Language,
     -- | Finds the booking by its search instead: a swapped booking's new id reaches us later.
-    transactionId :: Maybe Text
+    transactionId :: Maybe Text,
+    -- | The offer the driver side got at select, whose fare split texts are returned before a one-shot booking exists here.
+    offerId :: Maybe Text
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -67,11 +72,32 @@ getOfferDiscount ::
 getOfferDiscount apiKey bppBookingId req = do
   internalAPIKey <- asks (.internalAPIKey)
   SIA.checkInternalKey "offerDiscount" [internalAPIKey] apiKey
-  booking <- case req.transactionId of
-    Just transactionId -> QBooking.findByTransactionId transactionId >>= fromMaybeM (BookingDoesNotExist $ "TransactionId: " <> transactionId)
-    Nothing -> B.runInReplica $ QBooking.findByBPPBookingId (Id bppBookingId) >>= fromMaybeM (BookingDoesNotExist $ "BppBookingId: " <> bppBookingId)
+  mbBooking <- case req.transactionId of
+    Just transactionId -> QBooking.findByTransactionId transactionId
+    Nothing -> B.runInReplica $ QBooking.findByBPPBookingId (Id bppBookingId)
+  case (mbBooking, req.language, req.offerId) of
+    -- A one-shot assignment reaches the driver before we create its booking, with the offer the driver side got at select.
+    (Nothing, Just language, Just offerId) -> do
+      offer <- QOffer.findById (Id offerId) >>= fromMaybeM (InvalidRequest $ "Offer does not exist: " <> offerId)
+      fareSplitTexts <- Just <$> offerFareSplitTexts (Id offer.merchantOperatingCityId) language offerId
+      pure OfferDiscountResp {discountAmount = Nothing, driverMessages = Nothing, fareSplitTexts}
+    _ -> offerDiscountOf req =<< fromMaybeM (BookingDoesNotExist $ maybe ("BppBookingId: " <> bppBookingId) ("TransactionId: " <>) req.transactionId) mbBooking
+
+offerDiscountOf ::
+  ( MonadFlow m,
+    CacheFlow m r,
+    EsqDBFlow m r,
+    EncFlow m r,
+    ServiceFlow m r,
+    EsqDBReplicaFlow m r,
+    BeamFlow m r
+  ) =>
+  OfferDiscountReq ->
+  DRB.Booking ->
+  m OfferDiscountResp
+offerDiscountOf req booking = do
   fareSplitTexts <- case (req.language, booking.selectedOfferId) of
-    (Just language, Just offerId) -> Just <$> offerFareSplitTexts booking language offerId
+    (Just language, Just offerId) -> Just <$> offerFareSplitTexts booking.merchantOperatingCityId language offerId
     _ -> pure Nothing
   let mbOfferBase = req.fareAmount <&> \fare -> maybe fare (\breakupLines -> if null breakupLines then fare else FB.discountableAmount fare breakupLines) (FB.withoutBoothLines (SL.edcCollectsParking booking.fareSettlementType) (.title) <$> req.fareBreakups)
   case (booking.selectedOfferId, mbOfferBase) of
@@ -116,9 +142,9 @@ data OfferFareSplitTexts = OfferFareSplitTexts
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
-offerFareSplitTexts :: (CacheFlow m r, EsqDBFlow m r) => DRB.Booking -> Language -> Text -> m OfferFareSplitTexts
-offerFareSplitTexts booking language offerId = do
-  let textOf key = storedText <$> CQTranslations.findTextByKey booking.merchantOperatingCityId (Just language) (key offerId)
+offerFareSplitTexts :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> Language -> Text -> m OfferFareSplitTexts
+offerFareSplitTexts cityId language offerId = do
+  let textOf key = storedText <$> CQTranslations.findTextByKey cityId (Just language) (key offerId)
   title <- textOf Offer_FareSplitTitle
   subtitle <- textOf Offer_FareSplitSubtitle
   customerLabel <- textOf Offer_FareSplitCustomerLabel

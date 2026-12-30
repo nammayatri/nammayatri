@@ -114,6 +114,7 @@ data BookingT f = BookingT
     roundTrip :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     routeCode :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     searchTryId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    selectedOfferId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     senderId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     senderName :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     senderPrimaryExophone :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
