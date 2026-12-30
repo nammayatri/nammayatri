@@ -24,6 +24,7 @@ module Domain.Action.UI.Ride
     getDeliveryImage,
     buildLocation,
     buildbookingUpdateRequest,
+    confirmRideEnd,
   )
 where
 
@@ -59,6 +60,7 @@ import Kernel.Prelude hiding (HasField)
 import Kernel.Storage.Esqueleto hiding (isNothing)
 import Kernel.Storage.Esqueleto.Config (EsqDBEnv)
 import Kernel.Streaming.Kafka.Producer.Types (KafkaProducerTools)
+import Kernel.Types.APISuccess (APISuccess)
 import Kernel.Types.Id
 import qualified Kernel.Utils.CalculateDistance as CD
 import Kernel.Utils.Common
@@ -81,6 +83,7 @@ import qualified Storage.Queries.PersonDisability as PDisability
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
 import qualified Tools.Maps as MapSearch
+import Tools.Metrics (CoreMetrics)
 
 data PickupStage = OnTheWay | Reached | Reaching
   deriving (Show, Generic, ToJSON, FromJSON, ToSchema)
@@ -371,3 +374,28 @@ getDeliveryImage rideId (_personId, merchantId) = do
     merchant.driverOfferApiKey
     merchant.driverOfferBaseUrl
     ride.bppRideId.getId
+
+-- | The rider confirms that a ride the driver did not end is over. Allowed only for the booking's rider, while the
+-- ride is in progress and after the driver reached the drop; the BPP checks again and ends the ride.
+confirmRideEnd ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    HasField "esqDBReplicaEnv" r EsqDBEnv,
+    MonadFlow m,
+    CoreMetrics m,
+    HasRequestId r,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl]
+  ) =>
+  Id SRide.Ride ->
+  (Id SPerson.Person, Id DM.Merchant) ->
+  m APISuccess
+confirmRideEnd rideId (personId, merchantId) = do
+  ride <- B.runInReplica $ QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
+  booking <- B.runInReplica $ QRB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
+  unless (booking.riderId == personId) $ throwError AccessDenied
+  unless (ride.status == SRide.INPROGRESS) $ throwError (InvalidRequest $ "Ride is not in progress for rideId: " <> ride.id.getId)
+  when (isNothing ride.destinationReachedAt) $ throwError (InvalidRequest $ "Driver has not reached the destination for rideId: " <> ride.id.getId)
+  isValueAddNP <- CQVAN.isValueAddNP booking.providerId
+  unless isValueAddNP $ throwError (InvalidRequest "Rider confirmed ride end is not supported for non value add NP")
+  merchant <- CQMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+  CallBPPInternal.riderConfirmedEndRide merchant.driverOfferApiKey merchant.driverOfferBaseUrl ride.bppRideId.getId

@@ -762,6 +762,34 @@ reportIssue apiKey internalUrl bppRideId issueReportType = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (reportIssueClient bppRideId issueReportType (Just apiKey)) "ReportIssue" reportIssueApi
 
+-- | Rider confirmed that a ride the driver did not end is over; the BPP ends it (fare capped at the drop).
+type RiderConfirmedEndRideAPI =
+  "internal"
+    :> Capture "rideId" Text
+    :> "riderConfirmedEnd"
+    :> Header "token" Text
+    :> Post '[JSON] APISuccess
+
+riderConfirmedEndRideClient :: Text -> Maybe Text -> EulerClient APISuccess
+riderConfirmedEndRideClient = client riderConfirmedEndRideApi
+
+riderConfirmedEndRideApi :: Proxy RiderConfirmedEndRideAPI
+riderConfirmedEndRideApi = Proxy
+
+riderConfirmedEndRide ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  m APISuccess
+riderConfirmedEndRide apiKey internalUrl bppRideId = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (riderConfirmedEndRideClient bppRideId (Just apiKey)) "RiderConfirmedEndRide" riderConfirmedEndRideApi
+
 data DriverReview = DriverReview
   { riderName :: Maybe Text,
     review :: Maybe Text,

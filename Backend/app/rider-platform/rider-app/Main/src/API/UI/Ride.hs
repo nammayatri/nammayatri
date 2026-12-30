@@ -61,6 +61,9 @@ type API =
                   :> TokenAuth
                   :> ReqBody '[JSON] TollChargeApproval.TollChargeApprovalDecisionReq
                   :> Post '[JSON] APISuccess
+                  :<|> "confirmEnd"
+                  :> TokenAuth
+                  :> Post '[JSON] APISuccess
               )
            :<|> "driver"
              :> "photo"
@@ -81,6 +84,7 @@ handler =
         :<|> editLocation rideId
         :<|> getDeliveryImage rideId
         :<|> tollChargeApproval rideId
+        :<|> confirmRideEnd rideId
 
 getDriverLoc :: Id SRide.Ride -> (Id SPerson.Person, Id Merchant.Merchant) -> FlowHandler DARide.GetDriverLocResp
 getDriverLoc rideId (personId, _) = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DARide.getDriverLoc rideId
@@ -99,3 +103,6 @@ tollChargeApproval rideId (personId, _) req = withFlowHandlerAPIPersonId personI
 
 getDeliveryImage :: Id SRide.Ride -> (Id SPerson.Person, Id Merchant.Merchant) -> FlowHandler Text
 getDeliveryImage rideId (personId, merchantId) = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DRide.getDeliveryImage rideId (personId, merchantId)
+
+confirmRideEnd :: Id SRide.Ride -> (Id SPerson.Person, Id Merchant.Merchant) -> FlowHandler APISuccess
+confirmRideEnd rideId (personId, merchantId) = withFlowHandlerAPIPersonId personId . withPersonIdLogTag personId $ DRide.confirmRideEnd rideId (personId, merchantId)

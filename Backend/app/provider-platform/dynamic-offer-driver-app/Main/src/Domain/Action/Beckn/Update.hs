@@ -852,6 +852,8 @@ processStop booking location isEdit = do
   QRB.updateStop booking.id (Just location.id.getId)
   mbRide <- QRide.findActiveByRBId booking.id
   whenJust mbRide $ \ride -> do
+    -- New/edited stop means the ride is not finished: arrival at the final drop is no longer valid
+    when (isJust ride.destinationReachedAt) $ QRide.resetDestinationArrival ride.id
     person <- runInReplica $ QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
     let entityData = Notify.StopReq {bookingId = booking.id, stop = Just (DL.makeLocationAPIEntity location), ..}
     when (ride.status `elem` [DRide.INPROGRESS, DRide.NEW]) $ Notify.notifyStopModification ride.status person entityData booking.tripCategory -- when ride.status in [INPROGRESS, NEW]
