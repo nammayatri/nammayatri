@@ -91,10 +91,10 @@ cardAttributesType :: Text
 cardAttributesType = "BusReminderAttributes"
 
 -- | Returns the run time of the card this call started, Nothing when it started none.
-startCard :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> CardState -> m (Maybe UTCTime)
-startCard riderConfig person row attributes state = case platformOf person of
-  Just IOS -> startIos riderConfig person row attributes state >>= countedStart IOS
-  Just ANDROID -> startAndroid person row attributes state >>= countedStart ANDROID
+startCard :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> [Text] -> CardState -> m (Maybe UTCTime)
+startCard riderConfig person row attributes tierNames state = case platformOf person of
+  Just IOS -> startIos riderConfig person row attributes tierNames state >>= countedStart IOS
+  Just ANDROID -> startAndroid person row attributes tierNames state >>= countedStart ANDROID
   Nothing -> logInfo ("FAV_BUS_CARD_START_SKIPPED unknown platform riderId=" <> person.id.getId) >> pure Nothing
   where
     countedStart platform started = do
@@ -120,14 +120,14 @@ endCard person row = do
 platformOf :: DP.Person -> Maybe DeviceType
 platformOf person = (.deviceType) <$> person.clientDevice
 
-startIos :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> CardState -> m (Maybe UTCTime)
-startIos riderConfig person row attributes state = case (row.activityStartedAt, person.busEtaPushToStartToken) of
+startIos :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> [Text] -> CardState -> m (Maybe UTCTime)
+startIos riderConfig person row attributes tierNames state = case (row.activityStartedAt, person.busEtaPushToStartToken) of
   (Just _, _) -> logInfo ("FAV_BUS_CARD_START_SKIPPED already running riderId=" <> person.id.getId) >> pure Nothing
-  (Nothing, Nothing) -> startIosByReminder riderConfig person row attributes state
+  (Nothing, Nothing) -> startIosByReminder riderConfig person row attributes tierNames state
   (Nothing, Just startToken) -> do
     now <- getCurrentTime
     let windowEnd = unixSeconds now + cardWindowSeconds row
-    (alertTitle, alertBody) <- startAlert riderConfig person attributes state
+    (alertTitle, alertBody) <- startAlert riderConfig person attributes tierNames state
     sound <- cardSound person.merchantOperatingCityId Notification.FAV_BUS_CARD_START
     let req =
           (mkRequest startToken "start" (Just attributes) state "10" (liveSettings riderConfig.favouriteBusConfig).staleAfterSecs windowEnd (unixSeconds now))
@@ -149,9 +149,9 @@ startIos riderConfig person row attributes state = case (row.activityStartedAt, 
         pure Nothing
 
 -- | iOS requires an alert on a start push.
-startAlert :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> CardAttributes -> CardState -> m (Text, Text)
-startAlert riderConfig person attributes state = do
-  let (kind, params) = pushContent riderConfig.timeDiffFromUtc attributes state
+startAlert :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> CardAttributes -> [Text] -> CardState -> m (Text, Text)
+startAlert riderConfig person attributes tierNames state = do
+  let (kind, params) = pushContent riderConfig.timeDiffFromUtc attributes tierNames state
   Notifications.buildMerchantPNContentWithFallback
     person.merchantOperatingCityId
     person.language
@@ -166,13 +166,13 @@ reminderKey = \case
   PushNoBus -> RiderPush_FavBus_NoBus
 
 -- | Below iOS 17.2 the app starts the card when the rider taps this push. Marked running first, so its token is accepted.
-startIosByReminder :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> CardState -> m (Maybe UTCTime)
-startIosByReminder riderConfig person row attributes state = case person.deviceToken of
+startIosByReminder :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> [Text] -> CardState -> m (Maybe UTCTime)
+startIosByReminder riderConfig person row attributes tierNames state = case person.deviceToken of
   Nothing -> logInfo ("FAV_BUS_CARD_START_SKIPPED no device token riderId=" <> person.id.getId) >> pure Nothing
   Just _ -> do
     now <- getCurrentTime
     QSavedReqLocation.updateActivityState row.id Nothing (Just now) now
-    sendReminderPush riderConfig person attributes state >>= \case
+    sendReminderPush riderConfig person attributes tierNames state >>= \case
       True -> logInfo ("FAV_BUS_REMINDER_PUSH_SENT riderId=" <> person.id.getId) >> pure (Just now)
       False -> QSavedReqLocation.updateActivityState row.id Nothing Nothing now >> pure Nothing
 
@@ -191,9 +191,9 @@ data ReminderEntity = ReminderEntity
 instance ToJSON ReminderEntity where
   toJSON = genericToJSON defaultOptions {omitNothingFields = True}
 
-sendReminderPush :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> CardAttributes -> CardState -> m Bool
-sendReminderPush riderConfig person attributes state = do
-  let (kind, params) = pushContent riderConfig.timeDiffFromUtc attributes state
+sendReminderPush :: FavouriteBusCardFlow m r => RiderConfig -> DP.Person -> CardAttributes -> [Text] -> CardState -> m Bool
+sendReminderPush riderConfig person attributes tierNames state = do
+  let (kind, params) = pushContent riderConfig.timeDiffFromUtc attributes tierNames state
       pushMode = case kind of
         PushLive -> LIVE
         PushScheduled -> SCHEDULED
@@ -227,14 +227,14 @@ sendArrivingPush :: FavouriteBusCardFlow m r => DP.Person -> CardAttributes -> C
 sendArrivingPush person attributes bus =
   sendKeyedPush person RiderPush_FavBus_Arriving (\r -> r {Notifications.notificationTypeForSound = Just Notification.FAV_BUS_ARRIVING}) (ReminderEntity attributes.routeCode attributes.stopCode LIVE (Just bus.vehicleNumber)) (arrivingPushParams attributes bus)
 
-startAndroid :: FavouriteBusCardFlow m r => DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> CardState -> m (Maybe UTCTime)
-startAndroid person row attributes state = case (row.activityStartedAt, person.deviceToken) of
+startAndroid :: FavouriteBusCardFlow m r => DP.Person -> DSRL.SavedReqLocation -> CardAttributes -> [Text] -> CardState -> m (Maybe UTCTime)
+startAndroid person row attributes tierNames state = case (row.activityStartedAt, person.deviceToken) of
   (Just _, _) -> logInfo ("FAV_BUS_CARD_START_SKIPPED already running riderId=" <> person.id.getId) >> pure Nothing
   (Nothing, Nothing) -> logInfo ("FAV_BUS_CARD_START_SKIPPED no device token riderId=" <> person.id.getId) >> pure Nothing
   (Nothing, Just _) -> do
     now <- getCurrentTime
     sound <- cardSound person.merchantOperatingCityId Notification.FAV_BUS_CARD_START
-    sent <- sendAndroid person ((androidEntity "START" (expiryMs row now) attributes state) {alertSound = sound})
+    sent <- sendAndroid person ((androidEntity "START" (expiryMs row now) attributes tierNames state) {alertSound = sound})
     if sent
       then do
         QSavedReqLocation.updateActivityState row.id Nothing (Just now) now
@@ -250,6 +250,8 @@ data AndroidCardEntity = AndroidCardEntity
     stopName :: Text,
     mode :: CardMode,
     buses :: [CardBus],
+    -- | The rider's chosen bus types, for the "no bus" line. Absent when none were chosen or a type has no name.
+    serviceTierNames :: Maybe [Text],
     -- | When the hour is over, in epoch milliseconds. The app times the ongoing notification out then, so it cannot be
     -- stuck on the phone if the end message never arrives, and drops a late update.
     expiresAtMs :: Maybe Integer,
@@ -263,8 +265,8 @@ instance ToJSON AndroidCardEntity where
 expiryMs :: DSRL.SavedReqLocation -> UTCTime -> Integer
 expiryMs row startedAt = toInteger (unixSeconds startedAt + cardWindowSeconds row) * 1000
 
-androidEntity :: Text -> Integer -> CardAttributes -> CardState -> AndroidCardEntity
-androidEntity event expiresAtMs attributes state =
+androidEntity :: Text -> Integer -> CardAttributes -> [Text] -> CardState -> AndroidCardEntity
+androidEntity event expiresAtMs attributes tierNames state =
   AndroidCardEntity
     { event,
       expiresAtMs = Just expiresAtMs,
@@ -274,6 +276,7 @@ androidEntity event expiresAtMs attributes state =
       stopName = attributes.stopName,
       mode = state.mode,
       buses = state.buses,
+      serviceTierNames = if null tierNames then Nothing else Just tierNames,
       alertSound = Nothing
     }
 
@@ -290,6 +293,7 @@ androidEndEntityFor routeCode stopCode =
       stopName = "",
       mode = NONE,
       buses = [],
+      serviceTierNames = Nothing,
       expiresAtMs = Nothing,
       alertSound = Nothing
     }
@@ -364,14 +368,14 @@ data CardAlert = CardAlert
   }
   deriving (Show, Eq)
 
-modeChangeAlert :: FavouriteBusCardFlow m r => RiderConfig -> CardAttributes -> LiveRider -> CardState -> m (Maybe CardAlert)
-modeChangeAlert riderConfig attributes rider state = withPerson rider Nothing $ \person -> do
-  (alertTitle, alertBody) <- startAlert riderConfig person attributes state
+modeChangeAlert :: FavouriteBusCardFlow m r => RiderConfig -> CardAttributes -> [Text] -> LiveRider -> CardState -> m (Maybe CardAlert)
+modeChangeAlert riderConfig attributes tierNames rider state = withPerson rider Nothing $ \person -> do
+  (alertTitle, alertBody) <- startAlert riderConfig person attributes tierNames state
   alertSoundName <- cardSound rider.cityId Notification.FAV_BUS_ARRIVING
   pure (Just CardAlert {alertTitle, alertBody, alertSoundName})
 
-updateLive :: FavouriteBusCardFlow m r => Int -> UpdatePriority -> Maybe CardAlert -> CardAttributes -> LiveRider -> CardState -> m SendResult
-updateLive staleAfterSecs priority mbAlert attributes rider state = case rider.platform of
+updateLive :: FavouriteBusCardFlow m r => Int -> UpdatePriority -> Maybe CardAlert -> CardAttributes -> [Text] -> LiveRider -> CardState -> m SendResult
+updateLive staleAfterSecs priority mbAlert attributes tierNames rider state = case rider.platform of
   IOS -> case rider.activityToken of
     Nothing -> pure PushFailed
     Just cardToken -> do
@@ -388,7 +392,7 @@ updateLive staleAfterSecs priority mbAlert attributes rider state = case rider.p
           logError $ "FAV_BUS_CARD_UPDATE_FAILED riderId=" <> rider.riderId.getId <> " err=" <> err
           pure PushFailed
   ANDROID -> do
-    sent <- sendAndroidTo rider.merchantId rider.cityId rider.riderId rider.deviceToken rider.notificationToken ((androidEntity "UPDATE" (windowEndMs rider) attributes state) {alertSound = mbAlert >>= (.alertSoundName)})
+    sent <- sendAndroidTo rider.merchantId rider.cityId rider.riderId rider.deviceToken rider.notificationToken ((androidEntity "UPDATE" (windowEndMs rider) attributes tierNames state) {alertSound = mbAlert >>= (.alertSoundName)})
     when sent $ countPush rider.cityId ANDROID (maybe "update" (const "mode_alert") mbAlert)
     pure $ if sent then PushSent else PushFailed
 
@@ -417,9 +421,9 @@ alertLive attributes rider bus = do
     logInfo $ "FAV_BUS_ARRIVING_ALERT_SENT riderId=" <> rider.riderId.getId
   pure sent
 
-secondPushLive :: FavouriteBusCardFlow m r => RiderConfig -> CardAttributes -> LiveRider -> CardState -> m Bool
-secondPushLive riderConfig attributes rider state = do
-  sent <- withPerson rider False $ \person -> sendReminderPush riderConfig person attributes state
+secondPushLive :: FavouriteBusCardFlow m r => RiderConfig -> CardAttributes -> [Text] -> LiveRider -> CardState -> m Bool
+secondPushLive riderConfig attributes tierNames rider state = do
+  sent <- withPerson rider False $ \person -> sendReminderPush riderConfig person attributes tierNames state
   when sent $ countPush rider.cityId rider.platform "second_push"
   pure sent
 

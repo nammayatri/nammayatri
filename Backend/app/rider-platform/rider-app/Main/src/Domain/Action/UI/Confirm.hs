@@ -41,6 +41,7 @@ import Kernel.Utils.Validation (runRequestValidation)
 import qualified Lib.Finance.Core.Types as Finance
 import Lib.SessionizerMetrics.Types.Event
 import qualified SharedLogic.Confirm as SConfirm
+import SharedLogic.OneShotAssignTimer (OneShotTimerFlow)
 import SharedLogic.PassengerLuggage (validatePassengerLuggageCounts, validatePassengerLuggageOnTier)
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.Reschedule as SReschedule
@@ -72,7 +73,8 @@ confirm ::
     HasField "schedulerType" r SchedulerType,
     HasField "jobInfoMap" r (M.Map Text Bool),
     HasField "blackListedJobs" r [Text],
-    Finance.HasActorInfo m r
+    Finance.HasActorInfo m r,
+    OneShotTimerFlow m r
   ) =>
   Id DP.Person ->
   Id DQuote.Quote ->

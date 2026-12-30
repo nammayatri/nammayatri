@@ -326,6 +326,7 @@ data FareBreakUp = FareBreakUp
     rideEditChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     fareRoundOffWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceItemAPIEntity,
     minimumFareAdditionWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
+    acUpgradeChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     cardChargeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     paymentProcessingFeeWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,
     paymentProcessingFeeTaxWithCurrency :: Kernel.Prelude.Maybe Kernel.Types.Common.PriceAPIEntity,

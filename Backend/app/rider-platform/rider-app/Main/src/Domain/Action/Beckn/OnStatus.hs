@@ -410,7 +410,7 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
   mbSafetySettings <- QSafetySettings.findByPersonId (cast booking.riderId)
   enableOtpLessRide <- Just <$> SLP.isOtpLessRide booking (mbSafetySettings >>= (.enableOtpLessRide))
   -- driverMobileNumber is still written so pods on releases where it is non-null can read the row.
-  pure $ DRide.Ride {driverMobileNumber = Just driverMobileNumber, cloudType = cloudType, isTierUpgrade = Just isTierUpgrade, assignedServiceTierName = assignedServiceTierName, enableOtpLessRide = enableOtpLessRide, rideTags = Nothing, collectedFare = Nothing, collectedFareAt = Nothing, collectedFareTollPendingConfirmation = Nothing, collectedFareDiscount = Nothing, ..}
+  pure $ DRide.Ride {driverMobileNumber = Just driverMobileNumber, cloudType = cloudType, isTierUpgrade = Just isTierUpgrade, assignedServiceTierName = assignedServiceTierName, enableOtpLessRide = enableOtpLessRide, rideTags = Nothing, collectedFare = Nothing, collectedFareAt = Nothing, collectedFareTollPendingConfirmation = Nothing, collectedFareDiscount = Nothing, acUpgradeOffer = Nothing, acUpgradeCharge = Nothing, ..}
 
 mkBookingCancellationReason ::
   (MonadFlow m) =>

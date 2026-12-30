@@ -89,7 +89,7 @@ import qualified SharedLogic.FarePolicy as SFP
 import SharedLogic.Finance.PostActions (PostActionsEnv)
 import qualified SharedLogic.IffcoTokioInsurance as IffcoInsurance
 import qualified SharedLogic.MetricsLabels as SML
-import SharedLogic.Ride (calculateEstimatedEndTimeRange, getPayoutDetailsForRide, isKaaliPeeliBooking, validateRideLocation)
+import SharedLogic.Ride (calculateEstimatedEndTimeRange, getPayoutDetailsForRide, isKaaliPeeliBooking, startRideTransactionKey, validateRideLocation)
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.ScheduledNotifications as SN
 import qualified SharedLogic.SearchTryLocker as CS
@@ -237,7 +237,7 @@ startRide handle rideId req = withLogTag ("rideId-" <> rideId.getId) $ do
         )
     else throwError (InvalidRequest "Start ride already in progress, please wait")
   where
-    mkLockKey = "StartTransaction:RID:-" <> rideId.getId
+    mkLockKey = startRideTransactionKey rideId
 
 startRideHandler ::
   ( StartRideFlow m r,

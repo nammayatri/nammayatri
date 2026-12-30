@@ -18,6 +18,7 @@ module SharedLogic.RideEditCharge
   )
 where
 
+import Control.Applicative ((<|>))
 import Data.List (sortOn)
 import qualified Domain.Types.Booking as DBooking
 import Domain.Types.BookingUpdateRequest (BookingUpdateRequestChangeType)
@@ -30,6 +31,7 @@ import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import SharedLogic.AcUpgrade (acUpgradeRuleErrors)
 import SharedLogic.FareCalculator (perRideKmFareParamsSum)
 import Storage.ConfigPilot.Config.RideEditChargeConfig (RideEditChargeConfigDimensions (..))
 import qualified Storage.Queries.DriverQuote as QDQ
@@ -45,8 +47,16 @@ getRideEditCharge ::
   m (Maybe HighPrecMoney)
 getRideEditCharge booking mbRide changeType newDistance = case mbRide of
   Just ride | ride.status == DRide.INPROGRESS -> do
-    -- Config Pilot: the row for the booking's tier, or else the city's row without a tier.
-    mbConfig <- listToMaybe <$> getConfig (RideEditChargeConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, vehicleServiceTier = Just booking.vehicleServiceTier}) Nothing
+    -- Config Pilot: the row for the booking's tier, or else the city's row without a tier. A tier row added only for
+    -- the AC rule (an AC rule and no edit rule) falls back to the city's row too, as the AC rule does the other way
+    -- round. A tier row without an AC rule keeps its meaning, a switched-off one included.
+    mbTierConfig <- listToMaybe <$> getConfig (RideEditChargeConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, vehicleServiceTier = Just booking.vehicleServiceTier}) Nothing
+    mbConfig <-
+      if maybe True (not . onlyForAcRule) mbTierConfig
+        then pure mbTierConfig
+        else do
+          cityRows <- getConfig (RideEditChargeConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, vehicleServiceTier = Nothing}) Nothing
+          pure $ find (isNothing . (.vehicleServiceTier)) cityRows <|> mbTierConfig
     mbAccepted <-
       if maybe False (`coversEdit` changeType) mbConfig
         then do
@@ -61,6 +71,10 @@ getRideEditCharge booking mbRide changeType newDistance = case mbRide of
   _ -> pure earlierCharge
   where
     earlierCharge = booking.fareParams.rideEditCharge
+
+-- | A row made only for the AC rule: it has one, and leaves the edit rule switched off and empty.
+onlyForAcRule :: RideEditChargeConfig -> Bool
+onlyForAcRule config = isJust config.acUpgradeCharge && not config.enabled && null config.changeTypes && null config.slabs
 
 -- | Whether the config charges this kind of edit.
 coversEdit :: RideEditChargeConfig -> BookingUpdateRequestChangeType -> Bool
@@ -90,12 +104,14 @@ computeRideEditCharge config changeType acceptedDistance newDistance acceptedRid
   guard $ charge > 0
   pure charge
 
--- | What is wrong with a config row, checked when ops create one and when they verify a change to it. Each
+-- | What is wrong with a config row, checked when ops create one and when they verify a change to it, its AC
+-- upgrade rule included ('acUpgradeRuleErrors'). Each
 -- direction's slabs, in order, must follow on from each other (one's end is the next one's start) with only the
 -- last open-ended, so every change falls in at most one slab; a percentage is between 0 and 100.
 rideEditChargeConfigErrors :: RideEditChargeConfig -> [Text]
 rideEditChargeConfigErrors config =
   ["maxCharge can't be negative" | maybe False (< 0) config.maxCharge]
+    <> maybe [] acUpgradeRuleErrors config.acUpgradeCharge
     <> concatMap slabErrors config.slabs
     <> concatMap directionErrors [SHORTER, LONGER]
   where

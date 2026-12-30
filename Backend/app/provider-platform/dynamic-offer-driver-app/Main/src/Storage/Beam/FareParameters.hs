@@ -92,6 +92,7 @@ data FareParametersT f = FareParametersT
     rideEditCharge :: B.C f (Maybe HighPrecMoney),
     fareRoundOff :: B.C f (Maybe HighPrecMoney),
     minimumFareAddition :: B.C f (Maybe HighPrecMoney),
+    acUpgradeCharge :: B.C f (Maybe HighPrecMoney),
     bufferedFare :: B.C f (Maybe HighPrecMoney),
     rideTaxCgst :: B.C f (Maybe HighPrecMoney),
     rideTaxSgst :: B.C f (Maybe HighPrecMoney),

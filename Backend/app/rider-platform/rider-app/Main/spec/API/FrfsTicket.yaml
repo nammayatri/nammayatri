@@ -449,6 +449,12 @@ types:
     waypoints: Maybe [LatLong]
     timeBounds: Maybe TimeBound
     integratedBppConfigId: Id IntegratedBPPConfig
+    availableServiceTiers: Maybe [FRFSServiceTierAPI]
+    derive: "Show"
+
+  FRFSServiceTierAPI:
+    serviceTierType: ServiceTierType
+    name: "Maybe !Text"
     derive: "Show"
 
   FRFSRouteLegAPI:

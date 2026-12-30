@@ -270,7 +270,8 @@ buildOneShotAssignPayload prefetch booking ride driver vehicle driverQuote = do
         assignedServiceTierName = rideAssignedReq.assignedServiceTierName,
         billingCategory = booking.billingCategory,
         oldBppBookingId = Nothing,
-        betterDriverAbortRadiusMeters = rideAssignedReq.betterDriverAbortRadiusMeters
+        betterDriverAbortRadiusMeters = rideAssignedReq.betterDriverAbortRadiusMeters,
+        acUpgradeOffer = rideAssignedReq.acUpgradeOffer
       }
 
 -- | The same payload getDriverRideById serves for this ride, built from the entities
@@ -290,4 +291,4 @@ buildAssignedDriverRideRes driver driverInfo transporterConfig booking ride ride
   resolvedCalling <- DRideUI.resolveCallingNumber booking ride callingOption (RideCommon.mkExoPhone mbExophone booking)
   isValueAddNP <- CQVAN.isValueAddNP booking.bapId
   stopsInfo <- if fromMaybe False ride.hasStops then QSI.findAllByRideId ride.id else pure []
-  RideCommon.mkDriverRideRes driverLanguage Nothing rideDetails driverNumber Nothing mbExophone (ride, booking) bapMetadata ride.driverGoHomeRequestId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling transporterConfig.showRoutePerRequest transporterConfig.enableManualArrival Nothing
+  RideCommon.mkDriverRideRes driverLanguage Nothing rideDetails driverNumber Nothing mbExophone (ride, booking) bapMetadata ride.driverGoHomeRequestId (Just driverInfo) isValueAddNP stopsInfo resolvedCalling transporterConfig.showRoutePerRequest transporterConfig.enableManualArrival Nothing driver.clientFeatures
