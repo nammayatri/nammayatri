@@ -31,9 +31,6 @@ findById locId = findOneWithKV [Se.Is BeamSRL.id $ Se.Eq (getId locId)]
 findAllBusRouteByRiderId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m [SavedReqLocation]
 findAllBusRouteByRiderId perId = findAllWithOptionsKV [Se.And [Se.Is BeamSRL.riderId $ Se.Eq (getId perId), busRouteOnly]] (Se.Desc BeamSRL.createdAt) Nothing Nothing
 
-countBusRouteByRiderId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m Int
-countBusRouteByRiderId perId = findAllWithKV [Se.And [Se.Is BeamSRL.riderId $ Se.Eq (getId perId), busRouteOnly]] <&> length
-
 deleteBusRouteByRiderIdAndTag :: (MonadFlow m, EsqDBFlow m r) => Id Person -> Text -> m ()
 deleteBusRouteByRiderIdAndTag perId favTag = deleteWithKV [Se.And [Se.Is BeamSRL.riderId (Se.Eq (getId perId)), Se.Is BeamSRL.tag (Se.Eq favTag), busRouteOnly]]
 
