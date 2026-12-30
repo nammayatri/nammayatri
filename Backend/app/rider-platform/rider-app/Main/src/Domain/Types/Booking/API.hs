@@ -533,10 +533,7 @@ makeBookingAPIEntity requesterId booking activeRide allRides estimatedFareBreaku
           let names = catMaybes [person.firstName, person.middleName, person.lastName]
            in if null names then Nothing else Just $ T.intercalate " " names
     let providerNum = fromMaybe "+91" bppDetails.supportNumber
-    -- A ride booking has a journey leg only if its search was made for one, and the booking records that.
-    -- Bookings older than these fields have isMultimodalSearch = Nothing, so they are still looked up.
-    let isNotJourneyBooking = booking.isMultimodalSearch == Just False && isNothing booking.multimodalSearchRequestId
-    mbJourneyLeg <- if isNotJourneyBooking then pure Nothing else QJL.findByLegSearchId (Just booking.transactionId)
+    mbJourneyLeg <- QJL.findByRideBooking booking
     fleetEngineEnabled <- lookupFleetEngineEnabled booking.merchantId booking.merchantOperatingCityId
     mbPaymentCharge <- Settlement.bookingPaymentChargeDetails booking
     mbRentalStops <- mkRentalStopsAPIEntity booking activeRide isValueAddNP

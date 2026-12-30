@@ -24,7 +24,7 @@ getJourneyIdFromBooking ::
   DBooking.Booking ->
   m (Maybe (Id DJourney.Journey))
 getJourneyIdFromBooking booking = do
-  mbJourneyLeg <- QJL.findByLegSearchId (Just booking.transactionId)
+  mbJourneyLeg <- QJL.findByRideBooking booking
   return $ mbJourneyLeg <&> (.journeyId)
 
 getfareBreakups :: (CacheFlow m r, EsqDBFlow m r, EsqDBReplicaFlow m r, EncFlow m r, MonadFlow m) => DBooking.Booking -> Maybe DRide.Ride -> m ([DFareBreakup.FareBreakup], [DFareBreakup.FareBreakup])

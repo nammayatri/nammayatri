@@ -400,7 +400,7 @@ notifyOnRideSearchExpired searchReq = do
   logDebug "Sending ride search expired notification"
   let searchRequestId = searchReq.id
   person <- Person.findById searchReq.riderId
-  mbJourneyLeg <- QJourneyLeg.findByLegSearchId (Just searchReq.id.getId)
+  mbJourneyLeg <- QJourneyLeg.findByRideSearchRequest searchReq
   whenJust (mbJourneyLeg >>= (.legPricingId)) $ QEstimate.updateStatus DEstimate.RIDE_SEARCH_EXPIRED . Id
   case person of
     Just personObj -> do

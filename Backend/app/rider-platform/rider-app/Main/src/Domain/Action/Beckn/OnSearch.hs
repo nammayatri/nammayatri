@@ -104,6 +104,7 @@ import Storage.ConfigPilot.Config.InsuranceConfig (InsuranceConfigDimensions (..
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.BecknConfig as SQBC
 import qualified Storage.Queries.Estimate as QEstimate
+import qualified Storage.Queries.JourneyLeg as QJourneyLeg
 import qualified Storage.Queries.NyRegularInstanceLog as QNyRegularInstanceLog
 import qualified Storage.Queries.NyRegularSubscription as QNyRegularSubscription
 import qualified Storage.Queries.Quote as QQuote
@@ -418,7 +419,11 @@ onSearch transactionId ValidatedOnSearchReq {..} = do
 
       unless isShadowSearch $
         whenJust mbRequiredEstimate $ \requiredEstimate -> do
-          shouldAutoSelect <- SLCF.createFares requestId.getId requiredEstimate.id.getId
+          -- Only a journey taxi leg has a leg to price, or a confirm waiting for this price.
+          shouldAutoSelect <-
+            if QJourneyLeg.canHaveJourneyLeg searchRequest.isMultimodalSearch searchRequest.multimodalSearchRequestId
+              then SLCF.createFares requestId.getId requiredEstimate.id.getId
+              else pure False
           let shouldAutoSelectForReserved = isReservedSearch && isJust mbNySubscription
               shouldAutoSelectFinal = shouldAutoSelect || shouldAutoSelectForReserved
 

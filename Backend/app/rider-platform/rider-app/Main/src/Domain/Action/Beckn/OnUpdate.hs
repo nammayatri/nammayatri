@@ -858,7 +858,7 @@ onUpdate' = \case
     -- Only once the booking has the new stops (or drop), fare and discount, so the app never sees "accepted" without them.
     QBUR.updateBppStatusById (Just DBUR.DRIVER_ACCEPTED) bookingUpdateRequest.id
     whenJust ride $ \_ride -> do
-      mbJourneyLeg <- QJourneyLeg.findByLegSearchId (Just booking.transactionId)
+      mbJourneyLeg <- QJourneyLeg.findByRideBooking booking
       whenJust mbJourneyLeg $ \journeyLeg -> do
         let journeyId = journeyLeg.journeyId
         newDropLocation <- QL.findById dropLocMapping.locationId >>= fromMaybeM (InternalError $ "New drop location not found for locationId: " <> dropLocMapping.locationId.getId)
