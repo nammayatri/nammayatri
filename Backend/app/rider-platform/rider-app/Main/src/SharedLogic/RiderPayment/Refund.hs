@@ -203,6 +203,7 @@ type LandFlow m r =
     MonadMask m,
     CoreMetrics m,
     HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasShortDurationRetryCfg r (),
     HasRequestId r
   )
 

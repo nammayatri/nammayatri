@@ -375,6 +375,7 @@ refundStatusHandler ::
     MonadMask m,
     HasBAPMetrics m r,
     CallFRFSBPP.BecknAPICallFlow m r,
+    HasShortDurationRetryCfg r c,
     HasRequestId r
   ) =>
   DOrder.PaymentOrder ->
@@ -536,6 +537,7 @@ initiateRefundWithPaymentStatusRespSync ::
     HasBAPMetrics m r,
     HasField "blackListedJobs" r [Text],
     CallFRFSBPP.BecknAPICallFlow m r,
+    HasShortDurationRetryCfg r c,
     HasRequestId r
   ) =>
   Id Person.Person ->
