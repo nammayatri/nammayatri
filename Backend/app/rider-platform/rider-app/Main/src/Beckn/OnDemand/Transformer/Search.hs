@@ -45,10 +45,9 @@ tfFulfillment SLS.SearchRes {..} = do
   let fulfillmentAgent_ = Nothing
       fulfillmentId_ = Nothing
       fulfillmentState_ = Nothing
-      -- ONDC v2.1.0: For scheduled rides (startTime > now), include pickup time window duration
-      isScheduled = startTime > now
-      mbScheduledPickupDuration = Beckn.OnDemand.Utils.Common.mkScheduledPickupDuration isScheduled
-      fulfillmentStops_ = Beckn.OnDemand.Utils.Common.mkStops origin stops startTime mbScheduledPickupDuration
+      -- whether the ride is scheduled is the provider's decision (its buffer before the pickup), said in its on_search
+      -- by a pickup window on the start stop; the search carries the pickup time and no guess of its own
+      fulfillmentStops_ = Beckn.OnDemand.Utils.Common.mkStops origin stops startTime Nothing
       mbDropAddress = (.address) <$> Kernel.Prelude.listToMaybe (Kernel.Prelude.reverse stops)
       locationAddressTags_ = Beckn.OnDemand.Utils.Common.mkLocationAddressTags origin.address mbDropAddress
       fulfillmentTags_ = locationAddressTags_ <> (Tags.convertToTagGroup . (.fulfillmentTags) =<< taggings)

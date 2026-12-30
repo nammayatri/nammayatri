@@ -158,9 +158,11 @@ mkStops origin mbDestination intermediateStops startTime mbScheduledPickupDurati
       ]
       <> (map (\(location, order) -> mkIntermediateStopSearch location order (order - 1)) $ zip intermediateStops [1 ..])
 
--- | Re-export from shared library for backward compatibility
-mkScheduledPickupDuration :: Bool -> Maybe T.Text
-mkScheduledPickupDuration = Utils.mkScheduledPickupDuration
+-- | The pickup window on a scheduled ride's start stop (ONDC v2.1.0 stop.time.duration): the scheduled ride buffer,
+-- the one value this platform keeps about scheduled rides, said the same on on_search and on every message after it.
+-- Nothing on an immediate ride.
+mkScheduledPickupDuration :: NominalDiffTime -> Bool -> Maybe T.Text
+mkScheduledPickupDuration scheduleRideBufferTime isScheduled = if isScheduled then Just (Utils.formatTimeDifference scheduleRideBufferTime) else Nothing
 
 parseLatLong :: MonadFlow m => Text -> m Maps.LatLong
 parseLatLong a =
@@ -545,8 +547,8 @@ showVariant :: Variant.VehicleVariant -> Maybe Text
 showVariant = A.decode . A.encode
 
 -- common for on_update & on_status
-mkStopsOUS :: DBooking.Booking -> DRide.Ride -> Maybe Text -> Maybe Text -> Maybe [Spec.Stop]
-mkStopsOUS booking ride mbRideOtp mEndOtp =
+mkStopsOUS :: DBooking.Booking -> DRide.Ride -> Maybe Text -> Maybe Text -> NominalDiffTime -> Maybe [Spec.Stop]
+mkStopsOUS booking ride mbRideOtp mEndOtp scheduleRideBufferTime =
   let origin = booking.fromLocation
       mbDestination = booking.toLocation
       intermediateStops = booking.stops
@@ -555,7 +557,7 @@ mkStopsOUS booking ride mbRideOtp mEndOtp =
       -- ONDC v2.1.0: For scheduled rides where the trip hasn't started yet, use
       -- the booking's scheduled start time so the payload includes the pickup time window.
       effectiveStartTime = ride.tripStartTime <|> if booking.isScheduled then Just booking.startTime else Nothing
-      mbScheduledDuration = mkScheduledPickupDuration booking.isScheduled
+      mbScheduledDuration = mkScheduledPickupDuration scheduleRideBufferTime booking.isScheduled
    in Just $
         catMaybes
           [ Just $
@@ -721,7 +723,7 @@ mkFulfillmentV2' driverDetached mbDriver mbDriverStats ride booking mbVehicle mb
   pure $
     Spec.Fulfillment
       { fulfillmentId = Just ride.id.getId,
-        fulfillmentStops = mkStopsOUS booking ride mbRideOtp mbEndOtp,
+        fulfillmentStops = mkStopsOUS booking ride mbRideOtp mbEndOtp transporterConfig.scheduleRideBufferTime,
         fulfillmentType = Just $ Utils.tripCategoryToFulfillmentType booking.tripCategory,
         fulfillmentAgent =
           if not driverDetached
@@ -1375,7 +1377,7 @@ mkFulfillmentV2SoftUpdate mbDriver mbDriverStats ride booking mbVehicle mbImage 
   pure $
     Spec.Fulfillment
       { fulfillmentId = Just ride.id.getId,
-        fulfillmentStops = mkStops' booking.fromLocation (Just newDestination) booking.stops (Just rideOtp) ride.endOtp (Just booking.startTime) (mkScheduledPickupDuration booking.isScheduled),
+        fulfillmentStops = mkStops' booking.fromLocation (Just newDestination) booking.stops (Just rideOtp) ride.endOtp (Just booking.startTime) (mkScheduledPickupDuration transporterConfig.scheduleRideBufferTime booking.isScheduled),
         fulfillmentType = Just $ Utils.tripCategoryToFulfillmentType booking.tripCategory,
         fulfillmentAgent =
           Just $

@@ -161,7 +161,9 @@ data InitRes = InitRes
     paymentId :: Text,
     cancellationFee :: Maybe PriceAPIEntity,
     estimateId :: Text,
-    riderGender :: Maybe Text
+    riderGender :: Maybe Text,
+    -- | The pickup window the on_init says on a scheduled booking (Beckn.ACL.OnInit): the city's scheduled ride buffer.
+    scheduleRideBufferTime :: NominalDiffTime
   }
 
 -- | What an init is locked on: its fulfillment, since a quote serves one search. A shared-route run's one quote is inited
@@ -291,11 +293,13 @@ handler merchantId req validatedReq = do
   --       merchantOpCityId = searchRequest.merchantOperatingCityId
   --   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   --   DemandHotspots.removeDemandHotspot searchRequest.id merchantOpCityId transporterConfig (Maps.LatLong lat lon) Nothing False
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound searchRequest.merchantOperatingCityId.getId)
   let paymentMethodInfo = req.paymentMethodInfo
       bppSubscriberId = req.bppSubscriberId
       estimateId = req.estimateId
       cancellationFee = Nothing
       riderGender = req.riderGender
+      scheduleRideBufferTime = transporterConfig.scheduleRideBufferTime
   pure InitRes {vehicleVariant = req.vehicleVariant, ..}
   where
     mkBuildBookingReq initialStatus' riderId' riderName' =

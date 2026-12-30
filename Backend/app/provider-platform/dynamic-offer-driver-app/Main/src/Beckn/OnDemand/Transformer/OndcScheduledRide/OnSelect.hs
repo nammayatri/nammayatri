@@ -24,7 +24,10 @@ import qualified Domain.Types.VehicleVariant as Variant
 import Kernel.Prelude
 import qualified Kernel.Types.Common as Common (mkPrice)
 import Kernel.Utils.Common
+import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import SharedLogic.FareCalculator (mkFareParamsBreakups)
+import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import Tools.Error
 import qualified Tools.Fields as Fields
 
 -- | Builds the on_select order from a Quote and applies the ONDC overrides (route info, fulfillment.type, vehicle.energy_type).
@@ -42,8 +45,9 @@ mkOnSelectMessageV2FromQuote ::
 mkOnSelectMessageV2FromQuote isValueAddNP bppConfig merchant searchRequest quote vehicleServiceTierItem mbFarePolicy now = do
   mPaymentInstrument <-
     maybe (pure Nothing) (\mocId -> Utils.resolveAdvertisedPaymentInstrument mocId (show bppConfig.collectedBy)) quote.merchantOperatingCityId
+  transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchRequest.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound searchRequest.merchantOperatingCityId.getId)
   let hasStops = not $ null searchRequest.stops
-      fulfillment = mkFulfillmentFromQuote searchRequest quote
+      fulfillment = mkFulfillmentFromQuote searchRequest quote transporterConfig.scheduleRideBufferTime
       paymentV2 = mkPaymentFromQuote bppConfig merchant quote mPaymentInstrument
       order =
         emptyOrder
@@ -56,11 +60,11 @@ mkOnSelectMessageV2FromQuote isValueAddNP bppConfig merchant searchRequest quote
   patchedOrder <- OSRCommon.applyOnSelectOrderOverrides searchRequest.transactionId quote.addOnData order
   pure $ Spec.OnSelectReqMessage (Just patchedOrder)
 
-mkFulfillmentFromQuote :: SearchRequest -> DQuote.Quote -> Spec.Fulfillment
-mkFulfillmentFromQuote searchRequest quote =
+mkFulfillmentFromQuote :: SearchRequest -> DQuote.Quote -> NominalDiffTime -> Spec.Fulfillment
+mkFulfillmentFromQuote searchRequest quote scheduleRideBufferTime =
   emptyFulfillment
     { Spec.fulfillmentId = Just quote.id.getId,
-      Spec.fulfillmentStops = Utils.mkStops' searchRequest.fromLocation searchRequest.toLocation searchRequest.stops Nothing Nothing (Just searchRequest.startTime) (Utils.mkScheduledPickupDuration searchRequest.isScheduled),
+      Spec.fulfillmentStops = Utils.mkStops' searchRequest.fromLocation searchRequest.toLocation searchRequest.stops Nothing Nothing (Just searchRequest.startTime) (Utils.mkScheduledPickupDuration scheduleRideBufferTime searchRequest.isScheduled),
       Spec.fulfillmentVehicle = Just $ mkVehicleFromQuote quote,
       Spec.fulfillmentType = Just $ UtilsV2.tripCategoryToFulfillmentType quote.tripCategory
     }

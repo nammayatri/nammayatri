@@ -1304,9 +1304,9 @@ sendDriverOffer transporter searchReq srfd searchTry driverQuote = do
   farePolicy <- SFP.getFarePolicyByEstOrQuoteIdWithoutFallback driverQuote.id.getId
   vehicleServiceTierItem <- CQVST.findByServiceTierTypeAndCityIdInRideFlow driverQuote.vehicleServiceTier searchTry.merchantOperatingCityId (searchReq.area >>= SL.pickupSpecialZoneIdFromArea) >>= fromMaybeM (VehicleServiceTierNotFound $ show driverQuote.vehicleServiceTier)
   mPaymentInstrument <- Utils.resolveAdvertisedPaymentInstrument searchTry.merchantOperatingCityId (show bppConfig.collectedBy)
-  onSelectMsg' <- buildOnSelectReq transporter vehicleServiceTierItem searchReq driverQuote isValueAddNP <&> ACL.mkOnSelectMessageV2 isValueAddNP bppConfig transporter farePolicy mPaymentInstrument
-  -- Fixes item.descriptor.code, item.tags and quote.breakup titles to match ONDC v2.1.0, since the dynamic-offer/bidding flow's on_select has no ONDC compliance override applied, unlike the Quote-based flow; also echoes back the selected add-ons.
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = searchTry.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigDoesNotExist searchTry.merchantOperatingCityId.getId)
+  onSelectMsg' <- buildOnSelectReq transporter vehicleServiceTierItem searchReq driverQuote isValueAddNP transporterConfig.scheduleRideBufferTime <&> ACL.mkOnSelectMessageV2 isValueAddNP bppConfig transporter farePolicy mPaymentInstrument
+  -- Fixes item.descriptor.code, item.tags and quote.breakup titles to match ONDC v2.1.0, since the dynamic-offer/bidding flow's on_select has no ONDC compliance override applied, unlike the Quote-based flow; also echoes back the selected add-ons.
   let isOndcScheduledRideSupportEnabled = fromMaybe False transporterConfig.enableOndcScheduledRideSupport
   onSelectMsg <-
     if isOndcScheduledRideSupportEnabled
@@ -1321,8 +1321,9 @@ sendDriverOffer transporter searchReq srfd searchTry driverQuote = do
       DSR.SearchRequest ->
       DDQ.DriverQuote ->
       Bool ->
+      NominalDiffTime ->
       m ACL.DOnSelectReq
-    buildOnSelectReq org vehicleServiceTierItem searchRequest quotes isValueAddNP = do
+    buildOnSelectReq org vehicleServiceTierItem searchRequest quotes isValueAddNP scheduleRideBufferTime = do
       now <- getCurrentTime
       logDebug $ "on_select: searchRequest " <> show searchRequest
       logDebug $ "on_select: quotes " <> show quotes
@@ -1342,7 +1343,8 @@ sendDriverOffer transporter searchReq srfd searchTry driverQuote = do
             driverQuote,
             taggings = getTags isValueAddNP,
             now,
-            searchRequest
+            searchRequest,
+            scheduleRideBufferTime
           }
 
     getTags :: Bool -> Tags.Taggings

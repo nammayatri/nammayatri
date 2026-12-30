@@ -210,8 +210,10 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       searchReq <- QSR.findById quote.searchRequestId >>= fromMaybeM (SearchRequestNotFound quote.searchRequestId.getId)
       searchTry <- QST.findLastByRequestId quote.searchRequestId >>= fromMaybeM (SearchTryNotFound quote.searchRequestId.getId)
       transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
-      isRepeatSearch <- checkIfRepeatSearch searchTry ride.driverArrivalTime searchReq.isReallocationEnabled now searchReq.isScheduled transporterConfig
-      let searchRepeatLimit = if searchReq.isScheduled then transporterConfig.scheduledRideSearchRepeatLimit else transporterConfig.searchRepeatLimit
+      -- scheduled as the booking says: the search's flag is the decision at search time, the booking's what the ride is now
+      -- (a reallocation may have made it immediate)
+      isRepeatSearch <- checkIfRepeatSearch searchTry ride.driverArrivalTime searchReq.isReallocationEnabled now booking.isScheduled transporterConfig
+      let searchRepeatLimit = if booking.isScheduled then transporterConfig.scheduledRideSearchRepeatLimit else transporterConfig.searchRepeatLimit
           underRepeatCap = searchTry.searchRepeatCounter < searchRepeatLimit
           bppReallocationAllowed = transporterConfig.enableBppReallocation == Just True
       if isRepeatSearch || (isForceReallocation && (not bppReallocationAllowed || underRepeatCap))
@@ -417,7 +419,7 @@ reAllocateBookingIfPossible isValueAddNP userReallocationEnabled merchant bookin
       let keepsSchedule = DTC.isSharedRouteTrip booking.tripCategory
           newIsScheduled = booking.isScheduled && (keepsSchedule || transporterConfig.scheduleRideBufferTime `addUTCTime` now < searchReq.startTime)
           newFareParams = quote.fareParams{DFareParams.id = fareParamsId, DFareParams.updatedAt = now}
-          newQuote = quote{DQuote.id = Id quoteId, DQuote.fareParams = newFareParams, DQuote.validTill = searchRequestExpirationSeconds `addUTCTime` now, DQuote.isScheduled = booking.isScheduled}
+          newQuote = quote{DQuote.id = Id quoteId, DQuote.fareParams = newFareParams, DQuote.validTill = searchRequestExpirationSeconds `addUTCTime` now, DQuote.isScheduled = newIsScheduled}
           newBooking = bookingToCopy{SRB.id = bookingId, SRB.quoteId = quoteId, SRB.status = SRB.NEW, SRB.isScheduled = newIsScheduled, SRB.startTime = if keepsSchedule then bookingToCopy.startTime else max now bookingToCopy.startTime, SRB.createdAt = now, SRB.updatedAt = now}
       return (newBooking, newQuote)
 
