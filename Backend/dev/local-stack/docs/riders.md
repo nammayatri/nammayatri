@@ -155,8 +155,7 @@ and a « Renvoyer mon dossier » button (`POST /driver/validation/resubmit`),
 which unblocks him — back in the Validation queue, still not enabled — and
 records `resubmitted` in `movin.driver_validation` (website migration 020). Only
 while he has no vehicle linked: the dispatch pool honours `blocked` and ignores
-`enabled`. Both routes are exact `location =` blocks in `edge/nginx.conf`. The
-bot announces it as « dossier renvoyé après refus ».
+`enabled`. Both routes are exact `location =` blocks in `edge/nginx.conf`.
 
 **Proved on the owner's own phone the same day**, end to end: refused in the
 console → « Dossier refusé » push and the reason on screen; « Renvoyer mon

@@ -101,8 +101,8 @@ const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1', () =
   ok(fcmSeen && fcmSeen.auth === 'Bearer google-oauth', 'authorization forwarded');
   ok(fcmSeen && fcmSeen.body === JSON.stringify(sent), 'a message that is only a token and a type arrives as it was');
 
-  // What the engine really sends (2026-12-30): the whole request, for a driver;
-  // the driver, for a passenger. None of it may leave this server.
+  // A message with every kind of field, all invented. Only its token, its type
+  // and its priority may pass.
   const secrets = ['12 rue des Freres', 'Bab Ezzouar', '36.7538', '3.0588', 'Karim', 'will be your driver',
     'req-7f3a', '450', 'Clio', '0555'];
   const engine = (type, entity, body) => ({ message: {

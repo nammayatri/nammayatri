@@ -96,7 +96,6 @@ from `bin/`** — see `bin/WHAT-RUNS.txt` and CLAUDE.md.
 | `maps-two-countries.sh` | `913800c51dae` | 2026-09-13 | 8,277 |
 | `mauritania-geofences.sql` | `815ea2d9c53f` | 2026-09-03 | 4,763 |
 | `mauritania-tariff.sql` | `a316ee939bc2` | 2026-09-13 | 6,632 |
-| `movin-bot.py` | `ec1317961862` | 2026-09-29 | 51,358 |
 | `osrm-config.sql` | `f7b51204000a` | 2026-08-09 | 4,699 |
 | `osrm-prepare.sh` | `d918d1c58d9b` | 2026-09-03 | 4,349 |
 | `probe-account-deletion.py` | `c0cbed9acf2a` | 2026-08-30 | 6,038 |
@@ -139,7 +138,6 @@ from `bin/`** — see `bin/WHAT-RUNS.txt` and CLAUDE.md.
 | `geocoder/places.algeria.csv` | `b34f4652f894` | 2026-08-10 | 20,633,751 |
 | `geocoder/places.csv` | `dd885d3c4db9` | 2026-09-03 | 1,629,947 |
 | `geocoder/places.mauritania.csv` | `dd885d3c4db9` | 2026-09-03 | 1,629,947 |
-| `movin-bot.state.json` | `d9916b8416cc` | 2026-10-06 | 3,371 |
 | `server-state/.apt-check.json` | `ad729d32a5a5` | 2026-10-06 | 55 |
 | `server-state/state.json` | `a701cdff84ac` | 2026-10-06 | 7,342 |
 
@@ -264,7 +262,6 @@ Laptop tools and probes, run from the laptop or copied to `/tmp` when needed.
 - `tests/auth-guard-trusted.test.js`
 - `tests/auth-guard-whatsapp.test.js`
 - `tests/driver-push.test.js`
-- `tests/movin-bot.test.py`
 - `tests/number-change.test.js`
 - `tests/push-relay.test.js`
 - `tests/wallet-dispatch.test.js`

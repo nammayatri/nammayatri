@@ -751,9 +751,7 @@ simulated car ends scenario 1 without waiting for the rating it never gives,
 and the price is read from the driver's side (`687366debd`). The console's
 card redrawn, with **a start and an arrival placed on a map**
 (`--from` / `--to`, 7 km from the tester at most; backend `603e7f204f`,
-website `49131aa`, both released). The owner's bot announces each pending
-« Lieu proposé » and `/lieux` lists them ([sign-in.md](sign-in.md),
-`9f1d2252f1`). App, versionCode 6: the plate in three groups, the vehicle's
+website `49131aa`, both released). App, versionCode 6: the plate in three groups, the vehicle's
 mark beside the driver, « Autour de vous » as four icons and « Plus ».
 
 Left:

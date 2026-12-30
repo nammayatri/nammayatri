@@ -76,9 +76,6 @@ ACTIONS = [
     ('docker-compose.yml', 'compose up changed services'),
     ('simulate-driver.py', 'restart movin-fleet'),
     ('engine-config/', 'restart the engine'),
-    # The owner's bot, removed on 2026-12-30. Its unit was installed by hand, so
-    # no release would take it away with the file.
-    ('movin-bot.py', 'retire movin-bot'),
     ('Dockerfile.rider', 'note image'),
 ]
 
@@ -350,19 +347,6 @@ def install_units():
        f"{' (daemon-reload)' if changed else ''}")
 
 
-def retire_unit(unit):
-    """Stop a program the repository no longer ships, and leave nothing that
-    could start it again: the unit, its boot link and its own state file."""
-    run(f'systemctl disable --now {unit}', check=False, quiet=True)
-    for p in (os.path.join(UNITS, f'{unit}.service'), os.path.join(STACK, f'{unit}.state.json')):
-        if os.path.exists(p):
-            os.remove(p)
-    run('systemctl daemon-reload')
-    if not TEST and run(f'systemctl is-active --quiet {unit}', check=False).returncode == 0:
-        return bad(f'{unit} is still running: systemctl stop {unit}')
-    ok(f'{unit} stopped and removed')
-
-
 def save_units(manifest):
     """Before installing: keep the units about to be replaced, for rollback."""
     saved, absent = [], []
@@ -461,8 +445,6 @@ def do_actions(actions, before_cfg):
                 ok(f'{unit} restarted')
             else:
                 ok(f'{unit} is not running here; nothing to restart')
-        elif a.startswith('retire movin-'):
-            retire_unit(a.split()[1])
         elif a == 'install systemd units':
             install_units()
         elif a == 'note image':

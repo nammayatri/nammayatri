@@ -196,24 +196,20 @@ the Chargily checkout description and the wallet « done » page title
 Nothing here is released: the changed files reach the server only through
 `ops/deploy.sh`, and the Chargily description is what a driver reads on Chargily's page.
 
-## A WhatsApp « opt-in » error after every sign-in — 2026-11-29, corrected 2026-12-30
+## A WhatsApp « opt-in » error after every sign-in: expected
 
 Each sign-in of a new session (a passenger on the rider, a driver on the driver app) logs
 `E500 INTERNAL_ERROR: No whatsapp service provider configured for the merchant` and
-`Thread "whatsapp_opt_api_call" died`. **This text is the expected one.** It is the engine's own,
-upstream, WhatsApp opt-in: the merchants' provider list is empty on purpose, so the engine stops
-before any call. It runs in a background thread and the sign-in is unaffected (ours goes through the
-auth guard and Meta's webhook).
+`Thread "whatsapp_opt_api_call" died`. **This text is the expected one.** It is the engine's own
+WhatsApp opt-in: the merchants' provider list is empty on purpose, so the engine stops before any
+call. It runs in a background thread and the sign-in is unaffected (ours goes through the auth guard
+and Meta's webhook). `stack/db/whatsapp-provider.sql` keeps the list empty, and `setup.sh` applies it.
 
-Until 2026-12-30 the list still named upstream's provider, and this note called the error harmless and
-left it alone. That was the wrong advice: a provider we do not use must not be configured.
-`stack/db/whatsapp-provider.sql` empties the list, and `setup.sh` applies it, so a database rebuilt
-from upstream's files has it too.
-
-**If the text is ever `Not able to opt whatsapp with all the configured providers`, the old setting is
-back** (a restored backup older than 2026-12-30, or a merchant added by hand): run
-`stack/db/whatsapp-provider.sql` again, then remove the `*CachedQueries:MerchantServiceUsageConfig:*`
-keys from Redis. No restart. `tests/whatsapp-provider.test.js`.
+**If the text is ever `Not able to opt whatsapp with all the configured providers`, the list has a
+provider in it** (an old backup restored, or a merchant added by hand): run
+`stack/db/whatsapp-provider.sql`, then remove the `*CachedQueries:MerchantServiceUsageConfig:*` keys
+from Redis. No restart. A provider we do not use must not be configured.
+`tests/whatsapp-provider.test.js`.
 
 ## The engine's log of messages is kept 30 days — 2026-12-29
 

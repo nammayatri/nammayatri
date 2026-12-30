@@ -25,7 +25,6 @@ The notice the stores need is set by the slowest of: Google Play's account type,
 
 - the console's **Porte-monnaie**: the top-up is there, and the driver has his day;
 - `select count(*) from movin.wallet_check where drift <> 0` is `0` (the gate asks it);
-- the owner's bot says « rechargement reçu »;
 - the driver can go online, and a search from another phone finds his car.
 
 **One real ride in each country**, a real driver and one of us as the passenger, on real phones with the store builds or the release APK. After it: the ride is in the console, the receipt is right, and the driver was charged his day once (30 MRU / 100 DA), not twice. Watch for the two things that failed before: no estimate (his position is stale, so he is ignored) and an offer nobody answers.

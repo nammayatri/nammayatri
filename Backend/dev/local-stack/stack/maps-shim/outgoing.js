@@ -1,5 +1,5 @@
 'use strict';
-// The one way out for the engine (rider-app, driver-app), since 2026-12-30.
+// The one way out for the engine (rider-app, driver-app).
 //
 // The engine is upstream's program: it knows the addresses of services Mova
 // never chose. Its HTTPS goes through this door (`https_proxy` in

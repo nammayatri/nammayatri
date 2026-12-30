@@ -29,7 +29,7 @@ addresses, with the reason for each, is in `tests/outside-addresses.test.js`.
 The test reads our code. It cannot see inside the engine, which is upstream's
 compiled program. Four things do, below.
 
-## The engine: four locks, since 2026-12-30
+## The engine: four locks
 
 The engine (`ny-rider`, `ny-driver`) contains the code of services Mova never
 chose. That code only goes with a rebuild; until then it has nothing to use and

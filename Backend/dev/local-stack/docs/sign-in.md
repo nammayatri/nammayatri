@@ -201,15 +201,12 @@ the bill that exists. Worth a cron and an alert, not just a glance.
 
     MAX_SMS_PER_HOUR=120 MAX_SMS_PER_DAY=800   # raise, restart, no build
 
-### Nobody is alerted — since 2026-12-30
+### Nobody is alerted
 
-A private chat bot used to watch the queues, the SMS budget, the office phone
-and the server, and write to the owner. **It was removed on 2026-12-30, by the
-owner's decision: nothing about a person goes through a company Mova has not
-approved.** The console shows the same things to whoever
-opens it (Validation, Signalements, Suppressions, Serveur), but it writes to
-nobody. Anything that alerts again must send no person's data, and its address
-must be approved first: `docs/outgoing.md`.
+The console shows the queues, the office phone and the server to whoever opens it
+(Validation, Signalements, Suppressions, Serveur, Rapport du jour), but it writes
+to nobody. Anything that alerts must send no person's data, and its address must
+be approved first: `docs/outgoing.md`.
 
 ## Algerian test numbers by SMS — 2026-11-22
 

@@ -30,10 +30,9 @@
 //     the phone's language, and only for the types the app shows.
 //
 // ── What Google may read ─────────────────────────────────────────────────────
-// The type of the notification, and nothing else (the owner, 2026-12-30: no
-// information about a person goes to a third party). The app draws its own words
-// from `notification_type` and reads no other field, so the rest is dropped here.
-// The message is REBUILT from an allow-list, never cleaned: a field the engine
+// The type of the notification, and nothing else: no information about a person
+// goes to a third party. The app draws its own words from `notification_type` and
+// reads no other field. The message is BUILT from an allow-list, never cleaned: a field the engine
 // adds one day is dropped too, without anyone having to know its name. A message
 // with no readable type is refused, not forwarded.
 //

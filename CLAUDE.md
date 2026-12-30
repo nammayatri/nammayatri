@@ -283,7 +283,7 @@ second way in, BELOW WhatsApp** (the boss: « whatsapp is still the primary
 way »): `SMS_COUNTRIES: "+222"`, `SMS_INBOX_NUMBERS: "+213=+213783079161"`, and
 the app draws WhatsApp first (`PhoneButtons.tsx`). Both SMS routes depend on
 outsiders: Moorsyl's account clearance and the office phone's forwarder
-(`docs/sign-in.md`, top). Nothing alerts when the office phone goes silent (the bot was removed on 2026-12-30). The whole design — one rider merchant, one driver merchant per
+(`docs/sign-in.md`, top). Nothing alerts when the office phone goes silent. The whole design — one rider merchant, one driver merchant per
 country, and the search-lock race that design exposed — is in
 `local-stack/docs/countries.md`, section *Two countries*. Read it before touching merchants, tariffs,
 the registry or the map.

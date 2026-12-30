@@ -258,7 +258,7 @@ unchanged, so nothing new had called. `pg_stat_user_tables` showed 49 373
 sequential scans of `subscription_payment` since Postgres last started
 (2026-09-28), which looked like a reader — but the counters did not move in a
 330-second window covering both of the shim's timers, nothing in the shim, the
-guard, the bot or the website names the tables outside comments (the
+guard or the website names the tables outside comments (the
 website's last real read went on 2026-09-17), and no view, function or foreign
 key outside the three objects depends on them. The guard in the drop script
 covers the remaining doubt: it refuses if anything wrote after 2026-09-01.

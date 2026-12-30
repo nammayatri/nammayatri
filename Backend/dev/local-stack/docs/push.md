@@ -126,17 +126,16 @@ What it does with each send:
 
 | Token | Goes to | Words |
 |---|---|---|
-| FCM (long, contains `:`) | Google, with the backend's own bearer: **the token, the type and the urgency, nothing else** (since 2026-12-30) | the app's, as before |
+| FCM (long, contains `:`) | Google, with the backend's own bearer: **the token, the type and the urgency, nothing else** | the app's |
 | `apns:{fr\|ar\|en}:{hex}` (app since 2026-09-16) | APNs directly | the app's shown entries, in that language |
 | bare 64-hex (older iOS builds) | APNs directly | French |
 
-**What Google may read is the type.** The engine puts the whole request or offer in
-its Android message; the app never read any of it, it draws its own words from
-`notification_type`. So `forGoogle` rebuilds the message from an allow-list, and a
-message with no readable type is refused. Do not go back to forwarding the body:
-`tests/push-relay.test.js` sends the engine's real shape and fails on any address,
-place, name, price or id that gets through. A new field the app needs is added to
-the allow-list by name, and only if it says nothing about a person.
+**What Google may read is the type.** The app draws its own words from
+`notification_type` and needs nothing else, so `forGoogle` builds the message from
+an allow-list, and a message with no readable type is refused. Never forward the
+engine's body instead: `tests/push-relay.test.js` fails on any address, place,
+name, price or id that gets through. A new field the app needs is added to the
+allow-list by name, and only if it says nothing about a person.
 
 The words are a **copy** of the shown entries in the app's
 `src/lib/notifications.ts` — change a word or a `shown` flag there, then in

@@ -28,6 +28,6 @@ Geofences exist on both sides, and both must say the same thing
   alone and silently dropped whichever merchant arrived second; patched to
   merchant + message ([0003](0003-patches-at-build-time.md)).
 - Anything that reports or charges per driver goes by the driver's merchant:
-  the wallet's day price and gateway, the bot's queries, the console.
+  the wallet's day price and gateway, the console.
 - A third country is another merchant clone, another tariff file and another
   extract on the combined map.
