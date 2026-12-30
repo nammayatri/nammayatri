@@ -54,7 +54,7 @@ sendWebhookWithRetry ::
 sendWebhookWithRetry WebhookJobInfo {..} = do
   case mode of
     WT.BATCHING -> do
-      let limit' = fromMaybe 0 limit
+      let limit' = fromMaybe 100 limit
       webhooksToDeliver <- findAllWithStatusModeWithinRetryThreshold statusToCheck mode retryLimit event Nothing batchId limit'
       case webhooksToDeliver of
         [] -> pure BATCH_PROCCESSING_COMPLETED
@@ -64,7 +64,7 @@ sendWebhookWithRetry WebhookJobInfo {..} = do
           pure $ PROCESS_NEXT_BATCH rescheduleTimeThreshold
     WT.REAL_TIME -> do
       let retryCount' = fromMaybe 0 retryCount
-          limit' = fromMaybe 0 limit
+          limit' = fromMaybe 1 limit
       case webhookId of
         Just _ -> do
           webhookToDeliver <- findAllWithStatusModeWithinRetryThreshold statusToCheck mode retryCount' event webhookId Nothing limit'
