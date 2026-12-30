@@ -720,26 +720,30 @@ updateStops (personId, merchantId) bookingId req =
   withOneWayStopChange personId merchantId bookingId (ReplaceOneWayStops req.stops) $
     updateRentalStopsList (personId, merchantId) bookingId req >> pure stopChangeSuccess
 
--- | A dynamic one-way booking in a city with enableOneWayStopEdits goes through the stop-change flow; every
--- other booking keeps exactly today's behaviour.
+-- | A dynamic or OTP one-way booking in a city with enableOneWayStopEdits goes through the stop-change flow;
+-- every other booking keeps exactly today's behaviour.
 withOneWayStopChange :: Id Person.Person -> Id Merchant -> Id SRB.Booking -> OneWayStopChange -> Flow StopChangeResp -> Flow StopChangeResp
 withOneWayStopChange personId merchantId bookingId change currentFlow = do
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingNotFound bookingId.getId)
-  case booking.bookingDetails of
-    SRB.DriverOfferDetails details | booking.tripCategory == Just (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) -> do
+  let mbStopsAndDrop = case booking.bookingDetails of
+        SRB.DriverOfferDetails details | booking.tripCategory == Just (DTC.OneWay DTC.OneWayOnDemandDynamicOffer) -> Just (details.stops, details.toLocation)
+        SRB.OneWaySpecialZoneDetails details | booking.tripCategory == Just (DTC.OneWay DTC.OneWayRideOtp) -> Just (details.stops, details.toLocation)
+        _ -> Nothing
+  case mbStopsAndDrop of
+    Just (currentStops, dropLocation) -> do
       riderConfig <-
         getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
           >>= fromMaybeM (RiderConfigDoesNotExist booking.merchantOperatingCityId.getId)
       if fromMaybe False riderConfig.enableOneWayStopEdits
-        then requestOneWayStopChange personId merchantId booking details (fromMaybe 2 riderConfig.maxStopsOnOneWayRide) (fromMaybe 10 riderConfig.minDistanceBetweenStops) change
+        then requestOneWayStopChange personId merchantId booking currentStops dropLocation (fromMaybe 2 riderConfig.maxStopsOnOneWayRide) (fromMaybe 10 riderConfig.minDistanceBetweenStops) change
         else currentFlow
-    _ -> currentFlow
+    Nothing -> currentFlow
 
 -- | Prices a stop change on a one-way ride through the edit-destination flow: the BPP answers with the new fare
 -- (SOFT_UPDATE), the rider confirms it, then the driver accepts or rejects. The request carries only the stops
 -- still to be reached; stops the driver already reached stay as they are.
-requestOneWayStopChange :: Id Person.Person -> Id Merchant -> SRB.Booking -> SRB.OneWayBookingDetails -> Int -> Meters -> OneWayStopChange -> Flow StopChangeResp
-requestOneWayStopChange personId merchantId booking details maxStops minDistanceBetweenStops change = do
+requestOneWayStopChange :: Id Person.Person -> Id Merchant -> SRB.Booking -> [Location] -> Location -> Int -> Meters -> OneWayStopChange -> Flow StopChangeResp
+requestOneWayStopChange personId merchantId booking currentStops dropLocation maxStops minDistanceBetweenStops change = do
   unless (booking.riderId == personId) $ throwError (InvalidRequest "Booking does not belong to this rider")
   merchant <- CQMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   isValueAddNP <- CQVAN.isValueAddNP booking.providerId
@@ -749,7 +753,7 @@ requestOneWayStopChange personId merchantId booking details maxStops minDistance
   unless (ride.status `elem` [SRide.NEW, SRide.INPROGRESS]) $
     throwError (RideInvalidStatus "Stops can be changed only before the ride ends")
   reachedStopIds <- map (.stopId) <$> QSI.findAllByRideIdFromKVAndDB ride.id
-  let (reachedStops, pendingStops) = List.partition (\stop -> stop.id `elem` reachedStopIds) details.stops
+  let (reachedStops, pendingStops) = List.partition (\stop -> stop.id `elem` reachedStopIds) currentStops
   (requestedStops, newLocations) <- case change of
     AddOneWayStop stopReq -> do
       location <- buildCheckedStop merchant stopReq
@@ -786,7 +790,7 @@ requestOneWayStopChange personId merchantId booking details maxStops minDistance
   let lastPoint
         | ride.status == SRide.NEW = [booking.fromLocation]
         | otherwise = take 1 (reverse reachedStops)
-      tripPoints = lastPoint <> requestedStops <> [details.toLocation]
+      tripPoints = lastPoint <> requestedStops <> [dropLocation]
       newIds = map (.id) newLocations
   when (isNewPointTooClose minDistanceBetweenStops [(point.id `elem` newIds, LatLong point.lat point.lon) | point <- tripPoints]) $
     throwStopChangeError StopTooClose StopChange_Error_StopTooClose "This stop is too close to another point on your trip."
@@ -806,7 +810,7 @@ requestOneWayStopChange personId merchantId booking details maxStops minDistance
   QLM.create startLocMap
   stopLocMaps <- SLM.buildStopsLocationMapping finalStops bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just merchantId) (Just booking.merchantOperatingCityId)
   mapM_ QLM.create stopLocMaps
-  dropLocMap <- SLM.buildLocationMapping' details.toLocation.id bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just merchantId) (Just booking.merchantOperatingCityId) (length finalStops + 1)
+  dropLocMap <- SLM.buildLocationMapping' dropLocation.id bookingUpdateReq.id.getId DLM.BOOKING_UPDATE_REQUEST (Just merchantId) (Just booking.merchantOperatingCityId) (length finalStops + 1)
   QLM.create dropLocMap
   bppBookingId <- booking.bppBookingId & fromMaybeM (BookingFieldNotPresent "bppBookingId")
   becknUpdateReq <-
@@ -825,7 +829,7 @@ requestOneWayStopChange personId merchantId booking details maxStops minDistance
                 { bppRideId = Just ride.bppRideId,
                   origin = Nothing,
                   status = ACL.SOFT_UPDATE,
-                  destination = Just details.toLocation,
+                  destination = Just dropLocation,
                   stops = Just requestedStops
                 }
         }

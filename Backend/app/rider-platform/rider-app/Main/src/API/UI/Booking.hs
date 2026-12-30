@@ -89,7 +89,7 @@ type API =
              :> QueryParam "clientId" (Id DC.Client)
              :> ReqBody '[JSON] DBooking.DriverNo
              :> Post '[JSON] DBooking.FavouriteBookingListRes
-           -- Stops. Rentals: as before. Dynamic one-way rides with enableOneWayStopEdits: each call prices a stop
+           -- Stops. Rentals: as before. Dynamic and OTP one-way rides with enableOneWayStopEdits: each call prices a stop
            -- change and answers with a bookingUpdateRequestId for the edit-result screens.
            --   addStop     adds a stop after the stops still to reach, just before the drop.
            --   editStop    replaces the stop with the given locationId, or the NEXT stop still to reach when

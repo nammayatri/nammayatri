@@ -62,6 +62,7 @@ import Kernel.Utils.DatastoreLatencyCalculator
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Servant hiding (throwError)
 import qualified SharedLogic.Booking as SBooking
+import qualified SharedLogic.ClientFeatures as SClientFeatures
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTF
 import SharedLogic.Person (findPerson)
 import SharedLogic.Ride (validateRideLocation)
@@ -80,6 +81,7 @@ type API =
     :> "otpRide"
     :> TokenAuth
     :> Header "x-package" Text
+    :> Header "x-client-features" Text
     :> "start"
     :> ReqBody '[JSON] DRide.OTPRideReq
     :> Post '[JSON] RideCommon.DriverRideRes
@@ -270,10 +272,12 @@ startRide' (requestorId, merchantId, merchantOpCityId) rideId noShowBookingIds S
   shandle <- withTimeAPI "startRide" "buildStartRideHandle" $ RideStart.buildStartRideHandle merchantId merchantOpCityId (Just rideId)
   withTimeAPI "startRide" "driverStartRide" $ RideStart.driverStartRide shandle rideId driverReq
 
-otpRideCreateAndStart :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> DRide.OTPRideReq -> FlowHandler RideCommon.DriverRideRes
-otpRideCreateAndStart (requestorId, merchantId, merchantOpCityId) clientId DRide.OTPRideReq {..} = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ do
+otpRideCreateAndStart :: (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) -> Maybe Text -> Maybe Text -> DRide.OTPRideReq -> FlowHandler RideCommon.DriverRideRes
+otpRideCreateAndStart (requestorId, merchantId, merchantOpCityId) clientId mbClientFeatures DRide.OTPRideReq {..} = withFlowHandlerAPI . ActorInfo.withPersonIdActorInfo requestorId $ do
   validateRideLocation point
   requestor <- findPerson requestorId
+  -- An OTP ride has no quote to accept, so this is where the app's features are saved before a stop change checks them.
+  SClientFeatures.saveClientFeatures requestor mbClientFeatures
   now <- getCurrentTime
   driverInfo <- QDI.findById (cast requestor.id) >>= fromMaybeM (PersonNotFound requestor.id.getId)
   -- No `subscribed` gate here on purpose: it is a postpaid-only dues flag, and both
