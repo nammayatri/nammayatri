@@ -17,7 +17,7 @@ import qualified Domain.Types.BookingStatus
 import qualified Domain.Types.Merchant
 import qualified "this" Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortOn)
+import EulerHS.Prelude
 import qualified EulerHS.Prelude
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
@@ -28,11 +28,15 @@ import qualified Tools.ActorInfo
 import Tools.Auth
 import Tools.Auth.DashboardUserAuth
 
-type API = "booking" :> (PostBookingStatus :<|> GetBookingBooking :<|> GetBookingSearch :<|> GetBookingList :<|> GetBookingAgentL1List :<|> GetBookingAgentL2List)
+type API = "booking" :> (PostBookingStatus :<|> GetBookingBooking :<|> PostBookingShareInvoice :<|> GetBookingInvoice :<|> GetBookingSearch :<|> GetBookingList :<|> GetBookingAgentL1List :<|> GetBookingAgentL2List)
 
 type PostBookingStatus = DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/BOOKING/POST_BOOKING_STATUS" :> API.Types.Dashboard.RideBooking.Booking.PostBookingStatus
 
 type GetBookingBooking = API.Types.Dashboard.RideBooking.Booking.GetBookingBooking
+
+type PostBookingShareInvoice = DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/BOOKING/POST_BOOKING_SHARE_INVOICE" :> API.Types.Dashboard.RideBooking.Booking.PostBookingShareInvoice
+
+type GetBookingInvoice = API.Types.Dashboard.RideBooking.Booking.GetBookingInvoice
 
 type GetBookingSearch = DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/BOOKING/GET_BOOKING_SEARCH" :> API.Types.Dashboard.RideBooking.Booking.GetBookingSearch
 
@@ -43,7 +47,7 @@ type GetBookingAgentL1List = DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/
 type GetBookingAgentL2List = DashboardUserAuth 'APP_BACKEND "RIDER_RIDE_BOOKING/BOOKING/GET_BOOKING_AGENT_L2_LIST" :> API.Types.Dashboard.RideBooking.Booking.GetBookingAgentL2List
 
 handler :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Environment.FlowServer API
-handler merchantId city = postBookingStatus merchantId city :<|> getBookingBooking merchantId city :<|> getBookingSearch merchantId city :<|> getBookingList merchantId city :<|> getBookingAgentL1List merchantId city :<|> getBookingAgentL2List merchantId city
+handler merchantId city = postBookingStatus merchantId city :<|> getBookingBooking merchantId city :<|> postBookingShareInvoice merchantId city :<|> getBookingInvoice merchantId city :<|> getBookingSearch merchantId city :<|> getBookingList merchantId city :<|> getBookingAgentL1List merchantId city :<|> getBookingAgentL2List merchantId city
 
 postBookingStatus :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Booking.Booking -> Kernel.Types.Id.Id Domain.Types.Person.Person -> Environment.FlowHandler Domain.Types.Booking.API.BookingAPIEntity
 postBookingStatus merchantShortId opCity dashboardUser rideBookingId customerId =
@@ -56,6 +60,18 @@ postBookingStatus merchantShortId opCity dashboardUser rideBookingId customerId 
 
 getBookingBooking :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Prelude.Text -> Environment.FlowHandler Domain.Types.Booking.API.BookingAPIEntity
 getBookingBooking merchantShortId opCity searchValue = withDashboardFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.Dashboard.RideBooking.Booking.getBookingBooking merchantShortId opCity searchValue
+
+postBookingShareInvoice :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Types.Id.Id Domain.Types.Booking.Booking -> Environment.FlowHandler API.Types.Dashboard.RideBooking.Booking.ShareInvoiceResp
+postBookingShareInvoice merchantShortId opCity dashboardUser rideBookingId =
+  withDashboardFlowHandlerAPI $
+    ( do
+        Tools.Auth.DashboardUserAuth.enforceMerchantCityAccessForUser dashboardUser merchantShortId opCity
+        Tools.Auth.DashboardUserAuth.auditDashboardAction Tools.Auth.DashboardUserAuth.APP_BACKEND "RIDER_RIDE_BOOKING/BOOKING/POST_BOOKING_SHARE_INVOICE" dashboardUser (Kernel.Prelude.Nothing :: Kernel.Prelude.Maybe ())
+        Tools.ActorInfo.withDashboardUserActorInfo dashboardUser $ Domain.Action.Dashboard.RideBooking.Booking.postBookingShareInvoice merchantShortId opCity rideBookingId
+    )
+
+getBookingInvoice :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> Kernel.Prelude.Text -> Environment.FlowHandler Domain.Types.Booking.API.BookingAPIEntity
+getBookingInvoice merchantShortId opCity code = withDashboardFlowHandlerAPI $ Tools.ActorInfo.withRequestIdActorInfo $ Domain.Action.Dashboard.RideBooking.Booking.getBookingInvoice merchantShortId opCity code
 
 getBookingSearch :: Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant -> Kernel.Types.Beckn.Context.City -> DashboardUser -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe API.Types.Dashboard.RideBooking.Booking.BookingSearchType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.FlowHandler Domain.Types.Booking.API.BookingAPIEntity
 getBookingSearch merchantShortId opCity dashboardUser searchValue searchType mobileCountryCode =

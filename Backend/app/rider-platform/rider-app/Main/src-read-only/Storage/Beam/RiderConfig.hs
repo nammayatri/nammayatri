@@ -136,6 +136,8 @@ data RiderConfigT f = RiderConfigT
     intercitySearchLocations :: B.C f (Kernel.Prelude.Maybe [Domain.Types.RentalsIntercityCache.IntercitySearchLocation]),
     invoiceEmailEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     invoiceLogoUrl :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    invoiceShareMaxAttempts :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
+    invoiceShareValidityDays :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Int),
     isAvoidToll :: B.C f Kernel.Prelude.Bool,
     isDeviceIdCheckDisabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     isFirstReferredRideEnabled :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),

@@ -2,6 +2,8 @@ module Domain.Action.Dashboard.RideBooking.Booking
   ( postBookingStatus,
     getBookingList,
     getBookingBooking,
+    postBookingShareInvoice,
+    getBookingInvoice,
     getBookingSearch,
     getBookingAgentL1List,
     getBookingAgentL2List,
@@ -24,6 +26,7 @@ import qualified Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import qualified SharedLogic.DisplayBookingId as DBI
+import qualified SharedLogic.InvoiceShare as InvoiceShare
 import SharedLogic.Merchant (findMerchantByShortId)
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Booking as SQB
@@ -55,6 +58,32 @@ getBookingBooking merchantShortId _opCity searchValue = do
   m <- findMerchantByShortId merchantShortId
   ride <- QRide.findRideByRideShortId (Kernel.Types.Id.ShortId searchValue) >>= fromMaybeM (BookingNotFound searchValue)
   booking <- SQB.findById ride.bookingId >>= fromMaybeM (BookingNotFound searchValue)
+  Domain.Action.UI.Booking.bookingStatus booking.id (booking.riderId, m.id) Nothing
+
+postBookingShareInvoice ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Types.Id.Id Domain.Types.Booking.Booking ->
+  Environment.Flow DBT.ShareInvoiceResp
+postBookingShareInvoice merchantShortId _opCity bookingId = do
+  m <- findMerchantByShortId merchantShortId
+  booking <- SQB.findById bookingId >>= fromMaybeM (BookingNotFound bookingId.getId)
+  unless (booking.merchantId == m.id) $ throwError (BookingNotFound bookingId.getId)
+  settings <- InvoiceShare.getInvoiceShareSettings booking.merchantOperatingCityId
+  (shareCode, expiresAt) <- InvoiceShare.createInvoiceShareCode settings booking.id
+  pure DBT.ShareInvoiceResp {code = shareCode, expiresAt = expiresAt, validityDays = settings.validityDays}
+
+getBookingInvoice ::
+  Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Beckn.Context.City ->
+  Kernel.Prelude.Text ->
+  Environment.Flow Domain.Types.Booking.API.BookingAPIEntity
+getBookingInvoice merchantShortId _opCity shareCode = do
+  apiRateLimitOptions <- asks (.apiRateLimitOptions)
+  checkSlidingWindowLimitWithOptions ("invoice-share-" <> shareCode) apiRateLimitOptions
+  m <- findMerchantByShortId merchantShortId
+  bookingId <- InvoiceShare.findBookingIdByInvoiceShareCode shareCode >>= fromMaybeM (BookingNotFound shareCode)
+  booking <- SQB.findById bookingId >>= fromMaybeM (BookingNotFound shareCode)
   Domain.Action.UI.Booking.bookingStatus booking.id (booking.riderId, m.id) Nothing
 
 getBookingSearch ::

@@ -26,6 +26,10 @@ data BookingSearchType
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
+data ShareInvoiceResp = ShareInvoiceResp {code :: Kernel.Prelude.Text, expiresAt :: Kernel.Prelude.UTCTime, validityDays :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 type PostBookingStatus =
   "ridebooking" :> Capture "rideBookingId" (Kernel.Types.Id.Id Domain.Types.Booking.Booking)
     :> Capture
@@ -34,6 +38,10 @@ type PostBookingStatus =
     :> Post '[JSON] Domain.Types.Booking.API.BookingAPIEntity
 
 type GetBookingBooking = Capture "searchValue" Kernel.Prelude.Text :> "booking" :> Get '[JSON] Domain.Types.Booking.API.BookingAPIEntity
+
+type PostBookingShareInvoice = Capture "rideBookingId" (Kernel.Types.Id.Id Domain.Types.Booking.Booking) :> "shareInvoice" :> Post '[JSON] ShareInvoiceResp
+
+type GetBookingInvoice = "invoice" :> Capture "code" Kernel.Prelude.Text :> Get '[JSON] Domain.Types.Booking.API.BookingAPIEntity
 
 type GetBookingSearch =
   "search" :> Capture "searchValue" Kernel.Prelude.Text :> QueryParam "searchType" BookingSearchType :> QueryParam "mobileCountryCode" Kernel.Prelude.Text
@@ -89,6 +97,8 @@ type GetBookingAgentL2List =
 data BookingUserActionType
   = POST_BOOKING_STATUS
   | GET_BOOKING_BOOKING
+  | POST_BOOKING_SHARE_INVOICE
+  | GET_BOOKING_INVOICE
   | GET_BOOKING_SEARCH
   | GET_BOOKING_LIST
   | GET_BOOKING_AGENT_L1_LIST

@@ -31,6 +31,24 @@ apis:
         searchValue: Text
       response:
         type: BookingAPIEntity
+  - POST: # ShareInvoiceAPI (booth agents and support: mint a time-limited invoice link code for a booking)
+      endpoint: /{rideBookingId}/shareInvoice
+      name: PostBookingShareInvoice
+      auth: ApiAuthV2
+      params:
+        rideBookingId: Id Booking
+      response:
+        type: ShareInvoiceResp
+      migrate:
+        capability: city-operations.booth_booking.execute
+  - GET: # InvoiceByCodeAPI (public invoice page: the share code is the only way in)
+      endpoint: /invoice/{code}
+      name: GetBookingInvoice
+      auth: NoAuth
+      params:
+        code: Text
+      response:
+        type: BookingAPIEntity
   - GET: # BookingSearchAPI (booth agents: search by display-id, phone, or pickup OTP)
       endpoint: /search/{searchValue}
       auth: ApiAuthV2
@@ -94,6 +112,10 @@ apis:
       response:
         type: BookingListRes
 types:
+  ShareInvoiceResp:
+    code: "!Text"
+    expiresAt: UTCTime
+    validityDays: Int
   BookingSearchType:
     - enum: "BOOKING_ID, PHONE, OTP"
     - derive: "HttpInstance"

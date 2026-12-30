@@ -1112,3 +1112,9 @@ ALTER TABLE atlas_app.rider_config ADD COLUMN favourite_bus_config json ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.rider_config ADD COLUMN enable_ac_upgrade boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.rider_config ADD COLUMN invoice_share_validity_days integer ;
+ALTER TABLE atlas_app.rider_config ADD COLUMN invoice_share_max_attempts integer ;

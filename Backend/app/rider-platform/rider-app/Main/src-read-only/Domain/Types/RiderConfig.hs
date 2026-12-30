@@ -139,6 +139,8 @@ data RiderConfig = RiderConfig
     intercitySearchLocations :: Kernel.Prelude.Maybe [Domain.Types.RentalsIntercityCache.IntercitySearchLocation],
     invoiceEmailEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     invoiceLogoUrl :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    invoiceShareMaxAttempts :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    invoiceShareValidityDays :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     isAvoidToll :: Kernel.Prelude.Bool,
     isDeviceIdCheckDisabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     isFirstReferredRideEnabled :: Kernel.Prelude.Bool,
