@@ -69,12 +69,12 @@ getDriverEshramStatus (mbDriverId, _merchantId, _merchantOperatingCityId) = do
   case mbScheme >>= (.uanNumber) of
     Just encryptedUan -> do
       uan <- decrypt encryptedUan
-      pure $ API.EShramStatusRes {status = API.REGISTERED, uan = Just uan, canRetry = False}
+      pure $ API.EShramStatusRes {status = API.REGISTERED, uan = Just uan, failureReason = Nothing, canRetry = False}
     Nothing -> do
       now <- getCurrentTime
       mbRegistration <- QEShramRegistration.findLatestByDriverId driverId
       let status = maybe API.NOT_STARTED (\registration -> castStatus $ registrationStatusAt now registration.createdAt registration.status) mbRegistration
-      pure $ API.EShramStatusRes {status = status, uan = Nothing, canRetry = True}
+      pure $ API.EShramStatusRes {status = status, uan = Nothing, failureReason = mbRegistration >>= (.failureReason), canRetry = True}
   where
     -- With no UAN on the driver, a registered attempt means ops removed the UAN: the driver starts again.
     castStatus :: DER.RegistrationStatus -> API.EShramUanStatus

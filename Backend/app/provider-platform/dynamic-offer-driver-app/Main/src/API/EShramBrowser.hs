@@ -1,4 +1,4 @@
--- | The eShram pages, opened by the driver's browser. They are kept out of the app's OpenAPI spec.
+-- | The eShram routes, opened by the driver's browser. They are kept out of the app's OpenAPI spec.
 module API.EShramBrowser
   ( API,
     handler,
@@ -17,6 +17,11 @@ import qualified Tools.ActorInfo as ActorInfo
 
 type Page = Headers '[Header "Cache-Control" Text, Header "Referrer-Policy" Text] ByteString
 
+-- 303, so that the browser follows it with a GET after a POST too.
+type RedirectToApp (method :: StdMethod) = Verb method 303 '[HTML] AppRedirect
+
+type AppRedirect = Headers '[Header "Location" Text, Header "Cache-Control" Text] NoContent
+
 -- The path of the callback is registered with eShram as our redirectUri.
 type API =
   ( "eshram"
@@ -29,26 +34,25 @@ type API =
              :> "eshram"
              :> ( QueryParam "state" Text
                     :> QueryParam "response_jwe" Text
-                    :> Get '[HTML] Page
+                    :> RedirectToApp 'GET
                     :<|> ReqBody '[FormUrlEncoded] [(Text, Text)]
-                    :> Post '[HTML] Page
+                    :> RedirectToApp 'POST
                 )
          )
 
 handler :: FlowServer API
 handler = launch :<|> (callbackGet :<|> callbackPost)
 
+-- The url carries a one-time token, so the page is not cached and eShram sees only our origin.
 launch :: Text -> FlowHandler Page
-launch = servePage . Domain.launchPage
-
-callbackGet :: Maybe Text -> Maybe Text -> FlowHandler Page
-callbackGet mbState mbResponseJwe = servePage $ Domain.resultPage mbState mbResponseJwe
-
-callbackPost :: [(Text, Text)] -> FlowHandler Page
-callbackPost form = servePage $ Domain.resultPage (lookup "state" form) (lookup "response_jwe" form)
-
--- The urls carry one-time values, so the pages are not cached and other sites see only our origin.
-servePage :: Flow Text -> FlowHandler Page
-servePage mkPage =
+launch token =
   withFlowHandlerAPI . ActorInfo.withRequestIdActorInfo $
-    addHeader "no-store" . addHeader "strict-origin" . TE.encodeUtf8 <$> mkPage
+    addHeader "no-store" . addHeader "strict-origin" . TE.encodeUtf8 <$> Domain.launchPage token
+
+callbackGet :: Maybe Text -> Maybe Text -> FlowHandler AppRedirect
+callbackGet mbState mbResponseJwe =
+  withFlowHandlerAPI . ActorInfo.withRequestIdActorInfo $
+    (\appUrl -> addHeader appUrl $ addHeader "no-store" NoContent) <$> Domain.saveCallbackResult mbState mbResponseJwe
+
+callbackPost :: [(Text, Text)] -> FlowHandler AppRedirect
+callbackPost form = callbackGet (lookup "state" form) (lookup "response_jwe" form)

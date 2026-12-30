@@ -397,20 +397,13 @@ data PushWord = OfferAdjective
 data FareSplitText = SplitTitle | SplitSubtitle | FromCustomer | FromBooth
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
--- | The text of the web pages a driver sees around eShram's site: the one that opens it, and the result.
+-- | The text of the web page that takes a driver to eShram's site.
 data EShramPageText
   = OpeningTitle
   | OpeningBody
   | ContinueToEShram
-  | UanReadyTitle
-  | UanReadyBody
-  | UanNotCreatedTitle
-  | UanNotCreatedBody
-  | UanOfAnotherDriverBody
   | LaunchLinkExpiredTitle
   | LaunchLinkExpiredBody
-  | PageErrorTitle
-  | PageErrorBody
   | BackToApp
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
@@ -420,15 +413,8 @@ eshramPageEnglishText = \case
   OpeningTitle -> "Opening eShram"
   OpeningBody -> "Please wait. We are taking you to the eShram website."
   ContinueToEShram -> "Continue to eShram"
-  UanReadyTitle -> "Your UAN is ready"
-  UanReadyBody -> "Your eShram UAN is saved. You can see it in the app."
-  UanNotCreatedTitle -> "UAN not created"
-  UanNotCreatedBody -> "eShram could not complete your registration. Go back to the app and try again."
-  UanOfAnotherDriverBody -> "This UAN is already linked to another driver account. Contact support for help."
   LaunchLinkExpiredTitle -> "This link has expired"
   LaunchLinkExpiredBody -> "Go back to the app and start again."
-  PageErrorTitle -> "Something went wrong"
-  PageErrorBody -> "Go back to the app to check your UAN status, or start again."
   BackToApp -> "Open app"
 
 -- | The reason shown when a vehicle registration fails a rule.

@@ -3,7 +3,7 @@
 -- verified. Never log the token, the state, the encrypted payloads or the UAN.
 module Domain.Action.UI.EShramBrowser
   ( launchPage,
-    resultPage,
+    saveCallbackResult,
   )
 where
 
@@ -40,9 +40,10 @@ import qualified Tools.SocialSecurity as TSocialSecurity
 launchPage :: Text -> Flow Text
 launchPage launchToken = do
   mbRegistration <- QEShramRegistration.findByLaunchToken launchToken
-  orErrorPage "eshram:launchPage" mbRegistration $
+  -- The driver is looking at a browser, so an error is shown as a page. 'withTryCatch' logs it.
+  either (const $ linkExpiredPage mbRegistration) pure <=< withTryCatch "eshram:launchPage" $
     case mbRegistration of
-      Nothing -> renderMessage Nothing LaunchLinkExpiredTitle LaunchLinkExpiredBody
+      Nothing -> linkExpiredPage Nothing
       Just registration -> do
         mbResp <- SGovtScheme.withLockedDriver registration.driverId $ \driver -> do
           latest <- findLatestVersion registration
@@ -68,7 +69,7 @@ launchPage launchToken = do
               pure $ Just resp
             else pure Nothing
         case mbResp of
-          Nothing -> renderMessage mbRegistration LaunchLinkExpiredTitle LaunchLinkExpiredBody
+          Nothing -> linkExpiredPage mbRegistration
           Just resp -> do
             getText <- mkTextReader mbRegistration
             title <- getText OpeningTitle
@@ -106,30 +107,28 @@ mkWorkerProfile driver = do
         districtLgdCode = Nothing
       }
 
--- | Saves the result eShram sends back through the driver's browser, and shows it.
-resultPage :: Maybe Text -> Maybe Text -> Flow Text
-resultPage mbStateId mbResponseJwe = do
-  mbRegistration <- maybe (pure Nothing) QEShramRegistration.findByStateId mbStateId
-  orErrorPage "eshram:resultPage" mbRegistration $ do
-    registration <- mbRegistration & fromMaybeM (InvalidRequest "No eShram registration for this state")
+-- | Saves the result eShram sends back through the driver's browser, and gives the app link to go to.
+-- The app shows how it went, from the status API. So a result we can't accept goes to the app too: the
+-- error is logged, and the registration keeps its status.
+saveCallbackResult :: Maybe Text -> Maybe Text -> Flow Text
+saveCallbackResult mbStateId mbResponseJwe = do
+  stateId <- mbStateId & fromMaybeM (InvalidRequest "state is missing")
+  registration <- QEShramRegistration.findByStateId stateId >>= fromMaybeM (InvalidRequest "No eShram registration for this state")
+  void . withTryCatch "eshram:saveCallbackResult" $ do
     responseJwe <- mbResponseJwe & fromMaybeM (InvalidRequest "eShram sent no response_jwe")
     cfg <- TSocialSecurity.getEShramConfig registration.merchantOperatingCityId
     result <- TSocialSecurity.verifyEShramResult cfg responseJwe
     unless (result.sessionId == getId registration.id) $ throwError (InvalidRequest "eShram's result is for another registration")
-    outcome <- SGovtScheme.withLockedDriver registration.driverId $ \driver -> do
+    SGovtScheme.withLockedDriver registration.driverId $ \driver -> do
       latest <- findLatestVersion registration
       saveResult driver latest result
-    logInfo $ "eShram registration " <> getId registration.id <> " finished: " <> show outcome
-    case outcome of
-      Right () -> renderMessage mbRegistration UanReadyTitle UanReadyBody
-      Left DER.FAILED_AT_ESHRAM -> renderMessage mbRegistration UanNotCreatedTitle UanNotCreatedBody
-      Left DER.UAN_LINKED_TO_ANOTHER_DRIVER -> renderMessage mbRegistration UanNotCreatedTitle UanOfAnotherDriverBody
+  TSocialSecurity.getAppReturnUrl registration.merchantOperatingCityId
 
 -- | Called inside the driver's lock. The browser can send the same result again, so a registration
 -- that has its UAN stays as it is.
-saveResult :: DP.Person -> DER.EShramRegistration -> SocialSecurity.WorkerRegistrationResult -> Flow (Either DER.RegistrationFailureReason ())
+saveResult :: DP.Person -> DER.EShramRegistration -> SocialSecurity.WorkerRegistrationResult -> Flow ()
 saveResult driver registration result
-  | registration.status == DER.REGISTERED = pure $ Right ()
+  | registration.status == DER.REGISTERED = pure ()
   | otherwise = case result.status of
     SocialSecurity.RegistrationFailed -> failWith DER.FAILED_AT_ESHRAM
     SocialSecurity.RegistrationSuccess -> do
@@ -147,27 +146,19 @@ saveResult driver registration result
           encryptedUan <- encrypt uan
           QDriverGovtScheme.updateByPrimaryKey eshramScheme {DGS.uanNumber = Just encryptedUan}
           QEShramRegistration.updateResult DER.REGISTERED Nothing registration.id
-          pure $ Right ()
   where
-    failWith reason = do
-      QEShramRegistration.updateResult DER.FAILED (Just reason) registration.id
-      pure $ Left reason
+    failWith reason = QEShramRegistration.updateResult DER.FAILED (Just reason) registration.id
 
 findLatestVersion :: DER.EShramRegistration -> Flow DER.EShramRegistration
 findLatestVersion registration =
   QEShramRegistration.findByPrimaryKey registration.id >>= fromMaybeM (InternalError $ "eShram registration not found: " <> getId registration.id)
 
--- | The driver is looking at a browser, so an error is shown as a page. 'withTryCatch' logs it.
-orErrorPage :: Text -> Maybe DER.EShramRegistration -> Flow Text -> Flow Text
-orErrorPage name mbRegistration action =
-  withTryCatch name action >>= either (const $ renderMessage mbRegistration PageErrorTitle PageErrorBody) pure
-
--- | A page with a button that opens the app, when we know which app the driver came from.
-renderMessage :: Maybe DER.EShramRegistration -> EShramPageText -> EShramPageText -> Flow Text
-renderMessage mbRegistration titleKey bodyKey = do
+-- | Shown in place of the launch page when it can't send the driver to eShram.
+linkExpiredPage :: Maybe DER.EShramRegistration -> Flow Text
+linkExpiredPage mbRegistration = do
   getText <- mkTextReader mbRegistration
-  title <- getText titleKey
-  body <- getText bodyKey
+  title <- getText LaunchLinkExpiredTitle
+  body <- getText LaunchLinkExpiredBody
   buttonText <- getText BackToApp
   mbAppReturnUrl <- forM mbRegistration $ \registration ->
     withTryCatch "eshram:appReturnUrl" (TSocialSecurity.getAppReturnUrl registration.merchantOperatingCityId)

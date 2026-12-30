@@ -1,4 +1,4 @@
--- | The two web pages of a UAN registration, as HTML. Every value placed in them is escaped.
+-- | The web page that takes a driver to eShram, and what it shows when its link has expired. Every value placed in them is escaped.
 module SharedLogic.EShram.Page
   ( PageButton (..),
     formPostPage,

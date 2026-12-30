@@ -88,7 +88,7 @@ data EShramCfg = EShramCfg
   { eshram :: EShram.EShramConfig,
     -- | Public address of this backend, which the launch link is built on.
     launchBaseUrl :: Text,
-    -- | App link that brings the driver back from the result page.
+    -- | App link that brings the driver back once eShram is done.
     appReturnUrl :: Text
   }
   deriving (Generic, Show)

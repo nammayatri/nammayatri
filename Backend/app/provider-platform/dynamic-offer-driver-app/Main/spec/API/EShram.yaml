@@ -1,3 +1,6 @@
+imports:
+  RegistrationFailureReason: Domain.Types.EShramRegistration
+
 module: EShram
 
 types:
@@ -10,6 +13,7 @@ types:
   EShramStatusRes:
     status: EShramUanStatus
     uan: "Maybe !Text"
+    failureReason: Maybe RegistrationFailureReason # empty when the driver left eShram without a result
     canRetry: Bool
 
 apis:
