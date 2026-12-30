@@ -29,6 +29,8 @@ tests =
         countedDriverNet True [part TOLL 4 0.4, part PARKING 2 0.2, part CANCELLATION_FEE 5 1.2] @?= -11.87,
       testCase "a refund the platform bears leaves the driver's earnings alone" $
         sum (map driverAmount (legsOf False True [ride 18 2.52 1])) @?= 0,
+      testCase "the earnings saved at ride end come down by what the wallet loses" $
+        driverNetDeduction (legsOf True True [ride 18 2.52 1]) @?= 18.13,
       testCase "a refund counts only once it is settled" $
         map (isUnsettledRefund . entry "RideFareRefundVAT") [LE.PENDING, LE.VOIDED, LE.SETTLED] @?= [True, True, False],
       testCase "a pending leg of anything else is not a refund" $
