@@ -691,6 +691,9 @@ buildBooking merchant riderId searchRequest bppQuoteId quote fromLoc mbToLoc exo
           -- Both are filled in later, once a driver is assigned (eligibility roll / swap link).
           eligibleForBetterDriverSearch = Nothing,
           supersededByBookingId = Nothing,
+          -- a corporate shuttle seat's trip (SharedLogic.CorporateShuttle.Trips) sets these on the booking it builds
+          routeCode = Nothing,
+          slotTime = Nothing,
           betterDriverAbortRadiusMeters = Nothing,
           ..
         },
