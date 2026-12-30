@@ -615,7 +615,7 @@ rideAssignedReqHandler req = do
         | Trip.hasSharedRouteTrip booking.tripCategory && not (ride.status == DRide.UPCOMING && rideStatus == DRide.NEW) ->
           logInfo $ "seat " <> booking.id.getId <> " already has ride " <> ride.id.getId <> " (" <> show ride.status <> "), repeat of assignment ignored"
         | otherwise -> do
-          QERIDE.updateStatus ride.id rideStatus
+          updateAssignedRideStatus ride.id rideStatus
           QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
           -- A scheduled ride is assigned as UPCOMING, usually too early for the AC offer: it comes with the activation.
           mbAcUpgradeOffer <- acUpgradeOfferFor booking offeredAcUpgradeCharge
@@ -2112,6 +2112,17 @@ withSeatRideLock :: (MonadFlow m, CacheFlow m r) => DRB.Booking -> m a -> m a
 withSeatRideLock booking action
   | Trip.hasSharedRouteTrip booking.tripCategory = Redis.withWaitAndLockRedis (seatRideLockKey booking.id) 60 50000 action
   | otherwise = action
+
+-- | Gives an existing ride the status its assignment reports, except that a late "upcoming" one (delayed or re-sent) does
+-- not take an activated (NEW) ride back. The ride is read and written under its lock, so two assignments of a plain
+-- booking cannot cross between the read and the write.
+updateAssignedRideStatus :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DRide.Ride -> DRide.RideStatus -> m ()
+updateAssignedRideStatus rideId status =
+  Redis.withWaitAndLockRedis ("Ride:AssignedStatus:Lock:" <> rideId.getId) 60 50000 $ do
+    mbCurrentStatus <- fmap (.status) <$> QRide.findById rideId
+    if status == DRide.UPCOMING && mbCurrentStatus == Just DRide.NEW
+      then logInfo $ "ride " <> rideId.getId <> " is already activated, late upcoming assignment does not change its status"
+      else QERIDE.updateStatus rideId status
 
 -- | Under the seat's ride lock, runs the action once per step ("start", "complete") for a shared-route seat: a run's
 -- callback and the stop events can both reach the same seat. A step is marked done only when the action returned, so a

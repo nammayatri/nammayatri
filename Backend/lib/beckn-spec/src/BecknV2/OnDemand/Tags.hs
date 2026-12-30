@@ -578,6 +578,7 @@ data BecknTag
   | IS_ALREADY_FAVOURITE
   | FAVOURITE_COUNT
   | IS_SCHEDULED_RIDE_ACTIVATED -- scheduled ride activated at the BPP (UPCOMING -> NEW)
+  | IS_SCHEDULED_RIDE_UPCOMING -- scheduled ride assigned but still UPCOMING at the BPP
   | DRIVER_CALL_IDENTITY -- DRIVER_DETAILS: driver's per-person Twilio in-app call identity
   | -- Driver arrived info tags
     ARRIVAL_TIME
@@ -781,6 +782,7 @@ instance CompleteTag BecknTag where
     SAFETY_PLUS_CHARGES -> (Just "safety plus charges", Nothing)
     IS_SAFETY_PLUS -> (Just "is safety plus", Nothing)
     IS_SCHEDULED_RIDE_ACTIVATED -> (Just "is scheduled ride activated", Nothing)
+    IS_SCHEDULED_RIDE_UPCOMING -> (Just "is scheduled ride upcoming", Nothing)
     NO_CHARGES -> (Just "no conditional charges", Nothing)
     IS_INSURED -> (Just "is insured", Nothing)
     INSURED_AMOUNT -> (Just "insured amount", Nothing)
@@ -914,6 +916,7 @@ instance CompleteTag BecknTag where
     IS_ALREADY_FAVOURITE -> DRIVER_DETAILS
     FAVOURITE_COUNT -> DRIVER_DETAILS
     IS_SCHEDULED_RIDE_ACTIVATED -> DRIVER_DETAILS
+    IS_SCHEDULED_RIDE_UPCOMING -> DRIVER_DETAILS
     DRIVER_CALL_IDENTITY -> DRIVER_DETAILS
     -- Ride distance details tags
     CHARGEABLE_DISTANCE -> RIDE_DISTANCE_DETAILS

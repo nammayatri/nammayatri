@@ -230,8 +230,10 @@ listDriverRides ::
   Maybe Text ->
   Maybe Int ->
   Maybe Bool ->
+  -- | the read is the driver's own, so a due scheduled ride may be activated by it (never set for a dashboard read)
+  Bool ->
   Flow DriverRideListRes
-listDriverRides driverId mocId mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbFleetOwnerId mbNumOfDays mbFinanceData = do
+listDriverRides driverId mocId mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbFleetOwnerId mbNumOfDays mbFinanceData activateDueRides = do
   driverInfo <- runInReplica $ QDI.findById driverId >>= fromMaybeM (DriverNotFound driverId.getId)
   driverPerson <- runInReplica $ QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
   let driverLanguage = fromMaybe L.ENGLISH driverPerson.language
@@ -246,8 +248,11 @@ listDriverRides driverId mocId mbLimit mbOffset mbOnlyActive rideStatuses mbDay 
     (True, Just True) -> QRide.getActiveBookingAndRideByDriverId driverId
     (False, Just True) -> return []
     _ -> QRide.findAllByDriverId driverId mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDays timeDiffFromUtc
-  -- a scheduled ride whose activation time has passed is activated by this read when the scheduler's job did not run
-  rides' <- forM rides $ \(ride, booking) -> (,booking) <$> ScheduledRideAssignedOnUpdate.activateScheduledRideIfDue ride booking
+  -- a scheduled ride whose activation time has passed is activated by the driver's read when the scheduler's job did not run
+  rides' <-
+    if activateDueRides
+      then forM rides $ \(ride, booking) -> (,booking) <$> ScheduledRideAssignedOnUpdate.activateScheduledRideIfDue ride booking
+      else pure rides
 
   driverRideLis <- forM rides' $ buildDriverRideResItem (mbOnlyActive == Just True) driverPerson.clientFeatures driverId driverInfo driverLanguage mbEarningsLabels transporterConfig
   filteredRides <- case mbFleetOwnerId of

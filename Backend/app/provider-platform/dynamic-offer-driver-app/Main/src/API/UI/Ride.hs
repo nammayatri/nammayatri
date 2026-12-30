@@ -367,7 +367,7 @@ listDriverRides ::
   Maybe Int ->
   Maybe Bool ->
   FlowHandler DRide.DriverRideListRes
-listDriverRides (driverId, _, mocId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDay mbFinanceData = withFlowHandlerAPI $ DRide.listDriverRides driverId (Just mocId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay Nothing mbNumOfDay mbFinanceData
+listDriverRides (driverId, _, mocId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay mbNumOfDay mbFinanceData = withFlowHandlerAPI $ DRide.listDriverRides driverId (Just mocId) mbLimit mbOffset mbOnlyActive rideStatuses mbDay Nothing mbNumOfDay mbFinanceData True
 
 getDriverRideById ::
   (Id SP.Person, Id Merchant.Merchant, Id DMOC.MerchantOperatingCity) ->
