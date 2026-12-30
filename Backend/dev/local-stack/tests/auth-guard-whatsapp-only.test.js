@@ -34,6 +34,7 @@ const fake = http.createServer((req, res) => {
 });
 
 let failed = 0;
+let said = ''; // what the guard writes in its log
 const check = (name, ok, detail) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `  ${JSON.stringify(detail)}`}`);
   if (!ok) failed += 1;
@@ -74,8 +75,8 @@ async function call(method, url, body) {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  guard.stdout.on('data', () => {});
-  guard.stderr.on('data', () => {});
+  guard.stdout.on('data', (d) => { said += d; });
+  guard.stderr.on('data', (d) => { said += d; });
   await wait(1500);
 
   // What the apps ask before drawing the buttons.
@@ -175,6 +176,9 @@ async function call(method, url, body) {
   const statuses = [];
   for (let i = 0; i < 4; i += 1) statuses.push((await call('POST', `/v2/auth/otp/${cap.json.authId}/resend`)).status);
   check('the resend cap still applies to it: 200, 200, 200, then 429', JSON.stringify(statuses) === JSON.stringify([200, 200, 200, 429]), statuses);
+
+  // docs/logs.md: the exempt numbers too, in the line at the start and after it.
+  check('no whole number in the log', /2 number\(s\) EXEMPT/.test(said) && !/\d{8,}/.test(said), (said.match(/.*\d{8,}.*/g) || []).length);
 
   guard.kill();
   fake.close();

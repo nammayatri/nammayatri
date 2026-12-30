@@ -1151,6 +1151,6 @@ http.createServer((req, res) => {
   }
   if (SMS_BYPASS.size) {
     console.warn(`auth-guard  ${SMS_BYPASS.size} number(s) EXEMPT from SMS, ` +
-      `the private test code accepted for: ${[...SMS_BYPASS].join(', ')}`);
+      `the private test code accepted for: ${[...SMS_BYPASS].map(mask).join(', ')}`);
   }
 });
