@@ -16,7 +16,7 @@ module Storage.Queries.Vehicle.Internal where
 
 import Domain.Types.DriverInformation as DriverInfo
 import qualified Domain.Types.Vehicle as DV
-import Kernel.Beam.Functions (findAllWithKV)
+import Kernel.Beam.Functions (findAllWithKVInBatch)
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -28,6 +28,10 @@ getVehicles ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Log m) =>
   [DriverInfo.DriverInformation] ->
   m [DV.Vehicle]
-getVehicles driverInfo = findAllWithKV [Se.Is BeamV.driverId $ Se.In personKeys]
+getVehicles driverInfo =
+  if null driverInfo
+    then pure []
+    else findAllWithKVInBatch (clauseFor personKeys) BeamV.driverId personKeys clauseFor
   where
     personKeys = getId . DriverInfo.driverId <$> driverInfo
+    clauseFor idTexts = [Se.Is BeamV.driverId $ Se.In idTexts]

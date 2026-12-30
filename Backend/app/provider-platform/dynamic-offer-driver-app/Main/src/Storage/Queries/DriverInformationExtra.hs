@@ -716,8 +716,12 @@ updateOnlineDurationRefreshedAt (Id driverId) onlineDurationRefreshedAt = do
     ]
     [Se.Is BeamDI.driverId (Se.Eq driverId)]
 
+-- | Redis first: Postgres is read only for the drivers with no row in Redis. driverId is the primary key.
 findAllByDriverIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Text] -> m [DriverInformation]
-findAllByDriverIds driverIds = findAllWithKV [Se.Is BeamDI.driverId $ Se.In driverIds]
+findAllByDriverIds [] = pure []
+findAllByDriverIds driverIds = findAllWithKVInBatch (clauseFor driverIds) BeamDI.driverId driverIds clauseFor
+  where
+    clauseFor idTexts = [Se.Is BeamDI.driverId $ Se.In idTexts]
 
 countEnabledByDriverIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Text] -> m Int
 countEnabledByDriverIds driverIds = fromMaybe 0 <$> mbCountEnabledByDriverIds driverIds
