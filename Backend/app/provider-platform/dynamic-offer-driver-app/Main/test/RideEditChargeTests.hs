@@ -8,7 +8,8 @@ module RideEditChargeTests (tests) where
 import "time" Data.Time (UTCTime (..), fromGregorian)
 import "dynamic-offer-driver-app" Domain.Types.BookingUpdateRequest (BookingUpdateRequestChangeType (..))
 import "dynamic-offer-driver-app" Domain.Types.Common (ServiceTierType (..))
-import "dynamic-offer-driver-app" Domain.Types.RideEditChargeConfig
+-- The AC rule shares field names (enabled, slabs, maxCharge) with the config: hidden so updates here stay unambiguous.
+import "dynamic-offer-driver-app" Domain.Types.RideEditChargeConfig hiding (AcUpgradeChargeRule (..))
 import "mobility-core" Kernel.Types.Common (HighPrecMoney, Meters (..))
 import "mobility-core" Kernel.Types.Id (Id (..))
 import "dynamic-offer-driver-app" SharedLogic.RideEditCharge (computeRideEditCharge, rideEditChargeAfterEdit, rideEditChargeConfigErrors)
@@ -124,6 +125,7 @@ config =
           slab SHORTER 5000 Nothing 15
         ],
       maxCharge = Just 150,
+      acUpgradeCharge = Nothing,
       createdAt = epoch,
       updatedAt = epoch
     }

@@ -88,6 +88,7 @@ data RiderConfig = RiderConfig
     emailBusinessVerificationConfig :: Kernel.Prelude.Maybe Email.Types.EmailBusinessVerificationConfig,
     emailMagicLinkConfig :: Kernel.Prelude.Maybe Email.Types.EmailMagicLinkConfig,
     emailOtpConfig :: Kernel.Prelude.Maybe Email.Types.EmailOTPConfig,
+    enableAcUpgrade :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableAdjacentGeoHashPlaceNameLookup :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     enableAutoJourneyRefund :: Kernel.Prelude.Bool,
     enableBetterRoutePointSuggestion :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,

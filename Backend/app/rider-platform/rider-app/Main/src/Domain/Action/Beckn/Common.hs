@@ -29,6 +29,8 @@ import Control.Monad.Extra (mapMaybeM)
 import Data.Either.Extra (eitherToMaybe)
 import qualified Data.Geohash as Geohash
 import qualified Data.HashMap.Strict as HM
+import Data.List (sortOn)
+import Data.Ord (Down (..))
 import qualified Data.Text as Text
 import Data.Time hiding (getCurrentTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
@@ -119,6 +121,7 @@ import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.SafetySettings as QSafetySettings
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
+import qualified SharedLogic.AcUpgradeLock as AcUpgradeLock
 import qualified SharedLogic.BehaviourManagement.CustomerCancellationRate as CCR
 import SharedLogic.Booking
 import qualified SharedLogic.CallBPP as CallBPP
@@ -218,6 +221,8 @@ data BookingDetails = BookingDetails
     isTierUpgrade :: Bool,
     assignedServiceTierName :: Maybe Text,
     betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | The fee the provider says this driver can turn the AC on for (AC_UPGRADE_DETAILS); Nothing when it can't.
+    offeredAcUpgradeCharge :: Maybe HighPrecMoney,
     -- | Driver's per-person Twilio call identity (DRIVER_CALL_IDENTITY tag); Nothing for older BPPs.
     driverCallIdentity :: Maybe Text
   }
@@ -414,6 +419,8 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
       allowedEditPickupLocationAttempts = Just $ maybe 0 (.numOfAllowedEditPickupLocationAttemptsThreshold) mbMerchant
       onlinePayment = SPayment.isOnlinePayment mbMerchant booking
   mfuPattern <- fromMaybeM (MerchantDoesNotExist ("BuildRide merchant:" <> booking.merchantId.getId)) (fmap DMerchant.mediaFileUrlPattern mbMerchant)
+  -- The rider sees the AC offer only where the city allows AC upgrades.
+  acUpgradeOffer <- acUpgradeOfferFor booking offeredAcUpgradeCharge
   let fileUrl =
         ( mfuPattern
             & Text.replace "<DOMAIN>" "driver/photo"
@@ -505,6 +512,8 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         sosId = Nothing,
         isTierUpgrade = Just isTierUpgrade,
         assignedServiceTierName = assignedServiceTierName,
+        acUpgradeOffer,
+        acUpgradeCharge = Nothing,
         rideTags = Nothing,
         -- Collect-payment snapshot: set only by RIDE_FARE_UPDATED during the ride.
         collectedFare = Nothing,
@@ -513,6 +522,14 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         collectedFareDiscount = Nothing,
         ..
       }
+
+-- | The AC offer the rider sees: the provider's, only where the city allows AC upgrades.
+acUpgradeOfferFor :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DRB.Booking -> Maybe HighPrecMoney -> m (Maybe HighPrecMoney)
+acUpgradeOfferFor booking = \case
+  Nothing -> pure Nothing
+  Just charge -> do
+    mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+    pure $ if (mbRiderConfig >>= (.enableAcUpgrade)) == Just True then Just charge else Nothing
 
 rideAssignedReqHandler ::
   ( HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
@@ -573,7 +590,8 @@ rideAssignedReqHandler req = do
   -- then activated): a seat's ride is looked up and made under a lock of the seat's own, so the second
   -- finds the first's ride and updates it instead of making another. A plain booking is handled as it always was.
   withSeatRideLock booking $ do
-    mbRide <- timeOneShotStep req.bookingPrePersisted "rideAssigned.findExistingRide" $ listToMaybe . filter ((== bppRideId) . (.bppRideId)) <$> QRide.findAllByRBId booking.id
+    bookingRides <- timeOneShotStep req.bookingPrePersisted "rideAssigned.findExistingRide" $ QRide.findAllByRBId booking.id
+    let mbRide = find ((== bppRideId) . (.bppRideId)) bookingRides
     -- the seat may have ended while this waited for the lock (Trips.cancelUnservedSeats): it is not brought back
     seatEnded <- if Trip.hasSharedRouteTrip booking.tripCategory then maybe False ((`elem` DRB.terminalBookingStatus) . (.status)) <$> QRB.findById booking.id else pure False
     case mbRide of
@@ -586,6 +604,14 @@ rideAssignedReqHandler req = do
         | otherwise -> do
           QERIDE.updateStatus ride.id rideStatus
           QERIDE.updateIsSafetyPlus ride.id req.isSafetyPlus
+          -- A scheduled ride is assigned as UPCOMING, usually too early for the AC offer: it comes with the activation.
+          mbAcUpgradeOffer <- acUpgradeOfferFor booking offeredAcUpgradeCharge
+          whenJust mbAcUpgradeOffer $ \offer ->
+            -- Only an offer: failing to save it must not fail the assignment.
+            void . withTryCatch "rideAssigned:saveAcUpgradeOffer" . AcUpgradeLock.withAcUpgradeLock booking.id $ do
+              rideNow <- QRide.findById ride.id
+              -- A ride that already has the AC fee isn't offered it again.
+              when (maybe False (isNothing . (.acUpgradeCharge)) rideNow) $ QRide.updateAcUpgradeById (Just offer) Nothing ride.id
           -- a real driver is assigned: close any silent reallocation window for this rider
           SilentRealloc.clearSilentReallocation booking.riderId
           unless isInitiatedByCronJob $ do
@@ -593,7 +619,14 @@ rideAssignedReqHandler req = do
             when req.isDriverBirthDay $
               Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
           withLongRetry $ CallBPP.callTrack booking ride
-      Nothing -> assignRideUpdate (req & field' @"booking" .~ booking) mbMerchant rideStatus now
+      Nothing -> do
+        -- A fleet owner's reassignment comes as a new ride, with no reallocation callback: an AC fee the last driver
+        -- agreed to goes with them, as it does on the provider side.
+        let ridesWithAcFee = filter (isJust . (.acUpgradeCharge)) bookingRides
+        bookingForRide <- case sortOn (Down . (.createdAt)) ridesWithAcFee of
+          (lastRide : _) | booking.isAirConditioned == Just True -> AcUpgradeLock.dropAcUpgradeOnReallocation booking lastRide
+          _ -> pure booking
+        assignRideUpdate (req & field' @"booking" .~ bookingForRide) mbMerchant rideStatus now
   where
     notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
       rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing

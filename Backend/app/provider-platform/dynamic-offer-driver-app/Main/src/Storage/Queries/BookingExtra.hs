@@ -295,6 +295,25 @@ updateSpecialZoneOtpCode bookingId specialZoneOtpCode = do
     [Se.Set BeamB.specialZoneOtpCode $ Just specialZoneOtpCode, Se.Set BeamB.updatedAt now]
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
+-- | An accepted AC upgrade (or one dropped on reallocation): the AC flag, the fare parameters carrying the fee
+-- and the fare.
+updateAcUpgradeFare ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id Booking ->
+  Maybe Bool ->
+  Id DFP.FareParameters ->
+  HighPrecMoney ->
+  m ()
+updateAcUpgradeFare bookingId isAirConditioned fareParamsId newEstimatedFare = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.isAirConditioned isAirConditioned,
+      Se.Set BeamB.fareParametersId (getId fareParamsId),
+      Se.Set BeamB.estimatedFare newEstimatedFare,
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
 updateNumberOfLuggagesAndFare ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Id Booking ->

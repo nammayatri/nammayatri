@@ -497,6 +497,7 @@ getBaseFare searchTry searchReq farePolicy vehicleAge tripQuoteDetail transporte
           addOnCharges = addOnCharges,
           negotiatedFareDelta = Nothing,
           rideEditCharge = Nothing,
+          acUpgradeCharge = Nothing,
           shouldApplyBusinessDiscount = searchTry.billingCategory == SLT.BUSINESS,
           shouldApplyPersonalDiscount = searchTry.billingCategory == SLT.PERSONAL,
           noOfStops = length searchReq.stops,

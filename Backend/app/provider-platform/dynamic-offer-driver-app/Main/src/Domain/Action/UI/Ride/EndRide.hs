@@ -1318,6 +1318,8 @@ recalculateFareForDistance mode useEstimatedDuration ServiceHandle {..} booking 
               negotiatedFareDelta = booking.fareParams.negotiatedFareDelta,
               -- An accepted edit's charge, fixed when the driver accepted it.
               rideEditCharge = booking.fareParams.rideEditCharge,
+              -- The AC upgrade fee, fixed when the driver accepted it; not billed for a ride that ended at pickup.
+              acUpgradeCharge = if endedAtPickup then Nothing else booking.fareParams.acUpgradeCharge,
               estimatedCongestionCharge = endRideCongestionCharge,
               isScheduled = booking.isScheduled,
               customerCancellationDues = booking.fareParams.customerCancellationDues,
