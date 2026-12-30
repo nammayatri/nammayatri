@@ -13,11 +13,11 @@
 -}
 
 module SharedLogic.FavouriteBusCardCompute
-  ( computeCardState,
-    computeCardStateCached,
+  ( computeCardStateCached,
     RouteInputs (..),
-    routeInputs,
+    fetchRouteInputs,
     computeCardStateFrom,
+    scheduledCandidates,
     buildCardAttributes,
     defaultLiveEtaThresholdSecs,
     defaultScheduleEtaThresholdSecs,
@@ -54,11 +54,6 @@ defaultLiveEtaThresholdSecs = 5400
 defaultScheduleEtaThresholdSecs :: Int
 defaultScheduleEtaThresholdSecs = 18000
 
-computeCardStateCached :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> Text -> Text -> m CardState
-computeCardStateCached integratedBPPConfig riderConfig routeCode stopCode =
-  IM.withInMemCache ["FavouriteBusCard", integratedBPPConfig.id.getId, routeCode, stopCode] 20 $
-    computeCardState integratedBPPConfig riderConfig routeCode stopCode
-
 buildCardAttributes :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> Text -> Text -> m CardAttributes
 buildCardAttributes integratedBPPConfig routeCode stopCode = do
   mbRoute <- OTPRest.getRouteByRouteId integratedBPPConfig routeCode
@@ -70,44 +65,55 @@ buildCardAttributes integratedBPPConfig routeCode stopCode = do
     stationName :: DStation.Station -> Text
     stationName st = st.name
 
-computeCardState :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> Text -> Text -> m CardState
-computeCardState integratedBPPConfig riderConfig routeCode stopCode = do
-  CQMMB.RouteWithBuses {CQMMB.buses = liveBuses} <- CQMMB.getRoutesBuses routeCode integratedBPPConfig
-  inputs <- routeInputs integratedBPPConfig riderConfig routeCode liveBuses
-  computeCardStateFrom integratedBPPConfig riderConfig inputs stopCode
+-- | The route's buses are cached, not the card, so riders with different tiers share the cache.
+computeCardStateCached :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> Text -> Text -> [ServiceTierType] -> m (CardState, [Text])
+computeCardStateCached integratedBPPConfig riderConfig routeCode stopCode serviceTiers = do
+  inputs <-
+    IM.withInMemCache ["FavouriteBusRoute", integratedBPPConfig.id.getId, routeCode] 20 $
+      fetchRouteInputs integratedBPPConfig riderConfig routeCode
+  let scheduled =
+        IM.withInMemCache ["FavouriteBusSchedule", integratedBPPConfig.id.getId, routeCode] 20 $
+          scheduledCandidates integratedBPPConfig routeCode inputs.tierNames
+  state <- computeCardStateFrom integratedBPPConfig riderConfig inputs scheduled stopCode serviceTiers
+  pure (state, chosenTierNames inputs.tierNames serviceTiers)
 
 data RouteInputs = RouteInputs
   { routeCode :: Text,
     routeStops :: [Text],
     tierNames :: [(ServiceTierType, Text)],
-    liveBuses :: [CQMMB.FullBusData]
+    liveBuses :: [(LatLong, CandidateBus)]
   }
+  deriving (Generic, ToJSON, FromJSON)
 
-routeInputs :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> Text -> [CQMMB.FullBusData] -> m RouteInputs
-routeInputs integratedBPPConfig riderConfig routeCode liveBuses = do
+-- | Looks up each live bus's tier once, however many cards are built from it.
+fetchRouteInputs :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> Text -> m RouteInputs
+fetchRouteInputs integratedBPPConfig riderConfig routeCode = do
+  CQMMB.RouteWithBuses {CQMMB.buses = buses} <- CQMMB.getRoutesBuses routeCode integratedBPPConfig
   routeStops <- stopCodesInOrder <$> OTPRest.getRouteStopMappingByRouteCode routeCode integratedBPPConfig
   tierNames <- map (\t -> (t._type, t.shortName)) <$> CQFRFSVehicleServiceTier.findAllByMerchantOperatingCityIdAndIntegratedBPPConfigId riderConfig.merchantOperatingCityId integratedBPPConfig.id
+  let toCandidate b = CandidateBus {vehicleNumber = b.vehicleNumber, isActiveTrip = False, stopEtas = map toStopEta (fromMaybe [] b.busData.eta_data), serviceTierType = Nothing, serviceTierName = Nothing}
+  liveBuses <- withServiceTier integratedBPPConfig tierNames snd (\candidate (position, _) -> (position, candidate)) [(LatLong b.busData.latitude b.busData.longitude, toCandidate b) | b <- buses]
   pure RouteInputs {routeCode, routeStops, tierNames, liveBuses}
 
-computeCardStateFrom :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> RouteInputs -> Text -> m CardState
-computeCardStateFrom integratedBPPConfig riderConfig RouteInputs {routeCode, routeStops, tierNames, liveBuses} stopCode = do
+scheduledCandidates :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> Text -> [(ServiceTierType, Text)] -> m [CandidateBus]
+scheduledCandidates integratedBPPConfig routeCode tierNames = do
+  trips <- OTPRest.getRouteBusSchedule routeCode Nothing integratedBPPConfig
+  withServiceTier integratedBPPConfig tierNames identity const $ map fromScheduledTrip trips
+
+-- | Excluded and unchosen tiers are dropped first. @loadScheduled@ runs only when no live bus is left.
+computeCardStateFrom :: FavouriteBusCardFlow m r => DIBC.IntegratedBPPConfig -> DRC.RiderConfig -> RouteInputs -> m [CandidateBus] -> Text -> [ServiceTierType] -> m CardState
+computeCardStateFrom integratedBPPConfig riderConfig RouteInputs {routeStops, liveBuses} loadScheduled stopCode serviceTiers = do
   nowUnix <- floor . utcTimeToPOSIXSeconds <$> getCurrentTime
   let liveThreshold = toInteger $ fromMaybe defaultLiveEtaThresholdSecs (riderConfig.favouriteBusConfig >>= (.liveEtaThresholdSecs))
       scheduleThreshold = toInteger $ fromMaybe defaultScheduleEtaThresholdSecs (riderConfig.favouriteBusConfig >>= (.scheduleEtaThresholdSecs))
   mbStation <- OTPRest.getStationByGtfsIdAndStopCode stopCode integratedBPPConfig
   let stopPosition = mbStation >>= \station -> LatLong <$> station.lat <*> station.lon
-      distanceToStop b = (`distanceBetweenInMeters` LatLong b.busData.latitude b.busData.longitude) <$> stopPosition
-      toCandidate b = CandidateBus {vehicleNumber = b.vehicleNumber, isActiveTrip = False, stopEtas = map toStopEta (fromMaybe [] b.busData.eta_data), serviceTierType = Nothing, serviceTierName = Nothing}
-  knownLive <- withServiceTier integratedBPPConfig tierNames snd (\candidate (distance, _) -> (distance, candidate)) [(distanceToStop b, toCandidate b) | b <- liveBuses]
-  let live = pickLiveBuses nowUnix stopCode liveThreshold routeStops $ nearestFirst riderConfig.maxLiveVehiclesPerRoute knownLive
+      excludedTiers = fromMaybe [] (riderConfig.favouriteBusConfig >>= (.excludedServiceTiers))
+      byDistance = [((`distanceBetweenInMeters` position) <$> stopPosition, bus) | (position, bus) <- allowedBuses excludedTiers serviceTiers snd liveBuses]
+      live = pickLiveBuses nowUnix stopCode liveThreshold routeStops $ nearestFirst riderConfig.maxLiveVehiclesPerRoute byDistance
   scheduled <-
     if null live
-      then do
-        trips <- OTPRest.getRouteBusSchedule routeCode Nothing integratedBPPConfig
-        scheduleCandidates <-
-          withServiceTier integratedBPPConfig tierNames identity const $
-            map fromScheduledTrip trips
-        pure $ pickScheduledBuses nowUnix stopCode scheduleThreshold routeStops scheduleCandidates
+      then pickScheduledBuses nowUnix stopCode scheduleThreshold routeStops . allowedBuses excludedTiers serviceTiers identity <$> loadScheduled
       else pure []
   pure $ mkCardState live scheduled
 

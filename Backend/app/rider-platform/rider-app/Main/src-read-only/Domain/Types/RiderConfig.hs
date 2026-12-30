@@ -329,6 +329,7 @@ data FavouriteBusConfig = FavouriteBusConfig
     arrivalAlertMinSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     arrivalAlertSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     cardEnabled :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    excludedServiceTiers :: Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType],
     highPriorityEverySecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     liveActivityStaleAfterSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     liveEtaThresholdSecs :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
