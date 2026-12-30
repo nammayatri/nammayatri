@@ -324,6 +324,7 @@ data EarningsLabel
   | PaymentChargeInclTax
   | BuyerDiscount
   | Adjustments
+  | Refund
   deriving stock (Show, Eq, Ord, Bounded, Enum)
 
 -- | The legacy row key of each earnings label.
@@ -346,6 +347,7 @@ earningsLabelText = \case
   PaymentChargeInclTax -> "PAYMENT_CHARGE_INCL_TAX"
   BuyerDiscount -> "BUYER_DISCOUNT"
   Adjustments -> "ADJUSTMENTS"
+  Refund -> "REFUND"
 
 -- | The AC-usage note on the driver's vehicle details.
 data AcUsageMessage = Restricted | Working

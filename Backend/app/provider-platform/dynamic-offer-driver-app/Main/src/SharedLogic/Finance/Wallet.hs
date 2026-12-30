@@ -112,6 +112,7 @@ module SharedLogic.Finance.Wallet
     walletReferenceOfferAmount,
     walletCreditRefs,
     walletRefundRefs,
+    walletCancellationRefundRefs,
     isUnsettledRefund,
     alwaysRedeemableWalletRefs,
     counterpartyFromRole,
@@ -547,6 +548,12 @@ walletRefundRefs =
              ],
            regime <- [Tax.GST, Tax.VAT]
        ]
+
+-- | The refund legs of a cancellation fee, which belong to the cancelled ride that earned the fee.
+walletCancellationRefundRefs :: [Text]
+walletCancellationRefundRefs =
+  [walletReferenceCancellationFeeRefund, walletReferenceCancellationRefundCommission]
+    <> [taxRef regime | taxRef <- [walletReferenceCancellationFeeRefundTax, walletReferenceCancellationRefundCommissionTax], regime <- [Tax.GST, Tax.VAT]]
 
 -- | A refund leg still waiting for the gateway, or voided because the refund failed: it moved no wallet money.
 isUnsettledRefund :: Lib.Finance.Domain.Types.LedgerEntry.LedgerEntry -> Bool

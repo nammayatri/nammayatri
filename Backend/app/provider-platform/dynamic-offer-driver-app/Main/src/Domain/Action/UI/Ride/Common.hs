@@ -123,6 +123,9 @@ import Kernel.Types.Price
 import qualified Kernel.Types.Time as Fields
 import Kernel.Utils.Common (HasFlowEnv, HasRequestId, Log, fromMaybeM, logError, logWarning, throwError, withTryCatch, type (:::))
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Lib.Finance.Domain.Types.Account as FAccount
+import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
+import qualified Lib.Finance.Storage.Queries.LedgerEntryExtra as QLedgerExtra
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Queries.GateInfo as QGI
 import qualified Lib.Queries.SpecialLocation as QSL
@@ -138,6 +141,7 @@ import qualified SharedLogic.FareBreakup as SFB
 import SharedLogic.FareCalculator (fareSum)
 import qualified SharedLogic.FarePolicy as SFP
 import SharedLogic.Finance.RideInvoice (isFinalRideOfBooking, rideFinanceInvoiceId)
+import qualified SharedLogic.Finance.Wallet as FinanceWallet
 import SharedLogic.ManualTollCharge (isManualTollChargeEnabled)
 import qualified SharedLogic.Ride as SRide
 import qualified SharedLogic.RideFootnotes as RFN
@@ -153,6 +157,7 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.BookingCancellationReason as QBCR
 import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.FareParameters as SQFP
+import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Location as QLoc
 import qualified Storage.Queries.LocationMapping as QLM
 import qualified Storage.Queries.Rating as QR
@@ -423,6 +428,20 @@ buildRideEarnings lang labels booking ride estimatedFareParam finalFareParam mbC
   fareBreakupItems <- buildEarnings lang labels inputs estimatedFareParam finalFareParam mbCancellationDues customerBearsCharge driverBearsCharge mbFarePaidSubItemsConfig mbTaxRates
   footnoteItems <- buildFootnotes lang booking ride estimatedFareParam finalFareParam mbFreeWaitingTime
   pure RideEarnings {fareBreakup = fareBreakupItems, footnotes = footnoteItems}
+
+-- | What the settled refunds of a ride took from its owner's wallet, after the commission they gave back.
+rideRefundDeduction :: (LYBF.BeamFlow m r) => [Text] -> DRide.Ride -> DRB.Booking -> m HighPrecMoney
+rideRefundDeduction refundRefs ride booking = do
+  refundEntries <- filter (not . FinanceWallet.isUnsettledRefund) <$> QLedgerExtra.findByReferenceIn refundRefs booking.id.getId
+  if null refundEntries
+    then pure 0
+    else do
+      mbFinanceFleetOwnerId <- QFDA.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
+      let (ownerType, ownerId) = maybe (FAccount.DRIVER, ride.driverId.getId) (\financeFleetOwnerId -> (FAccount.FLEET_OWNER, financeFleetOwnerId.getId)) mbFinanceFleetOwnerId
+      mbOwnerAccount <- FinanceWallet.getWalletAccountByOwner ownerType ownerId
+      pure $ case mbOwnerAccount of
+        Just ownerAccount -> max 0 $ sum [entry.amount | entry <- refundEntries, entry.fromAccountId == ownerAccount.id] - sum [entry.amount | entry <- refundEntries, entry.toAccountId == ownerAccount.id]
+        Nothing -> 0
 
 -- | The fare breakup of a booking alone, from its estimated fare params, as if its ride had no final fare yet.
 buildBookingEarnings ::
@@ -894,7 +913,17 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         netInclusive mbChargeDetails mbTax mbCommission amount = if showGrossFares then amount else netTaxInclusive mbChargeDetails taxRegime mbTax mbCommission amount
         cancellationDuesNet = netInclusive booking.paymentChargeDetails estimatedFareParams.cancellationDuesTax booking.cancellationDuesCommission $ fromMaybe 0 estimatedFareParams.customerCancellationDues
     mbCancellationDuesDetails <- if isJust ride.cancellationChargesOnCancel then QCDD.findByRideId ride.id else pure Nothing
-    let RideAmounts {estimatedBaseFareGross, estimatedBaseFareNet, computedFareGross, computedFareNet, cancellationCompensationGross, cancellationCompensationNet, mbAmountToCollectInCash, mbAmountToBeSettledOnline} = computeRideAmounts finalFareParams mbCancellationDuesDetails booking ride
+    -- only a ride paid online can have a refund taken from the driver: a completed ride, or a cancelled one that earned a fee
+    refundDeduction <-
+      if isJust mbEarningsLabels && maybe False DMPM.isOnlinePaymentInstrument booking.paymentInstrument
+        then case ride.status of
+          DRide.COMPLETED -> rideRefundDeduction FinanceWallet.walletRefundRefs ride booking
+          DRide.CANCELLED | isJust ride.cancellationChargesOnCancel -> rideRefundDeduction FinanceWallet.walletCancellationRefundRefs ride booking
+          _ -> pure 0
+        else pure 0
+    let RideAmounts {estimatedBaseFareGross, estimatedBaseFareNet, computedFareGross, computedFareNet = computedFareNetAtRideEnd, cancellationCompensationGross, cancellationCompensationNet = cancellationCompensationNetAtCancel, mbAmountToCollectInCash, mbAmountToBeSettledOnline} = computeRideAmounts finalFareParams mbCancellationDuesDetails booking ride
+        computedFareNet = max 0 . subtract refundDeduction <$> computedFareNetAtRideEnd
+        cancellationCompensationNet = max 0 . subtract refundDeduction <$> cancellationCompensationNetAtCancel
         estimatedBaseFareV2 = if showGrossFares then estimatedBaseFareGross else estimatedBaseFareNet
         computedFareShown = if showGrossFares then computedFareGross else computedFareNet
         cancellationCompensationShown = if showGrossFares then cancellationCompensationGross else cancellationCompensationNet
@@ -933,9 +962,13 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
         pure (mbGate, mbSL)
       Nothing -> pure (Nothing, Nothing)
 
-    mbRideEarningsVal <- case mfilter (const (not (isCancelled && cancelledRideAmount == 0))) mbEarningsLabels of
+    -- a cancelled ride that earned nothing has no card; one whose fee was refunded in full keeps it, with the refund row
+    mbRideEarningsVal <- case mfilter (const (not (isCancelled && cancelledRideAmount == 0 && refundDeduction == 0))) mbEarningsLabels of
       Just earningsLabels -> do
-        earnings <- buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
+        builtEarnings <- buildRideEarnings language earningsLabels booking ride estimatedFareParams finalFareParams (mfilter (not . SCD.carriedInRiderBalance) mbCancellationDuesDetails) customerBearsCharge driverBearsCharge (mbTransporterConfig >>= (.customerPayableFareBreakupSubItemsConfig)) mbDriverTaxRates ((.freeWaitingTime) <$> mbWaitingChargeInfo)
+        refundLabel <- resolveLabel ride.merchantOperatingCityId language Refund
+        let refundRow = FareUIComponent {title = "REFUND", price = PriceItemAPIEntity (HighPrecMoneyItem refundDeduction) ride.currency, uiTranslation = refundLabel, section = FareBreakup, _type = Deduction, subItems = []}
+            earnings = if refundDeduction > 0 then RideEarnings {fareBreakup = builtEarnings.fareBreakup <> [refundRow], footnotes = builtEarnings.footnotes} else builtEarnings
         pure . Just $ if showGrossFares then RideEarnings {fareBreakup = filter ((/= Deduction) . (._type)) earnings.fareBreakup, footnotes = earnings.footnotes} else earnings
       Nothing -> pure Nothing
     tierName <- translatedTierName (Just language) booking
