@@ -421,7 +421,7 @@ startTripTransaction tripTransaction mbRoute mbClosestStop sourceStopInfo curren
             route <- fromMaybeM (RouteNotFound tripTransaction.routeCode) mbRoute
             buildBusTripInfo tripTransaction.vehicleNumber tripTransaction.routeCode sourceStopInfo.point destination route.longName tripTransaction.driverId tripTransaction.fleetOwnerId.getId
 
-        void $ LF.rideStart (cast tripTransaction.id) currentLocation.lat currentLocation.lon tripTransaction.merchantId tripTransaction.driverId (Just tripInfo)
+        void $ LF.rideStart (cast tripTransaction.id) currentLocation.lat currentLocation.lon tripTransaction.merchantId tripTransaction.driverId (Just tripInfo) Nothing
         now <- getCurrentTime
         QDI.updateOnRide True tripTransaction.driverId
 

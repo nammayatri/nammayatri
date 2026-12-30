@@ -29,6 +29,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Storage.Beam.BeamFlow as FinanceBeamFlow
+import qualified Lib.LocationUpdates.Internal as LocUpdInternal
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified SharedLogic.External.LocationTrackingService.Flow as LF
 import qualified SharedLogic.External.LocationTrackingService.Types as LTS
@@ -107,32 +108,51 @@ endNudgeRide ::
   DBooking.Booking ->
   NudgeEndMode ->
   m ()
-endNudgeRide snapAction driverId ride booking mode = do
-  QRB.updateStatus booking.id DBooking.COMPLETED
-  QDI.updateOnNudgeRide (Just False) driverId
-  case mode of
-    NudgeEndWithoutPoint -> do
-      QRide.updateStatus ride.id DRide.COMPLETED
-      fork "nudge-ride-waypoint-flush" $ do
-        let waypointsKey = "waypoints:" <> driverId.getId
-        points <- Redis.lRange waypointsKey 0 (-1)
-        finalRide <- case nonEmpty (points :: [LatLong]) of
-          Nothing -> pure ride
-          Just pts -> snapAction (toList pts)
-        NudgePayout.triggerNudgeRidePayout booking finalRide driverId
-    NudgeEndWithPoint pt -> do
-      QRide.updateStatusAndEndTimeAndLoc ride.id DRide.COMPLETED pt
-      rideEndResult <- try @_ @SomeException $ LF.rideEnd ride.id pt.lat pt.lon booking.providerId (cast driverId) Nothing Nothing Nothing
-      finalRide <- case rideEndResult of
-        Left err -> do
-          logWarning $ "nudge rideEnd failed for " <> ride.id.getId <> ": " <> show err
-          pure ride
-        Right res -> do
-          let pts = filter (\(l :: LTS.LocationUpdate) -> maybe True (< 50) l.acc) (toList res.loc)
-          case nonEmpty (map (\l -> LatLong l.lat l.lon) pts) of
-            Nothing -> pure ride
-            Just locs -> snapAction (toList locs)
+endNudgeRide snapAction driverId ride booking mode = case mode of
+  NudgeEndWithoutPoint -> do
+    let waypointsKey = "waypoints:" <> driverId.getId
+    pointsResult <- try @_ @SomeException $ Redis.lRange waypointsKey 0 (-1)
+    points <- case pointsResult of
+      Left err -> do
+        logWarning $ "nudge waypoint read failed for " <> ride.id.getId <> ": " <> show err
+        pure ([] :: [LatLong])
+      Right pts -> pure pts
+    QRB.updateStatus booking.id DBooking.COMPLETED
+    QRide.updateStatus ride.id DRide.COMPLETED
+    clearNudgeDistanceState driverId
+    clearOnNudgeRide driverId
+    fork "nudge-ride-waypoint-flush" $ do
+      finalRide <- case nonEmpty points of
+        Nothing -> pure ride
+        Just pts -> snapAction (toList pts)
       NudgePayout.triggerNudgeRidePayout booking finalRide driverId
+  NudgeEndWithPoint pt -> do
+    QRB.updateStatus booking.id DBooking.COMPLETED
+    QRide.updateStatusAndEndTimeAndLoc ride.id DRide.COMPLETED pt
+    rideEndResult <- try @_ @SomeException $ LF.rideEnd ride.id pt.lat pt.lon booking.providerId (cast driverId) Nothing Nothing Nothing
+    clearNudgeDistanceState driverId
+    clearOnNudgeRide driverId
+    finalRide <- case rideEndResult of
+      Left err -> do
+        logWarning $ "nudge rideEnd failed for " <> ride.id.getId <> ": " <> show err
+        pure ride
+      Right res -> do
+        let pts = filter (\(l :: LTS.LocationUpdate) -> maybe True (< 50) l.acc) (toList res.loc)
+        case nonEmpty (map (\l -> LatLong l.lat l.lon) pts) of
+          Nothing -> pure ride
+          Just locs -> snapAction (toList locs)
+    NudgePayout.triggerNudgeRidePayout booking finalRide driverId
+  where
+    clearNudgeDistanceState did = do
+      clearResult <- try @_ @SomeException $ LocUpdInternal.clearAccumulatedDistanceState did
+      case clearResult of
+        Left err -> logWarning $ "nudge clearAccumulatedDistanceState failed for " <> ride.id.getId <> ": " <> show err
+        Right () -> pure ()
+    clearOnNudgeRide did = do
+      clearResult <- try @_ @SomeException $ QDI.updateOnNudgeRide (Just False) did
+      case clearResult of
+        Left err -> logWarning $ "nudge updateOnNudgeRide failed for " <> ride.id.getId <> ": " <> show err
+        Right () -> pure ()
 
 postNudgeRideRespond ::
   (Maybe (Id Person), Id Merchant, Id MerchantOperatingCity) ->
@@ -150,6 +170,9 @@ postNudgeRideRespond (mbPersonId, merchantId, merchantOpCityId) event = do
         merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
         driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
         vehicle <- QVeh.findById driverId >>= fromMaybeM (VehicleNotFound driverId.getId)
+        -- Nudge rides skip the normal ride start, which clears the previous ride's points; the payout would count them.
+        -- Clear before creating the ride or setting onNudgeRide so a Redis error cannot strand the driver.
+        LocUpdInternal.clearAccumulatedDistanceState driverId
         nudgeRideId <- Id <$> generateGUID
         let driverLoc = fromMaybe startData.hotspotLoc startData.point
         (booking, ride) <-
@@ -176,7 +199,7 @@ postNudgeRideRespond (mbPersonId, merchantId, merchantOpCityId) event = do
                       dropLocation = Just startData.hotspotLoc,
                       isManualArrival = Nothing
                     }
-        void $ LF.rideStart ride.id driverLoc.lat driverLoc.lon booking.providerId (cast driverId) rideInfo
+        void $ LF.rideStart ride.id driverLoc.lat driverLoc.lon booking.providerId (cast driverId) rideInfo Nothing
         pure API.NudgeRideDecisionResult {nudgeRideId = Just ride.id}
       API.CancelNudge cancelData -> do
         merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)

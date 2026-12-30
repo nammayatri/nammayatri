@@ -45,8 +45,8 @@ import qualified SharedLogic.External.LocationTrackingService.API.StartRide as S
 import SharedLogic.External.LocationTrackingService.Types
 import SharedLogic.QuickRetry (withQuickRetry)
 
-rideStart :: (CoreMetrics m, MonadFlow m, HasFlowEnv m r '["ltsCfg" ::: LocationTrackingeServiceConfig], HasShortDurationRetryCfg r c, HasRequestId r, MonadReader r m) => Id DR.Ride -> Double -> Double -> Id DM.Merchant -> Id DP.Person -> Maybe RideInfo -> m APISuccess
-rideStart rideId lat lon merchantId driverId rideInfo = do
+rideStart :: (CoreMetrics m, MonadFlow m, HasFlowEnv m r '["ltsCfg" ::: LocationTrackingeServiceConfig], HasShortDurationRetryCfg r c, HasRequestId r, MonadReader r m) => Id DR.Ride -> Double -> Double -> Id DM.Merchant -> Id DP.Person -> Maybe RideInfo -> Maybe Int64 -> m APISuccess
+rideStart rideId lat lon merchantId driverId rideInfo expectedEndTs = do
   ltsCfg <- asks (.ltsCfg)
   let url = localUrl ltsCfg
   let req =
@@ -55,7 +55,8 @@ rideStart rideId lat lon merchantId driverId rideInfo = do
             lon,
             merchantId,
             driverId,
-            rideInfo
+            rideInfo,
+            expectedEndTs
           }
   rideStartRes <-
     withQuickRetry $
