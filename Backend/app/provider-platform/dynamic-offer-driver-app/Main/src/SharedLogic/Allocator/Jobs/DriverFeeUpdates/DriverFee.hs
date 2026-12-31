@@ -597,6 +597,7 @@ getFinalOrderAmount feeWithoutDiscount merchantId transporterConfig driver plan 
       offerResp <- do
         case waiveOffMode of
           DPlan.WITHOUT_OFFER | isWaiveOffActive -> return []
+          _ | not plan.isOfferApplicable -> return []
           _ -> do
             subscriptionConfig <-
               CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName driverFee.merchantOperatingCityId Nothing plan.serviceName
