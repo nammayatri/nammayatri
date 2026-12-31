@@ -19,11 +19,8 @@ where
 
 import qualified Data.Map as M
 import qualified Domain.Action.Dashboard.Common as DCommon
-import qualified Domain.Action.UI.Plan as Plan
 import qualified Domain.Types.Booking as SRB
-import qualified Domain.Types.DriverPlan as Fields
 import Domain.Types.Extra.Plan
-import qualified Domain.Types.Plan as Fields
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.SubscriptionPurchase as DSP
 import qualified Domain.Types.TransporterConfig as DTC
@@ -39,10 +36,8 @@ import Lib.Finance.Storage.Beam.BeamFlow (BeamFlow)
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import Lib.Scheduler.Types (SchedulerType)
 import SharedLogic.Allocator
-import SharedLogic.DriverFee (calculatePlatformFeeAttr)
 import SharedLogic.Finance.Prepaid
 import SharedLogic.Ride (makeSubscriptionRunningBalanceLockKey)
-import qualified Storage.CachedQueries.PlanExtra as CQP
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
@@ -91,9 +86,14 @@ consumeCancellationRideCredit booking ride consumeAmount transporterConfig
         Nothing -> do
           clearPrepaidSettlementPending ownerId ride.id.getId
           logInfo $ "consumeCancellationRideCredit: no active prepaid subscription for owner " <> ownerId
-        Just purchase -> do
-          revenueAmount <- prepaidRevenueAmount purchase consumeAmount
+        Just _ -> do
+          -- FIFO-split the debit across all active purchases, then recognise revenue per
+          -- contributing purchase using that purchase's own platform fee ratio. Attributing
+          -- the full debit to the latest plan alone would double-recognise GST and misallocate
+          -- revenue across plans.
           mbMetadata <- allocationMetadata counterpartyType ownerId ownerType consumeAmount mbVehicleCategory
+          let allocations = fromMaybe [] $ mbMetadata >>= (.subscriptionAllocations)
+          revenueAmount <- prepaidRevenueFromAllocations allocations
           _ <-
             debitPrepaidBalanceDirect
               counterpartyType
@@ -138,21 +138,6 @@ consumeCancellationRideCredit booking ride consumeAmount transporterConfig
           if DCommon.checkFleetOwnerRole person.role
             then pure (DSP.FLEET_OWNER, person.id.getId, counterpartyFleetOwner)
             else pure (DSP.DRIVER, person.id.getId, counterpartyDriver)
-
-    prepaidRevenueAmount purchase amount = do
-      let syntheticPlan = Plan.mkSyntheticDriverPlanFromPurchase purchase
-      mbPlan <- CQP.findByIdAndPaymentModeWithServiceName syntheticPlan.planId syntheticPlan.planType PREPAID_SUBSCRIPTION
-      case mbPlan of
-        Nothing -> pure 0
-        Just plan_ -> do
-          let (fee, _cgst, _sgst) = calculatePlatformFeeAttr plan_.registrationAmount plan_
-              totalCredit = case plan_.planBaseAmount of
-                PERRIDE_BASE a -> a
-                DAILY_BASE a -> a
-                WEEKLY_BASE a -> a
-                MONTHLY_BASE a -> a
-                RECHARGE_BASE a -> a
-          pure $ if totalCredit > 0 then (amount * fee) / totalCredit else 0
 
     allocationMetadata counterpartyType ownerId ownerType amount mbVC = do
       allActive <- QSPE.findAllActiveByOwnerAndServiceName ownerId ownerType PREPAID_SUBSCRIPTION mbVC

@@ -45,6 +45,10 @@ module SharedLogic.Finance.Prepaid
     computeFifoSubscriptionAllocations,
     latestSubscriptionPurchase,
     attributableRideDebitAmount,
+    settledRideDebitAllocations,
+    purchasePlatformFeeNet,
+    prepaidRevenueFromPurchase,
+    prepaidRevenueFromAllocations,
     handleSubscriptionExpiry,
     handleSubscriptionExpiries,
     ownerHasRideInFlight,
@@ -74,7 +78,7 @@ import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Common (Currency (..), HighPrecMoney, MonadFlow, Seconds (..))
 import Kernel.Types.Id
-import Kernel.Utils.Common (HasRequestId, addUTCTime, diffUTCTime, fork, getCurrentTime, secondsToNominalDiffTime, withTryCatch)
+import Kernel.Utils.Common (CacheFlow, EsqDBFlow, HasRequestId, addUTCTime, diffUTCTime, fork, getCurrentTime, secondsToNominalDiffTime, withTryCatch)
 import Kernel.Utils.Logging (logError, logInfo, logWarning)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Finance hiding (TransactionType (SubscriptionPurchase), runFinance)
@@ -90,7 +94,9 @@ import SharedLogic.AnalyticsExtra as AnalyticsExtra
 import qualified SharedLogic.Finance.B2CQRCode as B2CQRCode
 import qualified SharedLogic.Finance.EInvoice
 import qualified SharedLogic.Finance.SubscriptionPurchase as SubscriptionPurchaseSvc
+import qualified SharedLogic.Finance.Tax as Tax
 import SharedLogic.Finance.WalletAccount (buildDriverChargeCtx, computeTdsRateReason)
+import qualified Storage.CachedQueries.PlanExtra as CQP
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.DriverGstin as QDriverGstin
@@ -1013,6 +1019,48 @@ debitPrepaidBalanceDirect counterpartyType ownerId debitAmount revenueAmount cur
 latestSubscriptionPurchase :: [DSP.SubscriptionPurchase] -> Maybe DSP.SubscriptionPurchase
 latestSubscriptionPurchase = lastMay . DL.sortOn (.purchaseTimestamp)
 
+-- | GST-stripped platform fee for a purchase, derived from the plan's cgst/sgst rates.
+--   `purchase.planFee` is the gross amount the user paid; `calculatePlatformFeeAttr`
+--   splits that into (fee, cgst, sgst). Returns `Nothing` when the plan row is gone.
+purchasePlatformFeeNet ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
+  DSP.SubscriptionPurchase ->
+  m (Maybe HighPrecMoney)
+purchasePlatformFeeNet purchase = do
+  mbPlan <- CQP.findByIdAndPaymentModeWithServiceName purchase.planId Fields.MANUAL PREPAID_SUBSCRIPTION
+  pure $ do
+    plan_ <- mbPlan
+    let (fee, _cgst, _sgst) = Tax.calculatePlatformFeeAttr purchase.planFee plan_
+    pure fee
+
+-- | Revenue to recognize when `credits` are consumed from this purchase.
+--   revenue = credits × platformFeeNet / purchase.planRideCredit
+prepaidRevenueFromPurchase ::
+  (MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
+  DSP.SubscriptionPurchase ->
+  HighPrecMoney ->
+  m HighPrecMoney
+prepaidRevenueFromPurchase purchase credits = do
+  mbFeeNet <- purchasePlatformFeeNet purchase
+  let totalCredit = purchase.planRideCredit
+  pure $ case mbFeeNet of
+    Just feeNet | totalCredit > 0 -> (credits * feeNet) / totalCredit
+    _ -> 0
+
+-- | Sum revenue across FIFO allocations; each allocation is attributed to its own purchase.
+--   Keeps the per-plan accounting invariant: Σ(ride revenue) + (expiry revenue) = platformFeeNet.
+prepaidRevenueFromAllocations ::
+  (BeamFlow m r, MonadFlow m, CacheFlow m r, EsqDBFlow m r) =>
+  [SubscriptionCreditAllocation] ->
+  m HighPrecMoney
+prepaidRevenueFromAllocations allocations = do
+  perPlanRevenues <- forM allocations $ \alloc -> do
+    mbPurchase <- QSP.findByPrimaryKey (Id alloc.subscriptionPurchaseId)
+    case mbPurchase of
+      Nothing -> pure 0
+      Just purchase -> prepaidRevenueFromPurchase purchase alloc.amount
+  pure $ sum perPlanRevenues
+
 computeFifoSubscriptionAllocations ::
   HighPrecMoney -> -- debit / settled fare
   HighPrecMoney -> -- wallet balance before debit
@@ -1049,6 +1097,26 @@ computeFifoSubscriptionAllocations debitAmount balanceBefore sortedActive =
                   acc
                 )
             else go rest remFare bal acc
+
+-- | FIFO allocations persisted on the SETTLED RideSubscriptionDebit entry for a booking,
+--   or the empty list when no settled debit exists yet.
+--
+--   Used by the end-ride finance block to stay retry-safe: on a retry where the
+--   first run settled the debit but crashed before posting revenue, the current
+--   wallet balance has already been reduced, so recomputing FIFO allocations from it
+--   would under-report (often to zero). The ORIGINAL allocations were preserved on
+--   the debit entry at settle time (see 'settleEntryWithBalancesAndAmount'), so
+--   reading them back gives the revenue formula the right per-plan slices to use.
+settledRideDebitAllocations ::
+  (BeamFlow m r) =>
+  Text ->
+  m [SubscriptionCreditAllocation]
+settledRideDebitAllocations bookingId = do
+  entries <- getEntriesByReference prepaidRideDebitReferenceType bookingId
+  pure $
+    fromMaybe [] $ do
+      settledEntry <- find (\e -> e.status == SETTLED) entries
+      settledEntry.metadataV2 >>= (.subscriptionAllocations)
 
 -- | Amount of a RideSubscriptionDebit attributable to one subscription.
 -- Validates sum(allocations) == entry.amount (finance amount is source of truth).
@@ -1204,11 +1272,15 @@ handleSubscriptionExpiry stalePurchase = do
         expiredCredits = max 0 (currentBalance - otherActiveCredits)
 
     when (expiredCredits > 0) $ do
-      -- Calculate proportional revenue amount from planFee
-      let totalPlanCredit = purchase.planRideCredit
+      -- Strip GST from the purchase price before pro-rating. Otherwise the tax portion
+      -- of the unused credits leaks from DEFERRED_REVENUE into SUBSCRIPTION_REVENUE,
+      -- breaking Σ(ride revenue) + expiry revenue = platformFeeNet.
+      mbFeeNet <- purchasePlatformFeeNet purchase
+      let platformFeeNet = fromMaybe purchase.planFee mbFeeNet
+          totalPlanCredit = purchase.planRideCredit
           revenueAmount =
             if totalPlanCredit > 0
-              then (expiredCredits / totalPlanCredit) * purchase.planFee
+              then (expiredCredits / totalPlanCredit) * platformFeeNet
               else 0
 
       mbOwnerAccount <- getOrCreatePrepaidAccount counterpartyType ownerId currency merchantId prepaidScope

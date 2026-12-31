@@ -822,6 +822,7 @@ library
       SharedLogic.Finance.RideInvoice
       SharedLogic.Finance.SubscriptionConsumption
       SharedLogic.Finance.SubscriptionPurchase
+      SharedLogic.Finance.Tax
       SharedLogic.Finance.TdsRate
       SharedLogic.Finance.TdsReimbursement
       SharedLogic.Finance.Wallet
