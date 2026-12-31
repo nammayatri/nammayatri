@@ -1325,8 +1325,20 @@ applyRideTaxWith transporterConfig policyRideTaxConfig fareParams =
 
 taxableRideFare :: FareParameters -> HighPrecMoney
 taxableRideFare fareParams =
+fix/fare-round-off-zero-fare-and-taxable-base
+  -- No ride tax on the ride edit charge or payment processing fee/tax.
+  max
+    0
+    ( customerCancellationFareBasis fareParams (fareSum fareParams Nothing)
+        - platformFee
+        - cardCharges
+        - fromMaybe 0 fareParams.rideEditCharge
+        - fromMaybe 0 fareParams.paymentProcessingFee
+        - fromMaybe 0 fareParams.paymentProcessingFeeTax
+    )
   -- No ride tax on the ride edit charge, nor on the AC upgrade fee (already out of the cancellation basis).
   max 0 (customerCancellationFareBasis fareParams (fareSum fareParams Nothing) - platformFee - cardCharges - fromMaybe 0 fareParams.rideEditCharge)
+main
   where
     (_, _, platformFee) = countFullFareOfParamsDetails fareParams.fareParametersDetails
     cardCharges = fromMaybe 0 (fareParams.cardCharge >>= (.onFare)) + fromMaybe 0 (fareParams.cardCharge >>= (.fixed))
@@ -1717,14 +1729,24 @@ applyFareRoundOff fareParams = snd (roundOffRideFare (fareSum fareParams Nothing
 roundOffRideFare :: HighPrecMoney -> FareParameters -> (HighPrecMoney, FareParameters)
 roundOffRideFare fare fareParams
   | Price.getAccuracy fareParams.currency /= 0 = (fare, fareParams)
+  | fare <= 0 =
+    ( fare,
+      fareParams
+        { fareRoundOff = Nothing,
+          govtCharges = scaleTaxWith 0 fareParams.govtCharges,
+          rideTaxCgst = scaleTaxWith 0 fareParams.rideTaxCgst,
+          rideTaxSgst = scaleTaxWith 0 fareParams.rideTaxSgst,
+          rideTaxIgst = scaleTaxWith 0 fareParams.rideTaxIgst
+        }
+    )
   | otherwise =
     ( unroundedFare + shortfall,
       fareParams
         { fareRoundOff = mfilter (> 0) (Just roundOff),
-          govtCharges = scaleTax fareParams.govtCharges,
-          rideTaxCgst = scaleTax fareParams.rideTaxCgst,
-          rideTaxSgst = scaleTax fareParams.rideTaxSgst,
-          rideTaxIgst = scaleTax fareParams.rideTaxIgst
+          govtCharges = scaleTaxWith roundOff fareParams.govtCharges,
+          rideTaxCgst = scaleTaxWith roundOff fareParams.rideTaxCgst,
+          rideTaxSgst = scaleTaxWith roundOff fareParams.rideTaxSgst,
+          rideTaxIgst = scaleTaxWith roundOff fareParams.rideTaxIgst
         }
     )
   where
@@ -1735,7 +1757,7 @@ roundOffRideFare fare fareParams
     unroundedFare = fare - previousRoundOff * (1 + taxRate)
     shortfall = fromMaybe 0 $ mfilter (>= 0.005) (Just (fromIntegral (ceiling (unroundedFare - 0.005) :: Integer) - unroundedFare))
     roundOff = shortfall / (1 + taxRate)
-    scaleTax = fmap (* (if taxableFare > 0 then (taxableFare + roundOff - previousRoundOff) / taxableFare else 1))
+    scaleTaxWith newRoundOff = fmap (* (if taxableFare > 0 then max 0 ((taxableFare + newRoundOff - previousRoundOff) / taxableFare) else 1))
 
 -- | Caps an offer discount at the discountable fare, plus the charges a fixed-price offer also pays for.
 clampDiscountToDiscountable :: Maybe [Text] -> FareParameters -> Maybe HighPrecMoney -> Maybe HighPrecMoney
