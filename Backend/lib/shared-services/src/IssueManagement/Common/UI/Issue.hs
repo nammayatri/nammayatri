@@ -176,7 +176,9 @@ type IssueUploadAPI =
 data IssueMediaUploadReq = IssueMediaUploadReq
   { file :: FilePath,
     reqContentType :: Text,
-    fileType :: FileType
+    fileType :: FileType,
+    -- | The name of the file on the uploader's device, shown on document attachments.
+    fileName :: Maybe Text
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -187,6 +189,7 @@ instance FromMultipart Tmp IssueMediaUploadReq where
       <$> fmap fdPayload (lookupFile "file" form)
       <*> fmap fdFileCType (lookupFile "file" form)
       <*> fmap (TR.read . T.unpack) (lookupInput "fileType" form)
+      <*> fmap (Just . fdFileName) (lookupFile "file" form)
 
 instance ToMultipart Tmp IssueMediaUploadReq where
   toMultipart issueMediaUploadReq =
@@ -200,7 +203,7 @@ instance ToMultipart Tmp IssueMediaUploadReq where
       -- FILE_FORMAT_NOT_SUPPORTED. Driver-onboarding's UploadFileRequest has
       -- the same hardcoded "" but its receiver doesn't validate Content-Type,
       -- which is why nobody noticed until issueV2/upload landed.
-      [FileData "file" (T.pack issueMediaUploadReq.file) issueMediaUploadReq.reqContentType (issueMediaUploadReq.file)]
+      [FileData "file" (fromMaybe (T.pack issueMediaUploadReq.file) issueMediaUploadReq.fileName) issueMediaUploadReq.reqContentType (issueMediaUploadReq.file)]
 
 newtype IssueMediaUploadRes = IssueMediaUploadRes
   { fileId :: Id MediaFile

@@ -25,6 +25,7 @@ import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import qualified Kernel.External.Ticket.Interface.Types as TIT
 import qualified Kernel.External.Ticket.Types as TicketTypes
+import qualified Kernel.External.Ticket.XyneSpaces.Config as XyneSpaces
 import Kernel.External.Types (Language)
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -150,7 +151,7 @@ driverIssueHandle =
       mbUseKaptureAsSourceForOngoingIssues = Just getUseKaptureFlag,
       mbSyncChatOnResolved = Just (getKaptureCallbackFlag (.syncChatOnResolved) True),
       mbDriverPendingAsInProgress = Just (getKaptureCallbackFlag (.driverPendingAsInProgress) False),
-      mbGetXyneTicketRouting = Nothing,
+      mbGetXyneTicketRouting = Just getXyneTicketRouting,
       mbFindBookingTicketInfo = Nothing
     }
 
@@ -374,6 +375,21 @@ castCreateTicket merchantId merchantOpCityId req = do
 
 castUpdateTicket :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> Maybe Text -> TIT.UpdateTicketReq -> Flow TIT.UpdateTicketResp
 castUpdateTicket merchantId merchantOperatingCityId _additionalTicketId = TT.updateTicket (cast merchantId) (cast merchantOperatingCityId)
+
+-- | Only the share documents chat has its own channel here. Every other driver
+-- ticket stays in its usual channel, unassigned.
+getXyneTicketRouting :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> Flow Common.XyneTicketRouting
+getXyneTicketRouting _merchantId merchantOperatingCityId = do
+  mbCfg <- TT.lookupXyneSpacesCfg (cast merchantOperatingCityId)
+  pure
+    Common.XyneTicketRouting
+      { specialRideChannelId = Nothing,
+        shareDocumentsChannelId = mbCfg >>= (.shareDocumentsChannelId) >>= nonBlank,
+        autoClosedAssigneeEmail = Nothing
+      }
+  where
+    -- Xyne rejects the whole ticket when a field is sent blank.
+    nonBlank value = let stripped = T.strip value in if T.null stripped then Nothing else Just stripped
 
 castUpdateTicketStatus :: Id Common.Merchant -> Id Common.MerchantOperatingCity -> TIT.UpdateTicketStatusReq -> Flow ()
 castUpdateTicketStatus merchantId merchantOperatingCityId = TT.updateTicketStatus (cast merchantId) (cast merchantOperatingCityId)

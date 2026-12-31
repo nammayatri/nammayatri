@@ -70,6 +70,7 @@ import qualified API.Action.UI.Reels as Reels
 import qualified API.Action.UI.ReferralPayout as ReferralPayout
 import qualified API.Action.UI.RideEvidence as RideEvidence
 import qualified API.Action.UI.SearchRoute as SearchRoute
+import qualified API.Action.UI.ShareDocuments as ShareDocuments
 import qualified API.Action.UI.SocialLogin as SocialLogin
 import qualified API.Action.UI.SpecialLocation as SpecialLocation
 import qualified API.Action.UI.SpecialLocationWarrior as SpecialLocationWarrior
@@ -164,6 +165,7 @@ type API =
            :<|> DriverReferral.API
            :<|> File.API
            :<|> RideEvidence.API
+           :<|> ShareDocuments.API
            :<|> Issue.API
            :<|> TicketKapture.API
            :<|> ExotelEndRide.API
@@ -267,6 +269,7 @@ handler =
     :<|> DriverReferral.handler
     :<|> File.handler
     :<|> RideEvidence.handler
+    :<|> ShareDocuments.handler
     :<|> Issue.handler
     :<|> TicketKapture.handler
     :<|> ExotelEndRide.handler

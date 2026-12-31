@@ -22,6 +22,7 @@ module Tools.Ticket
     kapturePullTicket,
     kaptureGetTicket,
     getTicketStatus,
+    lookupXyneSpacesCfg,
   )
 where
 
@@ -31,6 +32,8 @@ import qualified Domain.Types.MerchantServiceConfig as DMSC
 import EulerHS.Prelude
 import qualified Kernel.External.Ticket.Interface as Ticket
 import Kernel.External.Ticket.Interface.Types as TIT
+import qualified Kernel.External.Ticket.Types as TicketTypes
+import qualified Kernel.External.Ticket.XyneSpaces.Config as XyneSpaces
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
@@ -66,6 +69,15 @@ kaptureGetTicket = runWithServiceConfig Ticket.kaptureGetTicket
 
 getTicketStatus :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id Merchant -> Id MerchantOperatingCity -> TIT.SearchTicketByIdReq -> m [TIT.GetTicketStatusResp]
 getTicketStatus = runWithServiceConfig Ticket.getTicketStatus
+
+-- | The city's Xyne config, if it has one. A failed lookup fails the caller.
+lookupXyneSpacesCfg :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id MerchantOperatingCity -> m (Maybe XyneSpaces.XyneSpacesCfg)
+lookupXyneSpacesCfg merchantOpCityId = do
+  mbXyneServiceConfig <-
+    getOneConfig (MerchantServiceConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId, merchantId = Nothing, serviceName = Just (DMSC.IssueTicketService TicketTypes.XyneSpaces)}) Nothing
+  pure $ case mbXyneServiceConfig <&> (.serviceConfig) of
+    Just (DMSC.IssueTicketServiceConfig (TIT.XyneSpacesConfig cfg)) -> Just cfg
+    _ -> Nothing
 
 runWithServiceConfig ::
   (EncFlow m r, CacheFlow m r, EsqDBFlow m r) =>
