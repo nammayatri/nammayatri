@@ -827,8 +827,8 @@ data UpsertSpecialLocationReqT = UpsertSpecialLocationReqT
     poolingMode :: Maybe SLT.PoolingMode,
     -- | Queue polygon as GeoJSON. Omitted keeps the existing value.
     queueGeom :: Maybe Text,
-    -- | The uploaded pricing polygon as GeoJSON ('geom' carries it as PostGIS hex). Used only by
-    --   the overlap checks; Nothing when no new pricing KML was sent or it didn't convert.
+    -- | Pricing polygon as GeoJSON for storage and overlap checks. Supplied together with
+    --   'geom' (PostGIS hex) when a pricing KML is uploaded.
     pricingGeoJson :: Maybe Text
   }
   deriving stock (Eq, Show, Generic)

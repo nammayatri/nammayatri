@@ -459,9 +459,7 @@ findSpecialLocationByLatLong point = do
   cached <- getAllEnabledSpecialLocationsWithGeom
   pure $ listToMaybe [(sl, fromMaybe "" sl.geomGeoJson) | (sl, polys) <- cached, any (pointInPolygon point) polys]
 
--- | Single-column update. Deliberately not routed through
---   'Lib.Queries.SpecialLocationGeom.updateSpecialLocation', which writes the whole row and
---   would blank the geometry when handed a domain value read back without it.
+-- | Update the exemption flag without rewriting unrelated fields from the cached location.
 updateParkingFeeExemptionEnabled :: Maybe Bool -> UTCTime -> Id D.SpecialLocation -> SqlDB ()
 updateParkingFeeExemptionEnabled parkingFeeExemptionEnabled now specialLocationId = Esq.update $ \tbl -> do
   set

@@ -41,9 +41,10 @@ import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common (MonadFlow)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, getCurrentDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
-import System.Process (callCommand)
+import System.IO.Error (tryIOError)
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (callProcess)
 
 -- | Cached snapshot of a queueable gate used for the proximity check. Carries the
 --   parsed pickup-zone polygon(s) so the in-memory filter can do point-in-polygon
@@ -75,14 +76,22 @@ parseGatePolygons txt = do
         "Polygon" -> do
           poly <- parsePolygon coords
           pure [poly]
-        "MultiPolygon" -> A.withArray "MultiPolygonCoords" (mapM parsePolygon . V.toList) coords
+        "MultiPolygon" -> parseMultiPolygon coords
         _ -> fail $ "Unsupported geometry type: " <> show typ
 
+parseNonEmptyArray :: String -> (A.Value -> AT.Parser a) -> A.Value -> AT.Parser [a]
+parseNonEmptyArray label parseItem = A.withArray label $ \items -> do
+  when (V.null items) $ fail $ label <> " cannot be empty"
+  mapM parseItem (V.toList items)
+
+parseMultiPolygon :: A.Value -> AT.Parser [[[LatLong]]]
+parseMultiPolygon = parseNonEmptyArray "MultiPolygon" parsePolygon
+
 parsePolygon :: A.Value -> AT.Parser [[LatLong]]
-parsePolygon = A.withArray "PolygonCoords" $ \rings -> mapM parseRing (V.toList rings)
+parsePolygon = parseNonEmptyArray "Polygon" parseRing
 
 parseRing :: A.Value -> AT.Parser [LatLong]
-parseRing = A.withArray "Ring" $ \pts -> mapM parsePoint (V.toList pts)
+parseRing = parseNonEmptyArray "Ring" parsePoint
 
 parsePoint :: A.Value -> AT.Parser LatLong
 parsePoint = A.withArray "Coord" $ \pair -> do
@@ -190,32 +199,24 @@ isPointInOrNearGate p radius gate
 --   the produced text round-trips through 'parseGatePolygons'.
 getGeoJsonFromKML :: (MonadFlow m) => FilePath -> m (Maybe Text)
 getGeoJsonFromKML kmlFilePath = do
-  currentDir <- L.runIO getCurrentDirectory
-  let tempDirPath = currentDir </> "temp_gate_geojson"
-      geoJsonFilePath = tempDirPath </> "gate_output.json"
-  L.runIO $ do
-    removeDirectoryRecursiveIfExists tempDirPath
-    createDirectoryIfMissing True tempDirPath
-  let kmlToGeoJson = "ogr2ogr -f GeoJSON " ++ geoJsonFilePath ++ " " ++ kmlFilePath
-  _ <- L.runIO $ callCommand kmlToGeoJson
-  mbVal <- L.runIO $ A.decodeFileStrict' geoJsonFilePath
-  L.runIO $ removeDirectoryRecursiveIfExists tempDirPath
+  mbVal <- L.runIO $
+    withSystemTempDirectory "gate-geojson" $ \dir -> do
+      let geoJsonFilePath = dir </> "gate_output.json"
+      result <- tryIOError $ callProcess "ogr2ogr" ["-f", "GeoJSON", geoJsonFilePath, kmlFilePath]
+      case result of
+        Left _ -> pure Nothing
+        Right () -> A.decodeFileStrict' geoJsonFilePath
   pure $ mbVal >>= featureCollectionToMultiPolygon
-  where
-    removeDirectoryRecursiveIfExists :: FilePath -> IO ()
-    removeDirectoryRecursiveIfExists path = do
-      exists <- doesDirectoryExist path
-      when exists $ removeDirectoryRecursive path
 
 -- | Extract all polygons from an ogr2ogr GeoJSON FeatureCollection and re-encode
 --   them as a single GeoJSON MultiPolygon (dropping any altitude / 3rd ordinate).
 --   Returns Nothing if no polygonal geometry is present.
 featureCollectionToMultiPolygon :: A.Value -> Maybe Text
 featureCollectionToMultiPolygon v = do
-  polys <- AT.parseMaybe parseFeatureCollection v
+  polys <- concat <$> AT.parseMaybe parseFeatureCollection v
   if null polys
     then Nothing
-    else Just $ encodeMultiPolygon (concat polys)
+    else Just $ encodeMultiPolygon polys
   where
     parseFeatureCollection :: A.Value -> AT.Parser [[[[LatLong]]]]
     parseFeatureCollection = A.withObject "FeatureCollection" $ \o -> do
@@ -233,7 +234,7 @@ featureCollectionToMultiPolygon v = do
       coords <- o A..: "coordinates"
       case typ of
         "Polygon" -> (: []) <$> parsePolygon coords
-        "MultiPolygon" -> A.withArray "MultiPolygonCoords" (mapM parsePolygon . V.toList) coords
+        "MultiPolygon" -> parseMultiPolygon coords
         _ -> pure []
 
 encodeMultiPolygon :: [[[LatLong]]] -> Text
