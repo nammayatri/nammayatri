@@ -34,7 +34,6 @@ import qualified Domain.Types.BookingStatus as SRB
 import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.Person as Person
 import Environment
-import qualified Kernel.Beam.Functions as B
 import Kernel.External.Types (Language)
 import Kernel.Prelude
 import Kernel.Types.APISuccess (APISuccess (Success))
@@ -149,8 +148,11 @@ cancel bookingId (personId, merchantId) req =
         DShuttleSession.cancelSeat person booking
         return Success
       _ -> do
-        SReschedule.ensureNotBeingRescheduled booking
-        mRide <- B.runInReplica $ QR.findActiveByRBId booking.id
-        dCancelRes <- DCancel.cancel booking mRide req SBCR.ByUser
-        void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate
-        return Success
+        mRide <- QR.findActiveByRBId booking.id
+        if booking.status == SRB.CANCELLED && isNothing mRide && req.reallocate /= Just True
+          then return Success
+          else do
+            SReschedule.ensureNotBeingRescheduled booking
+            dCancelRes <- DCancel.cancel booking mRide req SBCR.ByUser
+            void $ withShortRetry $ CallBPP.cancelV2 merchantId dCancelRes.bppUrl =<< ACL.buildCancelReqV2 dCancelRes req.reallocate
+            return Success
