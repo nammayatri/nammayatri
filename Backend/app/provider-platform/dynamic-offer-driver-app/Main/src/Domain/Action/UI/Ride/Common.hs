@@ -341,7 +341,9 @@ data DriverRideRes = DriverRideRes
     routeCode :: Maybe Text,
     sharedRunPassengers :: Maybe [CallBAPInternal.SharedRunPassenger],
     invoiceId ::
-      Maybe Text -- finance invoice id (booking.financeInvoiceId); the client fetches the PDF on demand via /finance/invoice/pdf (kept out of the hot list path — no per-row presign)
+      Maybe Text, -- finance invoice id (booking.financeInvoiceId); the client fetches the PDF on demand via /finance/invoice/pdf (kept out of the hot list path — no per-row presign)
+    isNudgeRide :: Maybe Bool,
+    isNudgeRideCancelled :: Maybe Bool
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -949,6 +951,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
             Left err -> logWarning ("Offer fare split left out of the ride: " <> T.pack (show err)) >> pure Nothing
         else pure Nothing
 
+    let parseMeta key = ride.nudgeRideMetadata >>= A.parseMaybe (A.withObject "nudgeRideMetadata" (A..: key))
     return $
       DriverRideRes
         { id = ride.id,
@@ -1100,7 +1103,9 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           enableManualArrival,
           routeCode = ride.routeCode,
           sharedRunPassengers = mbSharedRunPassengers,
-          invoiceId = mbInvoiceId
+          invoiceId = mbInvoiceId,
+          isNudgeRide = parseMeta "isNudgeRide",
+          isNudgeRideCancelled = parseMeta "isNudgeRideCancelled"
         }
 
 getWaitingChargeInfo :: Maybe Meters -> Maybe Months -> FarePolicyD.FullFarePolicy -> Maybe DFPC.WaitingChargeInfo

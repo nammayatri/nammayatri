@@ -1526,3 +1526,14 @@ findFirstUpcomingOrActiveByDriverIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m
 findFirstUpcomingOrActiveByDriverIds [] = pure Nothing
 findFirstUpcomingOrActiveByDriverIds driverIds =
   findOneWithKV [Se.And [Se.Is BeamR.driverId $ Se.In $ getId <$> driverIds, Se.Is BeamR.status $ Se.In [Ride.UPCOMING, Ride.INPROGRESS, Ride.NEW]]]
+
+updateFareAndChargeableDistance :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => HighPrecMoney -> Meters -> Id Ride -> m ()
+updateFareAndChargeableDistance fare dist rideId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.fare (Just (roundToIntegral fare)),
+      Se.Set BeamR.fareAmount (Just fare),
+      Se.Set BeamR.chargeableDistance (Just dist),
+      Se.Set BeamR.updatedAt _now
+    ]
+    [Se.Is BeamR.id $ Se.Eq (getId rideId)]
