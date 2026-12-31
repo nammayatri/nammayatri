@@ -30,6 +30,7 @@ module SharedLogic.DriverPreferenceLocks
     AutoAssigned (..),
     autoAssignedTiers,
     servedTierSettings,
+    hiddenServedTiers,
     withTierSettings,
     tripTypesUnderLocks,
     driverLockers,
@@ -231,7 +232,7 @@ resolveLocks inputs =
     withoutAutoAssign policy = PreferencePolicy policy.hidden (map ruleWithoutAutoAssign policy.rules)
     ruleWithoutAutoAssign PreferenceRule {..} = PreferenceRule {value = noAutoAssign <$> value, ..}
     noAutoAssign value = case value of
-      ServedTiers {allOn, perTier} -> ServedTiers allOn False [TierSetting s.tier s.isOn False | s <- perTier]
+      ServedTiers {allOn, perTier} -> ServedTiers allOn False [TierSetting s.tier s.isOn False s.hidden | s <- perTier]
       ToggleValue _ -> value
       AutoAssignTiers -> value
 
@@ -563,7 +564,7 @@ applyPreferenceLocksWith prefetch locks records = do
       walletBlocked <- walletBlockedTiers person cityTiers addedTiers
       let walletSafe setting = case lookup setting.tier walletBlocked of
             Just DC.AutoAcceptOnly | setting.tier `notElem` ownSelected -> Nothing -- can't be on without auto-accept
-            Just _ | setting.tier `notElem` ownAutoAccept -> Just (TierSetting setting.tier setting.isOn False)
+            Just _ | setting.tier `notElem` ownAutoAccept -> Just (TierSetting setting.tier setting.isOn False setting.hidden)
             _ -> Just setting
           walletSettings = mapMaybe walletSafe lockSettings
           -- Re-checked after the wallet: what it keeps back must not leave the driver no tier on either.
@@ -679,11 +680,18 @@ servedTierSettings value servable selected = case value of
     let settings =
           [ setting
             | tier <- servable,
-              Just setting <- [find ((== tier) . (.tier)) perTier <|> (\turnedOn -> TierSetting tier turnedOn (turnedOn && allAutoAssign)) <$> allOn]
+              Just setting <- [find ((== tier) . (.tier)) perTier <|> (\turnedOn -> TierSetting tier turnedOn (turnedOn && allAutoAssign) False) <$> allOn]
           ]
      in if null (fst (withTierSettings settings selected [])) then [] else settings
   ToggleValue _ -> []
   AutoAssignTiers -> []
+
+-- | The tiers a 'ServedTiers' lock hides from the driver's tier screen: the ones it sets (see 'servedTierSettings', so a
+-- lock that sets nothing hides nothing) whose entry says hidden, and that the driver ends up with. 'selected' is the driver's
+-- tiers with the locks applied: a tier the wallet check kept off is not on there, so it stays visible.
+hiddenServedTiers :: PreferenceValue -> [ServiceTierType] -> [ServiceTierType] -> [ServiceTierType]
+hiddenServedTiers value servable selected =
+  [setting.tier | setting <- servedTierSettings value servable selected, setting.hidden, setting.tier `elem` selected]
 
 -- | The driver's selected and auto-accept tiers with these settings applied: a tier set off leaves both, a tier set on
 -- joins the selected ones, and an auto-assigned one joins auto-accept too.

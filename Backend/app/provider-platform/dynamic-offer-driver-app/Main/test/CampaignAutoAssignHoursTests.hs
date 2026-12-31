@@ -58,11 +58,11 @@ tests =
             locks.recheckAt @?= Just (atHour 10),
           testCase "before auto-assign hours: tiers on, auto-assign off, recheck when they open" $ do
             let locks = servedAt 7
-            tierLock locks @?= Just (ServedTiers (Just True) False [TierSetting SEDAN True False, TierSetting TAXI False False])
+            tierLock locks @?= Just (ServedTiers (Just True) False [TierSetting SEDAN True False False, TierSetting TAXI False False False])
             locks.recheckAt @?= Just (atHour 8),
           testCase "after auto-assign hours: tiers on, auto-assign off, recheck when the preference day ends" $ do
             let locks = servedAt 12
-            tierLock locks @?= Just (ServedTiers (Just True) False [TierSetting SEDAN True False, TierSetting TAXI False False])
+            tierLock locks @?= Just (ServedTiers (Just True) False [TierSetting SEDAN True False False, TierSetting TAXI False False False])
             locks.recheckAt @?= Just (UTCTime (addDays 1 day) 0),
           testCase "preference hours closed: no tier lock, even inside auto-assign hours" $
             tierLock (campaignOnlyLocks (atHour 12) (atHour 12) [controls Mg.TimeBound Mg.AllDay] (campaignRows servedPolicy)) @?= Nothing
@@ -124,7 +124,7 @@ acRule = rule AirConditioned (ToggleValue True)
 autoAssignRule = rule ServiceTier AutoAssignTiers
 
 servedTiers :: PreferenceValue
-servedTiers = ServedTiers (Just True) True [TierSetting SEDAN True True, TierSetting TAXI False False]
+servedTiers = ServedTiers (Just True) True [TierSetting SEDAN True True False, TierSetting TAXI False False False]
 
 servedPolicy :: PreferencePolicy
 servedPolicy = PreferencePolicy {hidden = [], rules = [rule ServiceTier servedTiers]}

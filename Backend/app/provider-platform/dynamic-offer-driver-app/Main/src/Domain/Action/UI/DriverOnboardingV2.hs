@@ -112,6 +112,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComm
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
+import qualified SharedLogic.DriverPreferenceLocks as DPLocks
 import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.FareCalculator
@@ -672,6 +673,14 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
             tier <- fromMaybe [] control.lockedTiers,
             tier `notElem` locked.selectedServiceTiers
         ]
+  -- A tier the effective served-tiers lock hides is left out of the list the driver sees (its tier is still set by the lock).
+  let hiddenTiers =
+        [ tier
+          | control <- controls,
+            control.preference == DDPP.ServiceTier,
+            Just value@DDPP.ServedTiers {} <- [control.lockedValue],
+            tier <- DPLocks.hiddenServedTiers value [tier.serviceTierType | (tier, False) <- driverVehicleServiceTierTypes] locked.selectedServiceTiers
+        ]
   tierOptions <-
     forM driverVehicleServiceTierTypes $ \(tier@VehicleServiceTier {..}, usageRestricted) -> do
       let isNonACDefault = isACCheckEnabledForCity && not isACWorking && isNothing airConditionedThreshold
@@ -748,7 +757,7 @@ getDriverVehicleServiceTiers (mbPersonId, _, merchantOpCityId) = do
   effectiveAirport <- QDI.resolveAirportRestriction airportNow driverInfo
   return $
     API.Types.UI.DriverOnboardingV2.DriverVehicleServiceTiers
-      { tiers = tierOptions,
+      { tiers = filter (\option -> option.serviceTierType `notElem` hiddenTiers) tierOptions,
         canSwitchToRental = if canSwitchToRental' then Just locked.canSwitchToRental else Nothing,
         canSwitchToInterCity = if canSwitchToInterCity' then Just locked.canSwitchToInterCity else Nothing,
         canSwitchToIntraCity = if canSwitchToIntraCity' then Just locked.canSwitchToIntraCity else Nothing,

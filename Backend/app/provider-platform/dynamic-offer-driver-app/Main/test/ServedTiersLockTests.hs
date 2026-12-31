@@ -19,21 +19,21 @@ tests =
       testCase "all on, auto-assign off: HATCHBACK turns on, auto-accept stays the driver's" $
         apply (ServedTiers (Just True) False []) @?= ([SEDAN, TAXI, HATCHBACK], []),
       testCase "all on and auto-assigned, HATCHBACK off: it stays off and doesn't auto-accept" $
-        apply (ServedTiers (Just True) True [TierSetting HATCHBACK False False]) @?= ([SEDAN, TAXI], [SEDAN, TAXI]),
+        apply (ServedTiers (Just True) True [TierSetting HATCHBACK False False False]) @?= ([SEDAN, TAXI], [SEDAN, TAXI]),
       testCase "perTier only: TAXI off, the rest stays the driver's" $
-        apply (ServedTiers Nothing False [TierSetting TAXI False False]) @?= ([SEDAN], []),
+        apply (ServedTiers Nothing False [TierSetting TAXI False False False]) @?= ([SEDAN], []),
       testCase "a tier set off leaves auto-accept too" $
-        withTierSettings [TierSetting TAXI False False] [SEDAN, TAXI] [TAXI] @?= ([SEDAN], []),
+        withTierSettings [TierSetting TAXI False False False] [SEDAN, TAXI] [TAXI] @?= ([SEDAN], []),
       testCase "a tier the vehicle doesn't serve is not set" $
-        map settingTier (servedTierSettings (ServedTiers Nothing True [TierSetting SUV True True]) served [SEDAN]) @?= [],
+        map settingTier (servedTierSettings (ServedTiers Nothing True [TierSetting SUV True True False]) served [SEDAN]) @?= [],
       testCase "a usage-restricted tier (left out of served) is not turned on" $
         map settingTier (servedTierSettings (ServedTiers (Just True) True []) [SEDAN, TAXI] [SEDAN]) @?= [SEDAN, TAXI],
       testCase "a lock that would leave no tier on sets nothing: the driver keeps their own" $
-        servedTierSettings (ServedTiers (Just False) False [TierSetting SUV True False]) served [SEDAN] @?= [],
+        servedTierSettings (ServedTiers (Just False) False [TierSetting SUV True False False]) served [SEDAN] @?= [],
       testCase "other values set no tier" $
         servedTierSettings AutoAssignTiers served [SEDAN] @?= []
     ]
   where
     served = [SEDAN, HATCHBACK, TAXI]
-    settingTier (TierSetting tier _ _) = tier
+    settingTier (TierSetting tier _ _ _) = tier
     apply value = withTierSettings (servedTierSettings value served [SEDAN, TAXI]) [SEDAN, TAXI] []
