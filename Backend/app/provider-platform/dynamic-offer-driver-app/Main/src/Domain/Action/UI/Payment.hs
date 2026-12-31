@@ -590,9 +590,9 @@ processWalletTopupWebhook driver order transactionStatus = do
   -- TRANSITIONAL dual-write for the staggered release: old pods / the driver UI still
   -- read wallet_transaction. Dropped with the table after migration 0017 backfills.
   QWalletTransaction.updateStatusByPaymentOrderId (transitionalWalletStatus transactionStatus) order.id
-  mbTransfer <- QTransfer.findByReference walletReferenceTopup order.id.getId
   let lockKey = "wallet:topup:lock:" <> order.id.getId
-  Redis.withWaitAndLockRedis lockKey 60 50000 $ do
+  Redis.withWaitAndLockMasterCloudCrossAppRedis "walletTopup" "waitForTopupLock" lockKey 60 50000 $ do
+    mbTransfer <- QTransfer.findByReference walletReferenceTopup order.id.getId
     transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = driver.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound driver.merchantOperatingCityId.getId)
     ctx <- mkDriverWalletFinanceCtx (cast order.personId) (cast order.merchantId) (cast driver.merchantOperatingCityId) order.currency (order.id.getId) (fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck) transporterConfig.invoiceConfig
     -- creditedNow: the credit posted on THIS delivery. Webhooks are at-least-once, so

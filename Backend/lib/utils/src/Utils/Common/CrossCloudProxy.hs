@@ -113,10 +113,25 @@ crossCloudProxyMiddleware flowRt appEnv podCloud uiPrefixes manager forwardSigni
           Just ownerCloud | isOtherCloud ownerCloud -> do
             forwarderOn <- loadForwarderSwitch
             webhookOn <- loadWebhookSwitch
-            mbOwner <- if forwarderOn && webhookOn then runLookup flowRt appEnv (authRouting.resolveCloudOwner ownerCloud) else pure Nothing
-            case mbOwner of
-              Just (cloud, url) -> forward [] mbBody cloud url
-              Nothing -> app replayReq respond
+            if not (forwarderOn && webhookOn)
+              then app replayReq respond
+              else
+                runLookup flowRt appEnv (authRouting.resolveCloudOwner ownerCloud) >>= \case
+                  Just (cloud, url) -> forward [] mbBody cloud url
+                  Nothing -> do
+                    runFlowR flowRt appEnv . withLogTag "CrossCloudProxy" $
+                      logError $ "No owner url for " <> show ownerCloud <> " on " <> TE.decodeUtf8 (Wai.rawPathInfo req) <> ", responding 503 so the sender retries"
+                    respond $
+                      Wai.responseLBS
+                        HttpTypes.serviceUnavailable503
+                        [("content-type", "application/json")]
+                        ( A.encode $
+                            A.object
+                              [ "errorCode" A..= ("CROSS_CLOUD_OWNER_UNAVAILABLE" :: Text),
+                                "errorMessage" A..= ("owner cloud url could not be resolved" :: Text),
+                                "errorPayload" A..= A.Null
+                              ]
+                        )
           _ -> app replayReq respond
 
     -- Login calls (no token), only while routing is on and this cloud can sign:
