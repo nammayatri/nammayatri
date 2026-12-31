@@ -80,6 +80,7 @@ updateByPrimaryKey (Domain.Types.FleetOwnerDocumentVerificationConfig.FleetOwner
       Se.Set Beam.order order,
       Se.Set Beam.rolesAllowedToUploadDocumentText (Kernel.Prelude.map (Data.Text.pack . Kernel.Prelude.show) Kernel.Prelude.<$> rolesAllowedToUploadDocument),
       Se.Set Beam.title title,
+      Se.Set Beam.useLatestImageForStatus useLatestImageForStatus,
       Se.Set Beam.updatedAt _now
     ]
     [ Se.And
@@ -124,6 +125,7 @@ instance FromTType' Beam.FleetOwnerDocumentVerificationConfig Domain.Types.Fleet
             role = [role],
             rolesAllowedToUploadDocument = rolesAllowedToUploadDocumentText >>= traverse (readMaybe . Data.Text.unpack),
             title = title,
+            useLatestImageForStatus = useLatestImageForStatus,
             createdAt = createdAt,
             updatedAt = updatedAt
           }
@@ -159,6 +161,7 @@ instance ToTType' Beam.FleetOwnerDocumentVerificationConfig Domain.Types.FleetOw
         Beam.role = fromMaybe Domain.Types.Person.FLEET_OWNER (listToMaybe role),
         Beam.rolesAllowedToUploadDocumentText = Kernel.Prelude.map (Data.Text.pack . Kernel.Prelude.show) Kernel.Prelude.<$> rolesAllowedToUploadDocument,
         Beam.title = title,
+        Beam.useLatestImageForStatus = useLatestImageForStatus,
         Beam.createdAt = createdAt,
         Beam.updatedAt = updatedAt
       }

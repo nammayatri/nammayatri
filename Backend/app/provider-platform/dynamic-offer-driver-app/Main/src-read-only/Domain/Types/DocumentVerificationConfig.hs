@@ -61,6 +61,7 @@ data DocumentVerificationConfig = DocumentVerificationConfig
     rolesAllowedToUploadDocument :: Kernel.Prelude.Maybe [Domain.Types.Person.Role],
     supportedVehicleClasses :: Domain.Types.DocumentVerificationConfig.SupportedVehicleClasses,
     title :: Kernel.Prelude.Text,
+    useLatestImageForStatus :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     vehicleCategory :: Domain.Types.VehicleCategory.VehicleCategory,
     vehicleClassCheckType :: Domain.Types.DocumentVerificationConfig.VehicleClassCheckType,
     createdAt :: Kernel.Prelude.UTCTime,

@@ -1567,6 +1567,7 @@ buildDocumentVerificationConfig merchantId merchantOpCityId role documentType Co
         isApprovalSupported = Nothing,
         isReminderSupported = Nothing,
         onlyImageVerificationStatusLookupRequired = Nothing,
+        useLatestImageForStatus = Nothing,
         faceMatchSourceDoc = Nothing,
         markImageValidOnValidationSkip = Nothing,
         doNotValidateDuringOnboarding = Nothing,

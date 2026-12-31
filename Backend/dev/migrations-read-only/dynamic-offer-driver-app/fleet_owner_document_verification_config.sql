@@ -86,3 +86,8 @@ ALTER TABLE atlas_driver_offer_bpp.fleet_owner_document_verification_config ADD 
 
 ALTER TABLE atlas_driver_offer_bpp.fleet_owner_document_verification_config DROP CONSTRAINT fleet_owner_document_verification_config_pkey;
 ALTER TABLE atlas_driver_offer_bpp.fleet_owner_document_verification_config ADD PRIMARY KEY ( document_type, fleet_type, merchant_operating_city_id, role);
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.fleet_owner_document_verification_config ADD COLUMN use_latest_image_for_status boolean ;

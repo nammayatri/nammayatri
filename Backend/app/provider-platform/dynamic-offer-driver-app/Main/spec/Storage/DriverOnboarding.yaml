@@ -869,6 +869,7 @@ DocumentVerificationConfig:
     isReminderSupported: Maybe Bool
     isApprovalSupported: Maybe Bool
     onlyImageVerificationStatusLookupRequired: Maybe Bool
+    useLatestImageForStatus: Maybe Bool # this flag is used to determine whether to take the latest image uploaded for status lookup or not. If true, then the latest image with verification status will be taken for status lookup. This was needed as few merchants take any of the VALID images uploaded (multiple entries in Image table can be there for such docs)
     faceMatchSourceDoc: Maybe DocumentType
     allowNonTransportVehicle: Maybe Bool
     aiImageVerificationEnabled: Maybe Bool
@@ -1527,6 +1528,7 @@ FleetOwnerDocumentVerificationConfig:
     rolesAllowedToUploadDocument: Maybe [Role]
     isApprovalSupported: Maybe Bool
     onlyImageVerificationStatusLookupRequired: Maybe Bool
+    useLatestImageForStatus: Maybe Bool
     documentFields: Maybe [Domain.Types.DocumentVerificationConfig.FieldInfo]
     fleetType: FleetOnboardingType
   default:
