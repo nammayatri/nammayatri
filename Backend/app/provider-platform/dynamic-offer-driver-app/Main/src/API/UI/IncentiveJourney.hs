@@ -28,13 +28,26 @@ import EulerHS.Prelude
 import Kernel.Types.APISuccess (APISuccess)
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import qualified Lib.IncentiveJourney.API.UI.IncentiveJourney as IA
 import qualified Lib.IncentiveJourney.Common.UI.IncentiveJourney as Common
 import Servant
 import Storage.Beam.SystemConfigs ()
 import Tools.Auth
 
-type API = "incentive" :> "journey" :> TokenAuth :> IA.IncentiveJourneyAPI
+-- | Driver list returns journeys plus the city incentive UI config.
+-- History and opt-in stay on the shared journey API types.
+type API =
+  "incentive"
+    :> "journey"
+    :> TokenAuth
+    :> ( "list"
+           :> QueryParam "limit" Int
+           :> QueryParam "offset" Int
+           :> Get '[JSON] Domain.DriverIncentiveJourneyListRes
+           :<|> "history"
+           :> Common.IncentiveJourneyHistoryAPI
+           :<|> "optIn"
+           :> Common.IncentiveJourneyOptInAPI
+       )
 
 handler :: FlowServer API
 handler = externalHandler
@@ -48,7 +61,7 @@ getIncentiveJourneyList ::
   (Maybe (Id SP.Person), Id DM.Merchant, Id DMOC.MerchantOperatingCity) ->
   Maybe Int ->
   Maybe Int ->
-  FlowHandler Common.IncentiveJourneyListRes
+  FlowHandler Domain.DriverIncentiveJourneyListRes
 getIncentiveJourneyList authParams mbLimit mbOffset =
   withFlowHandlerAPI $ Domain.getIncentiveJourneyList authParams mbLimit mbOffset
 

@@ -1198,6 +1198,24 @@ TransporterConfig:
       # no tier minimum), when payouts are on for the driver. Sent as showWithdrawOption in the wallet balance.
       showWithdrawOption: Maybe Bool
       derive': Generic, Show, ToJSON, FromJSON, Read, Eq
+    # Driver-app incentive UI flags, copy keys and video links. Edited through Config Pilot (TransporterConfig).
+    # Sent on GET /incentive/journey/list as uiConfig. Absent fields use the parser defaults.
+    IncentiveUiConfig:
+      incentiveRewardDisplay: Maybe Text
+      incentivesFooterStaticKey: Maybe Text
+      incentivesHeadlineKey: Maybe Text
+      journeyRewardDisplay: Maybe Text
+      learnMoreVideoLink: Maybe Text
+      mgCampaignVideoUrl: Maybe Text
+      onlineTimeRefreshInterval: Maybe Int
+      progressBannerAchievedFooterKey: Maybe Text
+      progressBannerInProgressFooterKey: Maybe Text
+      progressBannerZeroRidesFooterKey: Maybe Text
+      showIncentiveMilestoneBanner: Maybe Bool
+      showIncentiveOnBenefits: Maybe Bool
+      showOnlineHoursRefreshButton: Maybe Bool
+      upiPayout: Maybe Bool
+      derive': Generic, Show, ToJSON, FromJSON, ToSchema, Eq
     SubscriptionConfig:
       prepaidSubscriptionThreshold: Maybe HighPrecMoney
       fleetPrepaidSubscriptionThreshold: Maybe HighPrecMoney
@@ -1617,6 +1635,7 @@ TransporterConfig:
     subscriptionConfig: SubscriptionConfig
     analyticsConfig: AnalyticsConfig
     driverWalletConfig: DriverWalletConfig
+    incentiveUiConfig: IncentiveUiConfig
     scheduledRideConfig: ScheduledRideConfig
     taxConfig: TaxConfig
     knowledgeCenterSopTypes: KnowledgeCenterSopTypesConfig
@@ -1804,6 +1823,8 @@ TransporterConfig:
       fcmTokenKeyPrefix: Text
     driverWalletConfig:
       driverWalletConfig: Maybe Value
+    incentiveUiConfig:
+      incentiveUiConfig: Maybe Value
     analyticsConfig:
       analyticsConfig: Maybe Value
     scheduledRideConfig:
@@ -1902,6 +1923,7 @@ TransporterConfig:
     isMLBasedDynamicPricingEnabled: Just isMLBasedDynamicPricingEnabled|E
     analyticsConfig: Just . Data.Aeson.toJSON|I
     driverWalletConfig: Just . Data.Aeson.toJSON|I
+    incentiveUiConfig: Just . Data.Aeson.toJSON|I
     subscriptionConfig: Just . Data.Aeson.toJSON|I
     taxConfig: Just . Data.Aeson.toJSON|I
     invoiceConfig: Data.Aeson.toJSON <$> invoiceConfig|E
@@ -2049,6 +2071,9 @@ TransporterConfig:
     driverWalletConfig:
       Storage.Queries.Transformers.TransporterConfig.parseDriverWalletConfig
       merchantOperatingCityId|IM
+    incentiveUiConfig:
+      Storage.Queries.Transformers.TransporterConfig.parseIncentiveUiConfig
+      merchantOperatingCityId|IM
     subscriptionConfig:
       Storage.Queries.Transformers.TransporterConfig.parseSubscriptionConfig
       merchantOperatingCityId|IM
@@ -2159,6 +2184,7 @@ TransporterConfig:
     missingMappingFallbackVariant: text
     analyticsConfig: json
     driverWalletConfig: json
+    incentiveUiConfig: json
     subscriptionConfig: json
     scheduledRideConfig: json
     feedbackNotificationConfig: json
@@ -2333,6 +2359,17 @@ TransporterConfig:
       "enableWalletPayout": false, "enableWalletTopup": false,
       "maxWalletPayoutsPerDay": null, "minWalletAmountForCashRides": null,
       "minimumWalletPayoutAmount": 0, "payoutCutOffDays": 7}'' :: json'
+    incentiveUiConfig: '''{"incentiveRewardDisplay": "coins",
+      "journeyRewardDisplay": "coins",
+      "mgCampaignVideoUrl": "https://www.youtube.com/shorts/NUTNKPzslpw",
+      "onlineTimeRefreshInterval": 30,
+      "progressBannerAchievedFooterKey": "free_rides_unlocked_points_added",
+      "progressBannerInProgressFooterKey": "more_rides_to_earn_points",
+      "progressBannerZeroRidesFooterKey": "complete_rides_and_earn_points",
+      "showIncentiveMilestoneBanner": false,
+      "showIncentiveOnBenefits": false,
+      "showOnlineHoursRefreshButton": false,
+      "upiPayout": false}'' :: json'
     analyticsConfig: '''{"weekStartMode": 3, "earningsWindowSize": 7,
       "allowCacheDriverFlowStatus": false,
       "enableFleetOperatorDashboardAnalytics": false,

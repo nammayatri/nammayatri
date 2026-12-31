@@ -25,6 +25,7 @@ instance FromTType' Beam.TransporterConfig Domain.Types.TransporterConfig.Transp
     fcmUrl' <- Kernel.Prelude.parseBaseUrl fcmUrl
     analyticsConfig' <- Storage.Queries.Transformers.TransporterConfig.parseAnalyticsConfig merchantOperatingCityId analyticsConfig
     driverWalletConfig' <- Storage.Queries.Transformers.TransporterConfig.parseDriverWalletConfig merchantOperatingCityId driverWalletConfig
+    incentiveUiConfig' <- Storage.Queries.Transformers.TransporterConfig.parseIncentiveUiConfig merchantOperatingCityId incentiveUiConfig
     knowledgeCenterSopTypes' <- Storage.Queries.Transformers.TransporterConfig.parseKnowledgeCenterSopTypesConfig merchantOperatingCityId knowledgeCenterSopTypes
     scheduledRideConfig' <- Storage.Queries.Transformers.TransporterConfig.parseScheduledRideConfig merchantOperatingCityId scheduledRideConfig
     subscriptionConfig' <- Storage.Queries.Transformers.TransporterConfig.parseSubscriptionConfig merchantOperatingCityId subscriptionConfig
@@ -242,6 +243,7 @@ instance FromTType' Beam.TransporterConfig Domain.Types.TransporterConfig.Transp
             generateReferralCodeForOperator = generateReferralCodeForOperator,
             gpsTollBehaviorWindowDays = gpsTollBehaviorWindowDays,
             graceTimeForScheduledRidePickup = Kernel.Prelude.fromMaybe 300 (Kernel.Utils.Common.secondsToNominalDiffTime <$> graceTimeForScheduledRidePickup),
+            incentiveUiConfig = incentiveUiConfig',
             includeDriverCurrentlyOnRide = includeDriverCurrentlyOnRide,
             individualPANCheck = individualPANCheck,
             interCityDropLocThreshold = interCityDropLocThreshold,
@@ -628,6 +630,7 @@ instance ToTType' Beam.TransporterConfig Domain.Types.TransporterConfig.Transpor
         Beam.generateReferralCodeForOperator = generateReferralCodeForOperator,
         Beam.gpsTollBehaviorWindowDays = gpsTollBehaviorWindowDays,
         Beam.graceTimeForScheduledRidePickup = Kernel.Prelude.Just $ Kernel.Utils.Common.nominalDiffTimeToSeconds graceTimeForScheduledRidePickup,
+        Beam.incentiveUiConfig = (Just . Data.Aeson.toJSON) incentiveUiConfig,
         Beam.includeDriverCurrentlyOnRide = includeDriverCurrentlyOnRide,
         Beam.individualPANCheck = individualPANCheck,
         Beam.interCityDropLocThreshold = interCityDropLocThreshold,

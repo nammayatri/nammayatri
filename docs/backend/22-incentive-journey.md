@@ -39,7 +39,7 @@ When a **driver** has active journey assignments on a **DynamicOffer** valid rid
 | Dashboard | `Domain/Action/Dashboard/{Core,Provider,Rider,ServiceHandle}.hs` |
 | UI | `API/UI/IncentiveJourney.hs`, `Domain/Action/UI/IncentiveJourney.hs`, `Common/UI/IncentiveJourney.hs` |
 | Cached queries | `Storage/CachedQueries/*` |
-| Driver adapter | `dynamic-offer-driver-app/.../SharedLogic/IncentiveJourney.hs` |
+| Driver adapter | `dynamic-offer-driver-app/.../SharedLogic/IncentiveJourney.hs`; driver list handler `Domain/Action/UI/IncentiveJourney.hs` adds city `uiConfig` |
 | Rider adapter | `rider-app/.../SharedLogic/IncentiveJourney.hs` |
 | Ride-end (driver) | `SharedLogic/RideEvents/DriverCoinsAndJourney.hs` ← Kafka `RIDE_EVENTS` |
 | Bulk job | `SharedLogic/Allocator/Jobs/IncentiveJourney/BulkUserCohortMappingUpload.hs` |
@@ -279,7 +279,7 @@ No other Beam tables are defined in this library. Side effects touch **external*
 | Allocator scheduler | `BulkUserCohortMappingUpload` job | Chunked UCM assign / unassign |
 | Kafka ride events | `kafka-consumers` RideEnded | Driver eval trigger |
 | Person / vehicle | Driver Person + Vehicle | Assignment resolution (city, category) |
-| TransporterConfig / RiderConfig | City config | `timeDiffFromUtc` |
+| TransporterConfig / RiderConfig | City config | `timeDiffFromUtc`. Driver list also returns `transporter_config.incentive_ui_config` as `uiConfig` |
 
 **Overlay keys** (`Display.hs`):
 
@@ -592,7 +592,11 @@ GET .../incentive/journey/list?limit&offset
 GET .../incentive/journey/history?date&limit&offset
 ```
 
-- **List:** **active-window** enabled CJMs for the person’s memberships (includes **Pending OptIn** invites); per milestone `currentValue`/`status` for current `periodKey` (missing stats → `NotStarted`). Additive fields: `campaignUserLinkType`, `optInStatus`, `optInPeriod` (from CJM), `optedInAt`, `validTill` (for POST `/optIn`). List lazy-clears period-stale Daily/Weekly OptIn → `Pending` again. Eval/settle require **period-active** OptIn. Active before inactive ordering helpers in `Display.hs`.  
+- **List:** **active-window** enabled CJMs for the person’s memberships (includes **Pending OptIn** invites); per milestone `currentValue`/`status` for current `periodKey` (missing stats → `NotStarted`). Additive fields: `campaignUserLinkType`, `optInStatus`, `optInPeriod` (from CJM), `optedInAt`, `validTill` (for POST `/optIn`). List lazy-clears period-stale Daily/Weekly OptIn → `Pending` again. Eval/settle require **period-active** OptIn. Active before inactive ordering helpers in `Display.hs`.
+- **Driver list `uiConfig`:** driver `GET /incentive/journey/list` returns `{ journeys, uiConfig }`. `uiConfig` is the city JSON `transporter_config.incentive_ui_config`, parsed into `IncentiveUiConfig`. Absent JSON or absent fields use the parser defaults (same as the provider app’s bundled remote `incentiveConfig`: coins display, banners off, refresh interval 30, MG video URL, progress-banner footer keys). A missing city transporter config uses those defaults too. Dashboard `GET .../incentiveJourney/list` stays `{ journeys }`. `GET /coins/incentiveConfig` is the separate coin-milestone config.
+  - Ops edit `incentiveUiConfig` through Config Pilot on `TransporterConfig`, the same path as `driverWalletConfig`. There is no separate driver GET for this JSON.
+  - `incentiveRewardDisplay` / `journeyRewardDisplay` are `coins` or `cash`. `incentivesHeadlineKey`, `incentivesFooterStaticKey`, and the three `progressBanner*FooterKey` fields are translation key names. The other fields are video URLs, `onlineTimeRefreshInterval` (minutes), and the flags `showIncentiveMilestoneBanner`, `showIncentiveOnBenefits`, `showOnlineHoursRefreshButton`, `upiPayout`.
+  - After deploy, seed each city’s `incentive_ui_config` from that city’s current remote `incentiveConfig`. Keep publishing remote `incentiveConfig` until old app builds that still read it are unused.  
 - **History:** stats / synthesized rows for the requested date’s period keys. Uses **memberships** (Assigned + Pending OptIn), not period-active-only assignments — missed days with no stats synthesize **`NotStarted`** for OptIn the same as Assigned. Includes **`periodEndExclusive`** (city-local exclusive end). Monthly ends use **campaign `startDate` clip steps** (same as settlement). Dashboard **`/stats/history/{driverId|personId}`** exposes the same field for Control Center.  
 - Special-location ids resolved to names when `findSpecialLocationNameById` is wired.
 - **Target for UI (no stats column):** both list and history return milestone `evaluation` (`Maybe Value`, same JSON style as `currentMetrics`).
@@ -734,7 +738,9 @@ dynamic-offer-driver-app/.../
   SharedLogic/RideEvents/DriverCoinsAndJourney.hs
   SharedLogic/Allocator/Jobs/IncentiveJourney/BulkUserCohortMappingUpload.hs
   SharedLogic/IncentiveJourney/MetricBag.hs   # Kafka full bag (ride Redis + BT rates)
-  Domain/Action/{UI,Dashboard}/IncentiveJourney/...
+  Domain/Action/{UI,Dashboard}/IncentiveJourney/...   # UI list returns journeys + city uiConfig
+  spec/Storage/Merchant.yaml                         # incentiveUiConfig on transporter_config
+  Storage/Queries/Transformers/TransporterConfig.hs  # parseIncentiveUiConfig defaults
   Domain/Action/UI/Payout.hs             # calls retryVerifiedVpaJourneyCashPayouts
   Allocator App.hs
 

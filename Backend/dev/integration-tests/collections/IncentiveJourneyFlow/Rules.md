@@ -71,7 +71,7 @@ Driver coins balance (token = driver session):
 
 Driver UI (token = driver session):
 
-- `GET {{baseURL_namma_P}}/incentive/journey/list`
+- `GET {{baseURL_namma_P}}/incentive/journey/list` — `{ journeys, uiConfig }`. Suites assert `journeys`. `uiConfig` is the city `incentiveUiConfig` from transporter config (parser defaults when the JSON is absent).
 - `GET {{baseURL_namma_P}}/incentive/journey/history`
 
 Auth header for dashboard: `token: {{dashboard_token}}` (from env / `./run-tests.sh incentive-journey`; same as suites `01`/`02` — no `switchMerchantAndCity` in these collections).
