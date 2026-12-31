@@ -229,12 +229,12 @@ resolveS2SKeyPerson apiKey mbXff = do
   -- x-forwarded-for client IP must match one of the stored CIDR / exact entries.
   unless (null client.allowedIps) $ do
     positionFromRight <- liftIO RL.lookupClientIpPositionFromRight
-    clientIp <- (mbXff >>= RL.clientIpFromXff positionFromRight []) & fromMaybeM AccessDenied
-    unless (any (RL.ipMatchesEntry clientIp) client.allowedIps) $ throwError AccessDenied
+    clientIp <- (mbXff >>= RL.clientIpFromXff positionFromRight []) & fromMaybeM S2SRequestRejected
+    unless (any (RL.ipMatchesEntry clientIp) client.allowedIps) $ throwError S2SRequestRejected
   person <- verifyPersonCredentials client.personId
   -- A key must authenticate only as a MERCHANT_SERVER service account, never inheriting a human/
   -- admin role if the person is later reassigned (dashboardAccessType tracks the role).
-  unless (person.dashboardAccessType == Just DRole.MERCHANT_SERVER) $ throwError AccessDenied
+  unless (person.dashboardAccessType == Just DRole.MERCHANT_SERVER) $ throwError S2SRequestRejected
   pure person
 
 -- | Resolve the merchant and city a direct-dashboard request acts on from its
@@ -261,8 +261,8 @@ resolveScopeFromUrl versions requiredServerAccess personId person pathSegments =
   case pathSegments of
     ("direct-dashboard" : merchantSeg : citySeg : _)
       | Right urlCity <- parseUrlPiece citySeg -> do
-        merchant <- CQAuth.findMerchantByShortId versions (ShortId merchantSeg) >>= fromMaybeM AccessDenied
-        unless (requiredServerAccess `elem` merchant.serverNames) $ throwError AccessDenied
+        merchant <- CQAuth.findMerchantByShortId versions (ShortId merchantSeg) >>= fromMaybeM (MerchantAccessMissing merchantSeg)
+        unless (requiredServerAccess `elem` merchant.serverNames) $ throwError $ PlatformNotServed merchant.shortId.getShortId (show requiredServerAccess)
         verifyCity merchant urlCity
         pure VerifiedUser {personId, merchant, city = urlCity, person, scope = FleetScope.noScope, fleetSelection = [], sessionToken = Nothing}
     -- DashboardUserAuth is only ever mounted under direct-dashboard/{m}/{city};
@@ -276,7 +276,7 @@ resolveScopeFromUrl versions requiredServerAccess personId person pathSegments =
 -- authorize against that instead — requiring the person to hold
 -- merchant_access on the partner for the same city. With no pair row (the
 -- pre-merge schemas, or unpaired merchants) this reduces to exactly the
--- legacy verifyServer behavior: AccessDenied.
+-- legacy verifyServer behavior: PlatformNotServed.
 verifyServerWithPair ::
   BeamFlow m r =>
   DSN.ServerName ->
@@ -291,17 +291,17 @@ verifyServerWithPair requiredServerAccess personId merchantId city = do
     else do
       mbPair <- QMerchantPair.findByMerchantId merchantId
       partnerId <- case mbPair of
-        Nothing -> throwError AccessDenied
+        Nothing -> throwError $ PlatformNotServed merchant.shortId.getShortId (show requiredServerAccess)
         Just pair -> do
           let partner
                 | (getId <$> pair.bapMerchantId) == Just merchantId.getId = pair.bppMerchantId
                 | otherwise = pair.bapMerchantId
-          maybe (throwError AccessDenied) pure partner
+          maybe (throwError $ PlatformNotServed merchant.shortId.getShortId (show requiredServerAccess)) pure partner
       partnerMerchant <- QM.findById partnerId >>= fromMaybeM (MerchantNotFound partnerId.getId)
-      unless (requiredServerAccess `elem` partnerMerchant.serverNames) $ throwError AccessDenied
+      unless (requiredServerAccess `elem` partnerMerchant.serverNames) $ throwError $ PlatformNotServed merchant.shortId.getShortId (show requiredServerAccess)
       -- The person must be provisioned on the partner side too; token city
       -- scope carries over 1:1.
-      void $ QAccess.findByPersonIdAndMerchantIdAndCity personId partnerMerchant.id city >>= fromMaybeM AccessDenied
+      void $ QAccess.findByPersonIdAndMerchantIdAndCity personId partnerMerchant.id city >>= fromMaybeM (MerchantCityAccessMissing partnerMerchant.shortId.getShortId (show city))
       return partnerMerchant
 
 verifyServer ::
@@ -311,11 +311,11 @@ verifyServer ::
   m DM.Merchant
 verifyServer requiredServerAccess merchantId = do
   merchant <- QM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
-  unless (requiredServerAccess `elem` merchant.serverNames) $ throwError AccessDenied
+  unless (requiredServerAccess `elem` merchant.serverNames) $ throwError $ PlatformNotServed merchant.shortId.getShortId (show requiredServerAccess)
   return merchant
 
 verifyCity :: MonadFlow m => DM.Merchant -> City.City -> m ()
-verifyCity merchant city = unless (city `elem` merchant.supportedOperatingCities) $ throwError AccessDenied
+verifyCity merchant city = unless (city `elem` merchant.supportedOperatingCities) $ throwError $ CityNotSupported merchant.shortId.getShortId (show city)
 
 -- Authorization is capability-only. The access_matrix is not consulted here
 -- any more: `Tools.Auth.Capability.enforce` is the entire verdict, and an

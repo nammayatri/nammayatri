@@ -158,7 +158,7 @@ guardAdminMutation :: BeamFlow m r => Id DP.Person -> DRole.DashboardAccessType 
 guardAdminMutation actorId targetAccessType =
   when (targetAccessType `elem` [DRole.DASHBOARD_ADMIN, DRole.DASHBOARD_RELEASE_ADMIN]) $
     unlessM (isSuperAdmin actorId) $
-      throwError AccessDenied
+      throwError SuperAdminOnly
 
 -- | No-self-escalation: every capability being handed out must already be
 -- effectively held by the actor (SUPER_ADMIN exempt). is_system capabilities
@@ -213,7 +213,7 @@ getUserCapabilities tokenInfo mbFleetIds mbMerchantShortId mbCity mbIncludeDetai
     Just merchantShortId -> do
       merchant <- QMerchant.findByShortId merchantShortId >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
       access <- QAccess.findByPersonIdAndMerchantId tokenInfo.personId merchant.id
-      when (null access && tier /= DC.superAdminTier) $ throwError AccessDenied
+      when (null access && tier /= DC.superAdminTier) $ throwError $ MerchantAccessMissing merchantShortId.getShortId
       pure (Just merchant)
     Nothing -> maybe (pure Nothing) QMerchant.findById person.merchantId
   let fleetIds = maybe [] (filter (not . T.null) . map T.strip . T.splitOn ",") mbFleetIds
@@ -229,7 +229,7 @@ getUserCapabilities tokenInfo mbFleetIds mbMerchantShortId mbCity mbIncludeDetai
       else do
         roleGroups <- forM fleetIds $ \fleetId -> do
           let fleetRoles = [a.roleId | a <- assignments, a.scopeType == DPRA.FLEET, a.scopeId == fleetId]
-          when (null fleetRoles) $ throwError AccessDenied
+          when (null fleetRoles) $ throwError FleetOutOfScope
           pure (fleetRoles <> wideRoles)
         perFleet <- computeEffectiveForRoleGroups tokenInfo.personId roleGroups
         pure $ case perFleet of

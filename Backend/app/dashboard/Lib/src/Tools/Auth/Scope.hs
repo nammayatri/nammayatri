@@ -23,7 +23,7 @@ import qualified Domain.Types.Person as DP
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
 import qualified Kernel.Types.Beckn.City as City
-import Kernel.Types.Error (AuthError (AccessDenied))
+import Kernel.Types.Error (AuthError (MerchantCityAccessMissing))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Storage.Beam.BeamFlow
@@ -71,7 +71,7 @@ enforceMerchantCityAccess personId merchantShortId city = do
   unless superAdmin $ do
     accessSet <- resolveMerchantAccess personId
     unless (any (\(m, c) -> m == merchantShortId && c == city) accessSet) $
-      throwError AccessDenied
+      throwError $ MerchantCityAccessMissing merchantShortId (show city)
 
 -- | Drop the cached set on any merchant_access change / person disable.
 invalidateMerchantAccess :: Redis.HedisFlow m r => Id DP.Person -> m ()

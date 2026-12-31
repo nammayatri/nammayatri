@@ -173,7 +173,7 @@ loadManagedClient tokenInfo clientId = do
 -- caller is an admin of some merchant, but minting machine credentials is a platform-wide action.
 -- Runs first in every handler, before any read.
 guardSuperAdmin :: BeamFlow m r => TokenInfo -> m ()
-guardSuperAdmin tokenInfo = unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
+guardSuperAdmin tokenInfo = unlessM (isSuperAdmin tokenInfo.personId) $ throwError SuperAdminOnly
 
 --------------------------------------------------------------------- handlers
 

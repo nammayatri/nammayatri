@@ -61,11 +61,11 @@ merchantCityAccessCheck ::
   City.City ->
   m (CheckedShortId DMerchant.Merchant)
 merchantCityAccessCheck urlMerchantShortId tokenMerchantShortId urlCity tokenCity = do
-  unless (urlCity == tokenCity) $ throwError AccessDenied
+  unless (urlCity == tokenCity) $ throwError $ SessionCityMismatch (show tokenCity) (show urlCity)
   let ShortId urlMerchantId = urlMerchantShortId
       ShortId tokenMerchantId = tokenMerchantShortId
   unless (urlMerchantId == tokenMerchantId) $
-    unlessM (isLogicalPair urlMerchantShortId tokenMerchantShortId) $ throwError AccessDenied
+    unlessM (isLogicalPair urlMerchantShortId tokenMerchantShortId) $ throwError $ SessionMerchantMismatch urlMerchantId
   pure $ CheckedShortId urlMerchantId
 
 -- | Are these two short ids the two sides of one merchant_pair row?

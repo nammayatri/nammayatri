@@ -143,12 +143,12 @@ mayActOnFleet needFleetAdmin tokenInfo fleetId = do
 requireMayManage :: BeamFlow m r => TokenInfo -> Text -> m ()
 requireMayManage tokenInfo fleetId = do
   allowed <- mayManageFleet tokenInfo fleetId
-  unless allowed $ throwError AccessDenied
+  unless allowed $ throwError FleetOutOfScope
 
 requireMayView :: BeamFlow m r => TokenInfo -> Text -> m ()
 requireMayView tokenInfo fleetId = do
   allowed <- mayViewFleet tokenInfo fleetId
-  unless allowed $ throwError AccessDenied
+  unless allowed $ throwError FleetOutOfScope
 
 -- | Fleet assignments are a fleet scope feature: on a merchant that has it off they are refused, so nobody invites,
 -- accepts or revokes something that gives no access there. A merchant that cannot be found counts as off.
@@ -204,7 +204,7 @@ listPersonAssignments tokenInfo personId = do
       else do
         caller <- QP.findById tokenInfo.personId >>= fromMaybeM (PersonDoesNotExist tokenInfo.personId.getId)
         callerRole <- QRole.findById caller.roleId >>= fromMaybeM (RoleDoesNotExist caller.roleId.getId)
-        unless (isMerchantAdminRole callerRole.dashboardAccessType) $ throwError AccessDenied
+        unless (isMerchantAdminRole callerRole.dashboardAccessType) $ throwError $ RoleNotPermitted (show DRole.MERCHANT_ADMIN)
         callerMerchants <- nub . map (.merchantId) <$> QAccess.findAllMerchantAccessByPersonId caller.id
         pure [a | a <- onFleetScope, a.merchantId `elem` callerMerchants]
   roles <- map (\r -> (r.id, r.name)) <$> QRole.findAllByIds (nub (map (.roleId) held))

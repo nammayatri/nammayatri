@@ -84,7 +84,7 @@ updateEntity actorPersonId merchantShortId entityId req = do
       >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
   existing <- QE.findById entityId >>= fromMaybeM (InvalidRequest $ "Entity " <> entityId.getId <> " does not exist")
   unless (existing.merchantId == merchant.id) $
-    throwError AccessDenied
+    throwError $ ResourceNotInMerchant "entity"
   whenJust req.entityShortId $ \newShortId -> do
     let newShortIdTyped = ShortId newShortId
     when (newShortIdTyped /= existing.entityShortId) $ do
@@ -111,7 +111,7 @@ deleteEntity actorPersonId merchantShortId entityId = do
       >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
   existing <- QE.findById entityId >>= fromMaybeM (InvalidRequest $ "Entity " <> entityId.getId <> " does not exist")
   unless (existing.merchantId == merchant.id) $
-    throwError AccessDenied
+    throwError $ ResourceNotInMerchant "entity"
   now <- getCurrentTime
   QE.updateByPrimaryKey existing {DE.deleted = True, DE.updatedAt = now}
   logInfo $ "[Entity.delete] actor=" <> actorPersonId.getId <> " entityId=" <> entityId.getId

@@ -132,7 +132,7 @@ verifyDashboardS2S requiredAccessType pathSegments mbApiKey mbToken mbXff =
     Just apiKey -> do
       -- A key authenticates as a MERCHANT_SERVER service account, so it may only be accepted on a
       -- DASHBOARD_USER-tier S2S route; a higher tier (admin/fleet) must never be satisfied by a key.
-      unless (requiredAccessType == DRole.DASHBOARD_USER) $ throwError AccessDenied
+      unless (requiredAccessType == DRole.DASHBOARD_USER) $ throwError S2SRequestRejected
       -- resolveS2SKeyPerson runs the key/client checks, the credential gates and the MERCHANT_SERVER
       -- assertion (shared with verifyDashboardS2SUser), returning the service-account person.
       person <- Verify.resolveS2SKeyPerson apiKey mbXff
@@ -168,61 +168,61 @@ verifyDashboardAccess requiredAccessType personId = do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.DASHBOARD_ADMIN
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.FLEET_OWNER -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.FLEET_OWNER
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.RENTAL_FLEET_OWNER -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.RENTAL_FLEET_OWNER
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.DASHBOARD_RELEASE_ADMIN -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.DASHBOARD_RELEASE_ADMIN
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.MERCHANT_ADMIN -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.MERCHANT_ADMIN
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.MERCHANT_MAKER -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.MERCHANT_MAKER || role.dashboardAccessType == DRole.MERCHANT_ADMIN
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.MERCHANT_SERVER -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.MERCHANT_SERVER
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.DASHBOARD_OPERATOR -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.DASHBOARD_OPERATOR
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.TICKET_DASHBOARD_USER -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.TICKET_DASHBOARD_USER
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.TICKET_DASHBOARD_MERCHANT -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.TICKET_DASHBOARD_USER
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.TICKET_DASHBOARD_ADMIN -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.TICKET_DASHBOARD_USER
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.TICKET_DASHBOARD_APPROVER -> do
       role <- QRole.findById person.roleId >>= fromMaybeM (RoleNotFound person.roleId.getId)
       if role.dashboardAccessType == DRole.TICKET_DASHBOARD_USER
         then pure person.id
-        else throwError AccessDenied
+        else throwError $ RoleNotPermitted (show requiredAccessType)
     DRole.DASHBOARD_USER ->
       pure person.id
