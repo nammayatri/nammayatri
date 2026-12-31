@@ -140,6 +140,7 @@ import qualified Domain.Types.Overlay as DTMO
 import Domain.Types.Person as Person
 import Domain.Types.RegistrationToken as RegToken
 import qualified Domain.Types.Ride as DRide
+import qualified Domain.Types.SearchReqLocation as DSSL
 import Domain.Types.SearchTry
 import Domain.Types.ServiceTierType
 import Domain.Types.TranslationKey (TranslatedText, legacyOrKeyName, parseKey, storedText)
@@ -1528,6 +1529,15 @@ findSearchRequestPushTemplate ::
 findSearchRequestPushTemplate merchantOpCityId tripCategory mbLanguage =
   CPN.findMatchingMerchantPNByKey merchantOpCityId DriverPush_Ride_NewAvailable tripCategory Nothing mbLanguage Nothing >>= fromMaybeM (InternalError "MerchantPushNotification not found for NEW_RIDE_AVAILABLE")
 
+pushDistanceText :: Distance -> Text
+pushDistanceText distance
+  | distance.unit `notElem` [Meter, Kilometer] = distanceToText distance
+  | meters < 1000 = show meters <> " m"
+  | otherwise = show (tenthsOfKm `div` 10) <> (if tenthsOfKm `mod` 10 == 0 then "" else "." <> show (tenthsOfKm `mod` 10)) <> " km"
+  where
+    meters = (distanceToMeters distance).getMeters
+    tenthsOfKm = (meters + 50) `div` 100
+
 buildSendSearchRequestNotificationData ::
   DMPN.MerchantPushNotification ->
   Seconds ->
@@ -1544,7 +1554,7 @@ buildSendSearchRequestNotificationData merchantPN timeDiffFromUtc driverId mbDev
       messagePriority = Just Notification.HIGH,
       entity = Notification.Entity Notification.SearchRequest entityData.searchRequestId.getId entityData,
       dynamicParams = dynamicParam,
-      body = buildTemplate params merchantPN.body,
+      body = buildTemplate params bodyTemplate,
       title = buildTemplate params merchantPN.title,
       auth = Notification.Auth driverId.getId ((.getFCMRecipientToken) <$> mbDeviceToken) Nothing,
       ttl = Just entityData.searchRequestValidTill,
@@ -1552,12 +1562,20 @@ buildSendSearchRequestNotificationData merchantPN timeDiffFromUtc driverId mbDev
       overlayNotificationData = Nothing
     }
   where
+    dropArea = mfilter (not . T.null . T.strip) (entityData.toLocation >>= (.area))
+    optionalParams =
+      [ ("dropArea", fromMaybe "" dropArea),
+        ("scheduledTime", if entityData.isScheduled then showLocalTime timeDiffFromUtc entityData.startTime else "")
+      ]
+    emptyParams = [templateText paramName | (paramName, "") <- optionalParams]
+    bodyTemplate = T.intercalate "\n" $ filter (\bodyLine -> not $ any (`T.isInfixOf` bodyLine) emptyParams) (T.lines merchantPN.body)
     params =
       [ ("startTime", showLocalTime timeDiffFromUtc entityData.startTime),
-        ("distanceToPickup", distanceToText entityData.distanceToPickupWithUnit),
+        ("distanceToPickup", pushDistanceText entityData.distanceToPickupWithUnit),
         ("baseFare", show entityData.baseFare),
-        ("distance", maybe "unknown" distanceToText entityData.distanceWithUnit)
+        ("distance", maybe "unknown" pushDistanceText entityData.distanceWithUnit)
       ]
+        <> optionalParams
 
 -- title = "New ride available for offering"
 -- mkBody =
