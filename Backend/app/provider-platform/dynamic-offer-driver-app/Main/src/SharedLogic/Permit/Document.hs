@@ -147,6 +147,7 @@ createDocument application documentType imageId stored =
         DCDOD.CommonDriverOnboardingDocuments
           { id = documentId,
             documentImageId = Just imageId,
+            documentImageId2 = Nothing,
             driverId = Nothing,
             rcId = Nothing,
             entityId = Just application.id.getId,

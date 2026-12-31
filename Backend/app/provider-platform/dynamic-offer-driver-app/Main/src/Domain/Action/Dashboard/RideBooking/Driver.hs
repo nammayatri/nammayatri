@@ -99,7 +99,9 @@ import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.BehaviourManagement.CancellationRate as SCR
 import qualified SharedLogic.DriverFee as SLDriverFee
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.CommonDocumentWrite as SCommonDocWrite
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverPreferenceLocks as DPLocks
@@ -120,11 +122,9 @@ import qualified Storage.Queries.DriverBankAccount as QDBA
 import qualified Storage.Queries.DriverBlockTransactions as QDBT
 import Storage.Queries.DriverFee (findPendingFeesByDriverIdAndServiceName)
 import qualified Storage.Queries.DriverFee as QDF
-import qualified Storage.Queries.DriverGstinExtra as QDGExtra
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverInformation as QDriverInfo
-import qualified Storage.Queries.DriverLicense as QDriverLicense
 import qualified Storage.Queries.DriverOperatorAssociation as QDriverOperator
 import qualified Storage.Queries.DriverPanCard as QDriverPanCard
 import qualified Storage.Queries.DriverRCAssociation as QRCAssociation
@@ -439,10 +439,10 @@ getDriverInfo merchantShortId opCity fleetOwnerId mbFleet mbMobileNumber mbMobil
           >>= fromMaybeM (PersonDoesNotExist operatorBadgeToken)
     _ -> throwError $ InvalidRequest "Exactly one of query parameters \"mobileNumber\", \"vehicleNumber\", \"dlNumber\", \"rcNumber\", \"email\", \"personId\", \"walletId\", \"operatorBadgeToken\" is required"
   let driverId = driverWithRidesCount.person.id
-  mbDriverLicense <- B.runInReplica $ QDriverLicense.findByDriverId driverId
+  mbDriverLicense <- B.runInReplica $ SDocRead.findDriverLicense driverId
   rcAssociationHistory <- B.runInReplica $ QRCAssociation.findAllByDriverId driverId
-  mbAadharAssociationHistory <- B.runInReplica $ QAadhaarCard.findByPrimaryKey driverId
-  mbPanCardAssociationHistory <- B.runInReplica $ QDriverPanCard.findByDriverId driverId
+  mbAadharAssociationHistory <- B.runInReplica $ SDocRead.findDriverAadhaarCard driverId
+  mbPanCardAssociationHistory <- B.runInReplica $ SDocRead.findDriverPanCard driverId
   blockHistory <- B.runInReplica $ QDBT.findByDriverId driverId
   driverInfo <- QDI.findById driverId >>= fromMaybeM DriverInfoNotFound
 
@@ -571,7 +571,7 @@ buildDriverInfoRes QPerson.DriverWithRidesCount {..} mbDriverLicense rcAssociati
         op <- B.runInReplica $ QPerson.findById (Id doa.operatorId) >>= fromMaybeM (PersonDoesNotExist doa.operatorId)
         Just <$> buildDriverAssociationInfoFromPerson op Nothing Nothing now
   mbBankAccount <- QDBA.findByPrimaryKey person.id
-  mbGstin <- QDGExtra.findGSTInByDriverId person.id
+  mbGstin <- SDocRead.findDriverGstin person.id
   mbWalletAccount <- FWallet.getWalletAccountByOwner DRIVER person.id.getId
   let panAadhaarLinkedFlag' = (== DPanCard.PAN_AADHAAR_LINKED) <$> (mbPanCardAssociationHistory >>= (.panAadhaarLinkage))
   let gstinApplicableFlag' = mbGstin <&> \gstin -> gstin.verificationStatus == Documents.VALID
@@ -927,12 +927,13 @@ postDriverDeleteAadhaar merchantShortId opCity reqDriverId = do
   unless (merchant.id == driver.merchantId && merchantOpCityId == driver.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
 
   -- Check if Aadhaar Card exists
-  mbAadhaarCard <- B.runInReplica $ QAadhaarCard.findByPrimaryKey personId
+  mbAadhaarCard <- B.runInReplica $ SDocRead.findDriverAadhaarCard personId
   unless (isJust mbAadhaarCard) $ throwError (InvalidRequest "Aadhaar Card does not exist for this driver")
 
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
   SGuard.withOnboardingAction transporterConfig SGuard.None SGuard.UnlinkDocument (SGuard.TargetDriver personId) $ do
     QAadhaarCard.deleteByPersonId personId
+    SCommonDocWrite.invalidateCommonDocumentsOfDriver personId ODC.AadhaarCard
     QDriverInfo.updateAadhaarNumber Nothing driverId
     unless (transporterConfig.unifiedOnboardingFlagsRecompute == Just True) $
       Analytics.updateEnabledVerifiedStateWithAnalytics Nothing transporterConfig driverId False (Just False)

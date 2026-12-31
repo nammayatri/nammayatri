@@ -84,6 +84,7 @@ import qualified SharedLogic.Allocator.Jobs.AggregatedCommissionInvoiceCreation.
 import qualified SharedLogic.Analytics as Analytics
 import qualified SharedLogic.DriverFleetOperatorAssociation as SA
 import qualified SharedLogic.DriverOnboarding as DomainRC
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
@@ -97,10 +98,6 @@ import Storage.CachedQueries.Merchant as QMerchant
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.AadhaarCard as QAadhaarCard
-import qualified Storage.Queries.DriverGstin as QGST
-import qualified Storage.Queries.DriverLicense as QDL
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import Storage.Queries.DriverReferral as QDR
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDAExtra
@@ -174,23 +171,23 @@ fleetOwnerRegister merchantShortId opCity mbRequestorId req = do
   case fleetOwnerInfo.panImageId of
     Nothing -> throwError $ InvalidRequest "PAN not uploaded"
     Just imageId -> do
-      panCard <- QPanCard.findByImageId (Id imageId) >>= fromMaybeM (InvalidRequest ("PAN not uploaded " <> imageId))
+      panCard <- SDocRead.findDriverPanCardByImageId (Id imageId) >>= fromMaybeM (InvalidRequest ("PAN not uploaded " <> imageId))
       unless (panCard.verificationStatus == Documents.VALID) $ throwError $ InvalidRequest "PAN not validated"
   when (req.fleetType == Just Common.BUSINESS_FLEET) $ do
     case fleetOwnerInfo.gstImageId of
       Nothing -> throwError $ InvalidRequest "GST not uploaded"
       Just imageId -> do
-        gstIn <- QGST.findByImageId (Id imageId) >>= fromMaybeM (InvalidRequest ("GST not uploaded " <> imageId))
+        gstIn <- SDocRead.findDriverGstinByImageId (Id imageId) >>= fromMaybeM (InvalidRequest ("GST not uploaded " <> imageId))
         unless (gstIn.verificationStatus == Documents.VALID) $ throwError $ InvalidRequest "GST not validated"
   case fleetOwnerInfo.aadhaarFrontImageId of
     Nothing -> throwError $ InvalidRequest "Aadhaar front image not uploaded"
     Just imageId -> do
-      aadhaarCard <- QAadhaarCard.findByFrontImageId (Just $ Id imageId) >>= fromMaybeM (InvalidRequest ("Aadhaar front image not uploaded " <> imageId))
+      aadhaarCard <- SDocRead.findDriverAadhaarCardByImageId (Id imageId) >>= fromMaybeM (InvalidRequest ("Aadhaar front image not uploaded " <> imageId))
       unless (aadhaarCard.verificationStatus == Documents.VALID) $ throwError $ InvalidRequest "Aadhaar front image not validated"
   case fleetOwnerInfo.aadhaarBackImageId of
     Nothing -> throwError $ InvalidRequest "Aadhaar back image not uploaded"
     Just imageId -> do
-      aadhaarCard <- QAadhaarCard.findByBackImageId (Just $ Id imageId) >>= fromMaybeM (InvalidRequest ("Aadhaar back image not uploaded " <> imageId))
+      aadhaarCard <- SDocRead.findDriverAadhaarCardByImageId (Id imageId) >>= fromMaybeM (InvalidRequest ("Aadhaar back image not uploaded " <> imageId))
       unless (aadhaarCard.verificationStatus == Documents.VALID) $ throwError $ InvalidRequest "Aadhaar back image not validated"
 
   mbRequestedOperatorId <- case mbRequestorId of
@@ -296,17 +293,17 @@ enableFleetIfPossible fleetOwnerId adminApprovalRequired mbfleetType merchantOpe
 
       aadhaarCard <-
         if isAadhaarMandatory
-          then QAadhaarCard.findByPrimaryKey fleetOwnerId
+          then SDocRead.findDriverAadhaarCard fleetOwnerId
           else pure Nothing
 
       panCard <-
         if isPanMandatory
-          then QPanCard.findByDriverId fleetOwnerId
+          then SDocRead.findDriverPanCard fleetOwnerId
           else pure Nothing
 
       gstIn <-
         if isGstMandatory
-          then QGST.findByDriverId fleetOwnerId
+          then SDocRead.findDriverGstin fleetOwnerId
           else pure Nothing
 
       let isValid mDoc isMandatory = case mDoc of
@@ -657,7 +654,7 @@ postRegistrationV2RegisterBankAccountLink _merchantShortId _opCity mbFleetOwnerI
       >>= fromMaybeM (PersonDoesNotExist personId)
   let fetchPersonStripeInfo
         | person.role == DP.DRIVER = do
-          mbDriverLicense <- runInReplica (QDL.findByDriverId person.id)
+          mbDriverLicense <- runInReplica (SDocRead.findDriverLicense person.id)
           pure
             SPBA.PersonStripeInfo
               { personDob = mbDriverLicense >>= (.driverDob),

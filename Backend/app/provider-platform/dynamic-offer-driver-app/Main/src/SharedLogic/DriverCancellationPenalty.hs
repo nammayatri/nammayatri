@@ -43,6 +43,7 @@ import Lib.Finance hiding (runFinance)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.FinanceM as FinanceCtx (FinanceCtx (..))
 import Lib.SessionizerMetrics.Types.Event
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.Finance.PostActions (PostActionsEnv, runFinance)
 import SharedLogic.Finance.Wallet
@@ -50,7 +51,6 @@ import SharedLogic.GoogleTranslate (TranslateFlow)
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
@@ -189,7 +189,7 @@ accumulateCancellationPenalty isWalletEnabled booking ride mbPenaltyAmount trans
     when (signedAmount < 0) $
       if isWalletEnabled
         then withOwnerLock walletOwnerId $ do
-          mbPanCard <- QPanCard.findByDriverId ride.driverId
+          mbPanCard <- SDocRead.findDriverPanCard ride.driverId
           mbDriverInfo <- QDI.findById (cast ride.driverId)
           ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig False Nothing
           creditResult <- runFinance ctx {FinanceCtx.entityReferenceId = rideEntity} $ void $ transfer OwnerExpense OwnerLiability (abs signedAmount) walletReferenceDriverCancellationCharges Nothing
@@ -201,7 +201,7 @@ accumulateCancellationPenalty isWalletEnabled booking ride mbPenaltyAmount trans
       let penaltyAmount = signedAmount
       if isWalletEnabled
         then withOwnerLock walletOwnerId $ do
-          mbPanCard <- QPanCard.findByDriverId ride.driverId
+          mbPanCard <- SDocRead.findDriverPanCard ride.driverId
           mbDriverInfo <- QDI.findById (cast ride.driverId)
           (partyName, partyAddress) <- driverInvoiceParty ride.merchantOperatingCityId ride.driverId mbFinanceFleetOwnerId
           ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig False Nothing

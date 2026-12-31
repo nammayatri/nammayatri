@@ -60,6 +60,7 @@ import qualified Lib.Finance.Storage.Queries.LedgerEntry as QLedgerEntry
 import qualified Lib.Payment.Domain.Types.PayoutRequest as DPayoutRequest
 import qualified Lib.Payment.Storage.Queries.PayoutRequest as QPayoutRequest
 import qualified SharedLogic.DriverFyEarnings as SDFE
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.FareCalculator as SFC
 import SharedLogic.Finance.LedgerAdjustmentCast
 import qualified SharedLogic.Finance.PostActions as PostActions
@@ -74,7 +75,6 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.Booking as QBooking
 import qualified Storage.Queries.CancellationDuesDetails as QCDD
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FareParameters as QFareParams
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
@@ -666,7 +666,7 @@ assertTdsThresholdDeduction ::
   HighPrecMoney ->
   Flow ()
 assertTdsThresholdDeduction transporterConfig personId _person _amount = do
-  mbPanCard <- QPanCard.findByDriverId personId
+  mbPanCard <- SDocRead.findDriverPanCard personId
   let mbThresholdAmount = Wallet.selectTds mbPanCard transporterConfig.taxConfig >>= (.thresholdAmount)
   thresholdAmount <- mbThresholdAmount & fromMaybeM (InvalidRequest "TDS threshold not configured for this merchant/driver cohort")
   localNow <- getLocalCurrentTime transporterConfig.timeDiffFromUtc
@@ -696,7 +696,7 @@ resolveEffectiveTdsRate transporterConfig personId person = do
     _ -> do
       driverInfo <- QDI.findById personId >>= fromMaybeM DriverInfoNotFound
       pure $ if panLinkTdsEnabled then driverInfo.tdsRate else driverInfo.tdsRate <|> configTdsRate
-  mbPanCard <- QPanCard.findByDriverId personId
+  mbPanCard <- SDocRead.findDriverPanCard personId
   pure (mbPanCard, Wallet.computeEffectiveTdsRate mbPanCard mbMaterializedTdsRate transporterConfig.taxConfig)
 
 -- | Upper bound for manual threshold TDS debit (rate × earnings above threshold).

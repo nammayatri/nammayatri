@@ -18,7 +18,9 @@ import qualified Kernel.Types.Documents as Documents
 import Kernel.Utils.Common hiding (Error)
 import Servant hiding (throwError)
 import qualified SharedLogic.DriverOnboarding as SLogicOnboarding
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import qualified SharedLogic.Finance.TdsRate as STds
 import qualified Storage.CachedQueries.Driver.OnBoarding as CQO
 import qualified Storage.CachedQueries.Merchant.MerchantServiceConfig as CQMSC
@@ -82,7 +84,12 @@ hyperVergeResultWebhookHandler payload = do
       person <- QPerson.findById imageEntity.personId >>= fromMaybeM (PersonNotFound imageEntity.personId.getId)
       STds.materializeTdsRateFor person
     DVC.AadhaarCard -> do
-      QAadhaarCard.updateVerificationStatus vstatus imageEntity.personId
+      isCommonDocument <- SDocRead.isCommonDocumentImage imageEntity.id
+      if isCommonDocument
+        then do
+          person <- QPerson.findById imageEntity.personId >>= fromMaybeM (PersonNotFound imageEntity.personId.getId)
+          SVerifiedDoc.updateCommonDocumentStatus person imageEntity.id DVC.AadhaarCard vstatus
+        else QAadhaarCard.updateVerificationStatus vstatus imageEntity.personId
       logInfo $ "Aadhaar Card Validation Status Updated for Driver: " <> show imageEntity.personId <> " to: " <> show vstatus
     DVC.ProfilePhoto ->
       logInfo $ "Profile Photo Validation Status Updated for Driver: " <> show imageEntity.personId <> " to: " <> show vstatus

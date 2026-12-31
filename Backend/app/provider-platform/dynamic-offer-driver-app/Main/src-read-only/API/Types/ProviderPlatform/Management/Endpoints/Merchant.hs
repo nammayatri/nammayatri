@@ -135,6 +135,7 @@ instance Kernel.Types.HideSecrets.HideSecrets DeleteMerchantDocumentReq where
 data DocumentFlowGrouping
   = COMMON
   | STANDARD
+  | IMAGE
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

@@ -28,10 +28,9 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
-import qualified Storage.Queries.AadhaarCard as QAadhaarCard
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformationExtra as QDI
-import qualified Storage.Queries.DriverLicense as QDL
 import qualified Storage.Queries.HyperVergeVerification as QHVV
 import qualified Storage.Queries.IdfyVerificationExtra as QIV
 import qualified Storage.Queries.Person as QP
@@ -74,13 +73,13 @@ generateToken (personId, merchantId, merchantOpCityId) = do
       >>= fromMaybeM (InvalidRequest "Person is not linked with any mobile number")
   let countryCode = fromMaybe "" person.mobileCountryCode
   driverLicense <-
-    QDL.findByDriverId personId
+    SDocRead.findDriverLicense personId
       >>= fromMaybeM (InvalidRequest "Driver license is required for Aarokya token generation")
   dlNumber <- decrypt driverLicense.licenseNumber
   -- Aadhaar is the preferred source for address / DOB / gender: it is the driver's
   -- own identity document, structured, and provider-agnostic. Only a VALID record is
   -- trusted; anything else is ignored and we fall back to the other sources.
-  mbAadhaar <- QAadhaarCard.findByPrimaryKey personId
+  mbAadhaar <- SDocRead.findDriverAadhaarCard personId
   let validAadhaar = mbAadhaar >>= \a -> if a.verificationStatus == Documents.VALID then Just a else Nothing
       mbAadhaarAddress = nonEmptyText =<< (validAadhaar >>= (.address))
   -- Best-effort: a failure here (e.g. driver_identity_info not yet migrated in this

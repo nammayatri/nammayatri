@@ -15,6 +15,7 @@ import Tools.Beam.UtilsTH
 data CommonDriverOnboardingDocumentsT f = CommonDriverOnboardingDocumentsT
   { documentData :: B.C f Kernel.Prelude.Text,
     documentImageId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    documentImageId2 :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     documentType :: B.C f Domain.Types.DocumentVerificationConfig.DocumentType,
     driverId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
     entityId :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
@@ -35,6 +36,6 @@ instance B.Table CommonDriverOnboardingDocumentsT where
 
 type CommonDriverOnboardingDocuments = CommonDriverOnboardingDocumentsT Identity
 
-$(enableKVPG ''CommonDriverOnboardingDocumentsT ['id] [['documentImageId], ['driverId], ['entityId], ['rcId]])
+$(enableKVPG ''CommonDriverOnboardingDocumentsT ['id] [['documentImageId], ['documentImageId2], ['driverId], ['entityId], ['rcId]])
 
 $(mkTableInstances ''CommonDriverOnboardingDocumentsT "common_driver_onboarding_documents")

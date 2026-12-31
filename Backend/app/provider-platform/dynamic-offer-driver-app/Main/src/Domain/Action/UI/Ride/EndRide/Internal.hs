@@ -121,6 +121,7 @@ import qualified SharedLogic.CancellationDues as SCD
 import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr)
 import qualified SharedLogic.DriverFyEarnings as SDFE
 import SharedLogic.DriverOnboarding
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverSupplyCounter as DSC
 import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import SharedLogic.FareCalculator
@@ -152,7 +153,6 @@ import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.CancellationCharges as QCC
 import qualified Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import Storage.Queries.DriverPlan (findByDriverIdWithServiceName)
 import qualified Storage.Queries.DriverPlan as QDPlan
 import qualified Storage.Queries.DriverStats as QDriverStats
@@ -668,7 +668,7 @@ createDriverWalletTransaction ride booking fareParams driverInfo transporterConf
         rate <- STds.ensureTdsRateFor transporterConfig ride.driverId False driverInfo.tdsRate
         pure (Nothing, rate)
 
-    mbPanCard <- QPanCard.findByDriverId driverOrFleetPersonId
+    mbPanCard <- SDocRead.findDriverPanCard driverOrFleetPersonId
     let tdsBaseAmount = max 0 (baseFare + tollAmount - tollDiscountAmount + parkingAmount - parkingDiscountAmount + airportFeeAmount - airportFeeDiscountAmount + carriedDuesBaseAmount - carriedDuesDiscountAmount)
         effectiveTdsRate = computeEffectiveTdsRate mbPanCard mbTdsRate transporterConfig.taxConfig
         fyStartMonth = transporterConfig.analyticsConfig.financialYearStartMonth

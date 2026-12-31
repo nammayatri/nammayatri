@@ -11,6 +11,7 @@ import qualified Data.Aeson as A
 import qualified Data.ByteString.Lazy as BSL
 import qualified Data.List as DL
 import Data.Maybe
+import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (defaultTimeLocale, formatTime)
@@ -108,10 +109,12 @@ import SharedLogic.DriverOnboarding.Digilocker
 import qualified SharedLogic.DriverOnboarding.Digilocker as DigilockerLockerShared
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.OnboardingComms as SOnboardingComms
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import qualified SharedLogic.DriverPreferencePolicy as DPP
 import qualified SharedLogic.External.LocationTrackingService.Flow as LTSFlow
 import SharedLogic.FareCalculator
@@ -143,7 +146,6 @@ import qualified Storage.Queries.DocumentVerificationConfig as QDVC
 import qualified Storage.Queries.DocumentVerificationConfigExtra as QDVCExtra
 import qualified Storage.Queries.DriverGstin as QDGTIN
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverLicense as QDL
 import qualified Storage.Queries.DriverPanCard as QDPC
 import qualified Storage.Queries.DriverRCAssociation as DAQuery
 import qualified Storage.Queries.DriverSSN as QDriverSSN
@@ -178,6 +180,13 @@ stringToPrice currency value = do
         currency
       }
 
+driverAppFlowGrouping :: Domain.DocumentType -> Domain.DocumentFlowGrouping -> Domain.DocumentFlowGrouping
+driverAppFlowGrouping docType grouping
+  | docType `Set.member` SDO.typedOnlyDocumentTypes = Domain.STANDARD
+  | otherwise = case grouping of
+    Domain.IMAGE -> Domain.STANDARD
+    _ -> grouping
+
 mkDocumentVerificationConfigAPIEntityWithStage ::
   [API.Types.UI.DriverOnboardingV2.DocumentOnboardingStageAPIEntity] ->
   Language ->
@@ -198,7 +207,7 @@ mkDocumentVerificationConfigAPIEntityWithStage onboardingStages language verific
         applicableTo = config.applicableTo,
         onboardingType = QDVC.docOnboardingType config,
         documentFields = translatedFields,
-        documentFlowGrouping = fromMaybe Domain.STANDARD documentFlowGrouping,
+        documentFlowGrouping = driverAppFlowGrouping documentType (fromMaybe Domain.STANDARD documentFlowGrouping),
         verificationProvidersPriorityList = verificationProvidersPriorityList,
         doStrictVerification = doStrictVerifcation,
         onboardingStage = find (\stage -> Just stage.stage == documentOnboardingStage && stage.vehicleCategory == vehicleCategory) onboardingStages,
@@ -1082,7 +1091,8 @@ postDriverRegisterPancardHelper (mbPersonId, merchantId, merchantOpCityId) isDas
   let mbPanVerificationService =
         (if isDashboard then merchantServiceUsageConfig.dashboardPanVerificationService else merchantServiceUsageConfig.panVerificationService)
 
-  mbPanInfo <- QDPC.findUnInvalidByPanNumber req.panNumber
+  storage <- SVerifiedDoc.documentStorageFor merchantOpCityId personId DTO.PanCard Nothing
+  mbPanInfo <- if storage == SDO.TypedDocumentStorage then QDPC.findUnInvalidByPanNumber req.panNumber else pure Nothing
   whenJust mbPanInfo $ \panInfo -> do
     when (panInfo.driverId /= personId) $ do
       ImageQuery.deleteById req.imageId1
@@ -1111,85 +1121,103 @@ postDriverRegisterPancardHelper (mbPersonId, merchantId, merchantOpCityId) isDas
         not isDigiLockerFlow
           && not isHyperVergeFlow
           && fromMaybe False panDocConfig.doNotValidateDuringOnboarding
-  if skipProviderValidation
-    then do
-      mbDriverPanCard <- QDPC.findByDriverId personId
-      panCardDetails <- buildPanCard merchantId person req Documents.PENDING (Just merchantOpCityId)
-      QDPC.upsertPanRecord panCardDetails mbDriverPanCard
-    else do
-      (verificationStatus, mbNameFromGovtDB) <-
-        if isDigiLockerFlow
-          then pure (Documents.VALID, Nothing)
-          else case mbPanVerificationService of
-            Just VI.HyperVerge -> callHyperVerge
-            Just VI.Idfy -> callIdfy transporterConfig person.id.getId
-            _ -> pure (Documents.VALID, Nothing)
+  if
+      | storage == SDO.ImageOnlyStorage ->
+        logInfo $ "PAN of " <> personId.getId <> " is image only in its config, keeping only the uploaded image"
+      | storage == SDO.CommonDocumentStorage -> do
+        (verificationStatus, mbNameFromGovtDB) <-
+          if
+              | skipProviderValidation -> pure (Documents.PENDING, Nothing)
+              | isDigiLockerFlow -> pure (Documents.VALID, Nothing)
+              | otherwise -> case mbPanVerificationService of
+                Just VI.HyperVerge -> callHyperVerge
+                Just VI.Idfy -> callIdfy transporterConfig person.id.getId
+                _ -> pure (Documents.VALID, Nothing)
+        let updatedReq = req {API.Types.UI.DriverOnboardingV2.nameOnGovtDB = mbNameFromGovtDB <|> req.nameOnGovtDB}
+        panCardDetails <- buildPanCard merchantId person updatedReq verificationStatus (Just merchantOpCityId)
+        SVerifiedDoc.saveVerifiedCommonDocumentWithBack person merchantOpCityId panCardDetails.documentImageId1 panCardDetails.documentImageId2 DTO.PanCard (SVerifiedDoc.panCardDocumentData panCardDetails) verificationStatus
+        unless skipProviderValidation $
+          void $ withTryCatch "postDriverRegisterPancardHelper:dropImagesProcessingAccess" $ dropImagesProcessingAccess (panCardDetails.documentImageId1 : maybeToList panCardDetails.documentImageId2)
+      | otherwise ->
+        if skipProviderValidation
+          then do
+            mbDriverPanCard <- QDPC.findByDriverId personId
+            panCardDetails <- buildPanCard merchantId person req Documents.PENDING (Just merchantOpCityId)
+            QDPC.upsertPanRecord panCardDetails mbDriverPanCard
+          else do
+            (verificationStatus, mbNameFromGovtDB) <-
+              if isDigiLockerFlow
+                then pure (Documents.VALID, Nothing)
+                else case mbPanVerificationService of
+                  Just VI.HyperVerge -> callHyperVerge
+                  Just VI.Idfy -> callIdfy transporterConfig person.id.getId
+                  _ -> pure (Documents.VALID, Nothing)
 
-      let updatedReq = req {API.Types.UI.DriverOnboardingV2.nameOnGovtDB = mbNameFromGovtDB <|> req.nameOnGovtDB}
-      mbDriverPanCard <- QDPC.findByDriverId personId
-      panCardDetails <- buildPanCard merchantId person updatedReq verificationStatus (Just merchantOpCityId)
-      QDPC.upsertPanRecord panCardDetails mbDriverPanCard
-      void $ withTryCatch "postDriverRegisterPancardHelper:dropImagesProcessingAccess" $ dropImagesProcessingAccess (panCardDetails.documentImageId1 : maybeToList panCardDetails.documentImageId2)
-      let allowPanAadhaarLink = fromMaybe True transporterConfig.allowPanAadhaarLinkage
-      unless allowPanAadhaarLink $
-        logInfo $
-          "PanAadhaarLink postDriverRegisterPancard: skipped (allowPanAadhaarLinkage=false) driverId="
-            <> personId.getId
-      when allowPanAadhaarLink $ do
-        mdriverPanCard <- QDPC.findByDriverId personId
-        when (isNothing mdriverPanCard) $
-          logInfo $
-            "PanAadhaarLink postDriverRegisterPancard: skipped (no DriverPanCard row yet after upsert — unexpected) driverId="
-              <> personId.getId
-        whenJust mdriverPanCard $ \driverPanCard -> do
-          panNumber <- decrypt driverPanCard.panCardNumber
-          mbAadhaarCard <- QAadhaarCard.findByPrimaryKey person.id
-          mbAadhaarNumber <- traverse decrypt (mbAadhaarCard >>= (.aadhaarNumber))
-          when (isNothing mbAadhaarNumber) $
-            logInfo $
-              "PanAadhaarLink postDriverRegisterPancard: skipped (no aadhaarNumber; Aadhaar not on file or field empty) driverId="
-                <> personId.getId
-                <> " hasAadhaarRow="
-                <> show (isJust mbAadhaarCard)
-          case req.nameOnCard of
-            Just name_ -> void $ PersonQuery.updateName name_ person.id
-            Nothing -> pure ()
-          whenJust mbAadhaarNumber $ \aadhaarNumber -> do
-            let panAadhaarLinkReq = VI.VerifyPanAadhaarLinkAsyncReq {panNumber, aadhaarNumber, driverId = person.id.getId}
-            logInfo $
-              "PanAadhaarLink postDriverRegisterPancard: calling verifyPanAadhaarLinkAsync driverId="
-                <> personId.getId
-                <> " req="
-                <> show panAadhaarLinkReq
-            verifyRes <-
-              Verification.verifyPanAadhaarLinkAsync person.merchantId merchantOpCityId panAadhaarLinkReq
-            logInfo $
-              "PanAadhaarLink postDriverRegisterPancard: verifyPanAadhaarLinkAsync returned requestor="
-                <> show verifyRes.requestor
-                <> " requestId="
-                <> verifyRes.requestId
-                <> " driverId="
-                <> personId.getId
-            case verifyRes.requestor of
-              VerificationTypes.Idfy -> do
-                encPan <- encrypt panNumber
-                now <- getCurrentTime
-                ivEntity <- mkIdfyVerificationEntityPanAadhaarLink person driverPanCard.documentImageId1 verifyRes.requestId now encPan
-                IVQuery.create ivEntity
+            let updatedReq = req {API.Types.UI.DriverOnboardingV2.nameOnGovtDB = mbNameFromGovtDB <|> req.nameOnGovtDB}
+            mbDriverPanCard <- QDPC.findByDriverId personId
+            panCardDetails <- buildPanCard merchantId person updatedReq verificationStatus (Just merchantOpCityId)
+            QDPC.upsertPanRecord panCardDetails mbDriverPanCard
+            void $ withTryCatch "postDriverRegisterPancardHelper:dropImagesProcessingAccess" $ dropImagesProcessingAccess (panCardDetails.documentImageId1 : maybeToList panCardDetails.documentImageId2)
+            let allowPanAadhaarLink = fromMaybe True transporterConfig.allowPanAadhaarLinkage
+            unless allowPanAadhaarLink $
+              logInfo $
+                "PanAadhaarLink postDriverRegisterPancard: skipped (allowPanAadhaarLinkage=false) driverId="
+                  <> personId.getId
+            when allowPanAadhaarLink $ do
+              mdriverPanCard <- QDPC.findByDriverId personId
+              when (isNothing mdriverPanCard) $
                 logInfo $
-                  "PanAadhaarLink postDriverRegisterPancard: IdfyVerification row created requestId="
-                    <> verifyRes.requestId
-                    <> " driverId="
+                  "PanAadhaarLink postDriverRegisterPancard: skipped (no DriverPanCard row yet after upsert — unexpected) driverId="
                     <> personId.getId
-              _ -> do
-                logError $
-                  "PanAadhaarLink postDriverRegisterPancard: no IdfyVerification row — requestor is not Idfy requestor="
-                    <> show verifyRes.requestor
-                    <> " requestId="
-                    <> verifyRes.requestId
-                    <> " driverId="
-                    <> personId.getId
-                throwError $ InternalError ("Service provider not configured for PAN-Aadhaar linkage. Provider: " <> show verifyRes.requestor)
+              whenJust mdriverPanCard $ \driverPanCard -> do
+                panNumber <- decrypt driverPanCard.panCardNumber
+                mbAadhaarCard <- SDocRead.findDriverAadhaarCard person.id
+                mbAadhaarNumber <- traverse decrypt (mbAadhaarCard >>= (.aadhaarNumber))
+                when (isNothing mbAadhaarNumber) $
+                  logInfo $
+                    "PanAadhaarLink postDriverRegisterPancard: skipped (no aadhaarNumber; Aadhaar not on file or field empty) driverId="
+                      <> personId.getId
+                      <> " hasAadhaarRow="
+                      <> show (isJust mbAadhaarCard)
+                case req.nameOnCard of
+                  Just name_ -> void $ PersonQuery.updateName name_ person.id
+                  Nothing -> pure ()
+                whenJust mbAadhaarNumber $ \aadhaarNumber -> do
+                  let panAadhaarLinkReq = VI.VerifyPanAadhaarLinkAsyncReq {panNumber, aadhaarNumber, driverId = person.id.getId}
+                  logInfo $
+                    "PanAadhaarLink postDriverRegisterPancard: calling verifyPanAadhaarLinkAsync driverId="
+                      <> personId.getId
+                      <> " req="
+                      <> show panAadhaarLinkReq
+                  verifyRes <-
+                    Verification.verifyPanAadhaarLinkAsync person.merchantId merchantOpCityId panAadhaarLinkReq
+                  logInfo $
+                    "PanAadhaarLink postDriverRegisterPancard: verifyPanAadhaarLinkAsync returned requestor="
+                      <> show verifyRes.requestor
+                      <> " requestId="
+                      <> verifyRes.requestId
+                      <> " driverId="
+                      <> personId.getId
+                  case verifyRes.requestor of
+                    VerificationTypes.Idfy -> do
+                      encPan <- encrypt panNumber
+                      now <- getCurrentTime
+                      ivEntity <- mkIdfyVerificationEntityPanAadhaarLink person driverPanCard.documentImageId1 verifyRes.requestId now encPan
+                      IVQuery.create ivEntity
+                      logInfo $
+                        "PanAadhaarLink postDriverRegisterPancard: IdfyVerification row created requestId="
+                          <> verifyRes.requestId
+                          <> " driverId="
+                          <> personId.getId
+                    _ -> do
+                      logError $
+                        "PanAadhaarLink postDriverRegisterPancard: no IdfyVerification row — requestor is not Idfy requestor="
+                          <> show verifyRes.requestor
+                          <> " requestId="
+                          <> verifyRes.requestId
+                          <> " driverId="
+                          <> personId.getId
+                      throwError $ InternalError ("Service provider not configured for PAN-Aadhaar linkage. Provider: " <> show verifyRes.requestor)
   return Success
   where
     getImage :: Id Image.Image -> Flow Text
@@ -1292,7 +1320,8 @@ postDriverRegisterGstin (mbPersonId, merchantId, merchantOpCityId) req = do
   let mbGstVerificationService = merchantServiceUsageConfig.gstVerificationService
 
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = merchantOpCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound merchantOpCityId.getId)
-  mbGstInfo <- QDGTIN.findUnInvalidByGstNumber req.gstNumber
+  storage <- SVerifiedDoc.documentStorageFor merchantOpCityId personId DTO.GSTCertificate Nothing
+  mbGstInfo <- if storage == SDO.TypedDocumentStorage then QDGTIN.findUnInvalidByGstNumber req.gstNumber else pure Nothing
   whenJust mbGstInfo $ \gstInfo -> do
     when (gstInfo.driverId /= personId) $ do
       ImageQuery.deleteById req.imageId1
@@ -1303,14 +1332,19 @@ postDriverRegisterGstin (mbPersonId, merchantId, merchantOpCityId) req = do
     when (gstInfo.verificationStatus == Documents.VALID && not (fromMaybe False transporterConfig.allowGstReupload)) $ do
       ImageQuery.deleteById req.imageId1
       throwError $ DocumentAlreadyValidated "GSTIN"
-  verificationStatus <- case mbGstVerificationService of
-    Just VI.Idfy -> do
-      callIdfy transporterConfig person.id.getId
-    _ -> pure Documents.VALID
+  if storage == SDO.ImageOnlyStorage
+    then logInfo $ "GST of " <> personId.getId <> " is image only in its config, keeping only the uploaded image"
+    else do
+      verificationStatus <- case mbGstVerificationService of
+        Just VI.Idfy -> do
+          callIdfy transporterConfig person.id.getId
+        _ -> pure Documents.VALID
 
-  gstCard <- buildGstCard merchantId person req verificationStatus (Just merchantOpCityId)
-  QDGTIN.upsertGstinRecord gstCard
-  void $ withTryCatch "postDriverRegisterGstin:dropImagesProcessingAccess" $ dropImagesProcessingAccess (gstCard.documentImageId1 : maybeToList gstCard.documentImageId2)
+      gstCard <- buildGstCard merchantId person req verificationStatus (Just merchantOpCityId)
+      if storage == SDO.CommonDocumentStorage
+        then SVerifiedDoc.saveVerifiedCommonDocumentWithBack person merchantOpCityId gstCard.documentImageId1 gstCard.documentImageId2 DTO.GSTCertificate (SVerifiedDoc.gstDocumentData gstCard) verificationStatus
+        else QDGTIN.upsertGstinRecord gstCard
+      void $ withTryCatch "postDriverRegisterGstin:dropImagesProcessingAccess" $ dropImagesProcessingAccess (gstCard.documentImageId1 : maybeToList gstCard.documentImageId2)
   return Success
   where
     getImage :: Id Image.Image -> Flow Text
@@ -1408,15 +1442,19 @@ postDriverRegisterAadhaarCard (mbPersonId, merchantId, merchantOperatingCityId) 
   -- SDK validation (HyperVerge-specific)
   checkIfGenuineReq req
 
-  -- Duplicate/status checks
-  validateAadhaarChecks personId
+  storage <- SVerifiedDoc.documentStorageFor merchantOperatingCityId personId DTO.AadhaarCard Nothing
+  if storage == SDO.ImageOnlyStorage
+    then logInfo $ "Aadhaar of " <> personId.getId <> " is image only in its config, keeping only the uploaded images"
+    else do
+      -- Duplicate/status checks
+      validateAadhaarChecks personId
 
-  -- Create and store Aadhaar record
-  createAadhaarRecord personId merchantId merchantOperatingCityId req
+      -- Create and store Aadhaar record
+      storeAadhaarRecord storage personId merchantId merchantOperatingCityId req
 
   -- Trigger PAN-Aadhaar linkage if PAN card already exists
   person <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  mbAadhaarCard <- QAadhaarCard.findByPrimaryKey personId
+  mbAadhaarCard <- SDocRead.findDriverAadhaarCard personId
   mbAadhaarNumber <- traverse decrypt (mbAadhaarCard >>= (.aadhaarNumber))
   when (isNothing mbAadhaarNumber) $
     logInfo $
@@ -1499,7 +1537,7 @@ validateAadhaarChecks ::
   Id Domain.Types.Person.Person ->
   m ()
 validateAadhaarChecks personId = do
-  prevTry <- QAadhaarCard.findByPrimaryKey personId
+  prevTry <- SDocRead.findDriverAadhaarCard personId
   whenJust prevTry $ \aadhaarEntity -> do
     when (aadhaarEntity.verificationStatus == Documents.MANUAL_VERIFICATION_REQUIRED) $
       throwError $ DocumentUnderManualReview "Aadhaar"
@@ -1515,29 +1553,56 @@ createAadhaarRecord ::
   Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
   API.Types.UI.DriverOnboardingV2.AadhaarCardReq -> -- Request with all fields
   m ()
-createAadhaarRecord personId merchantId merchantOperatingCityId API.Types.UI.DriverOnboardingV2.AadhaarCardReq {..} = do
+createAadhaarRecord personId merchantId merchantOperatingCityId req = do
+  aadhaarCard <- buildAadhaarRecord personId merchantId merchantOperatingCityId req
+  QAadhaarCard.upsertAadhaarRecord aadhaarCard
+  void $ withTryCatch "createAadhaarRecord:dropImagesProcessingAccess" $ dropImagesProcessingAccess (catMaybes [req.aadhaarFrontImageId, req.aadhaarBackImageId])
+
+storeAadhaarRecord ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r, EncFlow m r, HasField "documentVault" r (Maybe DocumentVault)) =>
+  SDO.DocumentStorage ->
+  Id Domain.Types.Person.Person ->
+  Id Domain.Types.Merchant.Merchant ->
+  Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  API.Types.UI.DriverOnboardingV2.AadhaarCardReq ->
+  m ()
+storeAadhaarRecord storage personId merchantId merchantOperatingCityId req = case (storage, req.aadhaarFrontImageId) of
+  (SDO.CommonDocumentStorage, Just frontImageId) -> do
+    aadhaarCard <- buildAadhaarRecord personId merchantId merchantOperatingCityId req
+    person <- PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+    SVerifiedDoc.saveVerifiedCommonDocumentWithBack person merchantOperatingCityId frontImageId req.aadhaarBackImageId DTO.AadhaarCard (SVerifiedDoc.aadhaarCardDocumentData aadhaarCard) aadhaarCard.verificationStatus
+    void $ withTryCatch "storeAadhaarRecord:dropImagesProcessingAccess" $ dropImagesProcessingAccess (catMaybes [req.aadhaarFrontImageId, req.aadhaarBackImageId])
+  (SDO.CommonDocumentStorage, Nothing) -> throwError $ InvalidRequest "AadhaarCard needs its front image"
+  _ -> createAadhaarRecord personId merchantId merchantOperatingCityId req
+
+buildAadhaarRecord ::
+  (MonadFlow m, EncFlow m r) =>
+  Id Domain.Types.Person.Person ->
+  Id Domain.Types.Merchant.Merchant ->
+  Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  API.Types.UI.DriverOnboardingV2.AadhaarCardReq ->
+  m Domain.Types.AadhaarCard.AadhaarCard
+buildAadhaarRecord personId merchantId merchantOperatingCityId API.Types.UI.DriverOnboardingV2.AadhaarCardReq {..} = do
   currTime <- getCurrentTime
   let verificationStatus = Image.convertValidationStatusToVerificationStatus validationStatus
       maskedAadhaarNumber' = maskText <$> maskedAadhaarNumber
   encryptedAadhaarNumber <- traverse encrypt maskedAadhaarNumber
-  let aadhaarCard =
-        Domain.Types.AadhaarCard.AadhaarCard
-          { driverId = personId,
-            merchantId = merchantId,
-            merchantOperatingCityId = merchantOperatingCityId,
-            verificationStatus = verificationStatus,
-            createdAt = currTime,
-            updatedAt = currTime,
-            aadhaarNumber = encryptedAadhaarNumber,
-            maskedAadhaarNumber = maskedAadhaarNumber',
-            driverGender = Nothing,
-            driverImage = Nothing,
-            driverImagePath = Nothing,
-            rejectReason = Nothing,
-            ..
-          }
-  QAadhaarCard.upsertAadhaarRecord aadhaarCard
-  void $ withTryCatch "createAadhaarRecord:dropImagesProcessingAccess" $ dropImagesProcessingAccess (catMaybes [aadhaarFrontImageId, aadhaarBackImageId])
+  pure
+    Domain.Types.AadhaarCard.AadhaarCard
+      { driverId = personId,
+        merchantId = merchantId,
+        merchantOperatingCityId = merchantOperatingCityId,
+        verificationStatus = verificationStatus,
+        createdAt = currTime,
+        updatedAt = currTime,
+        aadhaarNumber = encryptedAadhaarNumber,
+        maskedAadhaarNumber = maskedAadhaarNumber',
+        driverGender = Nothing,
+        driverImage = Nothing,
+        driverImagePath = Nothing,
+        rejectReason = Nothing,
+        ..
+      }
 
 getDriverRegisterBankAccountLink ::
   ( ( Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
@@ -1554,7 +1619,7 @@ getDriverRegisterBankAccountLink (mbPersonId, _, _) mbInitiatedBy _paymentMode m
   personId <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- runInReplica $ PersonQuery.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   let fetchPersonStripeInfo = do
-        mbDriverLicense <- runInReplica $ QDL.findByDriverId person.id
+        mbDriverLicense <- runInReplica $ SDocRead.findDriverLicense person.id
         pure
           SPBA.PersonStripeInfo
             { personDob = mbDriverLicense >>= (.driverDob),
@@ -1722,6 +1787,7 @@ postDriverRegisterCommonDocument (mbDriverId, merchantId, merchantOperatingCityI
         Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments
           { id = id,
             documentImageId = imageId,
+            documentImageId2 = Nothing,
             driverId = Just driverId,
             rcId = mbVehicleRcId,
             entityId = Nothing,
@@ -2071,13 +2137,13 @@ checkActualDocumentTables ::
   DVC.VehicleCategory ->
   Flow APITypes.DigiLockerInitiateResp
 checkActualDocumentTables driverId merchantId merchantOpCityId vehicleCategory = do
-  mbDL <- QDL.findByDriverId driverId
+  mbDL <- SDocRead.findDriverLicense driverId
   let dlStatus = mbDL >>= (\dl -> Just dl.verificationStatus)
 
-  mbPan <- QDPC.findByDriverId driverId
+  mbPan <- SDocRead.findDriverPanCard driverId
   let panStatus = mbPan >>= (\pan -> Just pan.verificationStatus)
 
-  mbAadhaar <- QAadhaarCard.findByPrimaryKey driverId
+  mbAadhaar <- SDocRead.findDriverAadhaarCard driverId
   let aadhaarStatus = mbAadhaar >>= (\aadhaar -> Just aadhaar.verificationStatus)
 
   let allStatuses = [dlStatus, panStatus, aadhaarStatus]

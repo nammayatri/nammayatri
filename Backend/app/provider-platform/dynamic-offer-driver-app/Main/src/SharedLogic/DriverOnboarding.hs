@@ -89,9 +89,11 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.Allocator.Jobs.Overlay.SendOverlay as ACOverlay
 import SharedLogic.Analytics as Analytics
 import qualified SharedLogic.Association.Change as AC
+import qualified SharedLogic.DriverOnboarding.CommonDocumentWrite as SCommonDocWrite
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentIdentifier
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess, readDocument)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import SharedLogic.DriverOnboarding.OnboardingFlags.Types (OnboardingFlow)
 import SharedLogic.MessageBuilder (addBroadcastMessageToKafka)
 import SharedLogic.VehicleServiceTier
@@ -136,24 +138,25 @@ isFleetRole Person.FLEET_OWNER = True
 isFleetRole Person.FLEET_BUSINESS = True
 isFleetRole _ = False
 
-domainTableDocumentTypes :: Set.Set DVC.DocumentType
-domainTableDocumentTypes =
+data DocumentStorage = CommonDocumentStorage | TypedDocumentStorage | ImageOnlyStorage
+  deriving (Eq, Show)
+
+typedOnlyDocumentTypes :: Set.Set DVC.DocumentType
+typedOnlyDocumentTypes =
   Set.fromList
-    [ DVC.DriverLicense,
-      DVC.VehicleRegistrationCertificate,
-      DVC.AadhaarCard,
-      DVC.PanCard,
-      DVC.VehiclePUC,
-      DVC.VehiclePermit,
-      -- DVC.VehicleInsurance, -- Not required as critical domain table and rode flow so can be a Common Document too.
-      DVC.VehicleFitnessCertificate,
-      DVC.VehicleNOC,
-      DVC.DriverVehicleNOC,
+    [ DVC.VehicleRegistrationCertificate,
       DVC.SocialSecurityNumber,
-      DVC.BackgroundVerification,
-      DVC.GSTCertificate,
-      DVC.UDYAMCertificate
+      DVC.BackgroundVerification
     ]
+
+documentStorage :: [DVC.DocumentVerificationConfig] -> DVC.DocumentType -> DocumentStorage
+documentStorage configs docType
+  | docType `Set.member` typedOnlyDocumentTypes = TypedDocumentStorage
+  | any (\config -> config.documentFlowGrouping == Just DVC.COMMON) rows = CommonDocumentStorage
+  | any (\config -> config.documentFlowGrouping == Just DVC.IMAGE) rows = ImageOnlyStorage
+  | otherwise = TypedDocumentStorage
+  where
+    rows = filter (\config -> config.documentType == docType) configs
 
 notifyErrorToSupport ::
   Person ->
@@ -900,6 +903,7 @@ castDocumentFlowGrouping :: Domain.Types.DocumentVerificationConfig.DocumentFlow
 castDocumentFlowGrouping = \case
   Domain.Types.DocumentVerificationConfig.COMMON -> API.Types.ProviderPlatform.Fleet.Onboarding.COMMON
   Domain.Types.DocumentVerificationConfig.STANDARD -> API.Types.ProviderPlatform.Fleet.Onboarding.STANDARD
+  Domain.Types.DocumentVerificationConfig.IMAGE -> API.Types.ProviderPlatform.Fleet.Onboarding.IMAGE
 
 castDocumentFieldType :: Domain.Types.DocumentVerificationConfig.FieldType -> API.Types.ProviderPlatform.Fleet.Onboarding.FieldType
 castDocumentFieldType = \case
@@ -1204,9 +1208,9 @@ recordFaceCompareResult person docType docImageId selfieImageId mbPlainDocNumber
       Just plain -> encrypt plain
       Nothing -> do
         mbEnc <- case docType of
-          ODC.DriverLicense -> fmap (.licenseNumber) <$> DLQuery.findByDriverId person.id
-          ODC.PanCard -> fmap (.panCardNumber) <$> DPQuery.findByDriverId person.id
-          ODC.AadhaarCard -> (>>= (.aadhaarNumber)) <$> QAadhaarCard.findByPrimaryKey person.id
+          ODC.DriverLicense -> fmap (.licenseNumber) <$> SDocRead.findDriverLicense person.id
+          ODC.PanCard -> fmap (.panCardNumber) <$> SDocRead.findDriverPanCard person.id
+          ODC.AadhaarCard -> (>>= (.aadhaarNumber)) <$> SDocRead.findDriverAadhaarCard person.id
           _ -> pure Nothing
         -- documentNumber is mandatory; the imageId is a greppable non-sensitive sentinel when no number exists yet.
         maybe (encrypt docImageId.getId) pure mbEnc
@@ -1284,8 +1288,8 @@ runDeferredFaceMatchOnSelfie person selfieCreatedAt = do
               Just img | qualifies img -> Just img
               _ -> Nothing
       mbDocImg <- case docType of
-        ODC.AadhaarCard -> linkedDocImage =<< (>>= (.aadhaarFrontImageId)) <$> QAadhaarCard.findByPrimaryKey person.id
-        ODC.DriverLicense -> linkedDocImage =<< fmap (.documentImageId1) <$> DLQuery.findByDriverId person.id
+        ODC.AadhaarCard -> linkedDocImage . (>>= (.aadhaarFrontImageId)) =<< SDocRead.findDriverAadhaarCard person.id
+        ODC.DriverLicense -> linkedDocImage . fmap (.documentImageId1) =<< SDocRead.findDriverLicense person.id
         _ -> DL.find qualifies <$> ImageQuery.findRecentByPersonIdAndImageType person.id docType
       whenJust mbDocImg $ \docImg -> do
         mbVerificationRow <- listToMaybe <$> IVQuery.findLatestByDocTypeAndDocumentImageId1 (Just 1) Nothing person.id (docTypeToText docType) docImg.id
@@ -1300,9 +1304,21 @@ runDeferredFaceMatchOnSelfie person selfieCreatedAt = do
               Right FMFail -> do
                 let mbReason = toMessage FaceMatchFailed
                 case docType of
-                  ODC.DriverLicense -> DLQuery.updateVerificationStatusAndRejectReason Documents.INVALID (fromMaybe "Face match failed" mbReason) Nothing docImg.id
-                  ODC.PanCard -> DPQuery.updateVerificationStatusAndRejectReason Documents.INVALID mbReason docImg.id
-                  ODC.AadhaarCard -> QAadhaarCard.updateVerificationStatusAndRejectReasonByFrontImageId Documents.INVALID mbReason (Just docImg.id)
+                  ODC.DriverLicense -> do
+                    isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+                    if isCommonDocument
+                      then SCommonDocWrite.rejectCommonDocumentOfImage docImg.id mbReason
+                      else DLQuery.updateVerificationStatusAndRejectReason Documents.INVALID (fromMaybe "Face match failed" mbReason) Nothing docImg.id
+                  ODC.PanCard -> do
+                    isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+                    if isCommonDocument
+                      then SCommonDocWrite.rejectCommonDocumentOfImage docImg.id mbReason
+                      else DPQuery.updateVerificationStatusAndRejectReason Documents.INVALID mbReason docImg.id
+                  ODC.AadhaarCard -> do
+                    isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+                    if isCommonDocument
+                      then SCommonDocWrite.rejectCommonDocumentOfImage docImg.id mbReason
+                      else QAadhaarCard.updateVerificationStatusAndRejectReasonByFrontImageId Documents.INVALID mbReason (Just docImg.id)
                   _ -> pure ()
               Right FMPass -> promotePendingToValid docType docImg
               Right _ -> pure ()
@@ -1312,41 +1328,59 @@ runDeferredFaceMatchOnSelfie person selfieCreatedAt = do
           rejectImage = ImageQuery.updateVerificationStatusAndFailureReason Documents.INVALID archived docImg.id
       case docType of
         ODC.DriverLicense -> do
-          mbDL <- DLQuery.findByDriverId person.id
+          mbDL <- SDocRead.findDriverLicense person.id
           whenJust mbDL $ \dl ->
             when (dl.documentImageId1 == docImg.id && dl.verificationStatus == Documents.PENDING) $ do
               rejectImage
-              DLQuery.updateVerificationStatusAndRejectReason Documents.INVALID (fromMaybe "Document archived" mbReason) Nothing docImg.id
+              isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+              if isCommonDocument
+                then SCommonDocWrite.rejectCommonDocumentOfImage docImg.id mbReason
+                else DLQuery.updateVerificationStatusAndRejectReason Documents.INVALID (fromMaybe "Document archived" mbReason) Nothing docImg.id
         ODC.PanCard -> do
-          mbPan <- DPQuery.findByDriverId person.id
+          mbPan <- SDocRead.findDriverPanCard person.id
           whenJust mbPan $ \pan ->
             when (pan.documentImageId1 == docImg.id && pan.verificationStatus == Documents.PENDING) $ do
               rejectImage
-              DPQuery.updateVerificationStatusAndRejectReason Documents.INVALID mbReason docImg.id
+              isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+              if isCommonDocument
+                then SCommonDocWrite.rejectCommonDocumentOfImage docImg.id mbReason
+                else DPQuery.updateVerificationStatusAndRejectReason Documents.INVALID mbReason docImg.id
         ODC.AadhaarCard -> do
-          mbAadhaar <- QAadhaarCard.findByPrimaryKey person.id
+          mbAadhaar <- SDocRead.findDriverAadhaarCard person.id
           whenJust mbAadhaar $ \aadhaar ->
             when (aadhaar.verificationStatus == Documents.PENDING) $ do
               rejectImage
-              QAadhaarCard.updateVerificationStatusAndRejectReasonByFrontImageId Documents.INVALID mbReason (Just docImg.id)
+              isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+              if isCommonDocument
+                then SCommonDocWrite.rejectCommonDocumentOfImage docImg.id mbReason
+                else QAadhaarCard.updateVerificationStatusAndRejectReasonByFrontImageId Documents.INVALID mbReason (Just docImg.id)
         _ -> pure ()
     -- Promote only PENDING records belonging to this exact image; legacy VALID rows are never touched.
     promotePendingToValid docType docImg = case docType of
       ODC.DriverLicense -> do
-        mbDL <- DLQuery.findByDriverId person.id
+        mbDL <- SDocRead.findDriverLicense person.id
         whenJust mbDL $ \dl ->
-          when (dl.documentImageId1 == docImg.id && dl.verificationStatus == Documents.PENDING) $
-            DLQuery.updateVerificationStatus Documents.VALID docImg.id
+          when (dl.documentImageId1 == docImg.id && dl.verificationStatus == Documents.PENDING) $ do
+            isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+            if isCommonDocument
+              then SCommonDocWrite.updateCommonDocumentStatus person docImg.id ODC.DriverLicense Documents.VALID
+              else DLQuery.updateVerificationStatus Documents.VALID docImg.id
       ODC.PanCard -> do
-        mbPan <- DPQuery.findByDriverId person.id
+        mbPan <- SDocRead.findDriverPanCard person.id
         whenJust mbPan $ \pan ->
-          when (pan.documentImageId1 == docImg.id && pan.verificationStatus == Documents.PENDING) $
-            DPQuery.updateVerificationStatus Documents.VALID person.id
+          when (pan.documentImageId1 == docImg.id && pan.verificationStatus == Documents.PENDING) $ do
+            isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+            if isCommonDocument
+              then SCommonDocWrite.updateCommonDocumentStatus person docImg.id ODC.PanCard Documents.VALID
+              else DPQuery.updateVerificationStatus Documents.VALID person.id
       ODC.AadhaarCard -> do
-        mbAadhaar <- QAadhaarCard.findByPrimaryKey person.id
+        mbAadhaar <- SDocRead.findDriverAadhaarCard person.id
         whenJust mbAadhaar $ \aadhaar ->
-          when (aadhaar.verificationStatus == Documents.PENDING) $
-            QAadhaarCard.updateVerificationStatusByFrontImageId Documents.VALID (Just docImg.id)
+          when (aadhaar.verificationStatus == Documents.PENDING) $ do
+            isCommonDocument <- SDocRead.isCommonDocumentImage docImg.id
+            if isCommonDocument
+              then SCommonDocWrite.updateCommonDocumentStatus person docImg.id ODC.AadhaarCard Documents.VALID
+              else QAadhaarCard.updateVerificationStatusByFrontImageId Documents.VALID (Just docImg.id)
       _ -> pure ()
 
 -- | Once a VALID selfie exists, a DRIVER may upload a new one only while every face-match-bound doc (DL/PAN/Aadhaar with faceMatchSourceDoc set) is absent or INVALID.
@@ -1361,9 +1395,9 @@ enforceSelfieReuploadPolicy person priorSelfies =
       throwError $ SelfieReuploadNotAllowed (show docType) status
   where
     lookupDocStatus docType = case docType of
-      ODC.DriverLicense -> fmap (\dl -> (docType, dl.verificationStatus)) <$> DLQuery.findByDriverId person.id
-      ODC.PanCard -> fmap (\pan -> (docType, pan.verificationStatus)) <$> DPQuery.findByDriverId person.id
-      ODC.AadhaarCard -> fmap (\aadhaar -> (docType, aadhaar.verificationStatus)) <$> QAadhaarCard.findByPrimaryKey person.id
+      ODC.DriverLicense -> fmap (\dl -> (docType, dl.verificationStatus)) <$> SDocRead.findDriverLicense person.id
+      ODC.PanCard -> fmap (\pan -> (docType, pan.verificationStatus)) <$> SDocRead.findDriverPanCard person.id
+      ODC.AadhaarCard -> fmap (\aadhaar -> (docType, aadhaar.verificationStatus)) <$> SDocRead.findDriverAadhaarCard person.id
       _ -> pure Nothing
     -- Highest-severity blocker names the error: VALID > MANUAL_VERIFICATION_REQUIRED > in-flight (PENDING/etc.).
     pickBlockingDoc docs =
@@ -1432,7 +1466,7 @@ compareDateOfBirth mbExtractedValue mbVerifiedValue = do
 
 checkPan :: OnboardingFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id Person.Person -> Maybe Text -> Maybe UTCTime -> ODC.DocumentType -> m Bool
 checkPan merchantId merchantOpCityId personId mbExtractedValue mbDateOfBirthValue verifyingDocumentType = do
-  mdriverPanInformation <- DPQuery.findByDriverId personId
+  mdriverPanInformation <- SDocRead.findDriverPanCard personId
   case mdriverPanInformation of
     Just panData -> do
       if verifyingDocumentType `elem` [ODC.AadhaarCard, ODC.DriverLicense]
@@ -1442,7 +1476,7 @@ checkPan merchantId merchantOpCityId personId mbExtractedValue mbDateOfBirthValu
 
 checkDL :: OnboardingFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id Person.Person -> Maybe Text -> Maybe UTCTime -> ODC.DocumentType -> m Bool
 checkDL merchantId merchantOpCityId personId mbExtractedValue mbDateOfBirthValue verifyingDocumentType = do
-  mdriverLicense <- DLQuery.findByDriverId personId
+  mdriverLicense <- SDocRead.findDriverLicense personId
   case mdriverLicense of
     Just dlData -> do
       if verifyingDocumentType `elem` [ODC.AadhaarCard, ODC.PanCard]
@@ -1452,7 +1486,7 @@ checkDL merchantId merchantOpCityId personId mbExtractedValue mbDateOfBirthValue
 
 checkAadhaar :: OnboardingFlow m r => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Id Person.Person -> Maybe Text -> Maybe UTCTime -> ODC.DocumentType -> m Bool
 checkAadhaar merchantId merchantOpCityId personId mbExtractedValue mbDateOfBirthValue verifyingDocumentType = do
-  aadhaarInfo <- QAadhaarCard.findByPrimaryKey personId
+  aadhaarInfo <- SDocRead.findDriverAadhaarCard personId
   case aadhaarInfo of
     Just aadhaarData -> do
       if verifyingDocumentType `elem` [ODC.PanCard, ODC.DriverLicense]
@@ -1462,7 +1496,7 @@ checkAadhaar merchantId merchantOpCityId personId mbExtractedValue mbDateOfBirth
 
 checkGST :: OnboardingFlow m r => Id Person.Person -> Maybe Text -> m ()
 checkGST personId mbPanNumber = do
-  mGstData <- DGQuery.findByDriverId personId
+  mGstData <- SDocRead.findDriverGstin personId
   case mGstData of
     Just gstData -> checkTwoPanNumber mbPanNumber gstData.panNumber
     Nothing -> throwError $ InternalError "GST not found"

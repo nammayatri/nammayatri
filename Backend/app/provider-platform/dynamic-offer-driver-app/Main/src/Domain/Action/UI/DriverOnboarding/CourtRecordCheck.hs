@@ -30,9 +30,9 @@ import qualified Network.HTTP.Client as Http
 import qualified Network.HTTP.Client.TLS as Http
 import qualified Network.HTTP.Types as HttpTypes
 import qualified SharedLogic.DriverIdentityInfo as DIInfo
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformationExtra as QDI
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Tools.Verification as Verification
 
 runCourtRecordCheck :: Person.Person -> DMOC.MerchantOperatingCity -> Flow ()
@@ -50,7 +50,7 @@ runCourtRecordCheck person merchantOpCity = do
     if isJust (mbIdentityInfo >>= (.courtRecord) >>= (.result))
       then logInfo $ "CourtRecordCheck: court record already present for driver " <> person.id.getId <> ", skipping submit"
       else do
-        mbPanCard <- QPanCard.findByDriverId person.id
+        mbPanCard <- SDocRead.findDriverPanCard person.id
         mbPanFromInfo <- mapM decrypt driverInfo.panNumber
         mbPanFromCard <- mapM (decrypt . (.panCardNumber)) mbPanCard
         let driverName = person.firstName <> maybe "" (" " <>) person.lastName

@@ -41,10 +41,10 @@ import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.Finance.Wallet as Wallet
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 
 maxAllowedTdsRate :: DTC.TaxConfig -> Double
@@ -140,7 +140,7 @@ materializeTdsRateFor person = do
 -- | The cohort's answer for this person, ignoring whatever is currently stored.
 cohortRateFor :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DTC.TransporterConfig -> Id Person.Person -> m (Maybe Double)
 cohortRateFor transporterConfig personId = do
-  mbPanCard <- QPanCard.findByDriverId personId
+  mbPanCard <- SDocRead.findDriverPanCard personId
   pure $ Wallet.computeEffectiveTdsRate mbPanCard Nothing transporterConfig.taxConfig
 
 -- | Resolve the rate to charge, materialising it first if the column is empty.

@@ -262,7 +262,7 @@ types:
   DocumentCategory:
     enum: "Driver,Vehicle,Permission,Training,Fleet,SelfDeclaration"
   DocumentFlowGrouping:
-    enum: "COMMON,STANDARD"
+    enum: "COMMON,STANDARD,IMAGE"
   # FieldObject: children in `fields` become a nested object under `requestKey`.
   # FieldArray:  `fields` describe the shape of EACH element of the array under `requestKey`.
   FieldType:

@@ -16,6 +16,7 @@ module Domain.Action.UI.DriverOnboarding.GstVerification
   ( DriverGstinReq (..),
     DriverGstinRes,
     verifyGstin,
+    gstDocumentStorage,
     onVerifyGst,
     assertUploadedGstLinkedToExistingPan,
     assertUploadedPanLinkedToExistingGst,
@@ -29,6 +30,8 @@ import Data.Tuple.Extra (both)
 import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.Dashboard.Fleet.RegistrationV2 as DFR
 import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificate as DVRC
+import qualified Domain.Types.CommonDocumentData as DCDD
+import qualified Domain.Types.CommonDriverOnboardingDocuments as DCommonDoc
 import qualified Domain.Types.DocumentVerificationConfig as ODC
 import qualified Domain.Types.DriverGstin as DGst
 import qualified Domain.Types.DriverPanCard as DPan
@@ -60,13 +63,15 @@ import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding.Common as SCommonOnb
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
+import qualified Storage.Queries.CommonDriverOnboardingDocuments as QCommonDoc
 import qualified Storage.Queries.DriverGstin as DGQuery
 import qualified Storage.Queries.DriverGstinExtra as DGQueryExtra
-import qualified Storage.Queries.DriverPanCard as DPQuery
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
 import qualified Storage.Queries.IdfyVerification as IVQuery
 import qualified Storage.Queries.Image as ImageQuery
@@ -102,7 +107,9 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
   (blocked, driverDocument) <- getDriverDocumentInfo person
   when blocked $ throwError AccountBlocked
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
-  case transporterConfig.allowDuplicateGst of
+  (promoteToBusinessFleet, storage) <- gstDocumentStorage merchantOpCityId person
+  uniqueFieldConfigs <- if promoteToBusinessFleet then Just <$> SVerifiedDoc.fleetDocConfigsAsRole merchantOpCityId Person.FLEET_BUSINESS FOI.BUSINESS_FLEET else pure Nothing
+  when (storage == TypedDocumentStorage) $ case transporterConfig.allowDuplicateGst of
     Just False -> do
       gstinHash <- getDbHash req.gstin
       gstInfoList <- DGQuery.findAllByEncryptedGstNumber gstinHash
@@ -144,25 +151,22 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
   let mbGstVerificationService =
         (if isDashboard then merchantServiceUsageConfig.dashboardGstVerificationService else merchantServiceUsageConfig.gstVerificationService)
   let gstPanLinkCheckRequired = DCommon.checkFleetOwnerRole person.role && fromMaybe False transporterConfig.isGstPanLinkCheckRequired
-  promoteToBusinessFleet <-
-    if person.role == Person.FLEET_OWNER
-      then (`notElem` [Just FOI.RENTAL_FLEET, Just FOI.DRIVER_PAID_FLEET]) . fmap (.fleetType) <$> QFOI.findByPrimaryKey person.id
-      else pure False
   let runBody = do
         -- Inside the lock so the read of the existing PAN and the create of this GST
         -- are atomic w.r.t. a concurrent PAN upload for the same person (TOCTOU).
         when gstPanLinkCheckRequired $
           assertUploadedGstLinkedToExistingPan transporterConfig person req.gstin (Id req.imageId)
-        case mbGstVerificationService of
-          Just VI.Idfy -> do
-            mdriverGstInformation <- DGQuery.findByDriverId person.id
-            void $ callIdfy person mdriverGstInformation driverDocument transporterConfig
+        case (storage, mbGstVerificationService) of
+          (ImageOnlyStorage, _) -> logInfo $ "GST of " <> person.id.getId <> " is image only in its config, keeping only the uploaded image"
+          (_, Just VI.Idfy) -> do
+            mdriverGstInformation <- if storage == TypedDocumentStorage then DGQuery.findByDriverId person.id else SDocRead.findDriverGstin person.id
+            void $ callIdfy storage uniqueFieldConfigs person mdriverGstInformation driverDocument transporterConfig
           _ -> do
             gstCardDetails <- buildGstinCard person Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
-            DGQuery.create gstCardDetails
+            saveGstRecord storage uniqueFieldConfigs person merchantOpCityId gstCardDetails
 
         case person.role of
-          role | DCommon.checkFleetOwnerRole role -> do
+          role | DCommon.checkFleetOwnerRole role && storage /= ImageOnlyStorage -> do
             gstin <- encrypt req.gstin
             QFOI.updateGstImage (Just gstin) (Just req.imageId) person.id
             -- GST upload is the first business-fleet signal; promote so later role-gated checks are correct (register API resets if individual).
@@ -222,8 +226,8 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
             stateName = mbStateName
           }
 
-    callIdfy :: Person.Person -> Maybe DGst.DriverGstin -> DriverDocument -> DTC.TransporterConfig -> Flow APISuccess
-    callIdfy person mdriverGstInformation driverDocument transporterConfig = do
+    callIdfy :: DocumentStorage -> Maybe [ODC.DocumentVerificationConfig] -> Person.Person -> Maybe DGst.DriverGstin -> DriverDocument -> DTC.TransporterConfig -> Flow APISuccess
+    callIdfy storage uniqueFieldConfigs person mdriverGstInformation driverDocument transporterConfig = do
       logDebug $ "callIdfy: " <> show req
       checkExtraction <-
         if DCommon.checkFleetOwnerRole person.role
@@ -266,7 +270,7 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
             Nothing -> throwImageError (Id req.imageId) ImageExtractionFailed
 
       case mdriverGstInformation of
-        Just driverGstInformation -> do
+        Just driverGstInformation | storage == TypedDocumentStorage -> do
           let verificationStatus = driverGstInformation.verificationStatus
           when (verificationStatus == Documents.VALID && not (fromMaybe False transporterConfig.allowGstReupload)) $ do
             logError $
@@ -286,14 +290,35 @@ verifyGstin verifyBy mbMerchant (personId, _, merchantOpCityId) req adminApprova
           when (isNameCompareRequired transporterConfig verifyBy) $
             validateDocument person.merchantId merchantOpCityId person.id Nothing Nothing extractedGst.pan_number ODC.GSTCertificate driverDocument
           DGQuery.updateVerificationStatus Documents.MANUAL_VERIFICATION_REQUIRED person.id
-        Nothing -> do
+        _ -> do
+          whenJust mdriverGstInformation $ \driverGstInformation ->
+            when (driverGstInformation.verificationStatus == Documents.VALID && not (fromMaybe False transporterConfig.allowGstReupload)) $ do
+              logError $ "GstVerification: driver already has a VALID GST document; refusing re-verification. driverId=" <> person.id.getId <> " existingGstDocId=" <> driverGstInformation.id.getId
+              throwError (DriverGstAlreadyVerified person.id.getId)
           resp <- Verification.extractGSTImage person.merchantId merchantOpCityId extractReq
           extractedGst <- validateExtractedGst resp
           when (isNameCompareRequired transporterConfig verifyBy) $
             validateDocument person.merchantId merchantOpCityId person.id Nothing Nothing extractedGst.pan_number ODC.GSTCertificate driverDocument
           gstCardDetails <- buildGstinCard person extractedGst.address extractedGst.constitution_of_business extractedGst.date_of_liability extractedGst.is_provisional extractedGst.legal_name extractedGst.trade_name extractedGst.type_of_registration extractedGst.valid_from extractedGst.valid_upto extractedGst.pan_number Nothing Nothing
-          DGQuery.create gstCardDetails
+          saveGstRecord storage uniqueFieldConfigs person merchantOpCityId gstCardDetails
       pure Success
+
+gstDocumentStorage :: Id DMOC.MerchantOperatingCity -> Person.Person -> Flow (Bool, DocumentStorage)
+gstDocumentStorage merchantOpCityId person = do
+  promoteToBusinessFleet <-
+    if person.role == Person.FLEET_OWNER
+      then (`notElem` [Just FOI.RENTAL_FLEET, Just FOI.DRIVER_PAID_FLEET]) . fmap (.fleetType) <$> QFOI.findByPrimaryKey person.id
+      else pure False
+  storage <-
+    if promoteToBusinessFleet
+      then SVerifiedDoc.fleetDocumentStorageAsRole merchantOpCityId Person.FLEET_BUSINESS FOI.BUSINESS_FLEET ODC.GSTCertificate
+      else SVerifiedDoc.documentStorageFor merchantOpCityId person.id ODC.GSTCertificate Nothing
+  pure (promoteToBusinessFleet, storage)
+
+saveGstRecord :: DocumentStorage -> Maybe [ODC.DocumentVerificationConfig] -> Person.Person -> Id DMOC.MerchantOperatingCity -> DGst.DriverGstin -> Flow ()
+saveGstRecord storage uniqueFieldConfigs person merchantOpCityId gst = case storage of
+  CommonDocumentStorage -> SVerifiedDoc.saveVerifiedCommonDocumentWithConfigs uniqueFieldConfigs person merchantOpCityId gst.documentImageId1 ODC.GSTCertificate (SVerifiedDoc.gstDocumentData gst) gst.verificationStatus
+  _ -> DGQuery.create gst
 
 verifyGstFlow :: Person.Person -> Id DMOC.MerchantOperatingCity -> Bool -> Text -> Id Image.Image -> Flow ()
 verifyGstFlow person merchantOpCityId checkExtraction gstNumber imageId1 = do
@@ -327,7 +352,12 @@ onVerifyGst verificationReq output serviceName = do
       case serviceName of
         VT.Idfy -> do
           IVQuery.updateExtractValidationStatus Domain.Failed verificationReq.requestId
-          DGQuery.updateVerificationStatus Documents.INVALID verificationReq.driverId
+          isCommonDocument <- SDocRead.isCommonDocumentImage verificationReq.documentImageId1
+          if isCommonDocument
+            then do
+              SVerifiedDoc.updateCommonDocumentStatus person verificationReq.documentImageId1 ODC.GSTCertificate Documents.INVALID
+              SVerifiedDoc.clearFleetOwnerGstOfImage person.id verificationReq.documentImageId1
+            else DGQuery.updateVerificationStatus Documents.INVALID verificationReq.driverId
           void $ withTryCatch "onVerifyGst:dropImagesProcessingAccess" $ dropImagesProcessingAccess (verificationReq.documentImageId1 : maybeToList verificationReq.documentImageId2)
         _ -> throwError $ InternalError ("Unknown Service provider webhook encountered in onVerifyGst. Name of provider : " <> show serviceName)
       pure Ack
@@ -345,10 +375,24 @@ onVerifyGstHandler person imageId1 imageId2 output = do
       legalNameMissing = isFleet && isNothing mbLegalName
       verificationStatus = if isActive && not legalNameMissing then Documents.VALID else Documents.INVALID
       mbPrincipalAddr = output.principalPlaceOfBusinessFields
-  DGQueryExtra.updateVerificationStatusWithPlaceDetails verificationStatus (mbPrincipalAddr >>= (.pincode)) (mbPrincipalAddr >>= (.stateName)) imageId1 person.id
-  when isFleet $ do
-    QFOI.updateGstImage mEncryptedGstinNumber (Just imageId1.getId) person.id
-    when (verificationStatus == Documents.VALID) $ QFOI.updateFleetName mbLegalName person.id
+  mbCommonDocument <- QCommonDoc.findByImageId (Just imageId1)
+  case mbCommonDocument of
+    Just (document :: DCommonDoc.CommonDriverOnboardingDocuments) -> do
+      let withPlaceDetails = case document.documentData of
+            DCDD.GstData gstData -> DCDD.GstData gstData {DCDD.pincode = mbPrincipalAddr >>= (.pincode), DCDD.stateName = mbPrincipalAddr >>= (.stateName)}
+            other -> other
+      SVerifiedDoc.saveVerifiedCommonDocument person document.merchantOperatingCityId imageId1 ODC.GSTCertificate withPlaceDetails verificationStatus
+      when isFleet $
+        if verificationStatus == Documents.VALID
+          then do
+            QFOI.updateGstImage mEncryptedGstinNumber (Just imageId1.getId) person.id
+            QFOI.updateFleetName mbLegalName person.id
+          else SVerifiedDoc.clearFleetOwnerGstOfImage person.id imageId1
+    Nothing -> do
+      DGQueryExtra.updateVerificationStatusWithPlaceDetails verificationStatus (mbPrincipalAddr >>= (.pincode)) (mbPrincipalAddr >>= (.stateName)) imageId1 person.id
+      when isFleet $ do
+        QFOI.updateGstImage mEncryptedGstinNumber (Just imageId1.getId) person.id
+        when (verificationStatus == Documents.VALID) $ QFOI.updateFleetName mbLegalName person.id
   (image1, image2) <- uncurry (liftA2 (,)) $ both (maybe (return Nothing) ImageQuery.findById) (Just imageId1, imageId2)
   let rejectForMissingLegalName = ImageQuery.updateVerificationStatusAndFailureReason Documents.INVALID GstLegalNameNotFound imageId1
       promoteImagesToValid =
@@ -366,14 +410,14 @@ onVerifyGstHandler person imageId1 imageId2 output = do
 
 assertUploadedGstLinkedToExistingPan :: DTC.TransporterConfig -> Person.Person -> Text -> Id Image.Image -> Flow ()
 assertUploadedGstLinkedToExistingPan transporterConfig person gstin imageId = do
-  mPanCard <- DPQuery.findValidByDriverId person.id
+  mPanCard <- SDocRead.findValidDriverPanCard person.id
   whenJust mPanCard $ \panCard -> do
     panNumber <- decrypt panCard.panCardNumber
     rejectIfPanGstUnlinked transporterConfig person panNumber gstin imageId
 
 assertUploadedPanLinkedToExistingGst :: DTC.TransporterConfig -> Person.Person -> Text -> Id Image.Image -> Flow ()
 assertUploadedPanLinkedToExistingGst transporterConfig person panNumber imageId = do
-  mDriverGstin <- DGQuery.findValidByDriverId person.id
+  mDriverGstin <- SDocRead.findValidDriverGstin person.id
   whenJust mDriverGstin $ \driverGstin -> do
     gstin <- decrypt driverGstin.gstin
     rejectIfPanGstUnlinked transporterConfig person panNumber gstin imageId

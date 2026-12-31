@@ -37,21 +37,16 @@ import qualified Domain.Action.UI.DriverOnboarding.VehicleRegistrationCertificat
 import qualified Domain.Action.UI.OperationHub as Domain
 import qualified Domain.Action.UI.Person as DUIPersonFields
 import qualified Domain.Action.UI.Registration as DReg
-import qualified Domain.Types.AadhaarCard as DAadhaarCard
 import qualified Domain.Types.Common as DC
-import Domain.Types.CommonDocumentData (renderCommonDocumentData)
+import Domain.Types.CommonDocumentData (isOwnVerifiedData, renderCommonDocumentData)
 import qualified Domain.Types.CommonDriverOnboardingDocuments as DCommonDoc
 import qualified Domain.Types.DocumentReminderHistory as DRH
 import qualified Domain.Types.DocumentVerificationConfig as DVC
-import qualified Domain.Types.DriverGstin as DDGST
 import qualified Domain.Types.DriverIdentityInfo as Fields
 import qualified Domain.Types.DriverInformation as DI
-import qualified Domain.Types.DriverLicense as DDL
 import qualified Domain.Types.DriverOperatorAssociation as Fields
-import qualified Domain.Types.DriverPanCard as DDPC
 import qualified Domain.Types.DriverRCAssociation as Fields
 import qualified Domain.Types.DriverSSN as DDSSN
-import qualified Domain.Types.DriverUdyam as DDUDYAM
 import qualified Domain.Types.FleetOperatorStats as Fields
 import qualified Domain.Types.FleetOwnerDocumentVerificationConfig as Fields
 import qualified Domain.Types.FleetOwnerInformation as DFOI
@@ -97,6 +92,7 @@ import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import qualified SharedLogic.FleetOperatorStats as FleetOpStats
 import SharedLogic.MediaFileDocument (finalizeInspectionMedia)
 import SharedLogic.Merchant (findMerchantByShortId)
@@ -106,21 +102,16 @@ import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import Storage.ConfigPilot.Config.FleetOwnerDocumentVerificationConfig (FleetOwnerDocumentVerificationConfigDimensions (..))
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
-import qualified Storage.Queries.AadhaarCard as QAadhaarCard
 import qualified Storage.Queries.CommonDriverOnboardingDocuments as QCommonDoc
 import qualified Storage.Queries.CommonDriverOnboardingDocumentsExtra as QCommonDocExtra
-import qualified Storage.Queries.DriverGstin as QDGST
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.DriverInformationExtra as QDIExtra
-import qualified Storage.Queries.DriverLicense as DLQuery
 import qualified Storage.Queries.DriverOperatorAssociation as QDOA
-import qualified Storage.Queries.DriverPanCard as QDPC
 import qualified Storage.Queries.DriverRCAssociation as QRCAssoc
 import qualified Storage.Queries.DriverRCAssociationExtra as QDRC
 import qualified Storage.Queries.DriverRCAssociationExtra as SQDRA
 import qualified Storage.Queries.DriverSSN as QDSSN
-import qualified Storage.Queries.DriverUdyam as QUDYAM
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
 import qualified Storage.Queries.FleetOperatorStats as QFleetOps
 import qualified Storage.Queries.FleetOwnerInformation as QFOI
@@ -1256,6 +1247,13 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
         void $ withTryCatch "applyDocRejections:dropImagesProcessingAccess" $ dropImagesProcessingAccess imageIds
 
     invalidateSpecificDocument entityType entityIdTxt docType rejectReason = do
+      let invalidateCommonDocumentOfRc rcId commonDocType = do
+            mbCommonDoc <- QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType (QCommonDocExtra.OwnedByRc rcId) commonDocType
+            let ownsRow commonDoc = commonDocType == DVC.VehicleInsurance || isOwnVerifiedData commonDoc.documentData
+            forM_ (mfilter ownsRow mbCommonDoc) $ \commonDoc -> do
+              QCommonDoc.updateByPrimaryKey commonDoc {DCommonDoc.verificationStatus = Documents.INVALID, DCommonDoc.rejectReason = rejectReason}
+              SUniqueFields.releaseUniqueFieldValues True commonDoc.merchantId commonDoc.merchantOperatingCityId commonDoc.driverId commonDoc.rcId commonDoc.documentType (renderCommonDocumentData commonDoc.documentData)
+              SUniqueFields.reclaimCurrentApprovedValues commonDoc.driverId commonDoc.rcId commonDoc.documentType
       now <- getCurrentTime
       case entityType of
         API.Types.ProviderPlatform.Operator.Driver.VEHICLE -> do
@@ -1275,39 +1273,35 @@ postDriverSubmitReviewRequest merchantShortId opCity requestorId req = do
                     forM_ mbReq $ \hubReq -> SQOHR.updateByPrimaryKey hubReq {requestStatus = REJECTED, updatedAt = now, remarks = rejectReason}
                   Nothing -> pure ()
             -- These take their status from their own row, not the image (as in the expiry job).
-            DVC.VehiclePUC -> QVPUC.updateVerificationStatusByRcId Documents.INVALID rcId
-            DVC.VehiclePermit -> QVPermit.updateVerificationStatusByRcId Documents.INVALID rcId
-            DVC.VehicleFitnessCertificate -> QFC.updateVerificationStatusByRcId Documents.INVALID rcId
+            DVC.VehiclePUC -> do
+              QVPUC.updateVerificationStatusByRcId Documents.INVALID rcId
+              invalidateCommonDocumentOfRc rcId DVC.VehiclePUC
+            DVC.VehiclePermit -> do
+              QVPermit.updateVerificationStatusByRcId Documents.INVALID rcId
+              invalidateCommonDocumentOfRc rcId DVC.VehiclePermit
+            DVC.VehicleFitnessCertificate -> do
+              QFC.updateVerificationStatusByRcId Documents.INVALID rcId
+              invalidateCommonDocumentOfRc rcId DVC.VehicleFitnessCertificate
             DVC.VehicleInsurance -> do
               QVI.updateVerificationStatusAndRejectReasonByRcId Documents.INVALID rejectReason Nothing rcId
-              -- An insurance uploaded as a common document takes its status from that row instead.
-              mbCommonDoc <- QCommonDocExtra.findCurrentVersionByOwnerAndDocumentType (QCommonDocExtra.OwnedByRc rcId) DVC.VehicleInsurance
-              forM_ mbCommonDoc $ \commonDoc -> do
-                QCommonDoc.updateByPrimaryKey commonDoc {DCommonDoc.verificationStatus = Documents.INVALID, DCommonDoc.rejectReason = rejectReason}
-                SUniqueFields.releaseUniqueFieldValues True commonDoc.merchantId commonDoc.merchantOperatingCityId commonDoc.driverId commonDoc.rcId commonDoc.documentType (renderCommonDocumentData commonDoc.documentData)
-                SUniqueFields.reclaimCurrentApprovedValues commonDoc.driverId commonDoc.rcId commonDoc.documentType
+              invalidateCommonDocumentOfRc rcId DVC.VehicleInsurance
             _ -> pure ()
         _ -> do
           let personId = Kernel.Types.Id.Id entityIdTxt
           case docType of
             DVC.AadhaarCard -> do
-              mbDoc <- QAadhaarCard.findByPrimaryKey personId
-              forM_ mbDoc $ \doc -> QAadhaarCard.updateByPrimaryKey doc {DAadhaarCard.verificationStatus = Documents.INVALID, DAadhaarCard.rejectReason = rejectReason}
+              SVerifiedDoc.rejectDriverAadhaar personId rejectReason
             DVC.PanCard -> do
-              mbDoc <- QDPC.findByDriverId personId
-              forM_ mbDoc $ \doc -> QDPC.updateByPrimaryKey doc {DDPC.verificationStatus = Documents.INVALID, DDPC.rejectReason = rejectReason}
-            DVC.DriverLicense -> do
-              mbDoc <- DLQuery.findByDriverId personId
-              forM_ mbDoc $ \doc -> DLQuery.updateByPrimaryKey doc {DDL.verificationStatus = Documents.INVALID, DDL.rejectReason = rejectReason, DDL.rejectReasonKey = Nothing}
+              SVerifiedDoc.rejectDriverPan personId rejectReason
+            DVC.DriverLicense ->
+              SVerifiedDoc.rejectDriverLicense personId rejectReason
             DVC.SocialSecurityNumber -> do
               mbDoc <- QDSSN.findByDriverId personId
               forM_ mbDoc $ \doc -> QDSSN.updateByPrimaryKey doc {DDSSN.verificationStatus = Documents.INVALID, DDSSN.rejectReason = rejectReason}
-            DVC.GSTCertificate -> do
-              mbDoc <- QDGST.findByDriverId personId
-              forM_ mbDoc $ \doc -> QDGST.updateByPrimaryKey doc {DDGST.verificationStatus = Documents.INVALID, DDGST.rejectReason = rejectReason}
+            DVC.GSTCertificate ->
+              SVerifiedDoc.rejectDriverGst personId rejectReason
             DVC.UDYAMCertificate -> do
-              mbDoc <- QUDYAM.findByDriverId personId
-              forM_ mbDoc $ \doc -> QUDYAM.updateByPrimaryKey doc {DDUDYAM.verificationStatus = Documents.INVALID, DDUDYAM.rejectReason = rejectReason}
+              SVerifiedDoc.rejectDriverUdyam personId rejectReason
             DVC.DriverInspectionHub -> do
               mbReq <- SQOH.findLatestByDriverIdAndRequestType personId DRIVER_ONBOARDING_INSPECTION
               forM_ mbReq $ \hubReq -> SQOHR.updateByPrimaryKey hubReq {requestStatus = REJECTED, updatedAt = now, remarks = rejectReason}

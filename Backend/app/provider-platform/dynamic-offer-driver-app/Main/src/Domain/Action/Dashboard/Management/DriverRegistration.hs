@@ -62,12 +62,12 @@ import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as DAK
 import qualified Data.Aeson.KeyMap as DAKM
 import qualified Data.ByteString.Lazy as BSL
+import Data.Char (isDigit)
 import qualified Data.HashMap.Strict as HM
 import Data.List (nub, (\\))
-import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import Data.Time (utctDay)
+import Data.Time (Day, UTCTime (..), utctDay)
 import qualified Domain.Action.Dashboard.Common as DCommon
 import qualified Domain.Action.Dashboard.Common.BulkUpload as BulkUpload
 import qualified Domain.Action.Dashboard.Fleet.RegistrationV2 as DRegistrationV2
@@ -159,10 +159,13 @@ import qualified SharedLogic.DriverOnboarding as SDO
 import qualified SharedLogic.DriverOnboarding.Common as SOnbCommon
 import qualified SharedLogic.DriverOnboarding.DocConfigs as DocConfigs
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
 import qualified SharedLogic.DriverOnboarding.UniqueFields as SUniqueFields
 import qualified SharedLogic.DriverOnboarding.VehicleDocs as VDocs
+import SharedLogic.DriverOnboarding.VerifiedDocument (documentStorageFor)
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import qualified SharedLogic.DriverOnboardingDocumentVersion as SDocVersion
 import qualified SharedLogic.Finance.TdsRate as STds
 import SharedLogic.Merchant (findMerchantByShortId)
@@ -327,7 +330,7 @@ getDriverRegistrationDocumentsList merchantShortId city driverId mbDocType mbRcI
   drivingSchoolCertificateImgs <- whenMatch DVC.DrivingSchoolCertificate $ getDriverImages merchant.id DVC.DrivingSchoolCertificate
   medicalCertificateImgs <- whenMatch DVC.MedicalCertificate $ getDriverImages merchant.id DVC.MedicalCertificate
   commonDocumentsData <- runInReplica (QCommonDriverOnboardingDocuments.findByDriverId (Just (cast driverId)))
-  let commonDocuments = map toCommonDocumentItem $ filter (\doc -> matches doc.documentType) commonDocumentsData
+  let commonDocuments = map toCommonDocumentItem . sortOn (Down . (.createdAt)) $ filter (\doc -> matches doc.documentType) commonDocumentsData
   allDlImgs <- runInReplica (QDL.findAllByImageId (map (Id) $ mapMaybe listToMaybe dlImgs))
   allRCImgs <- runInReplica (QRC.findAllByImageId (map (.id) vehRegImgs))
   allDLDetails <- mapM convertDLToDLDetails allDlImgs
@@ -625,17 +628,17 @@ getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entit
     metadataByImageId docType image = do
       let imageId = image.id
       mbMeta <- case docType of
-        DVC.DriverLicense -> QDL.findByImageId imageId >>= SStatus.mkDLMetadata
+        DVC.DriverLicense -> SDocRead.findDriverLicenseByImageId imageId >>= SStatus.mkDLMetadata
         DVC.VehicleRegistrationCertificate -> QRC.findByImageId imageId >>= mapM VDocs.mkRCMetadata
-        DVC.PanCard -> QPan.findByImageId imageId >>= SStatus.mkPanMetadata
-        DVC.GSTCertificate -> QGstin.findByImageId imageId >>= SStatus.mkGSTMetadata
-        DVC.UDYAMCertificate -> QUdyam.findByImageId imageId >>= maybe (pure Nothing) (\u -> SStatus.mkUDYAMMetadata u.driverId (Just u))
-        DVC.AadhaarCard -> (QAadhaarCard.findByFrontImageId (Just imageId) |<|>| QAadhaarCard.findByBackImageId (Just imageId)) >>= SStatus.mkAadhaarMetadata
-        DVC.VehiclePUC -> QVPUC.findByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehiclePUCMetadata (Just d) d.rcId)
-        DVC.VehiclePermit -> QVPermit.findByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehiclePermitMetadata (Just d) d.rcId)
-        DVC.VehicleInsurance -> QVI.findByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleInsuranceMetadata (Just d) d.rcId)
-        DVC.VehicleFitnessCertificate -> QFC.findByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleFitnessMetadata (Just d) d.rcId)
-        DVC.VehicleNOC -> QVNOC.findByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleNOCMetadata (Just d) d.rcId)
+        DVC.PanCard -> SDocRead.findDriverPanCardByImageId imageId >>= SStatus.mkPanMetadata
+        DVC.GSTCertificate -> SDocRead.findDriverGstinByImageId imageId >>= SStatus.mkGSTMetadata
+        DVC.UDYAMCertificate -> SDocRead.findDriverUdyamByImageId imageId >>= maybe (pure Nothing) (\u -> SStatus.mkUDYAMMetadata u.driverId (Just u))
+        DVC.AadhaarCard -> SDocRead.findDriverAadhaarCardByImageId imageId >>= SStatus.mkAadhaarMetadata
+        DVC.VehiclePUC -> SDocRead.findVehiclePUCByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehiclePUCMetadata (Just d) d.rcId)
+        DVC.VehiclePermit -> SDocRead.findVehiclePermitByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehiclePermitMetadata (Just d) d.rcId)
+        DVC.VehicleInsurance -> SDocRead.findVehicleInsuranceByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleInsuranceMetadata (Just d) d.rcId)
+        DVC.VehicleFitnessCertificate -> SDocRead.findVehicleFitnessCertificateByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleFitnessMetadata (Just d) d.rcId)
+        DVC.VehicleNOC -> SDocRead.findVehicleNOCByImageId imageId >>= maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleNOCMetadata (Just d) d.rcId)
         _ -> pure Nothing
       case mbMeta of
         Just meta -> pure (Just meta)
@@ -663,7 +666,7 @@ getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entit
     resolveImageIdFromDomainDoc :: DVC.DocumentType -> Text -> Flow (Maybe (Id DImage.Image), Maybe Text, Maybe Text, Maybe VerificationStatus, Maybe VDocs.DocumentMetadata, Maybe (Id DP.Person), Maybe Text)
     resolveImageIdFromDomainDoc docType docId = case docType of
       DVC.DriverLicense -> do
-        mb <- QDL.findById (Id docId)
+        mb <- SDocRead.findDriverLicenseById docId
         mbMeta <- SStatus.mkDLMetadata mb
         pure (mb <&> (.documentImageId1), Nothing, mb >>= \d -> VDocs.storedRejectReason d.rejectReasonKey d.rejectReason, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), Nothing)
       DVC.VehicleRegistrationCertificate -> do
@@ -671,11 +674,11 @@ getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entit
         mbMeta <- forM mb VDocs.mkRCMetadata
         pure (mb <&> (.documentImageId), Nothing, mb >>= \d -> VDocs.storedRejectReason d.rejectReasonKey d.rejectReason, mb <&> (.verificationStatus), mbMeta, Nothing, mb <&> (.id.getId))
       DVC.PanCard -> do
-        mb <- QPan.findById (Id docId)
+        mb <- SDocRead.findDriverPanCardById docId
         mbMeta <- SStatus.mkPanMetadata mb
         pure (mb <&> (.documentImageId1), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), Nothing)
       DVC.GSTCertificate -> do
-        mb <- QGstin.findById (Id docId)
+        mb <- SDocRead.findDriverGstinById docId
         mbMeta <- SStatus.mkGSTMetadata mb
         pure (mb <&> (.documentImageId1), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), Nothing)
       DVC.VehiclePUC -> do
@@ -699,11 +702,12 @@ getDocumentWith checkOwner mbRequestorId merchantShortId opCity mbLanguage entit
         mbMeta <- maybe (pure Nothing) (\d -> withRc VDocs.mkVehicleNOCMetadata (Just d) d.rcId) mb
         pure (mb <&> (.documentImageId), Nothing, Nothing, mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), mb <&> (.rcId.getId))
       DVC.UDYAMCertificate -> do
-        mb <- QUdyam.findById (Id docId)
+        mb <- SDocRead.findDriverUdyamById docId
         mbMeta <- maybe (pure Nothing) (\udyam -> SStatus.mkUDYAMMetadata udyam.driverId (Just udyam)) mb
         pure (mb <&> (.documentImageId), Nothing, mb >>= (.rejectReason), mb <&> (.verificationStatus), mbMeta, mb <&> (.driverId), Nothing)
       DVC.AadhaarCard -> do
-        mbAadhaar <- QAadhaarCard.findByPrimaryKey (Id docId)
+        mbCommonAadhaar <- QCommonDriverOnboardingDocuments.findById (Id docId)
+        mbAadhaar <- maybe (QAadhaarCard.findByPrimaryKey (Id docId)) (pure . Just) (mbCommonAadhaar >>= SDocRead.commonToAadhaarCard)
         mbMeta <- SStatus.mkAadhaarMetadata mbAadhaar
         pure (mbAadhaar >>= \aa -> aa.aadhaarFrontImageId <|> aa.aadhaarBackImageId, Nothing, mbAadhaar >>= (.rejectReason), mbAadhaar <&> (.verificationStatus), mbMeta, mbAadhaar <&> (.driverId), Nothing)
       _ -> do
@@ -884,10 +888,56 @@ postDriverRegistrationDocumentsCommon ::
   Id Common.Driver ->
   Common.CommonDocumentCreateReq ->
   Flow Common.CommonDocumentCreateRes
-postDriverRegistrationDocumentsCommon merchantShortId opCity driverId req = do
-  res <- createCommonDocument merchantShortId opCity driverId req
-  refreshOnboardingFlags (cast driverId)
-  pure res
+postDriverRegistrationDocumentsCommon merchantShortId opCity driverId req
+  | docType `elem` DCommonDocData.verifiedFormatDocumentTypes = do
+    merchant <- findMerchantByShortId merchantShortId
+    merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
+    storage <- registerStorageOf merchantOpCityId driverPersonId req
+    unless (storage == SDO.CommonDocumentStorage) $
+      throwError $ InvalidRequest $ "Document type " <> show req.documentType <> " cannot be registered as a common document."
+    void $ postDriverRegistrationDocumentRegister merchantShortId opCity driverId Nothing Common.DocumentRegisterReq {metadata = Common.CommonData req}
+    savedDocuments <- QCommonDriverOnboardingDocuments.findByDriverIdAndDocumentType (Just driverPersonId) docType
+    let savedWithImage = find (\document -> isJust req.imageId && document.documentImageId == (cast <$> req.imageId)) savedDocuments
+        latestSaved = listToMaybe (sortOn (Down . (.updatedAt)) savedDocuments)
+    document <- (savedWithImage <|> latestSaved) & fromMaybeM (InvalidRequest $ show req.documentType <> " was not saved as a common document")
+    pure $ Common.CommonDocumentCreateRes {result = "Success", documentId = cast document.id}
+  | otherwise = do
+    res <- createCommonDocument merchantShortId opCity driverId req
+    refreshOnboardingFlags (cast driverId)
+    pure res
+  where
+    docType = mapDocumentType req.documentType
+    driverPersonId = cast @Common.Driver @DP.Person driverId
+
+registerStorageOf :: Id DMOC.MerchantOperatingCity -> Id DP.Person -> Common.CommonDocumentCreateReq -> Flow SDO.DocumentStorage
+registerStorageOf merchantOpCityId personId commonReq = do
+  (configStorage, _) <- commonDocumentConfig merchantOpCityId personId commonReq.documentType commonReq.vehicleCategory
+  if mapDocumentType commonReq.documentType == DVC.GSTCertificate
+    then do
+      person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+      snd <$> DGV.gstDocumentStorage merchantOpCityId person
+    else pure configStorage
+
+commonDocumentConfig ::
+  Id DMOC.MerchantOperatingCity ->
+  Id DP.Person ->
+  Common.DocumentType ->
+  Maybe DVCat.VehicleCategory ->
+  Flow (SDO.DocumentStorage, Maybe DVC.DocumentVerificationConfig)
+commonDocumentConfig merchantOpCityId personId documentType vehicleCategory = do
+  void $ QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+  mbDocConfig <-
+    listToMaybe
+      <$> DocConfigs.findDocConfigs
+        DocConfigs.DocConfigContext
+          { merchantOperatingCityId = merchantOpCityId,
+            requestorId = personId,
+            docsRequired = DocConfigs.All,
+            documentType = Just (mapDocumentType documentType),
+            vehicleCategory = Just (fromMaybe DVCat.CAR vehicleCategory)
+          }
+  let storage = SDO.documentStorage (maybeToList mbDocConfig) (mapDocumentType documentType)
+  pure (storage, mbDocConfig)
 
 createCommonDocument ::
   ShortId DM.Merchant ->
@@ -898,23 +948,17 @@ createCommonDocument ::
 createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreateReq {..} = do
   merchant <- findMerchantByShortId merchantShortId
   merchantOpCityId <- CQMOC.getMerchantOpCityId Nothing merchant (Just opCity)
-  when (mapDocumentType documentType `Set.member` SDO.domainTableDocumentTypes) $
-    throwError $ InvalidRequest $ "Document type " <> show documentType <> " cannot be registered as a common document."
   let driverPersonId = cast @Common.Driver @DP.Person driverId
-  void $ QPerson.findById driverPersonId >>= fromMaybeM (PersonNotFound driverPersonId.getId)
+  (storage, mbDocConfig) <- commonDocumentConfig merchantOpCityId driverPersonId documentType vehicleCategory
+  unless (storage == SDO.CommonDocumentStorage) $
+    throwError $ InvalidRequest $ "Document type " <> show documentType <> " cannot be registered as a common document."
   whenJust imageId $ \imgId -> do
     void $ QImage.findById (cast imgId) >>= fromMaybeM (InvalidRequest "Image not found")
+  when (mapDocumentType documentType `elem` [DVC.PanCard, DVC.GSTCertificate] && isNothing imageId) $
+    throwError $ InvalidRequest $ show documentType <> " needs its uploaded image"
+  when (mapDocumentType documentType `elem` DCommonDocData.verifiedFormatDocumentTypes) $
+    either (throwError . InvalidRequest) (const (pure ())) (DCommonDocData.parseCommonDocumentDataByType (mapDocumentType documentType) documentData)
 
-  mbDocConfig <-
-    listToMaybe
-      <$> DocConfigs.findDocConfigs
-        DocConfigs.DocConfigContext
-          { merchantOperatingCityId = merchantOpCityId,
-            requestorId = driverPersonId,
-            docsRequired = DocConfigs.All,
-            documentType = Just (mapDocumentType documentType),
-            vehicleCategory = Just (fromMaybe DVCat.CAR vehicleCategory)
-          }
   let isVehicleDoc = ((.documentCategory) =<< mbDocConfig) == Just DVC.Vehicle
   mbVehicleRcId <- forM registrationNo $ \rcNo -> do
     rc <- QRC.findLastVehicleRCWrapper rcNo >>= fromMaybeM (InvalidRequest $ "RC not found for registrationNo: " <> rcNo)
@@ -948,6 +992,7 @@ createCommonDocument merchantShortId opCity driverId Common.CommonDocumentCreate
               DCommonDoc.CommonDriverOnboardingDocuments
                 { id = documentId,
                   documentImageId = cast <$> imageId,
+                  documentImageId2 = Nothing,
                   documentType = mapDocumentType documentType,
                   driverId = Just driverPersonId,
                   rcId = mbVehicleRcId,
@@ -1119,8 +1164,10 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
     _ -> refreshOnboardingFlags (cast driverId_)
   pure Success
   where
-    registerDocument merchant merchantOpCityId autoApprove =
-      case metadata of
+    registerDocument merchant merchantOpCityId autoApprove = registerMetadata merchant merchantOpCityId autoApprove metadata
+
+    registerMetadata merchant merchantOpCityId autoApprove registerMetadataReq =
+      case registerMetadataReq of
         Common.DLData dlReq -> do
           void $ registerDL merchant merchantOpCityId autoApprove dlReq
           pure . Just . Common.DL $
@@ -1138,16 +1185,58 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
         Common.GSTData gstReq -> void (registerGst merchant merchantOpCityId gstReq) >> pure Nothing
         Common.UDYAMData udyamReq -> void (registerUdyam merchantOpCityId udyamReq) >> pure Nothing
         Common.CommonData commonReq -> do
-          res <- createCommonDocument merchantShortId opCity driverId_ commonReq
-          pure . Just . Common.CommonDocument $
-            Common.CommonDocumentApproveDetails {documentId = res.documentId, updatedDocumentData = Nothing}
-        Common.VehiclePermitData req -> registerDocWithData merchant merchantOpCityId DVC.VehiclePermit (Just req.rcNumber) (\st -> upsertPermit st req) >> pure (Just (Common.VehiclePermit req))
-        Common.VehiclePUCData req -> registerDocWithData merchant merchantOpCityId DVC.VehiclePUC (Just req.rcNumber) (\st -> upsertPUC st req) >> pure (Just (Common.VehiclePUC req))
-        Common.VehicleFitnessData req -> registerDocWithData merchant merchantOpCityId DVC.VehicleFitnessCertificate (Just req.rcNumber) (\st -> upsertFitnessCertificate st req) >> pure (Just (Common.VehicleFitnessCertificate req))
-        Common.VehicleInsuranceData req -> registerDocWithData merchant merchantOpCityId DVC.VehicleInsurance (Just req.rcNumber) (\st -> upsertInsurance st (insuranceApproveDetails req)) >> pure (Just (Common.VehicleInsurance (insuranceApproveDetails req)))
-        Common.VehicleNOCData req -> registerDocWithData merchant merchantOpCityId DVC.VehicleNOC (Just req.rcNumber) (\st -> upsertNOC st req) >> pure (Just (Common.NOC req))
-        Common.GSTCertificateData req -> registerDocWithData merchant merchantOpCityId DVC.GSTCertificate Nothing (\st -> upsertGST st req) >> pure (Just (Common.GSTApprove req))
-        Common.BusinessLicenseData req -> registerDocWithData merchant merchantOpCityId DVC.BusinessLicense Nothing (\st -> upsertBusinessLicense st req) >> pure (Just (Common.BusinessLicenseImg req))
+          let docType = mapDocumentType commonReq.documentType
+          storage <- registerStorageOf merchantOpCityId (cast driverId_) commonReq
+          case (ownVerificationMetadata opCity storage commonReq, storage) of
+            (Just ownMetadata, _) -> do
+              result <- either (throwError . InvalidRequest) (registerMetadata merchant merchantOpCityId autoApprove) ownMetadata
+              when (storage == SDO.CommonDocumentStorage) $ keepRequestExtraFields commonReq
+              pure result
+            (_, SDO.CommonDocumentStorage)
+              | docType == DVC.AadhaarCard,
+                Just aadhaarNumber <- commonDocumentTextField "aadhaarNumber" commonReq -> do
+                frontImageId <- commonReq.imageId & fromMaybeM (InvalidRequest "AadhaarCard needs its uploaded image")
+                void $
+                  AV.verifyAadhaar
+                    defaultVerifyBy
+                    (Just merchant)
+                    (cast driverId_, merchant.id, merchantOpCityId)
+                    AV.DriverAadhaarReq
+                      { aadhaarNumber = Just aadhaarNumber,
+                        aadhaarFrontImageId = frontImageId.getId,
+                        aadhaarBackImageId = Nothing,
+                        consent = True,
+                        driverId = driverId_.getId,
+                        aadhaarName = Nothing
+                      }
+                    Nothing
+                keepRequestExtraFields commonReq
+                pure Nothing
+            (_, SDO.CommonDocumentStorage) -> do
+              ownFormatReq <- ownFormatCommonDocumentReq (cast driverId_) commonReq
+              res <- createCommonDocument merchantShortId opCity driverId_ ownFormatReq
+              pure . Just . Common.CommonDocument $
+                Common.CommonDocumentApproveDetails {documentId = res.documentId, updatedDocumentData = Nothing}
+            (_, SDO.ImageOnlyStorage) -> do
+              whenJust commonReq.imageId $ \imgId ->
+                void $ QImage.findById (cast imgId) >>= fromMaybeM (InvalidRequest "Image not found")
+              logInfo $ "document/register: " <> show docType <> " is image only in its config, keeping only the uploaded image"
+              pure Nothing
+            (_, SDO.TypedDocumentStorage) -> case typedRegisterMetadata (cast driverId_) commonReq of
+              Right (Just typedMetadata) -> registerMetadata merchant merchantOpCityId autoApprove typedMetadata
+              Right Nothing -> do
+                whenJust commonReq.imageId $ \imgId ->
+                  void $ QImage.findById (cast imgId) >>= fromMaybeM (InvalidRequest "Image not found")
+                logInfo $ "document/register: " <> show docType <> " has no document table, keeping only the uploaded image"
+                pure Nothing
+              Left err -> throwError $ InvalidRequest err
+        Common.VehiclePermitData req -> registerDocWithData merchant merchantOpCityId DVC.VehiclePermit (Just req.rcNumber) (\st -> upsertPermit st req) <&> bool Nothing (Just (Common.VehiclePermit req))
+        Common.VehiclePUCData req -> registerDocWithData merchant merchantOpCityId DVC.VehiclePUC (Just req.rcNumber) (\st -> upsertPUC st req) <&> bool Nothing (Just (Common.VehiclePUC req))
+        Common.VehicleFitnessData req -> registerDocWithData merchant merchantOpCityId DVC.VehicleFitnessCertificate (Just req.rcNumber) (\st -> upsertFitnessCertificate st req) <&> bool Nothing (Just (Common.VehicleFitnessCertificate req))
+        Common.VehicleInsuranceData req -> registerDocWithData merchant merchantOpCityId DVC.VehicleInsurance (Just req.rcNumber) (\st -> upsertInsurance st (insuranceApproveDetails req)) <&> bool Nothing (Just (Common.VehicleInsurance (insuranceApproveDetails req)))
+        Common.VehicleNOCData req -> registerDocWithData merchant merchantOpCityId DVC.VehicleNOC (Just req.rcNumber) (\st -> upsertNOC st req) <&> bool Nothing (Just (Common.NOC req))
+        Common.GSTCertificateData req -> registerDocWithData merchant merchantOpCityId DVC.GSTCertificate Nothing (\st -> upsertGST st req) <&> bool Nothing (Just (Common.GSTApprove req))
+        Common.BusinessLicenseData req -> registerDocWithData merchant merchantOpCityId DVC.BusinessLicense Nothing (\st -> upsertBusinessLicense st req) <&> bool Nothing (Just (Common.BusinessLicenseImg req))
 
     registerDL merchant merchantOpCityId autoApprove Common.RegisterDLReq {..} = do
       let verifyBy = case defaultVerifyBy of
@@ -1263,8 +1352,15 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
 
     registerDocWithData merchant merchantOpCityId docType mbRcNumber upsertDoc = do
       mbVehicleCategory <- maybe (pure Nothing) rcVehicleCategory mbRcNumber
-      docStatus <- docRegisterStatus merchantOpCityId docType mbVehicleCategory
-      void $ upsertDoc docStatus merchant.id merchantOpCityId
+      storage <- documentStorageFor merchantOpCityId (cast driverId_) docType mbVehicleCategory
+      if storage == SDO.ImageOnlyStorage
+        then do
+          logInfo $ "document/register: " <> show docType <> " is image only in its config, keeping only the uploaded image"
+          pure False
+        else do
+          docStatus <- docRegisterStatus merchantOpCityId docType mbVehicleCategory
+          void $ upsertDoc docStatus merchant.id merchantOpCityId
+          pure True
 
     rcVehicleCategory :: Text -> Flow (Maybe DVCat.VehicleCategory)
     rcVehicleCategory rcNumber = do
@@ -1287,6 +1383,165 @@ postDriverRegistrationDocumentRegisterWithVerifiedBy defaultVerifyBy merchantSho
         if maybe False (.doStrictVerifcation) mbDocConfig
           then Documents.PENDING
           else Documents.MANUAL_VERIFICATION_REQUIRED
+
+keepRequestExtraFields :: Common.CommonDocumentCreateReq -> Flow ()
+keepRequestExtraFields req =
+  whenJust req.imageId $ \imageId -> do
+    mbDocument <- QCommonDriverOnboardingDocumentsExtra.findByAnyImageId (cast imageId)
+    whenJust mbDocument $ \document -> do
+      let withExtraFields = DCommonDocData.carryOverFields (DCommonDocData.rawCommonDocumentData req.documentData) document.documentData
+      unless (withExtraFields == document.documentData) $
+        QCommonDriverOnboardingDocuments.updateByPrimaryKey document {DCommonDoc.documentData = withExtraFields}
+
+commonDocumentTextField :: Text -> Common.CommonDocumentCreateReq -> Maybe Text
+commonDocumentTextField key req = case documentDataFields req of
+  Right fields -> case DAKM.lookup (DAK.fromText key) fields of
+    Just (A.String value) | not (T.null (T.strip value)) -> Just (T.strip value)
+    _ -> Nothing
+  Left _ -> Nothing
+
+documentDataFields :: Common.CommonDocumentCreateReq -> Either Text A.Object
+documentDataFields req =
+  if T.null (T.strip req.documentData)
+    then Right DAKM.empty
+    else case A.eitherDecodeStrict (TE.encodeUtf8 req.documentData) of
+      Right (A.Object obj) -> Right obj
+      Right A.Null -> Right DAKM.empty
+      Right _ -> Left $ show docType <> " details must be a JSON object"
+      Left err -> Left $ show docType <> " details are not valid JSON: " <> T.pack err
+  where
+    docType = mapDocumentType req.documentType
+
+ownVerificationMetadata :: Context.City -> SDO.DocumentStorage -> Common.CommonDocumentCreateReq -> Maybe (Either Text Common.DocumentRegisterMetadata)
+ownVerificationMetadata opCity storage req = case documentDataFields req of
+  Left _ -> Nothing
+  Right fields -> ownMetadataFrom fields
+  where
+    ownMetadataFrom fields = case docType of
+      DVC.UDYAMCertificate ->
+        textField "udyamNumber" fields <&> \uamNumber -> do
+          imageId1 <- uploadedImage
+          Right $ Common.UDYAMData Common.RegisterUdyamReq {uamNumber = uamNumber, imageId1 = imageId1}
+      DVC.GSTCertificate
+        | storage == SDO.CommonDocumentStorage ->
+          textField "gstNumber" fields <&> \gstin -> do
+            imageId <- uploadedImage
+            Right $ Common.GSTData Common.RegisterGstReq {gstin = gstin, imageId = imageId}
+      DVC.PanCard
+        | storage == SDO.CommonDocumentStorage ->
+          textField "panNumber" fields <&> \panNumber -> do
+            imageId1 <- uploadedImage
+            Right $
+              Common.PanData
+                Common.RegisterPanReq
+                  { panNumber = panNumber,
+                    imageId1 = imageId1,
+                    imageId2 = Nothing,
+                    consent = True,
+                    nameOnCard = textField "nameOnCard" fields,
+                    dateOfBirth = Nothing,
+                    consentTimestamp = Nothing,
+                    validationStatus = Nothing,
+                    transactionId = Nothing,
+                    nameOnGovtDB = Nothing,
+                    docType = Nothing
+                  }
+      DVC.DriverLicense | storage == SDO.CommonDocumentStorage -> do
+        dlNumber <- textField "licenseNumber" fields
+        dob <- timeField "driverDob" fields
+        pure $ do
+          imageId1 <- uploadedImage
+          Right $
+            Common.DLData
+              Common.RegisterDLReq
+                { driverLicenseNumber = dlNumber,
+                  operatingCity = show opCity,
+                  driverDateOfBirth = dob,
+                  vehicleCategory = req.vehicleCategory,
+                  imageId1 = imageId1,
+                  imageId2 = Nothing,
+                  dateOfIssue = Nothing,
+                  dateOfExpiry = timeField "licenseExpiry" fields,
+                  accessType = Nothing
+                }
+      _ -> Nothing
+    uploadedImage = maybe (Left $ show docType <> " needs its uploaded image") Right req.imageId
+    docType = mapDocumentType req.documentType
+    textField key fields = case DAKM.lookup (DAK.fromText key) fields of
+      Just (A.String value) | not (T.null (T.strip value)) -> Just (T.strip value)
+      _ -> Nothing
+    timeField key fields = do
+      value <- textField key fields
+      case A.fromJSON (A.String value) of
+        A.Success time -> Just time
+        A.Error _ -> case (A.fromJSON (A.String value) :: A.Result Day) of
+          A.Success day -> Just (UTCTime day 0)
+          A.Error _ -> Nothing
+
+ownFormatCommonDocumentReq :: Id DP.Person -> Common.CommonDocumentCreateReq -> Flow Common.CommonDocumentCreateReq
+ownFormatCommonDocumentReq personId req = case typedRegisterMetadata personId req of
+  Right (Just metadata)
+    | Just approveDetails <- vehicleApproveDetails metadata -> do
+      mbDocumentData <- approvedCommonDocumentData approveDetails (DCommonDocData.GenericData A.Null)
+      pure $ case mbDocumentData of
+        Just documentData ->
+          req{Common.documentData = DCommonDocData.renderCommonDocumentData (DCommonDocData.carryOverFields (DCommonDocData.rawCommonDocumentData req.documentData) documentData),
+              Common.registrationNo = req.registrationNo <|> vehicleRcNumber approveDetails
+             }
+        Nothing -> req
+  _ -> pure req
+  where
+    vehicleApproveDetails = \case
+      Common.VehiclePermitData permitReq -> Just (Common.VehiclePermit permitReq)
+      Common.VehiclePUCData pucReq -> Just (Common.VehiclePUC pucReq)
+      Common.VehicleFitnessData fitnessReq -> Just (Common.VehicleFitnessCertificate fitnessReq)
+      Common.VehicleInsuranceData insuranceReq -> Just (Common.VehicleInsurance (insuranceApproveDetails insuranceReq))
+      Common.VehicleNOCData nocReq -> Just (Common.NOC nocReq)
+      _ -> Nothing
+    vehicleRcNumber = \case
+      Common.VehiclePermit permitReq -> Just permitReq.rcNumber
+      Common.VehiclePUC pucReq -> Just pucReq.rcNumber
+      Common.VehicleFitnessCertificate fitnessReq -> Just fitnessReq.rcNumber
+      Common.VehicleInsurance insuranceReq -> insuranceReq.rcNumber
+      Common.NOC nocReq -> Just nocReq.rcNumber
+      _ -> Nothing
+
+typedRegisterMetadata :: Id DP.Person -> Common.CommonDocumentCreateReq -> Either Text (Maybe Common.DocumentRegisterMetadata)
+typedRegisterMetadata personId req = do
+  fields <- documentDataFields req
+  let requestFields =
+        DAKM.fromList $
+          catMaybes
+            [ (\imgId -> (DAK.fromText "documentImageId", A.toJSON imgId)) <$> req.imageId,
+              (\rcNo -> (DAK.fromText "rcNumber", A.String rcNo)) <$> req.registrationNo,
+              Just (DAK.fromText "fleetOwnerId", A.toJSON personId)
+            ]
+      typedFields = A.Object (requestFields <> DAKM.map dateOnlyToUTC fields)
+      decodeAs :: A.FromJSON a => (a -> Common.DocumentRegisterMetadata) -> Either Text (Maybe Common.DocumentRegisterMetadata)
+      decodeAs mkMetadata = case A.fromJSON typedFields of
+        A.Success typedReq -> Right (Just (mkMetadata typedReq))
+        A.Error err -> Left $ show docType <> " details are missing or invalid: " <> T.pack err
+  case docType of
+    DVC.VehicleInsurance -> decodeAs Common.VehicleInsuranceData
+    DVC.VehiclePUC -> decodeAs Common.VehiclePUCData
+    DVC.VehiclePermit -> decodeAs Common.VehiclePermitData
+    DVC.VehicleFitnessCertificate -> decodeAs Common.VehicleFitnessData
+    DVC.VehicleNOC -> decodeAs Common.VehicleNOCData
+    DVC.GSTCertificate -> decodeAs Common.GSTCertificateData
+    DVC.BusinessLicense -> decodeAs Common.BusinessLicenseData
+    DVC.DriverLicense -> ownVerification
+    DVC.VehicleRegistrationCertificate -> ownVerification
+    DVC.AadhaarCard -> ownVerification
+    DVC.PanCard -> ownVerification
+    DVC.UDYAMCertificate -> Left $ show docType <> " details need udyamNumber"
+    _ -> Right Nothing
+  where
+    docType = mapDocumentType req.documentType
+    ownVerification = Left $ show docType <> " is registered through its own verification, not as a common document."
+    dateOnlyToUTC = \case
+      A.String value | isDateOnly value -> A.String (value <> "T00:00:00Z")
+      other -> other
+    isDateOnly value = T.length value == 10 && T.index value 4 == '-' && T.index value 7 == '-' && T.all (\c -> isDigit c || c == '-') value
 
 insuranceApproveDetails :: Common.VInsuranceRegisterReq -> Common.VInsuranceApproveDetails
 insuranceApproveDetails Common.VInsuranceRegisterReq {..} =
@@ -2005,17 +2260,13 @@ validateDocumentApprovalChecks documentType mbReqDocNum reqDriverId mbExistDocDa
       _ -> throwError $ InvalidRequest $ "Approve validation not supported for document type " <> show documentType
     findValidDocumentByDriverId = case documentType of
       DVC.DriverLicense -> fmap DLApproveData <$> QDL.findByDriverIdAndVerificationStatus reqDriverId Documents.VALID
-      DVC.PanCard -> fmap PanApproveData <$> QPan.findValidByDriverId reqDriverId
+      DVC.PanCard -> fmap PanApproveData <$> SDocRead.findValidDriverPanCard reqDriverId
       DVC.AadhaarCard -> do
         mbAadhaar <- QAadhaarCard.findByPrimaryKey reqDriverId
         pure $ case mbAadhaar of
           Just aadhaar | aadhaar.verificationStatus == Documents.VALID -> Just (AadhaarApproveData aadhaar)
           _ -> Nothing
-      DVC.GSTCertificate -> do
-        mbGst <- QGstin.findByDriverId reqDriverId
-        pure $ case mbGst of
-          Just gst | gst.verificationStatus == Documents.VALID -> Just (GstApproveData gst)
-          _ -> Nothing
+      DVC.GSTCertificate -> fmap GstApproveData <$> SDocRead.findValidDriverGstin reqDriverId
       DVC.BusinessLicense -> fmap BusinessLicenseApproveData <$> QBLExtra.findByPersonIdAndVerificationStatus reqDriverId Documents.VALID
       DVC.UDYAMCertificate -> fmap UdyamApproveData <$> QUdyam.findByDriverIdAndVerificationStatus reqDriverId Documents.VALID
       _ -> pure Nothing
@@ -2413,16 +2664,20 @@ approveAndUpdateAadhaar req mId mOpCityId = do
     QFOIE.updateAadhaarImage (Just encryptedAadhaar) (Just imageId.getId) ((.getId) <$> mbImageId2) personId
 
 approveAndUpdateCommonDocument :: Common.CommonDocumentApproveDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
-approveAndUpdateCommonDocument req _mId _mOpCityId = do
+approveAndUpdateCommonDocument = approveAndUpdateCommonDocumentWithBackImage Nothing
+
+approveAndUpdateCommonDocumentWithBackImage :: Maybe (Id DImage.Image) -> Common.CommonDocumentApproveDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
+approveAndUpdateCommonDocumentWithBackImage mbBackImageId req _mId _mOpCityId = do
   let documentId = Id req.documentId.getId
   -- Get the existing document
   mbDocument <- QCommonDriverOnboardingDocuments.findById documentId
   document <- mbDocument & fromMaybeM (DocumentNotFound documentId.getId)
 
   -- Update document with new data if provided, otherwise just update verification status
-  let updatedDocument = case req.updatedDocumentData of
+  let approvedDocument = case req.updatedDocumentData of
         Just newData -> document {DCommonDoc.documentData = DCommonDocData.parseCommonDocumentDataSafe document.documentType newData, DCommonDoc.verificationStatus = VALID}
         Nothing -> document {DCommonDoc.verificationStatus = VALID}
+      updatedDocument = approvedDocument {DCommonDoc.documentImageId2 = mbBackImageId <|> approvedDocument.documentImageId2}
       approvedData = DCommonDocData.renderCommonDocumentData updatedDocument.documentData
   SUniqueFields.claimUniqueFieldValues False document.merchantId document.merchantOperatingCityId document.driverId document.rcId document.documentType approvedData
     >>= SUniqueFields.throwIfUniqueFieldConflicts document.documentType
@@ -2445,6 +2700,20 @@ approveAndUpdateCommonDocument req _mId _mOpCityId = do
           QFOIE.updateBusinessLicenseNumberById (Just encNumber) personId
       DVC.TAXDetails ->
         QFOIE.updateVatNumberById mbIdentifier personId
+      DVC.PanCard -> whenJust (SDocRead.commonToDriverPanCard updatedDocument) $ \pan -> do
+        person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+        updateFleetOwnerInfoOnDocApproval person $ \fleetOwnerId ->
+          QFOIE.updatePanImage (Just pan.panCardNumber) (Just pan.documentImageId1.getId) fleetOwnerId
+        STds.materializeTdsRateFor person
+      DVC.GSTCertificate -> whenJust (SDocRead.commonToDriverGstin updatedDocument) $ \gst -> do
+        person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+        updateFleetOwnerInfoOnDocApproval person $ \fleetOwnerId ->
+          QFOIE.updateGstImage (Just gst.gstin) (Just gst.documentImageId1.getId) fleetOwnerId
+      DVC.AadhaarCard -> whenJust (SDocRead.commonToAadhaarCard updatedDocument) $ \aadhaar ->
+        whenJust aadhaar.aadhaarNumber $ \aadhaarNumber -> do
+          person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+          updateFleetOwnerInfoOnDocApproval person $ \fleetOwnerId ->
+            QFOIE.updateAadhaarImage (Just aadhaarNumber) ((.getId) <$> aadhaar.aadhaarFrontImageId) ((.getId) <$> aadhaar.aadhaarBackImageId) fleetOwnerId
       _ -> pure ()
   where
     extractIdentifierFromDocData :: DCommonDocData.CommonDocumentData -> Maybe Text
@@ -2469,6 +2738,15 @@ rejectAndUpdateCommonDocument req _mOpCityId = do
   SUniqueFields.reclaimCurrentApprovedValues document.driverId document.rcId document.documentType
   whenJust document.documentImageId $ \imageId ->
     QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid req.reason) imageId
+  when (document.documentType == DVC.PanCard) $
+    whenJust document.driverId $ \driverId -> do
+      person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
+      STds.materializeTdsRateFor person
+  whenJust ((,) <$> document.driverId <*> document.documentImageId) $ \(driverId, imageId) ->
+    case document.documentType of
+      DVC.GSTCertificate -> SVerifiedDoc.clearFleetOwnerGstOfImage driverId imageId
+      DVC.PanCard -> SVerifiedDoc.clearFleetOwnerPanOfImage driverId imageId
+      _ -> pure ()
 
 approveAndUpdateUdyamDocument :: Common.UDYAMApproveDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
 approveAndUpdateUdyamDocument req merchantId merchantOpCityId = do
@@ -2642,19 +2920,19 @@ resolveRcIdFromDocument docType imageId = case docType of
     mbRc <- QRC.findByImageId imageId
     pure $ (.id) <$> mbRc
   DVC.VehiclePermit -> do
-    mbPermit <- QVPermit.findByImageId imageId
+    mbPermit <- SDocRead.findVehiclePermitByImageId imageId
     pure $ (.rcId) <$> mbPermit
   DVC.VehicleFitnessCertificate -> do
-    mbFc <- QFC.findByImageId imageId
+    mbFc <- SDocRead.findVehicleFitnessCertificateByImageId imageId
     pure $ (.rcId) <$> mbFc
   DVC.VehicleInsurance -> do
-    mbInsurance <- QVI.findByImageId imageId
+    mbInsurance <- SDocRead.findVehicleInsuranceByImageId imageId
     pure $ (.rcId) <$> mbInsurance
   DVC.VehiclePUC -> do
-    mbPuc <- QVPUC.findByImageId imageId
+    mbPuc <- SDocRead.findVehiclePUCByImageId imageId
     pure $ (.rcId) <$> mbPuc
   DVC.VehicleNOC -> do
-    mbNoc <- QVNOC.findByImageId imageId
+    mbNoc <- SDocRead.findVehicleNOCByImageId imageId
     pure $ (.rcId) <$> mbNoc
   _ -> do
     mbImage <- QImage.findById imageId
@@ -2751,44 +3029,354 @@ approveAndUpdateLocalResidenceProof req merchantId merchantOperatingCityId = do
                 DII.updatedAt = now
               }
 
+approveDocumentImageId :: Common.ApproveDetails -> Maybe (Id Common.Image)
+approveDocumentImageId = \case
+  Common.Pan req -> Just req.documentImageId
+  Common.Aadhaar req -> Just req.documentImageId
+  Common.DL req -> Just req.documentImageId
+  Common.UDYAMApprove req -> Just req.documentImageId
+  Common.GSTApprove req -> Just req.documentImageId
+  Common.VehicleInsurance req -> Just req.documentImageId
+  Common.VehiclePUC req -> Just req.documentImageId
+  Common.VehiclePermit req -> Just req.documentImageId
+  Common.VehicleFitnessCertificate req -> Just req.documentImageId
+  Common.NOC req -> Just req.documentImageId
+  Common.BusinessLicenseImg req -> Just req.documentImageId
+  _ -> Nothing
+
+approveDocumentType :: Common.ApproveDetails -> Maybe DVC.DocumentType
+approveDocumentType = \case
+  Common.Pan _ -> Just DVC.PanCard
+  Common.Aadhaar _ -> Just DVC.AadhaarCard
+  Common.DL _ -> Just DVC.DriverLicense
+  Common.UDYAMApprove _ -> Just DVC.UDYAMCertificate
+  Common.GSTApprove _ -> Just DVC.GSTCertificate
+  Common.VehicleInsurance _ -> Just DVC.VehicleInsurance
+  Common.VehiclePUC _ -> Just DVC.VehiclePUC
+  Common.VehiclePermit _ -> Just DVC.VehiclePermit
+  Common.VehicleFitnessCertificate _ -> Just DVC.VehicleFitnessCertificate
+  Common.NOC _ -> Just DVC.VehicleNOC
+  Common.BusinessLicenseImg _ -> Just DVC.BusinessLicense
+  _ -> Nothing
+
+approvalStorageTarget :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Common.ApproveDetails -> Flow (Maybe (DImage.Image, SDO.DocumentStorage))
+approvalStorageTarget merchantId merchantOpCityId approveReq =
+  case approveDocumentImageId approveReq of
+    Nothing -> pure Nothing
+    Just imgId ->
+      QImage.findById (Id imgId.getId) >>= \case
+        Just image
+          | image.merchantId == merchantId,
+            maybe True (== merchantOpCityId) image.merchantOperatingCityId,
+            approveDocumentType approveReq == Just image.imageType -> do
+            storage <- imageDocumentStorage merchantOpCityId image
+            pure $ Just (image, storage)
+        _ -> pure Nothing
+
+imageDocumentStorage :: Id DMOC.MerchantOperatingCity -> DImage.Image -> Flow SDO.DocumentStorage
+imageDocumentStorage merchantOpCityId image = do
+  mbRc <- maybe (pure Nothing) (QRC.findById . Id) image.rcId
+  let mbVehicleCategory = mbRc >>= \rc -> rc.userPassedVehicleCategory <|> (castVehicleVariantToVehicleCategory <$> rc.vehicleVariant)
+  documentStorageFor merchantOpCityId image.personId image.imageType mbVehicleCategory
+
+hasApprovedCommonVersion :: DCommonDoc.CommonDriverOnboardingDocuments -> Flow Bool
+hasApprovedCommonVersion document =
+  case (QCommonDriverOnboardingDocumentsExtra.OwnedByRc <$> document.rcId) <|> (QCommonDriverOnboardingDocumentsExtra.OwnedByDriver <$> document.driverId) of
+    Nothing -> pure False
+    Just owner -> do
+      mbCurrent <- QCommonDriverOnboardingDocumentsExtra.findCurrentVersionByOwnerAndDocumentType owner document.documentType
+      pure $ (mbCurrent <&> (.verificationStatus)) == Just VALID
+
+usesCommonDocumentFlow :: SDO.DocumentStorage -> DCommonDoc.CommonDriverOnboardingDocuments -> Bool
+usesCommonDocumentFlow storage document = storage == SDO.CommonDocumentStorage || DCommonDocData.isOwnVerifiedData document.documentData
+
+approveCommonDocumentOf :: Common.ApproveDetails -> DCommonDoc.CommonDriverOnboardingDocuments -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
+approveCommonDocumentOf approveReq document merchantId merchantOpCityId = do
+  when (document.documentType `elem` [DVC.PanCard, DVC.AadhaarCard, DVC.GSTCertificate, DVC.BusinessLicense]) $
+    whenJust document.driverId $ \driverId -> void $ validatePersonForDocumentApproval driverId merchantId
+  let mbUdyamReq = case approveReq of
+        Common.UDYAMApprove req -> Just req
+        _ -> Nothing
+  whenJust ((,) <$> document.driverId <*> mbUdyamReq) $ \(driverId, req) -> STds.assertValidTdsRateFor merchantOpCityId driverId req.tdsRate
+  mbApprovedData <- fmap (DCommonDocData.carryOverFields document.documentData) <$> approvedCommonDocumentData approveReq document.documentData
+  let mbBackImageId = case approveReq of
+        Common.Aadhaar req -> Id . (.getId) <$> req.documentImageId2
+        _ -> Nothing
+  whenJust mbBackImageId $ \backImageId -> do
+    backImage <- QImage.findById backImageId >>= fromMaybeM (ImageNotFound backImageId.getId)
+    unless (Just backImage.personId == document.driverId && backImage.imageType == document.documentType) $
+      throwError (InvalidRequest "Aadhaar back image does not belong to this driver")
+  approveAndUpdateCommonDocumentWithBackImage
+    mbBackImageId
+    Common.CommonDocumentApproveDetails {documentId = cast document.id, updatedDocumentData = DCommonDocData.renderCommonDocumentData <$> mbApprovedData}
+    merchantId
+    merchantOpCityId
+  whenJust mbBackImageId $ \backImageId -> QImage.updateVerificationStatusByIdAndType VALID backImageId DVC.AadhaarCard
+  case approveReq of
+    Common.DL _ -> whenJust document.documentImageId2 $ \backImageId -> QImage.updateVerificationStatusByIdAndType VALID backImageId DVC.DriverLicense
+    _ -> pure ()
+  whenJust ((,) <$> document.driverId <*> (mbUdyamReq >>= (.tdsRate))) $ \(driverId, rate) -> STds.setTdsRateValidatedFor merchantOpCityId driverId True (Just rate)
+
+approveNewCommonDocument :: Common.ApproveDetails -> DImage.Image -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
+approveNewCommonDocument approveReq image merchantId merchantOpCityId = do
+  documentData <-
+    approvedCommonDocumentData approveReq (DCommonDocData.GenericData A.Null)
+      >>= fromMaybeM (InvalidRequest $ show image.imageType <> " approval needs the document number to create its common document")
+  mbRcId <- case (image.rcId, approvedRcNumber) of
+    (Just rcId, _) -> pure (Just (Id rcId))
+    (Nothing, Just rcNo) -> Just . (.id) <$> (QRC.findLastVehicleRCWrapper rcNo >>= fromMaybeM (InvalidRequest $ "RC not found for registrationNo: " <> rcNo))
+    (Nothing, Nothing) -> pure Nothing
+  documentId <- generateGUID
+  now <- getCurrentTime
+  let document =
+        DCommonDoc.CommonDriverOnboardingDocuments
+          { id = documentId,
+            documentImageId = Just image.id,
+            documentImageId2 = Nothing,
+            documentType = image.imageType,
+            driverId = Just image.personId,
+            rcId = mbRcId,
+            entityId = Nothing,
+            documentData = documentData,
+            rejectReason = Nothing,
+            verificationStatus = Documents.MANUAL_VERIFICATION_REQUIRED,
+            merchantOperatingCityId = merchantOpCityId,
+            merchantId = merchantId,
+            createdAt = now,
+            updatedAt = now
+          }
+  QCommonDriverOnboardingDocuments.create document
+  approveCommonDocumentOf approveReq document merchantId merchantOpCityId
+  where
+    approvedRcNumber = case approveReq of
+      Common.VehiclePermit req -> Just req.rcNumber
+      Common.VehiclePUC req -> Just req.rcNumber
+      Common.VehicleFitnessCertificate req -> Just req.rcNumber
+      Common.NOC req -> Just req.rcNumber
+      _ -> Nothing
+
+approvedCommonDocumentData :: Common.ApproveDetails -> DCommonDocData.CommonDocumentData -> Flow (Maybe DCommonDocData.CommonDocumentData)
+approvedCommonDocumentData approveReq existing = case approveReq of
+  Common.Pan req -> forM (nonBlankText req.panNumber) $ \panNumber -> do
+    panNoEnc <- encrypt panNumber
+    let previous = case existing of
+          DCommonDocData.PanData pan -> Just pan
+          _ -> Nothing
+    pure . DCommonDocData.PanData $
+      DCommonDocData.PanDocumentData
+        { panNumber = SVerifiedDoc.encryptedDocumentValue panNoEnc,
+          panType = (show . castReqTypeToDomain <$> req.docType) <|> (previous >>= (.panType)),
+          nameOnCard = previous >>= (.nameOnCard),
+          nameOnGovtDB = req.driverNameOnGovtDB <|> (previous >>= (.nameOnGovtDB)),
+          dateOfBirth = req.driverDob <|> (previous >>= (.dateOfBirth)),
+          verifiedBy = Just (show DPan.DASHBOARD),
+          extraFields = previous >>= (.extraFields)
+        }
+  Common.GSTApprove req -> forM (nonBlankText req.gstNumber) $ \gstNumber -> do
+    gstEnc <- encrypt gstNumber
+    let previous = case existing of
+          DCommonDocData.GstData gst -> Just gst
+          _ -> Nothing
+    pure . DCommonDocData.GstData $
+      DCommonDocData.GstDocumentData
+        { gstNumber = SVerifiedDoc.encryptedDocumentValue gstEnc,
+          legalName = previous >>= (.legalName),
+          tradeName = previous >>= (.tradeName),
+          address = previous >>= (.address),
+          constitutionOfBusiness = previous >>= (.constitutionOfBusiness),
+          typeOfRegistration = previous >>= (.typeOfRegistration),
+          panNumber = previous >>= (.panNumber),
+          dateOfLiability = previous >>= (.dateOfLiability),
+          validFrom = previous >>= (.validFrom),
+          validUpto = previous >>= (.validUpto),
+          isProvisional = previous >>= (.isProvisional),
+          pincode = previous >>= (.pincode),
+          stateName = previous >>= (.stateName),
+          verifiedBy = Just (show DPan.DASHBOARD),
+          extraFields = previous >>= (.extraFields)
+        }
+  Common.Aadhaar req -> forM (nonBlankText req.aadhaarNumber) $ \aadhaarNumber -> do
+    encryptedAadhaar <- encrypt aadhaarNumber
+    let previous = case existing of
+          DCommonDocData.AadhaarData aadhaar -> Just aadhaar
+          _ -> Nothing
+    pure . DCommonDocData.AadhaarData $
+      DCommonDocData.AadhaarDocumentData
+        { aadhaarNumber = Just (SVerifiedDoc.encryptedDocumentValue encryptedAadhaar),
+          maskedAadhaarNumber = Just (T.replicate (T.length aadhaarNumber - 4) "X" <> T.takeEnd 4 aadhaarNumber),
+          nameOnCard = req.nameOnCard <|> (previous >>= (.nameOnCard)),
+          dateOfBirth = req.dateOfBirth <|> (previous >>= (.dateOfBirth)),
+          driverGender = previous >>= (.driverGender),
+          address = req.address <|> (previous >>= (.address)),
+          extraFields = previous >>= (.extraFields)
+        }
+  Common.DL req -> do
+    let previous = case existing of
+          DCommonDocData.DriverLicenseData dl -> Just dl
+          _ -> Nothing
+        hasCorrection = isJust req.driverDateOfBirth || isJust req.dateOfExpiry
+    mbLicenseNumber <- case req.driverLicenseNumber >>= nonBlankText of
+      Just dlNumber -> Just . SVerifiedDoc.encryptedDocumentValue <$> encrypt dlNumber
+      Nothing -> pure $ if hasCorrection then previous >>= (.licenseNumber) else Nothing
+    forM mbLicenseNumber $ \licenseNumber ->
+      pure . DCommonDocData.DriverLicenseData $
+        DCommonDocData.DlDocumentData
+          { licenseNumber = Just licenseNumber,
+            driverName = previous >>= (.driverName),
+            driverDob = req.driverDateOfBirth <|> (previous >>= (.driverDob)),
+            licenseExpiry = req.dateOfExpiry <|> (previous >>= (.licenseExpiry)),
+            classOfVehicles = previous >>= (.classOfVehicles),
+            dateOfIssue = previous >>= (.dateOfIssue),
+            vehicleCategory = previous >>= (.vehicleCategory),
+            extraFields = previous >>= (.extraFields)
+          }
+  Common.UDYAMApprove req -> forM (req.udyamNumber >>= nonBlankText) $ \uamNumber -> do
+    encryptedUam <- encrypt uamNumber
+    let previous = case existing of
+          DCommonDocData.UdyamData udyam -> Just udyam
+          _ -> Nothing
+    pure . DCommonDocData.UdyamData $
+      DCommonDocData.UdyamDocumentData
+        { udyamNumber = SVerifiedDoc.encryptedDocumentValue encryptedUam,
+          enterpriseName = previous >>= (.enterpriseName),
+          enterpriseType = previous >>= (.enterpriseType),
+          verificationProvider = previous >>= (.verificationProvider),
+          extraFields = previous >>= (.extraFields)
+        }
+  Common.VehiclePermit req -> forM (nonBlankText req.permitNumber) $ \permitNumber -> do
+    permitNumberEnc <- encrypt permitNumber
+    let previous = case existing of
+          DCommonDocData.PermitData permit -> Just permit
+          _ -> Nothing
+    pure . DCommonDocData.PermitData $
+      DCommonDocData.PermitDocumentData
+        { permitNumber = SVerifiedDoc.encryptedDocumentValue permitNumberEnc,
+          permitExpiry = req.permitExpiry,
+          regionCovered = req.regionCovered,
+          issueDate = req.issueDate <|> (previous >>= (.issueDate)),
+          nameOfPermitHolder = req.nameOfPermitHolder <|> (previous >>= (.nameOfPermitHolder)),
+          purposeOfJourney = req.purposeOfJourney <|> (previous >>= (.purposeOfJourney)),
+          extraFields = previous >>= (.extraFields)
+        }
+  Common.VehiclePUC req -> do
+    pucNumberEnc <- mapM encrypt (nonBlankText req.pucNumber)
+    let previous = case existing of
+          DCommonDocData.PucData puc -> Just puc
+          _ -> Nothing
+    pure . Just . DCommonDocData.PucData $
+      DCommonDocData.PucDocumentData
+        { pucNumber = (SVerifiedDoc.encryptedDocumentValue <$> pucNumberEnc) <|> (previous >>= (.pucNumber)),
+          pucExpiry = req.pucExpiry,
+          testDate = req.testDate <|> (previous >>= (.testDate)),
+          extraFields = previous >>= (.extraFields)
+        }
+  Common.VehicleInsurance req -> do
+    let previous = case existing of
+          DCommonDocData.InsuranceData insurance -> Just insurance
+          _ -> Nothing
+    policyNumberEnc <- mapM encrypt (req.policyNumber >>= nonBlankText)
+    pure $ do
+      policyNumber <- (SVerifiedDoc.encryptedDocumentValue <$> policyNumberEnc) <|> (previous <&> (.policyNumber))
+      policyExpiry <- req.policyExpiry <|> (previous <&> (.policyExpiry))
+      policyProvider <- (req.policyProvider >>= nonBlankText) <|> (previous <&> (.policyProvider))
+      pure . DCommonDocData.InsuranceData $
+        DCommonDocData.InsuranceDocumentData
+          { policyNumber = policyNumber,
+            policyExpiry = policyExpiry,
+            policyProvider = policyProvider,
+            insuredName = req.insuredName <|> (previous >>= (.insuredName)),
+            issueDate = req.issueDate <|> (previous >>= (.issueDate)),
+            limitsOfLiability = req.limitsOfLiability <|> (previous >>= (.limitsOfLiability)),
+            extraFields = previous >>= (.extraFields)
+          }
+  Common.VehicleFitnessCertificate req -> forM (nonBlankText req.applicationNumber) $ \applicationNumber -> do
+    applicationNumberEnc <- encrypt applicationNumber
+    let previous = case existing of
+          DCommonDocData.FitnessData fitness -> Just fitness
+          _ -> Nothing
+    pure . DCommonDocData.FitnessData $
+      DCommonDocData.FitnessDocumentData
+        { applicationNumber = SVerifiedDoc.encryptedDocumentValue applicationNumberEnc,
+          fitnessExpiry = req.fitnessExpiry,
+          categoryOfVehicle = req.categoryOfVehicle <|> (previous >>= (.categoryOfVehicle)),
+          inspectingAuthority = req.inspectingAuthority <|> (previous >>= (.inspectingAuthority)),
+          inspectingOn = req.inspectingOn <|> (previous >>= (.inspectingOn)),
+          nextInspectionDate = req.nextInspectionDate <|> (previous >>= (.nextInspectionDate)),
+          receiptDate = req.receiptDate <|> (previous >>= (.receiptDate)),
+          extraFields = previous >>= (.extraFields)
+        }
+  Common.NOC req -> forM (nonBlankText req.nocNumber) $ \nocNumber -> do
+    nocNumberEnc <- encrypt nocNumber
+    pure . DCommonDocData.NocData $
+      DCommonDocData.NocDocumentData
+        { nocNumber = SVerifiedDoc.encryptedDocumentValue nocNumberEnc,
+          nocExpiry = req.nocExpiry,
+          extraFields = Nothing
+        }
+  Common.BusinessLicenseImg req ->
+    pure $
+      nonBlankText req.businessLicenseNumber <&> \licenseNumber ->
+        DCommonDocData.BusinessLicenseData
+          DCommonDocData.BusinessDocumentData
+            { identifierNumber = licenseNumber,
+              expiryDate = Just req.licenseExpiry
+            }
+  _ -> pure Nothing
+
+nonBlankText :: Text -> Maybe Text
+nonBlankText value = if T.null (T.strip value) then Nothing else Just value
+
 handleApproveRequest :: Common.ApproveDetails -> Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Flow ()
-handleApproveRequest approveReq merchantId merchantOperatingCityId =
-  doApproveWithRevert (getImageIdsFromApproveDetails approveReq) $
-    case approveReq of
-      Common.DL dlReq -> approveAndUpdateDL merchantId merchantOperatingCityId dlReq
-      Common.RC rcApproveReq -> approveAndUpdateRC rcApproveReq merchantId merchantOperatingCityId
-      Common.VehicleInsurance vInsuranceReq -> approveAndUpdateInsurance vInsuranceReq merchantId merchantOperatingCityId
-      Common.VehiclePUC pucReq -> approveAndUpdatePUC pucReq merchantId merchantOperatingCityId
-      Common.VehiclePermit permitReq -> approveAndUpdatePermit permitReq merchantId merchantOperatingCityId
-      Common.VehicleFitnessCertificate fitnessReq -> approveAndUpdateFitnessCertificate fitnessReq merchantId merchantOperatingCityId
-      Common.UploadProfile imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.UploadProfile
-      Common.ProfilePhoto imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.ProfilePhoto
-      Common.VehicleInspectionForm req -> do
-        QImage.updateVerificationStatusByIdAndType VALID (Id req.documentImageId.getId) DVC.VehicleInspectionForm
-        QImage.updateDocumentExpiry req.dateOfExpiry (Id req.documentImageId.getId)
-      Common.SSNApprove ssnNum -> do
-        ssnEnc <- encrypt ssnNum
-        QSSN.updateVerificationStatusAndReasonBySSN VALID Nothing (ssnEnc & hash)
-      Common.NOC req -> approveAndUpdateNOC req merchantId merchantOperatingCityId
-      Common.BusinessLicenseImg req -> approveAndUpdateBusinessLicense req merchantId merchantOperatingCityId
-      Common.Pan req -> approveAndUpdatePan req merchantId merchantOperatingCityId
-      Common.CommonDocument req -> approveAndUpdateCommonDocument req merchantId merchantOperatingCityId
-      Common.Aadhaar req -> approveAndUpdateAadhaar req merchantId merchantOperatingCityId
-      Common.VehicleFrontImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleFront
-      Common.VehicleBackImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleBack
-      Common.VehicleRightImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleRight
-      Common.VehicleLeftImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleLeft
-      Common.VehicleFrontInteriorImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleFrontInterior
-      Common.VehicleBackInteriorImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleBackInterior
-      Common.OdometerImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.Odometer
-      Common.LocalResidenceProofApprove req -> approveAndUpdateLocalResidenceProof req merchantId merchantOperatingCityId
-      Common.PoliceVerificationCertificateImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.PoliceVerificationCertificate
-      Common.BusinessAgreementImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.BusinessAgreement
-      Common.DriverVehicleNOCImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.DriverVehicleNOC
-      Common.UDYAMApprove req -> approveAndUpdateUdyamDocument req merchantId merchantOperatingCityId
-      Common.LDCApprove req -> approveAndUpdateLdcDocument req merchantId merchantOperatingCityId
-      Common.GSTApprove gstReq -> approveGST gstReq merchantId merchantOperatingCityId
-      Common.TANApprove req -> approveAndUpdateTanDocument req merchantId merchantOperatingCityId
+handleApproveRequest approveReq merchantId merchantOperatingCityId = do
+  mbTarget <- approvalStorageTarget merchantId merchantOperatingCityId approveReq
+  mbCommonDocument <- maybe (pure Nothing) (\(image, _) -> QCommonDriverOnboardingDocumentsExtra.findByAnyImageId image.id) mbTarget
+  case (mbTarget, mbCommonDocument) of
+    (Just (image, storage), Just document)
+      | usesCommonDocumentFlow storage document ->
+        doApproveWithRevert [Id image.id.getId] $
+          approveCommonDocumentOf approveReq document merchantId merchantOperatingCityId
+    (Just (image, SDO.ImageOnlyStorage), Nothing) -> QImage.updateVerificationStatusByIdAndType VALID image.id image.imageType
+    (Just (image, SDO.CommonDocumentStorage), Nothing)
+      | image.imageType `elem` DCommonDocData.verifiedFormatDocumentTypes ->
+        doApproveWithRevert [Id image.id.getId] $
+          approveNewCommonDocument approveReq image merchantId merchantOperatingCityId
+    _ ->
+      doApproveWithRevert (getImageIdsFromApproveDetails approveReq) $
+        case approveReq of
+          Common.DL dlReq -> approveAndUpdateDL merchantId merchantOperatingCityId dlReq
+          Common.RC rcApproveReq -> approveAndUpdateRC rcApproveReq merchantId merchantOperatingCityId
+          Common.VehicleInsurance vInsuranceReq -> approveAndUpdateInsurance vInsuranceReq merchantId merchantOperatingCityId
+          Common.VehiclePUC pucReq -> approveAndUpdatePUC pucReq merchantId merchantOperatingCityId
+          Common.VehiclePermit permitReq -> approveAndUpdatePermit permitReq merchantId merchantOperatingCityId
+          Common.VehicleFitnessCertificate fitnessReq -> approveAndUpdateFitnessCertificate fitnessReq merchantId merchantOperatingCityId
+          Common.UploadProfile imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.UploadProfile
+          Common.ProfilePhoto imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.ProfilePhoto
+          Common.VehicleInspectionForm req -> do
+            QImage.updateVerificationStatusByIdAndType VALID (Id req.documentImageId.getId) DVC.VehicleInspectionForm
+            QImage.updateDocumentExpiry req.dateOfExpiry (Id req.documentImageId.getId)
+          Common.SSNApprove ssnNum -> do
+            ssnEnc <- encrypt ssnNum
+            QSSN.updateVerificationStatusAndReasonBySSN VALID Nothing (ssnEnc & hash)
+          Common.NOC req -> approveAndUpdateNOC req merchantId merchantOperatingCityId
+          Common.BusinessLicenseImg req -> approveAndUpdateBusinessLicense req merchantId merchantOperatingCityId
+          Common.Pan req -> approveAndUpdatePan req merchantId merchantOperatingCityId
+          Common.CommonDocument req -> approveAndUpdateCommonDocument req merchantId merchantOperatingCityId
+          Common.Aadhaar req -> approveAndUpdateAadhaar req merchantId merchantOperatingCityId
+          Common.VehicleFrontImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleFront
+          Common.VehicleBackImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleBack
+          Common.VehicleRightImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleRight
+          Common.VehicleLeftImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleLeft
+          Common.VehicleFrontInteriorImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleFrontInterior
+          Common.VehicleBackInteriorImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.VehicleBackInterior
+          Common.OdometerImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.Odometer
+          Common.LocalResidenceProofApprove req -> approveAndUpdateLocalResidenceProof req merchantId merchantOperatingCityId
+          Common.PoliceVerificationCertificateImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.PoliceVerificationCertificate
+          Common.BusinessAgreementImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.BusinessAgreement
+          Common.DriverVehicleNOCImg imageId -> QImage.updateVerificationStatusByIdAndType VALID (Id imageId.getId) DVC.DriverVehicleNOC
+          Common.UDYAMApprove req -> approveAndUpdateUdyamDocument req merchantId merchantOperatingCityId
+          Common.LDCApprove req -> approveAndUpdateLdcDocument req merchantId merchantOperatingCityId
+          Common.GSTApprove gstReq -> approveGST gstReq merchantId merchantOperatingCityId
+          Common.TANApprove req -> approveAndUpdateTanDocument req merchantId merchantOperatingCityId
 
 -- | On any exception from the approval action, mark the uploaded image(s) INVALID and re-throw
 -- so the caller receives an error response. withTryCatch ensures the error is logged.
@@ -2812,10 +3400,28 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
           reason = imageRejectReq.reason
       image <- QImage.findById imageId >>= fromMaybeM (ImageNotFound imageId.getId)
       -- DL/RC status lives on the row: the document counts as rejected only if the row is left without an approved version.
+      storage <- imageDocumentStorage merchantOperatingCityId image
+      mbCommonDocument <- mfilter (usesCommonDocumentFlow storage) <$> QCommonDriverOnboardingDocumentsExtra.findByAnyImageId imageId
       documentRejected <- case image.imageType of
-        DVC.DriverLicense -> rejectDriverLicenseImage image reason
+        DVC.DriverLicense ->
+          case mbCommonDocument of
+            Just document -> do
+              rejectAndUpdateCommonDocument Common.CommonDocumentRejectDetails {reason = reason, documentId = cast document.id} merchantOperatingCityId
+              when (document.documentImageId /= Just imageId) $
+                QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid reason) imageId
+              not <$> hasApprovedCommonVersion document
+            Nothing -> rejectDriverLicenseImage image reason
         DVC.VehicleRegistrationCertificate -> rejectRcImage image reason
-        _ -> True <$ rejectImageDocument imageRejectReq image
+        _ ->
+          case mbCommonDocument of
+            Just document -> do
+              rejectAndUpdateCommonDocument Common.CommonDocumentRejectDetails {reason = reason, documentId = cast document.id} merchantOperatingCityId
+              when (document.documentImageId /= Just imageId) $
+                QImage.updateVerificationStatusAndFailureReason INVALID (ImageNotValid reason) imageId
+              not <$> hasApprovedCommonVersion document
+            Nothing
+              | storage == SDO.ImageOnlyStorage -> True <$ rejectImageWith reason imageId
+              | otherwise -> True <$ rejectImageDocument imageRejectReq image
       when documentRejected $ do
         handleMandatoryDocRejection merchantId merchantOperatingCityId image.personId image.imageType imageId
         mbDriver <- QDriver.findById image.personId
@@ -2861,7 +3467,6 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
       let imageId = image.id
           reason = imageRejectReq.reason
           rejectImage = rejectImageWith reason
-          imageOnlyRejectTypes = [DVC.ProfilePhoto, DVC.UploadProfile, DVC.VehicleInspectionForm, DVC.VehicleFront, DVC.VehicleBack, DVC.VehicleRight, DVC.VehicleLeft, DVC.VehicleFrontInterior, DVC.VehicleBackInterior, DVC.Odometer, DVC.PoliceVerificationCertificate, DVC.DriverVehicleNOC, DVC.TANCertificate, DVC.BusinessAgreement] -- TODO Jitu: Fetch through config (onlyImageVerificationStatusLookupRequired)
       case image.imageType of
         DVC.VehicleFitnessCertificate -> do
           rejectImage imageId
@@ -2886,6 +3491,7 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
         DVC.PanCard -> do
           rejectImage imageId
           QPan.updateVerificationStatusAndRejectReason INVALID (Just reason) imageId
+          SVerifiedDoc.clearFleetOwnerPanOfImage image.personId imageId
           -- An invalidated PAN moves the person into the invalidPanTdsRate cohort.
           person <- QPerson.findById image.personId >>= fromMaybeM (PersonNotFound image.personId.getId)
           STds.materializeTdsRateFor person
@@ -2895,6 +3501,7 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
         DVC.GSTCertificate -> do
           rejectImage imageId
           QGstin.updateVerificationStatusAndRejectReason INVALID (Just reason) imageId
+          SVerifiedDoc.clearFleetOwnerGstOfImage image.personId imageId
         DVC.LocalResidenceProof -> do
           rejectImage imageId
           person <- QPerson.findById image.personId >>= fromMaybeM (PersonNotFound image.personId.getId)
@@ -2915,9 +3522,7 @@ handleRejectRequest rejectReq merchantId merchantOperatingCityId = do
           whenJust mbTdsRate $ STds.assertValidTdsRate transporterConfig.taxConfig image.personId
           rejectImage imageId
           STds.setTdsRateValidatedWith transporterConfig.taxConfig image.personId True mbTdsRate
-        docType
-          | docType `elem` imageOnlyRejectTypes -> rejectImage imageId
-        _ -> throwError (InternalError "Unknown Config in reject update document")
+        _ -> rejectImage imageId
 
     -- Returns whether the document itself is now rejected.
     rejectDriverLicenseImage :: DImage.Image -> Text -> Flow Bool

@@ -19,6 +19,7 @@ import qualified Tools.Beam.UtilsTH
 data CommonDriverOnboardingDocuments = CommonDriverOnboardingDocuments
   { documentData :: Domain.Types.CommonDocumentData.CommonDocumentData,
     documentImageId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image),
+    documentImageId2 :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image),
     documentType :: Domain.Types.DocumentVerificationConfig.DocumentType,
     driverId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person),
     entityId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

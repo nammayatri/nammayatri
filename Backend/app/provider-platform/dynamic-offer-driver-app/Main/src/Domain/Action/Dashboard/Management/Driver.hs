@@ -189,6 +189,7 @@ import qualified SharedLogic.DriverIdentityInfo as DIInfo
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverOnboarding as SDO
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Flow as SFlags
 import qualified SharedLogic.DriverOnboarding.OnboardingFlags.Guard as SGuard
 import SharedLogic.DriverOnboarding.Status (ResponseStatus (..))
@@ -337,7 +338,7 @@ getDriverAadhaarInfo merchantShortId opCity driverId = do
   unless (merchant.id == driver.merchantId && driver.merchantOperatingCityId == merchantOpCity.id) $ throwError (PersonDoesNotExist personId.getId)
   driverInf <- QDriverInfo.findById (cast driverId) >>= fromMaybeM DriverInfoNotFound
   unless (driverInf.aadhaarVerified) $ throwError $ InvalidRequest "Person aadhaar verification is pending"
-  res <- QAadhaarCard.findByPrimaryKey personId
+  res <- SDocRead.findDriverAadhaarCard personId
   case res of
     Just aadhaarData -> do
       pure
@@ -355,7 +356,7 @@ getDriverAadhaarInfobyMobileNumber merchantShortId _ phoneNumber = do
   merchant <- findMerchantByShortId merchantShortId
   mobileNumberHash <- getDbHash phoneNumber
   driver <- QPerson.findByMobileNumberAndMerchantAndRole "+91" mobileNumberHash merchant.id DP.DRIVER >>= fromMaybeM (InvalidRequest "Person not found")
-  res <- QAadhaarCard.findByPrimaryKey driver.id
+  res <- SDocRead.findDriverAadhaarCard driver.id
   case res of
     Just aadhaarData -> do
       pure
@@ -1497,7 +1498,7 @@ postDriverSyncDocAadharPan merchantShortId _opCity Common.AadharPanSyncReq {..} 
   case documentType of
     Common.Aadhaar -> do
       imgs <- extract2 images
-      aadhaarDetails <- B.runInReplica $ QAadhaarCard.findByPrimaryKey person.id
+      aadhaarDetails <- B.runInReplica $ SDocRead.findDriverAadhaarCard person.id
       case aadhaarDetails of
         Nothing -> void $ mapM (maybe (return ()) (QImage.deleteById . (.id))) imgs
         Just aadhaar -> do
@@ -1509,7 +1510,7 @@ postDriverSyncDocAadharPan merchantShortId _opCity Common.AadharPanSyncReq {..} 
       when (isNothing image.workflowTransactionId) $ throwError NotValidatedUisngFrontendSDK
       when (length images > 1) $ throwError (InternalError "More than one Image found for document type PAN which is not possible using frontend sdk flow!!!!!!!!!")
 
-      panDetails <- B.runInReplica $ QPanCard.findByDriverId person.id
+      panDetails <- B.runInReplica $ SDocRead.findDriverPanCard person.id
       case panDetails of
         Nothing -> QImage.deleteById image.id
         Just pan -> do

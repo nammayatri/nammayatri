@@ -11,7 +11,6 @@ module SharedLogic.DriverOnboarding.DocumentProtection
 where
 
 import qualified AWS.S3 as S3
-import Control.Applicative ((<|>))
 import Data.ByteString (ByteString)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -39,19 +38,10 @@ import qualified Kernel.Tools.Metrics.CoreMetrics as Metrics
 import Kernel.Types.Documents (VerificationStatus (..))
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import Storage.DocumentVault (DocumentVault, DocumentVaultError (..), SealedDocument, isSealedObject)
 import qualified Storage.DocumentVault as Fields
-import qualified Storage.Queries.AadhaarCard as QAadhaarCard
-import qualified Storage.Queries.DriverGstin as QGstin
-import qualified Storage.Queries.DriverLicense as QDL
-import qualified Storage.Queries.DriverPanCard as QPan
-import qualified Storage.Queries.DriverUdyam as QUdyam
 import qualified Storage.Queries.Image as ImageQuery
-import qualified Storage.Queries.VehicleFitnessCertificate as QFC
-import qualified Storage.Queries.VehicleInsurance as QVI
-import qualified Storage.Queries.VehicleNOC as QVNOC
-import qualified Storage.Queries.VehiclePUC as QVPUC
-import qualified Storage.Queries.VehiclePermit as QVPermit
 import qualified Storage.Queries.VehicleRegistrationCertificate as QRC
 import Tools.Error
 
@@ -191,18 +181,15 @@ isSettled image
 
 documentRowStatus :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => DImage.Image -> m (Maybe VerificationStatus)
 documentRowStatus image = case image.imageType of
-  DVC.DriverLicense -> fmap (.verificationStatus) <$> QDL.findByImageId image.id
+  DVC.DriverLicense -> fmap (.verificationStatus) <$> SDocRead.findDriverLicenseByImageId image.id
   DVC.VehicleRegistrationCertificate -> fmap (.verificationStatus) <$> QRC.findByAnyImageId image.id
-  DVC.PanCard -> fmap (.verificationStatus) <$> QPan.findByImageId image.id
-  DVC.GSTCertificate -> fmap (.verificationStatus) <$> QGstin.findByImageId image.id
-  DVC.UDYAMCertificate -> fmap (.verificationStatus) <$> QUdyam.findByImageId image.id
-  DVC.AadhaarCard -> do
-    front <- QAadhaarCard.findByFrontImageId (Just image.id)
-    back <- QAadhaarCard.findByBackImageId (Just image.id)
-    pure $ (.verificationStatus) <$> (front <|> back)
-  DVC.VehiclePermit -> fmap (.verificationStatus) <$> QVPermit.findByImageId image.id
-  DVC.VehicleFitnessCertificate -> fmap (.verificationStatus) <$> QFC.findByImageId image.id
-  DVC.VehicleInsurance -> fmap (.verificationStatus) <$> QVI.findByImageId image.id
-  DVC.VehiclePUC -> fmap (.verificationStatus) <$> QVPUC.findByImageId image.id
-  DVC.VehicleNOC -> fmap (.verificationStatus) <$> QVNOC.findByImageId image.id
+  DVC.PanCard -> fmap (.verificationStatus) <$> SDocRead.findDriverPanCardByImageId image.id
+  DVC.GSTCertificate -> fmap (.verificationStatus) <$> SDocRead.findDriverGstinByImageId image.id
+  DVC.UDYAMCertificate -> fmap (.verificationStatus) <$> SDocRead.findDriverUdyamByImageId image.id
+  DVC.AadhaarCard -> fmap (.verificationStatus) <$> SDocRead.findDriverAadhaarCardByImageId image.id
+  DVC.VehiclePermit -> fmap (.verificationStatus) <$> SDocRead.findVehiclePermitByImageId image.id
+  DVC.VehicleFitnessCertificate -> fmap (.verificationStatus) <$> SDocRead.findVehicleFitnessCertificateByImageId image.id
+  DVC.VehicleInsurance -> fmap (.verificationStatus) <$> SDocRead.findVehicleInsuranceByImageId image.id
+  DVC.VehiclePUC -> fmap (.verificationStatus) <$> SDocRead.findVehiclePUCByImageId image.id
+  DVC.VehicleNOC -> fmap (.verificationStatus) <$> SDocRead.findVehicleNOCByImageId image.id
   _ -> pure Nothing

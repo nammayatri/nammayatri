@@ -57,6 +57,12 @@ findByImageId ::
   m (Maybe Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments)
 findByImageId documentImageId = do findOneWithKV [Se.Is Beam.documentImageId $ Se.Eq (Kernel.Types.Id.getId <$> documentImageId)]
 
+findByImageId2 ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Image.Image) ->
+  m (Maybe Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments)
+findByImageId2 documentImageId2 = do findOneWithKV [Se.Is Beam.documentImageId2 $ Se.Eq (Kernel.Types.Id.getId <$> documentImageId2)]
+
 updateDocumentDataAndStatus ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   Domain.Types.CommonDocumentData.CommonDocumentData ->
@@ -110,6 +116,7 @@ updateByPrimaryKey (Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnb
   updateWithKV
     [ Se.Set Beam.documentData (Domain.Types.CommonDocumentData.renderCommonDocumentData documentData),
       Se.Set Beam.documentImageId (Kernel.Types.Id.getId <$> documentImageId),
+      Se.Set Beam.documentImageId2 (Kernel.Types.Id.getId <$> documentImageId2),
       Se.Set Beam.documentType documentType,
       Se.Set Beam.driverId (Kernel.Types.Id.getId <$> driverId),
       Se.Set Beam.entityId entityId,
@@ -129,6 +136,7 @@ instance FromTType' Beam.CommonDriverOnboardingDocuments Domain.Types.CommonDriv
         Domain.Types.CommonDriverOnboardingDocuments.CommonDriverOnboardingDocuments
           { documentData = Domain.Types.CommonDocumentData.parseCommonDocumentDataSafe documentType documentData,
             documentImageId = Kernel.Types.Id.Id <$> documentImageId,
+            documentImageId2 = Kernel.Types.Id.Id <$> documentImageId2,
             documentType = documentType,
             driverId = Kernel.Types.Id.Id <$> driverId,
             entityId = entityId,
@@ -147,6 +155,7 @@ instance ToTType' Beam.CommonDriverOnboardingDocuments Domain.Types.CommonDriver
     Beam.CommonDriverOnboardingDocumentsT
       { Beam.documentData = Domain.Types.CommonDocumentData.renderCommonDocumentData documentData,
         Beam.documentImageId = Kernel.Types.Id.getId <$> documentImageId,
+        Beam.documentImageId2 = Kernel.Types.Id.getId <$> documentImageId2,
         Beam.documentType = documentType,
         Beam.driverId = Kernel.Types.Id.getId <$> driverId,
         Beam.entityId = entityId,

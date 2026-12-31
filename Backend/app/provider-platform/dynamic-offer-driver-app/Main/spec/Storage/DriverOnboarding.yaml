@@ -748,7 +748,7 @@ DocumentVerificationConfig:
     DocumentCategory:
       enum: "Driver,Vehicle,Permission,Training,Fleet,SelfDeclaration"
     DocumentFlowGrouping:
-      enum: "COMMON,STANDARD"
+      enum: "COMMON,STANDARD,IMAGE"
     DocumentApplicableType:
       enum: "FLEET,INDIVIDUAL,FLEET_AND_INDIVIDUAL"
       derive: "HttpInstance"
@@ -1930,6 +1930,7 @@ CommonDriverOnboardingDocuments:
   fields:
     id: Id CommonDriverOnboardingDocuments
     documentImageId: Maybe (Id Image)
+    documentImageId2: Maybe (Id Image)
     driverId: Maybe (Id Person)
     rcId: Maybe (Id VehicleRegistrationCertificate)
     entityId: Maybe Text
@@ -1950,6 +1951,7 @@ CommonDriverOnboardingDocuments:
     id: PrimaryKey
     driverId: SecondaryKey
     documentImageId: SecondaryKey
+    documentImageId2: SecondaryKey
     rcId: "!SecondaryKey"
     entityId: SecondaryKey
   queries:
@@ -1966,6 +1968,9 @@ CommonDriverOnboardingDocuments:
     findByImageId:
       kvFunction: findOneWithKV
       where: documentImageId
+    findByImageId2:
+      kvFunction: findOneWithKV
+      where: documentImageId2
     updateVerificationStatus:
       kvFunction: updateWithKV
       params: [verificationStatus, updatedAt]

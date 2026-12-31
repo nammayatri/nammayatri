@@ -34,9 +34,11 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import SharedLogic.DriverOnboarding (VerificationReqRecord (..), getDriverDocumentInfo)
+import SharedLogic.DriverOnboarding (DocumentStorage (..), VerificationReqRecord (..), getDriverDocumentInfo)
 import SharedLogic.DriverOnboarding.DocumentProtection (dropImagesProcessingAccess)
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import qualified SharedLogic.DriverOnboarding.Status as SStatus
+import qualified SharedLogic.DriverOnboarding.VerifiedDocument as SVerifiedDoc
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverUdyam as DUQuery
 import qualified Storage.Queries.IdfyVerification as IVQuery
@@ -68,7 +70,8 @@ verifyUdyam (personId, merchantOpCityId) req = do
   (blocked, _driverDocument) <- getDriverDocumentInfo person
   when blocked $ throwError AccountBlocked
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound person.merchantOperatingCityId.getId)
-  case transporterConfig.allowDuplicateUdyam of
+  storage <- SVerifiedDoc.documentStorageFor merchantOpCityId person.id ODC.UDYAMCertificate Nothing
+  when (storage == TypedDocumentStorage) $ case transporterConfig.allowDuplicateUdyam of
     Just False -> do
       udyamHash <- getDbHash req.uamNumber
       udyamInfoList <- DUQuery.findAllByEncryptedUdyamNumber udyamHash
@@ -78,9 +81,17 @@ verifyUdyam (personId, merchantOpCityId) req = do
         when (person.role `elem` map (.role) otherPersonDetails) $ throwError UdyamAlreadyLinked
     _ -> pure ()
   cfg <- SStatus.getFleetDocVerificationConfig merchantOpCityId ODC.UDYAMCertificate person.role
-  if cfg.doStrictVerifcation
-    then verifyUdyamFlow person merchantOpCityId req.uamNumber req.imageId1
-    else upsertManualUdyamRecord person req.uamNumber req.imageId1
+  case storage of
+    ImageOnlyStorage -> logInfo $ "UDYAM of " <> person.id.getId <> " is image only in its config, keeping only the uploaded image"
+    CommonDocumentStorage -> do
+      encryptedUam <- encrypt req.uamNumber
+      let status = if cfg.doStrictVerifcation then Documents.PENDING else Documents.MANUAL_VERIFICATION_REQUIRED
+      SVerifiedDoc.saveVerifiedCommonDocument person merchantOpCityId req.imageId1 ODC.UDYAMCertificate (SVerifiedDoc.udyamDocumentData encryptedUam Nothing Nothing Nothing) status
+      when cfg.doStrictVerifcation $ verifyUdyamFlow person merchantOpCityId req.uamNumber req.imageId1
+    TypedDocumentStorage ->
+      if cfg.doStrictVerifcation
+        then verifyUdyamFlow person merchantOpCityId req.uamNumber req.imageId1
+        else upsertManualUdyamRecord person req.uamNumber req.imageId1
   res <- case person.role of
     Person.DRIVER -> do
       fork "enabling driver if all the mandatory document is verified" $ do
@@ -111,23 +122,34 @@ onVerifyUdyam verificationReq output serviceName = do
   case serviceName of
     VT.Idfy -> do
       person <- PersonQuery.findById verificationReq.driverId >>= fromMaybeM (PersonNotFound verificationReq.driverId.getId)
-      mDriverUdyam <- DUQuery.findByDriverId person.id
-      now <- getCurrentTime
-      case mDriverUdyam of
-        Just driverUdyam -> do
-          let updated =
-                driverUdyam
-                  { DUdyam.verificationStatus = Documents.VALID,
-                    DUdyam.documentImageId = verificationReq.documentImageId1,
-                    DUdyam.enterpriseName = output.enterpriseName,
-                    DUdyam.enterpriseType = output.enterpriseType,
-                    DUdyam.rejectReason = Nothing,
-                    DUdyam.updatedAt = now
-                  }
-          DUQuery.updateByPrimaryKey updated
-        Nothing -> do
-          udyamCardDetails <- buildDriverUdyamCard person verificationReq.documentNumber output.enterpriseName output.enterpriseType Documents.VALID verificationReq.documentImageId1
-          DUQuery.create udyamCardDetails
+      isCommonDocument <- SDocRead.isCommonDocumentImage verificationReq.documentImageId1
+      if isCommonDocument
+        then
+          SVerifiedDoc.saveVerifiedCommonDocument
+            person
+            person.merchantOperatingCityId
+            verificationReq.documentImageId1
+            ODC.UDYAMCertificate
+            (SVerifiedDoc.udyamDocumentData verificationReq.documentNumber output.enterpriseName output.enterpriseType (Just (show serviceName)))
+            Documents.VALID
+        else do
+          mDriverUdyam <- DUQuery.findByDriverId person.id
+          now <- getCurrentTime
+          case mDriverUdyam of
+            Just driverUdyam -> do
+              let updated =
+                    driverUdyam
+                      { DUdyam.verificationStatus = Documents.VALID,
+                        DUdyam.documentImageId = verificationReq.documentImageId1,
+                        DUdyam.enterpriseName = output.enterpriseName,
+                        DUdyam.enterpriseType = output.enterpriseType,
+                        DUdyam.rejectReason = Nothing,
+                        DUdyam.updatedAt = now
+                      }
+              DUQuery.updateByPrimaryKey updated
+            Nothing -> do
+              udyamCardDetails <- buildDriverUdyamCard person verificationReq.documentNumber output.enterpriseName output.enterpriseType Documents.VALID verificationReq.documentImageId1
+              DUQuery.create udyamCardDetails
       void $ withTryCatch "onVerifyUdyam:dropImagesProcessingAccess" $ dropImagesProcessingAccess [verificationReq.documentImageId1]
       case person.role of
         role

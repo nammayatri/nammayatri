@@ -122,6 +122,7 @@ import qualified Lib.Yudhishthira.Tools.Utils as Yudhishthira
 import qualified Lib.Yudhishthira.Types as LYT
 import SMS.OtpCountryRestriction (validateSmsOtpCountryCode)
 import qualified SharedLogic.AppAttestation as SAttestation
+import qualified SharedLogic.DriverOnboarding.DocumentRead as SDocRead
 import SharedLogic.IntegratedBPPConfig (findFirstIbppConfigByCityAndVehicle, getGimsBaseUrl)
 import qualified SharedLogic.OTP as SOTP
 import qualified SharedLogic.SocialLogin as SSL
@@ -133,7 +134,6 @@ import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions
 import qualified Storage.Queries.DepotManager as QDepotManager
 import qualified Storage.Queries.DriverInformation as QD
 import qualified Storage.Queries.DriverInformation as QDI
-import qualified Storage.Queries.DriverLicense as QDL
 import qualified Storage.Queries.DriverStats as QDriverStats
 import qualified Storage.Queries.Person as QP
 import qualified Storage.Queries.PersonExtra as QPExtra
@@ -603,7 +603,7 @@ createDriverDetails :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r, MonadFlow m) 
 createDriverDetails personId merchantId merchantOpCityId transporterConfig = do
   now <- getCurrentTime
   let driverId = cast personId
-  mbDriverLicense <- runInReplica $ QDL.findByDriverId driverId
+  mbDriverLicense <- runInReplica $ SDocRead.findDriverLicense driverId
   merchantOperatingCity <- CQMOC.findById merchantOpCityId >>= fromMaybeM (MerchantOperatingCityDoesNotExist merchantOpCityId.getId)
   mbPrepaidSubsConfig <- CQSC.findSubscriptionConfigsByMerchantOpCityIdAndServiceName merchantOpCityId Nothing DEP.PREPAID_SUBSCRIPTION
   let autoEnrollPrepaid = maybe False (fromMaybe False . (.autoEnrollNewDrivers)) mbPrepaidSubsConfig
