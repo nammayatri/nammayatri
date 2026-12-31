@@ -4,6 +4,7 @@ import qualified Beckn.ACL.Status as StatusACL
 import qualified Beckn.OnDemand.Utils.Common as Common
 import qualified BecknV2.OnDemand.Types as Fields
 import qualified BecknV2.OnDemand.Utils.Common as Utils
+import Control.Applicative ((<|>))
 import qualified Data.HashMap.Strict as HM
 import Data.List (findIndex)
 import qualified Data.List.NonEmpty as NE
@@ -34,7 +35,9 @@ import Kernel.Types.Id
 import qualified Kernel.Utils.CalculateDistance as CD
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
+import qualified Lib.ShuttleRoutePlanner.RoutePlanner as RP
 import qualified SharedLogic.CallBPP as CallBPP
+import qualified SharedLogic.CorporateShuttle.Planning as Planning
 import qualified SharedLogic.SharedRoute.Passengers as Passengers
 import qualified Storage.CachedQueries.EtaRoute as CQEtaRoute
 import qualified Storage.CachedQueries.Merchant as CQMerchant
@@ -96,14 +99,14 @@ getDriverLoc rideId = do
               lastUpdate = trackingLoc.updatedAt
             }
 
-  (mbEta, distRemaining) <- calculateETA ride booking res.currPoint
+  (mbEta, distRemaining) <- calculateETA False ride booking res
 
   return $
     GetDriverLocResp
       { lat = res.currPoint.lat,
         lon = res.currPoint.lon,
         lastUpdate = res.lastUpdate,
-        pickupEtaInMinutes = mbEta,
+        pickupEtaInMinutes = mbEta <&> \eta -> ceiling (fromIntegral eta / 60 :: Double),
         pickupDist = Meters $ round distRemaining
       }
 
@@ -216,17 +219,26 @@ calculateETA ::
     CacheFlow m r,
     MonadFlow m
   ) =>
+  Bool -> -- fetch now, even if the cached ETA is still fresh
   SRide.Ride ->
   DB.Booking ->
-  MapSearch.LatLong ->
-  m (Maybe Int, Double)
-calculateETA ride booking driverLocation = do
+  CallBPP.GetLocationRes ->
+  m (Maybe Seconds, Double)
+calculateETA fetchNow ride booking location = do
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+  let stopWaitSec = stopWaitSecOf mbRiderConfig booking
   if fromMaybe False (mbRiderConfig >>= (.enableDynamicPickupEta))
-    then calculateDynamicETA ride booking driverLocation (mbRiderConfig >>= (.pickupEtaRefreshIntervalSeconds))
-    else calculateFlatSpeedPickupETA ride booking driverLocation
+    then calculateDynamicETA fetchNow ride booking location stopWaitSec (mbRiderConfig >>= (.pickupEtaRefreshIntervalSeconds))
+    else calculateFlatSpeedPickupETA ride booking location.currPoint stopWaitSec
 
--- Old func as is, save for the status guard hoisted to the top.
+isLocationStale :: UTCTime -> CallBPP.GetLocationRes -> Bool
+isLocationStale now location = diffUTCTime now location.lastUpdate > 120
+
+stopWaitSecOf :: Maybe Fields.RiderConfig -> DB.Booking -> Int
+stopWaitSecOf mbRiderConfig booking
+  | DTC.hasSharedRouteTrip booking.tripCategory = maybe (round (RP.defaultPlannerConfig).stopSecs) Planning.stopWaitSeconds (mbRiderConfig >>= (.corporateShuttleConfig))
+  | otherwise = 0
+
 calculateFlatSpeedPickupETA ::
   ( ServiceFlow m r,
     EsqDBReplicaFlow m r,
@@ -236,8 +248,10 @@ calculateFlatSpeedPickupETA ::
   SRide.Ride ->
   DB.Booking ->
   MapSearch.LatLong ->
-  m (Maybe Int, Double)
-calculateFlatSpeedPickupETA ride booking driverLocation = do
+  Int ->
+  m (Maybe Seconds, Double)
+calculateFlatSpeedPickupETA ride booking driverLocation stopWaitSec = do
+  now <- getCurrentTime
   let mbEstimatedSpeed = ride.pickupSpeedInMPS
   let pickupLocation = MapSearch.LatLong {lat = booking.fromLocation.lat, lon = booking.fromLocation.lon}
       pickupLegTarget = EtaLegTarget {leg = CQEtaRoute.PickupLeg, target = pickupLocation}
@@ -247,7 +261,7 @@ calculateFlatSpeedPickupETA ride booking driverLocation = do
       return cachedRoutePoints
     Nothing -> do
       logInfo $ "No cached route found, fetching route as fallback for rideId: " <> ride.id.getId
-      fetchedRoute <- fetchLegRoute ride booking driverLocation pickupLegTarget
+      fetchedRoute <- fetchLegRoute ride booking driverLocation stopWaitSec now pickupLegTarget
       case fetchedRoute of
         Just route -> do
           CQEtaRoute.cacheRoute CQEtaRoute.PickupLeg ride.id route.points
@@ -271,8 +285,9 @@ calculateFlatSpeedPickupETA ride booking driverLocation = do
       | estimatedSpeedInMps <= 0 -> do
         logInfo $ "Cannot calculate pickup ETA: invalid speed for rideId: " <> ride.id.getId
         return (Nothing, distanceToPickup)
-      | ride.status == NEW ->
-        return (Just $ ceiling (distanceToPickup / estimatedSpeedInMps / 60), distanceToPickup)
+      | ride.status == NEW -> do
+        waitSeconds <- if stopWaitSec > 0 then (.waitSeconds) <$> legStopsOnWay ride booking stopWaitSec now CQEtaRoute.PickupLeg else return 0
+        return (Just $ ceiling (distanceToPickup / estimatedSpeedInMps) + waitSeconds, distanceToPickup)
       | otherwise -> return (Nothing, distanceToPickup)
 
 -- Will Use Disha instead of OSRM.
@@ -282,16 +297,21 @@ calculateDynamicETA ::
     CacheFlow m r,
     MonadFlow m
   ) =>
+  Bool ->
   SRide.Ride ->
   DB.Booking ->
-  MapSearch.LatLong ->
+  CallBPP.GetLocationRes ->
+  Int ->
   Maybe Seconds ->
-  m (Maybe Int, Double)
-calculateDynamicETA ride booking driverLocation mbRefreshInterval = do
+  m (Maybe Seconds, Double)
+calculateDynamicETA fetchNow ride booking location stopWaitSec mbRefreshInterval = do
   case resolveLeg ride booking of
     Nothing -> return (Nothing, 0)
     Just legTarget -> do
-      let distanceAlong pts
+      now <- getCurrentTime
+      let driverLocation = location.currPoint
+          pingedAt = min now location.lastUpdate
+          distanceAlong pts
             | null pts = realToFrac $ getHighPrecMeters $ CD.distanceBetweenInMeters driverLocation legTarget.target
             | otherwise = calculateDistanceAlongRoute driverLocation legTarget.target pts
       mbCachedRoute <- CQEtaRoute.getRouteFromCache legTarget.leg ride.id
@@ -305,12 +325,16 @@ calculateDynamicETA ride booking driverLocation mbRefreshInterval = do
         CQEtaRoute.invalidateEtaBasis legTarget.leg ride.id
       isThrottled <- not <$> CQEtaRoute.isRefreshDue legTarget.leg ride.id
       -- A missing route must not bypass the throttle
-      let needsRoute = targetMoved || not isThrottled
+      let refreshDue = fetchNow || targetMoved || not isThrottled
+          -- from a stale location only when there is no ETA to count down
+          needsRoute = refreshDue && (not (isLocationStale now location) || isNothing mbBasis)
+      when (refreshDue && not needsRoute) $
+        logInfo $ "Driver location is stale, not fetching " <> show legTarget.leg <> " route for rideId: " <> ride.id.getId
       mbFetched <-
         if needsRoute
           then do
             logInfo $ "Fetching " <> show legTarget.leg <> " route for rideId: " <> ride.id.getId <> " (cachedRoute=" <> show (isJust mbUsableRoute) <> " basis=" <> show (isJust mbBasis) <> " targetMoved=" <> show targetMoved <> ")"
-            fetchedRoute <- fetchLegRoute ride booking driverLocation legTarget
+            fetchedRoute <- fetchLegRoute ride booking driverLocation stopWaitSec pingedAt legTarget
             let nextRefresh = case fetchedRoute of
                   Just _ -> mbRefreshInterval
                   Nothing -> if isJust mbBasis then mbRefreshInterval else Just etaRetryAfterFailureSeconds
@@ -318,9 +342,8 @@ calculateDynamicETA ride booking driverLocation mbRefreshInterval = do
             case fetchedRoute of
               Just routeInfo -> do
                 unless (null routeInfo.points) $ CQEtaRoute.cacheRoute legTarget.leg ride.id routeInfo.points
-                whenJust routeInfo.duration $ \duration -> do
-                  now <- getCurrentTime
-                  CQEtaRoute.cacheEtaBasis legTarget.leg ride.id duration now (Just legTarget.target)
+                whenJust routeInfo.duration $ \duration ->
+                  CQEtaRoute.cacheEtaBasis legTarget.leg ride.id duration pingedAt (Just legTarget.target)
               Nothing -> logWarning $ "Failed to fetch " <> show legTarget.leg <> " route, falling back for rideId: " <> ride.id.getId
             return fetchedRoute
           else return Nothing
@@ -331,38 +354,41 @@ calculateDynamicETA ride booking driverLocation mbRefreshInterval = do
         logWarning $ "No cached route found, using straight-line distance for rideId: " <> ride.id.getId
       let distanceRemaining = distanceAlong routePoints
 
-      mbRemainingSeconds <-
-        case mbFetched >>= (.duration) of
-          Just freshDuration -> return $ Just (fromIntegral freshDuration :: Double) -- fetched just now
-          Nothing -> case mbBasis of
-            Nothing -> do
-              logInfo $ "Cannot calculate ETA: no duration measured yet for rideId: " <> ride.id.getId
-              return Nothing
-            Just basis -> do
-              now <- getCurrentTime
-              let remaining = fromIntegral basis.durationSeconds - realToFrac (diffUTCTime now basis.computedAt)
-              return $ Just $ max remaining (distanceRemaining / maxPlausibleSpeedInMPS)
-      case mbRemainingSeconds of
-        Just remainingSeconds -> return (Just $ ceiling (remainingSeconds / 60), distanceRemaining)
-        _ -> return (Nothing, distanceRemaining)
+      -- counted down from the ping the route was fetched from, not from the maps call
+      let mbFreshEta = (,pingedAt) <$> (mbFetched >>= (.duration))
+          mbSavedEta = mbBasis <&> \basis -> (basis.durationSeconds, basis.computedAt)
+      case mbFreshEta <|> mbSavedEta of
+        Nothing -> do
+          logInfo $ "Cannot calculate ETA: no duration measured yet for rideId: " <> ride.id.getId
+          return (Nothing, distanceRemaining)
+        Just (duration, since) -> do
+          let remaining = fromIntegral duration - realToFrac (diffUTCTime now since)
+          return (Just . ceiling $ max remaining (distanceRemaining / maxPlausibleSpeedInMPS), distanceRemaining)
 
-legViaPoints ::
+data StopsOnWay = StopsOnWay
+  { stopPoints :: [MapSearch.LatLong],
+    waitSeconds :: Seconds
+  }
+
+legStopsOnWay ::
   ( ServiceFlow m r,
     EsqDBReplicaFlow m r,
     MonadFlow m
   ) =>
   SRide.Ride ->
   DB.Booking ->
+  Int ->
+  UTCTime ->
   CQEtaRoute.EtaLeg ->
-  m [MapSearch.LatLong]
-legViaPoints ride booking = \case
+  m StopsOnWay
+legStopsOnWay ride booking stopWaitSec waitsAt = \case
   CQEtaRoute.PickupLeg -> do
-    stopsBeforePickup <- pendingStopsBefore ride booking CQEtaRoute.PickupLeg
-    return $ maybe [] (\prevDropLoc -> [prevDropLoc]) ride.driversPreviousRideDropLoc <> stopsBeforePickup
+    stopsBeforePickup <- pendingStopsBefore ride booking stopWaitSec waitsAt CQEtaRoute.PickupLeg
+    return stopsBeforePickup {stopPoints = maybe [] (\prevDropLoc -> [prevDropLoc]) ride.driversPreviousRideDropLoc <> stopsBeforePickup.stopPoints}
   CQEtaRoute.DropLeg
     -- On the way back the outbound stops are behind the driver
-    | isOnReturnLeg ride booking -> return []
-    | otherwise -> pendingStopsBefore ride booking CQEtaRoute.DropLeg
+    | isOnReturnLeg ride booking -> return StopsOnWay {stopPoints = [], waitSeconds = 0}
+    | otherwise -> pendingStopsBefore ride booking stopWaitSec waitsAt CQEtaRoute.DropLeg
 
 -- | The booking's stops the vehicle still makes before the rider's pickup (pickup leg) or drop (drop leg). A booking
 -- lists the stops after its pickup, so its pickup leg has none and its drop leg the unreached ones; a seat on a
@@ -374,10 +400,12 @@ pendingStopsBefore ::
   ) =>
   SRide.Ride ->
   DB.Booking ->
+  Int ->
+  UTCTime ->
   CQEtaRoute.EtaLeg ->
-  m [MapSearch.LatLong]
-pendingStopsBefore ride booking leg = do
-  reachedStopIds <- map DSI.stopId <$> B.runInReplica stopProgress
+  m StopsOnWay
+pendingStopsBefore ride booking stopWaitSec waitsAt leg = do
+  progress <- B.runInReplica stopProgress
   let stops = bookingStops booking.bookingDetails
       pickupIndex = findIndex (Passengers.sameStop booking.fromLocation) stops
       afterPickup = maybe stops (\i -> drop (i + 1) stops) pickupIndex
@@ -385,12 +413,25 @@ pendingStopsBefore ride booking leg = do
       legStops = case leg of
         CQEtaRoute.PickupLeg -> maybe [] (`take` stops) pickupIndex
         CQEtaRoute.DropLeg -> beforeDrop
-  return [MapSearch.LatLong {lat = stop.lat, lon = stop.lon} | stop <- legStops, stop.id `notElem` reachedStopIds]
+      reachedStopIds = map DSI.stopId progress
+
+      stopsAhead = reverse $ takeWhile (\stop -> stop.id `notElem` reachedStopIds) (reverse legStops)
+      standingSince = [DSI.waitingTimeStart row | row <- progress, isNothing (DSI.waitingTimeEnd row), any (\stop -> stop.id == DSI.stopId row) legStops]
+  return
+    StopsOnWay
+      { stopPoints = [MapSearch.LatLong {lat = stop.lat, lon = stop.lon} | stop <- stopsAhead],
+        waitSeconds = Seconds $ stopWaitLeft stopWaitSec waitsAt (length stopsAhead) standingSince
+      }
   where
     -- a seat reads the run's stop progress, kept once under the run's BPP booking id
     stopProgress
       | DTC.hasSharedRouteTrip booking.tripCategory = maybe (pure []) (QSI.findAllByRideId . cast) booking.bppBookingId
       | otherwise = QSI.findAllByRideId ride.id
+
+stopWaitLeft :: Int -> UTCTime -> Int -> [UTCTime] -> Int
+stopWaitLeft stopWaitSec now stopsAhead standingSince = stopWaitSec * stopsAhead + sum (map leftSince standingSince)
+  where
+    leftSince reachedAt = max 0 . min stopWaitSec $ stopWaitSec - floor (diffUTCTime now reachedAt)
 
 bookingStops :: DB.BookingDetails -> [DL.Location]
 bookingStops = \case
@@ -408,13 +449,15 @@ fetchLegRoute ::
   SRide.Ride ->
   DB.Booking ->
   MapSearch.LatLong ->
+  Int ->
+  UTCTime -> -- when to measure the waits from
   EtaLegTarget ->
   m (Maybe Maps.RouteInfo)
-fetchLegRoute ride booking driverLoc legTarget = do
-  viaPoints <- legViaPoints ride booking legTarget.leg
-  let waypointsList = driverLoc : (viaPoints <> [legTarget.target])
+fetchLegRoute ride booking driverLoc stopWaitSec waitsAt legTarget = do
+  stopsOnWay <- legStopsOnWay ride booking stopWaitSec waitsAt legTarget.leg
+  let waypointsList = driverLoc : (stopsOnWay.stopPoints <> [legTarget.target])
       waypoints = NE.fromList waypointsList
-  logInfo $ "Fetching " <> show legTarget.leg <> " route for rideId: " <> ride.id.getId <> " with waypoints: " <> show (length waypointsList) <> " points (driverLoc, " <> show (length viaPoints) <> " via points, target)"
+  logInfo $ "Fetching " <> show legTarget.leg <> " route for rideId: " <> ride.id.getId <> " with waypoints: " <> show (length waypointsList) <> " points (driverLoc, " <> show (length stopsOnWay.stopPoints) <> " via points, target), waits on the way: " <> show stopsOnWay.waitSeconds <> "s"
   routeResp <- try @_ @SomeException $ case legTarget.leg of
     CQEtaRoute.PickupLeg ->
       DRoute.getPickupRoutes (booking.riderId, booking.merchantId) (Just booking.riderId.getId) $
@@ -437,7 +480,8 @@ fetchLegRoute ride booking driverLoc legTarget = do
       return Nothing
     Right routes -> do
       case routes of
-        (firstRoute : _) -> return $ Just firstRoute
+        -- the duration counts the waits on the way
+        (Maps.RouteInfo {..} : _) -> return $ Just Maps.RouteInfo {duration = (+ stopsOnWay.waitSeconds) <$> duration, ..}
         [] -> do
           logWarning $ "Empty route response for rideId: " <> ride.id.getId
           return Nothing

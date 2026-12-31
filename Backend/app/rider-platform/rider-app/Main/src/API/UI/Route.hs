@@ -26,6 +26,7 @@ import qualified Domain.Types.Merchant as Merchant
 import qualified Domain.Types.Person as Person
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideStatus as DRideStatus
+import qualified Domain.Types.Trip as DTrip
 import Environment
 import qualified Kernel.Beam.Functions as B
 import qualified Kernel.External.Maps as Maps
@@ -35,6 +36,7 @@ import Kernel.Utils.Common
 import Servant
 import Storage.Beam.SystemConfigs ()
 import qualified Storage.CachedQueries.EtaRoute as CQEtaRoute
+import qualified Storage.Queries.QueriesExtra.BookingLite as QBookingLite
 import qualified Storage.Queries.Ride as QRide
 import Tools.Auth
 import Tools.FlowHandling (withFlowHandlerAPIPersonId)
@@ -73,7 +75,10 @@ getPickupRoute (personId, merchantId) req = withFlowHandlerAPIPersonId personId 
     case routeResp of
       (firstRoute : _) -> do
         mbRide <- B.runInReplica $ QRide.findById rid
-        whenJust (mbRide >>= etaLegForStatus . DRide.status) $ \leg -> do
+        mbBooking <- maybe (pure Nothing) (B.runInReplica . QBookingLite.findByIdLite . DRide.bookingId) mbRide
+        let isSeat = maybe False (DTrip.hasSharedRouteTrip . QBookingLite.tripCategory) mbBooking
+            mbLeg = if isSeat then Nothing else mbRide >>= etaLegForStatus . DRide.status
+        whenJust mbLeg $ \leg -> do
           unless (null firstRoute.points) $ do
             CQEtaRoute.cacheRoute leg rid firstRoute.points
           whenJust firstRoute.duration $ \duration -> do
