@@ -81,9 +81,8 @@ GitHub disables the workflows of forks it judges idle « to reduce compute ». N
 email, no failed run, no red tick: pushes on 3 and 5 November simply started
 nothing, while the docs still promised « every push to `algeria/**` ». It was
 found only because a new branch's runs never appeared. **A missing run is not a
-green run** — after a push, look for the run itself. The owner chose to leave
-CI off (2026-11-09); what that costs, including no Haskell rebuild until it is
-re-enabled, is in [testing.md](testing.md).
+green run** — after a push, look for the run itself. The owner turned
+them on again on 2026-12-31, for an engine build: [testing.md](testing.md).
 
 ## Known limitations
 
@@ -162,10 +161,8 @@ re-enabled, is in [testing.md](testing.md).
   which build produced **them** (5 August); `setup.sh` refuses to start without
   them. **On the live server the rider and driver apps do not run from `bin/`**
   but from the image `ghcr.io/nammayatri-algeria/ny-backend:latest` (`ny-rider:patched`),
-  CI run #10 of 2026-09-14 (tag `03a7531-10`, digest `108eca6c…`), which carries
-  the two-country patches. Hashed inside the containers on 2026-10-05: the
-  gateway and the registry match `bin/`, `rider-app-exe` and
-  `dynamic-offer-driver-app-exe` do not. Ask the containers, not the folder.
+  CI run #11, live since 2026-12-31 (tag `03a7531-11`, digest `5060ade9…`), and so do
+  the gateway and the registry. Ask the containers, not the folder.
 
 ## The product is called Mova (2026-10-18) — what moved here, and what did not
 

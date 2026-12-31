@@ -6,25 +6,20 @@ Every automated test, the three workflows, and what a red tick does and does not
 
 ## Tests, and what CI actually runs
 
-> **Since early November 2026, none of the three runs** (measured 2026-11-09).
-> GitHub disabled the workflows on this repository because it is a FORK of
-> upstream Namma Yatri (« Workflows on this fork have been disabled to reduce
-> compute », on the Actions tab). The last push that started a run was
-> 2026-10-25; the last scheduled ride regression, 2026-11-02 (green); pushes on
-> 3 and 5 November and every push since started nothing, and said nothing.
-> **The owner chose not to re-enable them (2026-11-09).** Until that changes:
+> **They run again since 2026-12-31**, in `nammayatri-algeria/nammayatri`: the
+> owner re-enabled them for the engine build of that day. GitHub had disabled
+> them from early November (« Workflows on this fork have been disabled to
+> reduce compute », because this is a fork of upstream) and said nothing. It can
+> do so again, so:
 >
-> - **the gate is `bash tests/run-all.sh` on the laptop** — the same 29 files
->   `algeria: node tests` ran, nothing missing (37 since 2026-11-16);
-> - **nothing replaces the ride regression before a release.** After one, the
->   whole ride on the server ([release runbook](runbooks/release.md), step 4.3)
->   is the ride check — and it needs the simulated fleet, so after the launch
->   clean-up there is none;
-> - **a Haskell rebuild is impossible** until the workflows are re-enabled:
->   `algeria: build backend` is one of them. Re-enable on the Actions tab of
->   `nammayatri-algeria/nammayatri` (the green button) before planning one.
->
-> The table below is what each workflow does when it runs.
+> - **after a push, look for the run itself**: a missing run is not a green one;
+> - **the gate stays `bash tests/run-all.sh` on the laptop**, the same files as
+>   `algeria: node tests`;
+> - the ride regression stops at the **price**. After a release the whole ride on
+>   the server ([release runbook](runbooks/release.md), step 4.3) is the check;
+> - **a new engine**: run `algeria: build backend`, then `algeria: ride
+>   regression` by hand, which tests the image just published, and only then
+>   `deploy-backend.sh`. Done that way on 2026-12-31: 33 minutes and 4.
 
 Three workflows, none of which deploys anything:
 

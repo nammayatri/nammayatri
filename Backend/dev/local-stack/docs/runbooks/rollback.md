@@ -37,6 +37,14 @@ files back does not touch images. On the server:
 The tag moves with each release, so it is the image from just before the last
 one that replaced it.
 
+**The engine** is not replaced by a release but by `deploy-backend.sh`, which
+keeps the image it replaces as `ny-rider:rollback-<date>-<time>`:
+
+    cd /opt/ny/local-stack && bash deploy-backend.sh rollback   # the newest one back
+
+The engine of before 2026-12-31 is `ny-rider:rollback-20261231-1137`. It reads the
+same settings file, so nothing else has to change with it.
+
 ## 3. Database — not undone by anything above
 
 A release applies a new `db/*.sql` once. **Rollback does not reverse SQL.**

@@ -229,10 +229,9 @@ Anything about screens, the APK, the signing key or the map UI belongs there.
 
 The services run as **prebuilt images** from a CI job
 (`.github/workflows/algeria-backend-build.yml`, free GitHub Actions).
-**GitHub has disabled the workflows on this fork since early November 2026,
-and the owner chose to leave them off (2026-11-09): a rebuild needs them
-re-enabled first** (Actions tab of `nammayatri-algeria/nammayatri`, the green
-button). `local-stack/docs/testing.md`.
+**The workflows are on again since 2026-12-31** in `nammayatri-algeria/nammayatri`
+(off from early November). GitHub can disable them again in silence: before a
+rebuild, look at the Actions tab for the green button. `local-stack/docs/testing.md`.
 
 **Rebuilding is affordable, and the reason to avoid it is not the clock.**
 Measured: **44 minutes cold**, 33 on the company org, 8 warm. The
@@ -253,10 +252,9 @@ nginx for exactly this reason, not in the Haskell that already had the counter.
 **The running binary is older than this tree, and on some paths they disagree
 outright.** It is built from upstream ref `03a7531`, an *ancestor* of this
 branch, plus our patches. **The rider and driver apps run from the image
-`ghcr.io/nammayatri-algeria/ny-backend:latest`** (CI run #10, 2026-09-14, tag
-`03a7531-10`, digest `108eca6c…`), **not from `bin/`**: `stack/bin/MANIFEST.txt`
-describes the 5 August binaries in that folder, and only the gateway and the
-registry there are the ones running (measured by hash, 2026-10-05). Upstream has since replaced
+`ghcr.io/nammayatri-algeria/ny-backend:latest`** (CI run #11, live since 2026-12-31, tag
+`03a7531-11`, digest `5060ade9…`), and so do the gateway and the registry,
+**not from `bin/`**: `stack/bin/` holds the 5 August binaries. Upstream has since replaced
 whole subsystems. Measured case: the tree says driver positions come from the
 location-tracking service, a separate Rust binary we do not run; the deployed
 binary still has `POST /ui/driver/location` writing Postgres directly, and that
@@ -502,13 +500,11 @@ rclone sees only what it uploaded since then; older backups are in Drive's
   commit, and say so; a refactor must pass them untouched. The money path's
   SQL is tested for real in PGlite (`tests/wallet.test.js` etc.); run
   everything with `(cd tests && npm ci) && bash tests/run-all.sh`.
-- **CI does not run at all since early November 2026.** GitHub disabled the
-  workflows on this fork, silently: pushes since 2026-10-25 started nothing
-  while the docs promised « every push ». The owner chose to leave them off
-  (2026-11-09), so the gate is `bash tests/run-all.sh` on the laptop and the
-  only ride check is the whole ride on the server after a release (release
-  runbook, step 4.3). The bullet below is how the ride regression behaves WHEN
-  it runs. `local-stack/docs/testing.md`, `docs/gotchas.md`.
+- **CI runs again since 2026-12-31, and can stop in silence.** GitHub disabled
+  the workflows on this fork from early November: pushes started nothing while
+  the docs promised « every push ». So look for the run after a push, and keep
+  `bash tests/run-all.sh` on the laptop as the gate. The ride regression stops at
+  the price: a whole ride is only proved on the server (release runbook, 4.3). `local-stack/docs/testing.md`, `docs/gotchas.md`.
 - **The CI ride regression was red for its first 19 runs for reasons unrelated
   to any commit** (no routing: the image's mock-google has no
   `/directions/json`; a pipefail-killed poll; two columns of ours the live DB
