@@ -118,7 +118,7 @@ bodyField = "body"
 
 -- The order the dashboard lists them in.
 domains :: [Domain]
-domains = [translationsDomain "ServiceTier", translationsDomain "Refund", translationsDomain "TripCategory", translationsDomain "LiveActivity", translationsDomain "Frfs", translationsDomain "FareBreakup", translationsDomain "FareUpdate", translationsDomain "StopChange", offerDomain, pushDomain, smsDomain]
+domains = [translationsDomain "ServiceTier", translationsDomain "Refund", translationsDomain "TripCategory", translationsDomain "LiveActivity", translationsDomain "Frfs", translationsDomain "FareBreakup", translationsDomain "FareUpdate", translationsDomain "StopChange", translationsDomain "Towing", offerDomain, pushDomain, smsDomain]
 
 -- | Finds a domain by name: one of 'domains', or one of the two untyped groups.
 findDomain :: Text -> Flow Domain

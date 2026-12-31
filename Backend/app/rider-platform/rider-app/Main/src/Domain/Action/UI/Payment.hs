@@ -90,6 +90,7 @@ import Servant (BasicAuthData)
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.RiderPayment.Refund as Refund
 import qualified SharedLogic.RiderPayment.Webhook as Webhook
+import qualified SharedLogic.Towing as Towing
 import qualified SharedLogic.Utils as SLUtils
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -102,6 +103,7 @@ import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.TicketBooking as QTB
 import Tools.Error
 import qualified Tools.Payment as Payment
+import qualified VehicleRecovery.Storage.Queries.VehicleRecovery as QVR
 
 -- create order -----------------------------------------------------
 
@@ -346,9 +348,8 @@ juspayWebhookHandler merchantShortId mbCity mbServiceType mbPlaceId authData val
       person <- QP.findById (cast paymentOrder.personId) >>= fromMaybeM (InvalidRequest "Person not found")
       ticketPlaceId <-
         case paymentServiceType of
-          Payment.Normal -> do
-            ticketBooking <- QTB.findById (cast paymentOrder.id)
-            return $ ticketBooking <&> (.ticketPlaceId)
+          Payment.Normal -> QTB.findById (cast paymentOrder.id) >>= maybe (SPayment.towingPlaceOfOrder paymentOrder) (pure . Just . (.ticketPlaceId))
+          Payment.ParkingBooking -> SPayment.towingPlaceOfOrder paymentOrder
           _ -> return Nothing
       let orderStatusCall = Payment.orderStatus (cast paymentOrder.merchantId) (cast mocId) ticketPlaceId paymentServiceType (Just paymentOrder.personId.getId) person.clientSdkVersion paymentOrder.isMockPayment
       void $ callWebhookHandlerWithOrderStatus merchantOperatingCity paymentServiceType (ShortId orderShortId) orderStatusCall
@@ -383,11 +384,15 @@ paytmEdcCallbackHandler req = do
     void $ SPayment.syncOrderStatus fulfillmentHandler (cast paymentOrder.merchantId) (cast paymentOrder.personId) paymentOrder
   pure Ack
 
--- | Webhook path for ticket orders (the ticket booking id is the order id); other Normal orders, such as ride payments, keep the fallback.
+-- | Webhook path for ticket orders (the ticket booking id is the order id) and for online towing payments (found by their payment order id);
+-- other Normal orders, such as ride payments, keep the fallback.
 ticketBookingOrderStatusHandler :: Id DOrder.PaymentOrder -> Id DM.Merchant -> DPayment.PaymentStatusResp -> Flow (DPayment.PaymentFulfillmentStatus, Maybe Text, Maybe Text)
 ticketBookingOrderStatusHandler orderId merchantId paymentStatusResp =
   QTB.findById (cast orderId) >>= \case
-    Nothing -> SPayment.fallbackOrderStatusHandler paymentStatusResp
+    Nothing ->
+      QVR.findByPaymentOrderId (Just orderId.getId) >>= \case
+        Just recovery -> Towing.settlePayment recovery paymentStatusResp
+        Nothing -> SPayment.fallbackOrderStatusHandler paymentStatusResp
     Just booking -> do
       person <- QP.findById booking.personId >>= fromMaybeM (PersonNotFound booking.personId.getId)
       TicketService.applyTicketPaymentStatus merchantId person booking.shortId paymentStatusResp
@@ -414,9 +419,13 @@ mkFulfillmentHandler paymentServiceType merchantId orderId paymentStatusResp = c
       DOrder.FRFSPassPurchase -> do
         status <- DPayment.getTransactionStatus paymentStatusResp
         Pass.passOrderStatusHandler orderId merchantId status
-      DOrder.ParkingBooking -> do
-        status <- DPayment.getTransactionStatus paymentStatusResp
-        ParkingBooking.parkingBookingOrderStatusHandler orderId merchantId status
+      DOrder.ParkingBooking ->
+        -- the online payment of a towing is of this type too; it is found by its payment order id
+        QVR.findByPaymentOrderId (Just orderId.getId) >>= \case
+          Just recovery -> Towing.settlePayment recovery paymentStatusResp
+          Nothing -> do
+            status <- DPayment.getTransactionStatus paymentStatusResp
+            ParkingBooking.parkingBookingOrderStatusHandler orderId merchantId status
       DOrder.BBPS -> do
         paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler merchantId paymentStatusResp
         pure (paymentFulfillStatus, Nothing, Nothing)
