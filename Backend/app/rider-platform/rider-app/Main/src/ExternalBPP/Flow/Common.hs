@@ -46,6 +46,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import Lib.JourneyModule.Types (mkRouteDetail)
 import qualified SharedLogic.FRFSLiveTrip as FRFSLiveTrip
+import qualified SharedLogic.FRFSPassOverride as FRFSPassOverride
 import SharedLogic.FRFSUtils
 import qualified Storage.CachedQueries.FRFSCancellationConfig as CQFRFSCancellationConfig
 import Storage.CachedQueries.OTPRest.OTPRest as OTPRest
@@ -559,7 +560,9 @@ cancel _merchant merchantOperatingCity integratedBPPConfig bapConfig cancellatio
   let orderStatus = case cancellationType of
         Spec.SOFT_CANCEL -> Spec.SOFT_CANCELLED
         Spec.CONFIRM_CANCEL -> Spec.CANCELLED
-  let baseFare = fromMaybe booking.totalPrice.amount booking.overriddenAmount
+  -- A purse pays the fare in points, so its charge is taken on the fare and not on the zero cash amount.
+  paidInPoints <- FRFSPassOverride.paymentForOverrideAppliedEntity booking.overrideAppliedEntityId >>= maybe (pure False) FRFSPassOverride.isPointsTerm
+  let baseFare = if paidInPoints then booking.totalPrice.amount else fromMaybe booking.totalPrice.amount booking.overriddenAmount
       scheduledDepartureTime = fromMaybe booking.validTill booking.startTime
       tieredCharges departureTime = calculateCancellationCharges merchantOperatingCity.id booking.vehicleType baseFare departureTime isOpsGraceOverride
   (charges, refund) <- case mbLiveDecision of

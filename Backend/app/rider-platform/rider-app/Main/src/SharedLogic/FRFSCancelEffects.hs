@@ -19,6 +19,7 @@ import qualified Storage.Queries.PersonStats as QPS
 
 -- | @refundTrip@: the pass trip went out at confirm and comes back (the caller decides whether the booking ever spent it).
 -- @decrementTicketsBooked@: the rider's tickets-booked counter is reversed (a rescheduled child never counted its own).
+-- @pointsCharge@: what a One Pass purse keeps of the fare as the cancellation charge; 0 returns all of it.
 -- Each step but the last is tried alone, so one failure skips nothing after it. Not crash-idempotent for the counters.
 releaseCancelledBooking ::
   (CacheFlow m r, EsqDBFlow m r, MonadFlow m, EncFlow m r, FinanceBeamFlow.BeamFlow m r, Finance.HasActorInfo m r) =>
@@ -27,8 +28,9 @@ releaseCancelledBooking ::
   DFRFSTicketBooking.FRFSTicketBooking ->
   Maybe DP.Person ->
   Int ->
+  HighPrecMoney ->
   m ()
-releaseCancelledBooking refundTrip decrementTicketsBooked booking mbPerson quantity = do
+releaseCancelledBooking refundTrip decrementTicketsBooked booking mbPerson quantity pointsCharge = do
   whenJust booking.overrideAppliedEntityId $ \entityId -> do
     when refundTrip $ do
       void . withTryCatch "FRFSCancelEffects:refundPassOverrideTrip" $
@@ -38,7 +40,7 @@ releaseCancelledBooking refundTrip decrementTicketsBooked booking mbPerson quant
       -- cancellation landing before the settle is handled too.
       void . withTryCatch "FRFSCancelEffects:reverseRedemption" $ do
         FRFSPassOverride.claimPendingPointsRefund booking.id
-        result <- OnePass.reverseRedemption booking "FRFS booking cancelled"
+        result <- OnePass.reverseRedemptionCharging booking "FRFS booking cancelled" pointsCharge
         -- Only on success: a refused reversal must stay marked, so a replayed cancel retries it.
         case result of
           Left _ -> pure ()

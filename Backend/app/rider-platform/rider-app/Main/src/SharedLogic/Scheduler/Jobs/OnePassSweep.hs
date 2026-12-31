@@ -88,13 +88,16 @@ onePassSweep Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
       merchantOpCityId = jobData.merchantOperatingCityId
   now <- getCurrentTime
   let changedAfter = addUTCTime (negate sweepWindowSeconds) now
-  (settled, released, skipped, total) <- sweepPages merchantOpCityId now changedAfter (0 :: Int) Set.empty (0 :: Int, 0 :: Int, 0 :: Int, 0 :: Int)
-  logInfo $
-    "OnePassSweep: read " <> show total <> " pass-funded booking(s), settled=" <> show settled
-      <> " released="
-      <> show released
-      <> " skipped="
-      <> show skipped
+  -- A run that throws must still schedule the next one: an uncaught error ends the chain, and the next run's window re-reads what this one missed.
+  withTryCatch "OnePassSweep:sweep" (sweepPages merchantOpCityId now changedAfter (0 :: Int) Set.empty (0 :: Int, 0 :: Int, 0 :: Int, 0 :: Int)) >>= \case
+    Right (settled, released, skipped, total) ->
+      logInfo $
+        "OnePassSweep: read " <> show total <> " pass-funded booking(s), settled=" <> show settled
+          <> " released="
+          <> show released
+          <> " skipped="
+          <> show skipped
+    Left err -> logError $ "OnePassSweep: run failed, left to the next run err=" <> show err
   scheduled <- scheduleNext merchantId merchantOpCityId
   -- A chain that loses its successor stops sweeping that city for good, and nothing else creates
   -- one -- so let the scheduler retry this run rather than reporting a success that ends the chain.
@@ -140,8 +143,9 @@ onePassSweep Job {id, jobInfo} = withLogTag ("JobId-" <> id.getId) $ do
             else pure True
         if not reverseOwed
           then void . withTryCatch "OnePassSweep:release" $ OnePass.releaseRedemption booking "One Pass sweep: booking ended without a ticket"
-          else
-            withTryCatch "OnePassSweep:reverse" (OnePass.reverseRedemption booking "One Pass sweep: booking ended without a ticket") >>= \case
+          else -- With the rider's cancellation charge, or a retry after a failed charge would hand the charge back.
+
+            withTryCatch "OnePassSweep:reverse" (OnePass.reverseRedemptionCharging booking "One Pass sweep: booking ended without a ticket" (OnePass.riderCancellationCharge booking)) >>= \case
               Right (Right ()) -> when (booking.status == DFRFSTicketBookingStatus.COUNTER_CANCELLED) $ FRFSPassOverride.clearPendingPointsRefund booking.id
               _ -> pure ()
         pure (settled, released + 1, skipped)

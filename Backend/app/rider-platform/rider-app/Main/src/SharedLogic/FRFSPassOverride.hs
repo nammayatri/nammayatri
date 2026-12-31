@@ -22,6 +22,8 @@ module SharedLogic.FRFSPassOverride
     isPointsTerm,
     entryFromPass,
     validateEntry,
+    bonusPercentageCap,
+    grantBonusPercentage,
     ApplicablePass (..),
     LegStops (..),
     requiresStopMatch,
@@ -97,6 +99,7 @@ import Control.Applicative ((<|>))
 import Data.List (nub, nubBy, sortOn)
 import qualified Data.Time as T
 import qualified Domain.Types.EntityValueLog as DEntityValueLog
+import qualified Domain.Types.FRFSConfig as DFRFSConfig
 import qualified Domain.Types.FRFSQuote as DFRFSQuote
 import qualified Domain.Types.FRFSQuoteCategory as Fields
 import qualified Domain.Types.FRFSSearch as DFRFSSearch
@@ -119,6 +122,7 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified SharedLogic.FRFSPassTicketStatistics as FRFSPassTicketStatistics
 import qualified SharedLogic.Finance.PassPoints as PassPoints
 import qualified Storage.CachedQueries.Pass as CQPass
+import Storage.ConfigPilot.Config.FRFSConfig (FRFSConfigDimensions (..))
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.EntityValueLog as QEntityValueLog
 import qualified Storage.Queries.FRFSQuoteCategory as QFRFSQuoteCategory
@@ -235,8 +239,8 @@ validatePoints :: PointsBenefitConfig -> Either Text PointsBenefitConfig
 validatePoints config
   | null config.applicableVehicleTypes =
     Left "points: applicable_vehicle_types is empty, so this pass could never buy a ticket"
-  | maybe False (<= -100) config.bonusPercentage =
-    Left "points: bonus_percentage must be greater than -100, or it would zero out or invert the grant"
+  | maybe False (< 0) config.bonusPercentage =
+    Left "points: bonus_percentage cannot be negative, a grant is never less than what was paid"
   | maybe False (<= 0) config.maxFarePerTicket =
     Left "points: max_fare_per_ticket must be positive"
   | maybe False (<= 0) config.maxTicketsPerBooking =
@@ -256,6 +260,24 @@ validatePoints config
     -- for a numeric trip cap to count against.
     Left "points: unlimited_trip_count cannot be false, a purse has no trip count of its own to cap"
   | otherwise = Right config
+
+-- | The most bonus a grant gives outside a city set up for FRFS testing; above it a value is taken for a typo.
+maxBonusPercentage :: HighPrecMoney
+maxBonusPercentage = 100
+
+-- | 'Nothing' in a city set up for FRFS testing, where a small payment has to fund many test bookings.
+bonusPercentageCap :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m (Maybe HighPrecMoney)
+bonusPercentageCap cityId = do
+  mbFrfsConfig <- getConfig (FRFSConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing
+  pure $ if maybe False DFRFSConfig.isFRFSTestingEnabled mbFrfsConfig then Nothing else Just maxBonusPercentage
+
+-- | The bonus a grant uses, whatever the row says: never negative, and never above the city's cap.
+grantBonusPercentage :: (CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> PointsBenefitConfig -> m HighPrecMoney
+grantBonusPercentage cityId config = do
+  let configured = max 0 (fromMaybe 0 config.bonusPercentage)
+  bonusPercentageCap cityId <&> \case
+    Just cap | configured > cap -> cap
+    _ -> configured
 
 -- | A purse purchase/top-up at a rider-chosen amount, not the catalog's fixed price. No requested
 -- amount leaves the catalog's own grant behaviour untouched (the existing first-purchase path, a
@@ -411,7 +433,10 @@ loadPassCandidates person mbKnownHasPass tripDay = do
         purseIds = nub (map (.payment.purchasedPassId) pointsCandidates)
         canonicalCandidateFor purseId =
           let group = filter (\c -> c.payment.purchasedPassId == purseId) pointsCandidates
-           in canonicalPointsTerm (map (.payment) group) >>= \canonicalPayment -> find (\c -> c.payment.id == canonicalPayment.id) group
+              -- An ended first top-up stays Active until the pass list is read, and must not hide a purse a later one keeps live.
+              coveringTripDay = filter (\c -> c.payment.startDate <= tripDay && c.payment.endDate >= tripDay) group
+              eligible = if null coveringTripDay then group else coveringTripDay
+           in canonicalPointsTerm (map (.payment) eligible) >>= \canonicalPayment -> find (\c -> c.payment.id == canonicalPayment.id) eligible
 
 toCandidate :: (CacheFlow m r, EsqDBFlow m r) => DPPP.PurchasedPassPayment -> m (Maybe PassCandidate)
 toCandidate payment = case payment.passId of
