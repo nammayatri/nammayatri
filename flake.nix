@@ -21,7 +21,7 @@
 
     # Backend inputs
     shared-kernel = {
-      url = "github:nammayatri/shared-kernel";
+      url = "github:nammayatri/shared-kernel?ref=backend/feat/targeted-cloud-list-reads";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
