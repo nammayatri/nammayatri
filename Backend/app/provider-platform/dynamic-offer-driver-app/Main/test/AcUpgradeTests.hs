@@ -124,10 +124,10 @@ tests =
             length (acUpgradeRuleErrors flatRule {maxAttemptsPerRide = 0}) @?= 1,
           testCase "no negative cap, threshold or timeout" $
             length (acUpgradeRuleErrors flatRule {maxCharge = Just (-1), acScoreThreshold = -1, requestTimeoutSeconds = Just 0}) @?= 3,
-          testCase "a rule without NEW never offers AC" $
-            length (acUpgradeRuleErrors flatRule {allowedRideStatuses = [DRide.INPROGRESS]}) @?= 1,
-          testCase "a slab rule can't allow a ride in progress" $
-            length (acUpgradeRuleErrors slabRule {allowedRideStatuses = [DRide.NEW, DRide.INPROGRESS]}) @?= 1,
+          testCase "a rule for started rides only" $
+            acUpgradeRuleErrors flatRule {allowedRideStatuses = [DRide.INPROGRESS]} @?= [],
+          testCase "a rule without INPROGRESS never offers AC" $
+            length (acUpgradeRuleErrors flatRule {allowedRideStatuses = [DRide.NEW]}) @?= 1,
           testCase "an unknown trip category" $
             length (acUpgradeRuleErrors flatRule {tripCategories = ["OneWay_OneWayOnDemandDynamicOffer", "OneWay_Nonsense"]}) @?= 1
         ],
@@ -163,8 +163,8 @@ tests =
             acUpgradeEligibility facts {paymentCollectedAtEnd = False} @?= Left PAYMENT_NOT_SUPPORTED,
           testCase "no slab for the distance left" $
             acUpgradeEligibility facts {rule = Just slabRule {slabs = [slab 5000 Nothing 40]}, distanceLeftToTravel = Meters 1000} @?= Left NO_FEE_FOR_DISTANCE,
-          testCase "a slab fee mid-ride, from a rule saved before the check" $
-            acUpgradeEligibility facts {rule = Just slabRule {allowedRideStatuses = [DRide.NEW, DRide.INPROGRESS]}, rideStatus = DRide.INPROGRESS} @?= Left RIDE_STATUS_NOT_ALLOWED,
+          testCase "a slab fee mid-ride goes by the distance left: 8 km into a 10 km trip" $
+            acUpgradeEligibility facts {rule = Just slabRule, rideStatus = DRide.INPROGRESS, distanceLeftToTravel = distanceLeft (Meters 10000) (Meters 8000)} @?= Right 20,
           testCase "the first failing check is the one reported" $
             acUpgradeEligibility facts {vehicleAirConditioned = Just False, attemptsSoFar = 2} @?= Left VEHICLE_HAS_NO_AC
         ]
@@ -186,7 +186,7 @@ flatRule =
     }
 
 slabRule :: AcUpgradeChargeRule
-slabRule = flatRule {chargeType = SLAB, flatCharge = Nothing, slabs = [slab 0 (Just 3000) 20, slab 3000 Nothing 40], allowedRideStatuses = [DRide.NEW]}
+slabRule = flatRule {chargeType = SLAB, flatCharge = Nothing, slabs = [slab 0 (Just 3000) 20, slab 3000 Nothing 40]}
 
 slab :: Int -> Maybe Int -> HighPrecMoney -> AcUpgradeChargeSlab
 slab minDistanceMeters maxDistanceMeters charge = AcUpgradeChargeSlab {..}

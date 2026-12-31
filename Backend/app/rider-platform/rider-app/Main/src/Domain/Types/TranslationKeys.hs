@@ -233,6 +233,7 @@ data RiderPushKey
   | RiderPush_Ride_MissedCall
   | RiderPush_RideChat_Title
   | RiderPush_Ride_EditDestError Enums.EditDestinationError
+  | RiderPush_AcUpgrade_Accepted
   | RiderPush_AcUpgrade_Error Enums.AcUpgradeError
   | RiderPush_Ride_EndOffer
   | RiderPush_Ride_FirstRide
@@ -338,6 +339,7 @@ instance IsTranslationKey RiderPushKey where
            RiderPush_Driver_ReachingDestination,
            RiderPush_Driver_StartedReturnTrip,
            RiderPush_Trip_Updated,
+           RiderPush_AcUpgrade_Accepted,
            RiderPush_Ride_OtpConfirmed,
            RiderPush_Ride_ServiceTierChanged,
            RiderPush_Ride_StopReached,
@@ -453,6 +455,7 @@ instance IsTranslationKey RiderPushKey where
     RiderPush_Ride_MissedCall -> Just "FCM_CHAT_MESSAGE"
     RiderPush_RideChat_Title -> Nothing
     RiderPush_Ride_EditDestError _ -> Nothing
+    RiderPush_AcUpgrade_Accepted -> Nothing
     RiderPush_AcUpgrade_Error _ -> Nothing
     RiderPush_Ride_EndOffer -> Just "RIDE_END_OFFER"
     RiderPush_Ride_FirstRide -> Just "FIRST_RIDE_EVENT"
@@ -523,6 +526,7 @@ pushNotificationType = \case
   RiderPush_Trip_Updated -> Just Notification.TRIP_UPDATED
   RiderPush_RideChat_Title -> Just Notification.CHAT_MESSAGE
   RiderPush_Ride_EditDestError _ -> Just Notification.TRIP_UPDATED
+  RiderPush_AcUpgrade_Accepted -> Just Notification.TRIP_UPDATED
   RiderPush_AcUpgrade_Error _ -> Just Notification.TRIP_UPDATED
   RiderPush_Safety_SosResolved -> Just Notification.SOS_RESOLVED
   RiderPush_Safety_SosResolvedSafe -> Just Notification.SOS_RESOLVED

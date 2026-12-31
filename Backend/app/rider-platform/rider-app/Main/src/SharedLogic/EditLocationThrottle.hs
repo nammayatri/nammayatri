@@ -5,6 +5,7 @@ module SharedLogic.EditLocationThrottle
     decEditPickupAttempts,
     clearBookingEditAttempts,
     decAcUpgradeAsks,
+    isWaitingForDriver,
   )
 where
 
@@ -100,6 +101,11 @@ decAcUpgradeAsks bookingId = do
       pure $ max 0 (acAskLimit - length (filter (\b -> b.changeType == Just DBUR.AC_UPGRADE) burs))
   when (remaining <= 0) $ throwError AcUpgradeTooManyAsks
   Hedis.hSetExp (editLocAttemptsKey bookingId) acAskField (remaining - 1) locTtl
+
+-- | A change to the ride (a destination, stop or AC request) that the rider confirmed and the driver can still answer.
+-- Until then the rider can't ask for another one.
+isWaitingForDriver :: UTCTime -> DBUR.BookingUpdateRequest -> Bool
+isWaitingForDriver now request = request.status == DBUR.CONFIRM && isNothing request.bppStatus && maybe False (> now) request.validTill
 
 clearBookingEditAttempts :: HedisFlow m env => Id DB.Booking -> m ()
 clearBookingEditAttempts bookingId = do

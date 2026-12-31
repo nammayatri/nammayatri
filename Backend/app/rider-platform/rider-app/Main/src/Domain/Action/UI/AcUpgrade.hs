@@ -20,7 +20,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig)
 import qualified SharedLogic.CallBPP as CallBPP
-import SharedLogic.EditLocationThrottle (decAcUpgradeAsks)
+import SharedLogic.EditLocationThrottle (decAcUpgradeAsks, isWaitingForDriver)
 import qualified Storage.CachedQueries.Merchant as CQM
 import Storage.ConfigPilot.Config.RiderConfig (RiderConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
@@ -38,7 +38,8 @@ postRideAcUpgrade (mbPersonId, merchantId) rideId = do
   ride <- QRide.findById rideId >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- QRB.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
   unless (booking.riderId == personId) $ throwError (InvalidRequest "This ride is not yours")
-  unless (ride.status `elem` [DRideStatus.NEW, DRideStatus.INPROGRESS]) $ throwError (AcUpgradeInvalidRideStatus (show ride.status))
+  -- Only once the ride has started: the driver can't change after that, so the fee stays with the one who agreed to it.
+  unless (ride.status == DRideStatus.INPROGRESS) $ throwError (AcUpgradeInvalidRideStatus (show ride.status))
   riderConfig <-
     getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
       >>= fromMaybeM (RiderConfigNotFound booking.merchantOperatingCityId.getId)
@@ -49,8 +50,7 @@ postRideAcUpgrade (mbPersonId, merchantId) rideId = do
   when (isJust mbJourneyLeg) $ throwError AcUpgradeNotSupportedForJourney
   now <- getCurrentTime
   requests <- QBUR.findAllByBookingId booking.id
-  let isWaitingForDriver bur = bur.status == DBUR.CONFIRM && isNothing bur.bppStatus && maybe False (> now) bur.validTill
-  when (any isWaitingForDriver requests) $
+  when (any (isWaitingForDriver now) requests) $
     throwError (InvalidRequest "A change to this ride is waiting for the driver's answer")
   -- Each ask adds a request and fare rows on both sides, confirmed or not: capped per booking, like edit previews.
   decAcUpgradeAsks booking.id

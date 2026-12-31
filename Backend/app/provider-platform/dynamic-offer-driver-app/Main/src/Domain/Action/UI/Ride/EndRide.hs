@@ -969,11 +969,7 @@ data RideFarePreview = RideFarePreview
 -- 'DrivenSoFar.drivenSoFarFromPoints'). Reads the buffered points and the last snapped point.
 estimateDistanceDrivenSoFar :: (CacheFlow m r) => HighPrecMeters -> SRB.Booking -> DRide.Ride -> LatLong -> m DrivenSoFar.DrivenSoFar
 estimateDistanceDrivenSoFar droppedPointsThreshold booking ride currentPoint = do
-  bufferedPoints <- LocUpdInternal.getAllWaypointsImplementation ride.driverId
-  mbSnapState :: Maybe LocUpdInternal.SnapToRoadState <- Redis.safeGet (LocUpdInternal.onRideSnapToRoadStateKey ride.driverId)
-  let lastSnappedPoint = mbSnapState >>= (.distanceCalcReferencePoint)
-      tripStart = ride.tripStartPos <|> Just (getCoordinates booking.fromLocation)
-      startPoint = lastSnappedPoint <|> (if ride.traveledDistance > 0 then Nothing else tripStart)
+  (startPoint, bufferedPoints) <- DrivenSoFar.pathNotSnappedYet booking ride
   pure $ DrivenSoFar.drivenSoFarFromPoints droppedPointsThreshold ride.traveledDistance startPoint bufferedPoints currentPoint
 
 -- | Collect-payment preview: runs the end-ride fare computation on the ride as it stands, in

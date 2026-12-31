@@ -665,9 +665,20 @@ rideAssignedCommonPrefetched prefetch booking ride driver veh = do
           )
       _ -> pure (False, Nothing, Nothing, False)
   betterDriverAbortRadiusMeters <- forM (mbTransporterConfig >>= (.betterDriverSearchMaxRadiusMeters)) $ \searchRadius -> highPrecMetersToMeters <$> betterDriverCutoffRadius searchRadius (mbTransporterConfig >>= (.betterDriverProximityAbortRadiusMeters)) booking ride.driverId
-  -- The rider may ask for AC from now on: only a value-add NP gets the tags. A ride upgraded for free to an AC tier
-  -- already has AC, so it is not offered for a fee.
-  acUpgradeOffer <- if isValueAddNP && not upgradedToAcTier then SAcUpgrade.offerAcUpgrade booking ride else pure Nothing
+  -- The AC fee, for when the rider may ask for AC: only a value-add NP gets the tags. A free tier upgrade doesn't stop
+  -- it, even to an AC tier: that is only a label on the ride, and the booking stays on its non-AC tier.
+  acUpgradeOffer <- if isValueAddNP then SAcUpgrade.offerAcUpgrade booking ride else pure Nothing
+  whenJust acUpgradeOffer $ \charge ->
+    when upgradedToAcTier . logInfo $
+      "AC upgrade offered on a ride with a free upgrade to an AC tier: rideId=" <> ride.id.getId
+        <> " bookingId="
+        <> booking.id.getId
+        <> " bookedTier="
+        <> show booking.vehicleServiceTier
+        <> " assignedTier="
+        <> fromMaybe "" assignedServiceTierType
+        <> " charge="
+        <> show charge
   pure $ (if ride.status == SRide.UPCOMING then ACL.ScheduledRideAssignedBuildReq else ACL.RideAssignedBuildReq) ACL.DRideAssignedReq {vehicleAge = rideDetails.vehicleAge, ..}
   where
     extractRCManufacturerModel :: Idfy.VerificationResponse -> Maybe Text

@@ -73,6 +73,7 @@ module Tools.Notifications
     sendUpdateLocOverlay,
     trimStopChangeLocations,
     notifyStopsChangeAccepted,
+    notifyAcUpgradeAccepted,
     sendPickupLocationChangedOverlay,
     editDestinationPayloadKey,
     cachePayloadForIOS,
@@ -166,6 +167,7 @@ import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.DriverCoins.Types
 import qualified Lib.DriverCoins.Types as DCT
+import Lib.Finance.Invoice.Email (currencySymbol)
 import qualified Lib.Payment.Domain.Types.Offer as DOffer
 import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Yudhishthira.Types as LYT
@@ -252,7 +254,8 @@ data UpdateLocationNotificationReq = UpdateLocationNotificationReq
     -- | The ride's stops before a stop change, reached ones included, so the driver app can say what changed.
     -- The push has only their coordinates and area (spoken for a removed stop). Nothing for a destination edit.
     oldStops :: Maybe [Location],
-    -- | STOPS for a stop change (stops holds the new list); Nothing for a destination edit. Older driver apps ignore it.
+    -- | STOPS for a stop change (stops holds the new list), AC_UPGRADE for a rider asking for AC (only the fare
+    -- changes); Nothing for a destination edit. Older driver apps ignore it.
     changeType :: Maybe DBUR.BookingUpdateRequestChangeType,
     bookingUpdateRequestId :: Id DBUR.BookingUpdateRequest,
     newEstimatedDistance :: HighPrecMeters,
@@ -2158,7 +2161,7 @@ notifyEditDestination ::
   m ()
 notifyEditDestination merchantOpCityId driver = do
   logDebug $ "We are in edit destination when driver accepted edited location"
-  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_EditDestinationAccepted ("Edit Destination", "Driver accepted edited destination.")
+  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_EditDestinationAccepted [] ("Edit Destination", "Driver accepted edited destination.")
 
 -- | Same push as an accepted destination edit (DRIVER_ACCEPTED_EDITED_LOCATION, so every app version handles it),
 -- with the stop-change wording.
@@ -2171,7 +2174,24 @@ notifyStopsChangeAccepted ::
   Person ->
   m ()
 notifyStopsChangeAccepted merchantOpCityId driver =
-  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_StopsChangeAccepted ("Stops Updated", "You accepted the customer's stop change.")
+  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_StopsChangeAccepted [] ("Stops Updated", "You accepted the customer's stop change.")
+
+-- | Same push as an accepted destination edit (DRIVER_ACCEPTED_EDITED_LOCATION, so the driver app refreshes the ride and
+-- its fare), with the AC wording.
+notifyAcUpgradeAccepted ::
+  ( CacheFlow m r,
+    EsqDBFlow m r,
+    Hedis.HedisLTSFlowEnv r
+  ) =>
+  Id DMOC.MerchantOperatingCity ->
+  Person ->
+  HighPrecMoney ->
+  Currency ->
+  m ()
+notifyAcUpgradeAccepted merchantOpCityId driver acUpgradeCharge currency =
+  notifyEditAccepted merchantOpCityId driver DriverPush_Ride_AcUpgradeAccepted [("acUpgradeCharge", charge)] ("AC Added", charge <> " has been added to the fare. Please turn on the AC.")
+  where
+    charge = currencySymbol currency <> highPrecMoneyToText acUpgradeCharge
 
 notifyEditAccepted ::
   ( CacheFlow m r,
@@ -2181,11 +2201,12 @@ notifyEditAccepted ::
   Id DMOC.MerchantOperatingCity ->
   Person ->
   DriverPushKey ->
+  [(Text, Text)] ->
   (Text, Text) ->
   m ()
-notifyEditAccepted merchantOpCityId driver pushKey fallbackContent = do
+notifyEditAccepted merchantOpCityId driver pushKey templateParams fallbackContent = do
   fcmConfig <- findFCMConfigWithFallback merchantOpCityId driver.id
-  content <- buildMerchantPNContentWithFallback merchantOpCityId driver.language pushKey [] fallbackContent
+  content <- buildMerchantPNContentWithFallback merchantOpCityId driver.language pushKey templateParams fallbackContent
   let notificationData =
         FCM.FCMData
           { fcmNotificationType = FCM.DRIVER_ACCEPTED_EDITED_LOCATION,

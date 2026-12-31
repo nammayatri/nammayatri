@@ -115,10 +115,14 @@ data RideAPIEntity = RideAPIEntity
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)
 
--- | AC upgrade on a non-AC ride: what the rider can pay to ask for AC, and the fee once added.
+-- | AC upgrade on a non-AC ride: whether the rider can ask for AC, and the fee once added.
 data AcUpgradeAPIEntity = AcUpgradeAPIEntity
-  { -- | The fee the rider can pay now to ask the driver for AC: only while the ride is new or in progress and AC
-    -- hasn't been added yet. Nothing hides the option.
+  { -- | Whether the rider can ask the driver for AC now: only while the ride is in progress, AC hasn't been added
+    -- yet and no other change waits for the driver's answer. The app shows the option by this.
+    available :: Bool,
+    -- | Deprecated, use 'available'. The app was going to show the fee before the rider asks for AC. It now shows the
+    -- fee only after the request API call, from that request's result ('acUpgradeCharge'). This is the fee as it was
+    -- at assignment, so a slab fee can differ by the time the rider asks. Kept for apps that still read it.
     offer :: Maybe Kernel.Types.Common.PriceAPIEntity,
     -- | The AC fee on the fare, once the driver accepted.
     charge :: Maybe Kernel.Types.Common.PriceAPIEntity

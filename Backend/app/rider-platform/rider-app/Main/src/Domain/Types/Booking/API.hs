@@ -95,6 +95,7 @@ import qualified Safety.Domain.Types.Sos as SafetyDSos
 import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
 import SharedLogic.DriverNumber (getDriverMobileNumber)
+import SharedLogic.EditLocationThrottle (isWaitingForDriver)
 import qualified SharedLogic.FareBreakdown as SFareBreakdown
 import qualified SharedLogic.FareUpdateReason as FareUpdate
 import qualified SharedLogic.Offer as SOffer
@@ -1163,6 +1164,15 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
               tollPendingConfirmation = fromMaybe False collectedFareTollPendingConfirmation,
               computedAt = snapshotAt
             }
+  -- The AC offer comes with the assignment, and is shown once the ride has started: AC can be asked for from then.
+  let shownAcOffer = if status == DRide.INPROGRESS && isNothing acUpgradeCharge then acUpgradeOffer else Nothing
+  -- Asking is refused while another change waits for the driver. The requests are read only for a ride with an offer.
+  canAskForAc <-
+    if isNothing shownAcOffer
+      then pure False
+      else do
+        now <- getCurrentTime
+        not . Kernel.Prelude.any (isWaitingForDriver now) <$> QBUR.findAllByBookingId booking.id
   return $
     RideAPIEntity
       { shortRideId = shortId,
@@ -1186,9 +1196,9 @@ buildRideAPIEntity (_requesterId, booking, _isOnlinePayment) ride@DRide.Ride {..
         collectedFareDetails,
         acUpgrade =
           let toPrice = mkPriceAPIEntity . mkPrice (Just booking.estimatedFare.currency)
-              acOffer = if status `elem` [DRide.NEW, DRide.INPROGRESS] && isNothing acUpgradeCharge then toPrice <$> acUpgradeOffer else Nothing
+              acOffer = toPrice <$> shownAcOffer
               acCharge = toPrice <$> acUpgradeCharge
-           in if isNothing acOffer && isNothing acCharge then Nothing else Just AcUpgradeAPIEntity {offer = acOffer, charge = acCharge},
+           in if isNothing acOffer && isNothing acCharge then Nothing else Just AcUpgradeAPIEntity {available = canAskForAc, offer = acOffer, charge = acCharge},
         ..
       }
 

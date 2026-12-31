@@ -2064,8 +2064,8 @@ editDestErrorContent isAcUpgrade person errorCode errorMessage =
   where
     acContent acCode = buildMerchantPNContentWithFallback person.merchantOperatingCityId person.language (RiderPush_AcUpgrade_Error acCode) [] (acFallbackTitle acCode, errorMessage)
     acFallbackTitle = \case
-      BecknEnums.AC_DECLINED_BY_DRIVER -> "AC Request Declined"
-      BecknEnums.AC_UNANSWERED_BY_DRIVER -> "AC Request Unanswered"
+      BecknEnums.AC_DECLINED_BY_DRIVER -> "AC upgrade unavailable"
+      BecknEnums.AC_UNANSWERED_BY_DRIVER -> "No response yet"
       _ -> "AC Request Not Available"
     fallbackTitle = \case
       BecknEnums.DECLINED_BY_DRIVER -> "Trip Update Request Declined"
@@ -2080,15 +2080,43 @@ notifyOnTripUpdate ::
   Maybe (Bool, Text, Text) ->
   m ()
 notifyOnTripUpdate booking mbRide err = do
-  let personId = booking.riderId
-      entityId = maybe booking.id.getId (.id.getId) mbRide
-  person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  let merchantOperatingCityId = person.merchantOperatingCityId
-  (title, body) <- case err of
+  person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+  content <- case err of
     Just (isAcUpgrade, errorCode, errorMessage) -> editDestErrorContent isAcUpgrade person errorCode errorMessage
     Nothing -> do
-      mbMerchantPN <- CPN.findMatchingMerchantPNByKey merchantOperatingCityId RiderPush_Trip_Updated booking.tripCategory Nothing person.language (Just booking.configInExperimentVersions) >>= fromMaybeM (InternalError "Trip update merchant push notification not found")
+      mbMerchantPN <- CPN.findMatchingMerchantPNByKey person.merchantOperatingCityId RiderPush_Trip_Updated booking.tripCategory Nothing person.language (Just booking.configInExperimentVersions) >>= fromMaybeM (InternalError "Trip update merchant push notification not found")
       return (mbMerchantPN.title, mbMerchantPN.body)
+  sendTripUpdatePush booking mbRide person content
+
+-- | The driver accepted the rider's AC request: the fee is on the fare. Same push type as a trip update, so every app
+-- version refreshes the ride, with the AC wording. The booking must carry the new fare: the live activity shows it.
+notifyOnAcUpgradeAccepted ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  SRB.Booking ->
+  Maybe SRide.Ride ->
+  m ()
+notifyOnAcUpgradeAccepted booking mbRide = do
+  person <- Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId)
+  content <-
+    buildMerchantPNContentWithFallback
+      person.merchantOperatingCityId
+      person.language
+      RiderPush_AcUpgrade_Accepted
+      []
+      ("AC upgrade confirmed!", "Your driver has accepted your request. Enjoy a cooler ride!")
+  sendTripUpdatePush booking mbRide person content
+
+-- | Sends a TRIP_UPDATED push with the given title and body, and updates the rider's live activity.
+sendTripUpdatePush ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  SRB.Booking ->
+  Maybe SRide.Ride ->
+  Person.Person ->
+  (Text, Text) ->
+  m ()
+sendTripUpdatePush booking mbRide person (title, body) = do
+  let merchantOperatingCityId = person.merchantOperatingCityId
+      entityId = maybe booking.id.getId (.id.getId) mbRide
   notificationSoundFromConfig <- SQNSC.findByNotificationType Notification.TRIP_UPDATED merchantOperatingCityId
   let notificationSound = maybe (Just "default") NSC.defaultSound notificationSoundFromConfig
   let notificationData =
