@@ -12,6 +12,7 @@ module SharedLogic.TimeWindowBooking
     overlaps,
     peakOverlap,
     firstWithRoom,
+    hasRoom,
     relocateStays,
     StayFilter (..),
     stayMatches,
@@ -155,7 +156,10 @@ overlaps start end (s, e) = s < e && s < end && e > start
 -- | The first bay, in the given order, with a space left in [start, end) given its capacity and the windows holding it.
 -- A bay without a capacity is never full.
 firstWithRoom :: UTCTime -> UTCTime -> [(bay, Maybe Int, [(UTCTime, UTCTime)])] -> Maybe bay
-firstWithRoom start end bays = listToMaybe [bay | (bay, capacity, held) <- bays, maybe True (> peakOverlap start end held) capacity]
+firstWithRoom start end bays = listToMaybe [bay | (bay, capacity, held) <- bays, hasRoom start end capacity held]
+
+hasRoom :: UTCTime -> UTCTime -> Maybe Int -> [(UTCTime, UTCTime)] -> Bool
+hasRoom start end capacity held = maybe True (> peakOverlap start end held) capacity
 
 -- | Where each stay goes: the first bay, in the given order, with room for its whole window, counting the stays placed before it.
 -- Nothing when one fits nowhere, so either every stay moves or none does.

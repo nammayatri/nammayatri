@@ -75,7 +75,7 @@ types:
     isClosed: Bool
     inclusionPoints: "Maybe [!Text]"
     peopleCategories: [PeopleCategoriesResp]
-    vehicleType: "Maybe !Text" # parking only; a bay's own name is in name
+    vehicleType: "Maybe !Text" # parking only
 
   PeopleCategoriesResp:
     id: Id ServicePeopleCategory
@@ -186,24 +186,24 @@ types:
     # parking only (Nothing for every other kind of place): the stay behind this row
     vehicleNumber: "Maybe !Text"
     vehicleType: "Maybe !Text"
-    slotName: "Maybe !Text" # the bay, in a slot-level zone
+    categoryName: "Maybe !Text" # the booked category, e.g. the bay
     startTime: Maybe UTCTime
     paymentMethod: Maybe PaymentMethod
 
   TicketBookingCategoryDetails:
     id : Id TicketBookingServiceCategory
-    name : "!Text"
+    name: "!Text"
     bookedSeats: Int
     cancelledSeats: Maybe Int
     amount: HighPrecMoney
     amountToRefund: Maybe HighPrecMoney
     amountWithCurrency: PriceAPIEntity
-    serviceCategoryId: "Maybe !Text"
+    serviceCategoryId: "Maybe (!Text)"
     peopleCategories : [TicketBookingPeopleCategoryDetails]
 
   TicketBookingPeopleCategoryDetails:
     id : Id TicketBookingPeopleCategory
-    name : "!Text"
+    name: "!Text"
     pricePerUnit : HighPrecMoney
     pricePerUnitWithCurrency: PriceAPIEntity
     numberOfUnits : Int

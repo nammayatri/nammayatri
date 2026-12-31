@@ -133,8 +133,7 @@ data ParkingPlateOcrResp = ParkingPlateOcrResp {confidence :: Kernel.Prelude.May
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ParkingViolation = ParkingViolation
-  { clampingId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery),
-    createdAt :: Kernel.Prelude.UTCTime,
+  { createdAt :: Kernel.Prelude.UTCTime,
     currency :: Kernel.Types.Common.Currency,
     fineAmount :: Kernel.Types.Common.HighPrecMoney,
     id :: Kernel.Types.Id.Id DashboardAlert.Domain.Types.DashboardAlert.DashboardAlert,
@@ -144,13 +143,13 @@ data ParkingViolation = ParkingViolation
     photos :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     placeId :: Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace,
     reason :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    recovery :: Kernel.Prelude.Maybe RecoverySummary,
     reportedBy :: Kernel.Prelude.Text,
     reporterType :: DashboardAlert.Domain.Types.DashboardAlert.RequestorType,
     serviceId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.TicketService.TicketService),
     source :: Domain.Types.Alert.VehicleViolation.ViolationSource,
     status :: Domain.Types.Alert.AlertRequestStatus.AlertRequestStatus,
     stayPaid :: Kernel.Prelude.Bool,
-    towingId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id VehicleRecovery.Domain.Types.VehicleRecovery.VehicleRecovery),
     updatedAt :: Kernel.Prelude.UTCTime,
     vehicleNumber :: Kernel.Prelude.Text,
     vehicleType :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

@@ -1226,7 +1226,7 @@ setActivity (personId, merchantId, merchantOpCityId) isActive mode = do
             res <- withTryCatch "setActivity:sharedCabStandby" $ do
               mbVehicle <- QVehicle.findById personId
               whenJust mbVehicle $ \vehicle ->
-                whenM (DPP.hasTierSelected vehicle DVST.SHARED_CAB) $
+                whenM (DPP.hasTierSelected (Just person) Nothing vehicle DVST.SHARED_CAB) $
                   void $ LTF.sharedCabStandby personId (if isActive then Just vehicle.registrationNo else Nothing)
             either (\e -> logError $ "shared-cab standby failed for driver " <> personId.getId <> ": " <> show e) pure res
         pure APISuccess.Success

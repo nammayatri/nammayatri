@@ -255,7 +255,6 @@ data TicketBookingServiceDetails = TicketBookingServiceDetails
     noteInfo :: Kernel.Prelude.Maybe Data.Text.Text,
     paymentMethod :: Kernel.Prelude.Maybe Domain.Types.TicketBooking.PaymentMethod,
     slot :: Kernel.Prelude.Maybe Kernel.Prelude.TimeOfDay,
-    slotName :: Kernel.Prelude.Maybe Data.Text.Text,
     startTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     status :: Domain.Types.TicketBookingService.ServiceStatus,
     ticketServiceName :: Data.Text.Text,

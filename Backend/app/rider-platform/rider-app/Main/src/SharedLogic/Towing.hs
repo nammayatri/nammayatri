@@ -29,7 +29,7 @@ module SharedLogic.Towing
     release,
     waive,
     field,
-    toSummary,
+    PV.toSummary,
   )
 where
 
@@ -219,31 +219,8 @@ list recoveryType cityId mbPlace caller requestorId mbStatus mbVehicleNumber mbA
     Just place -> pure [(place.id.getId, place.name)]
     Nothing -> fmap catMaybes . forM (L.nub $ mapMaybe (.ticketPlaceId) page) $ \placeId ->
       fmap (\place -> (placeId, place.name)) <$> QTP.findById (Id placeId)
-  let withName recovery = (toSummary recovery) {API.placeName = recovery.ticketPlaceId >>= (`L.lookup` names)}
+  let withName recovery = (PV.toSummary recovery) {API.placeName = recovery.ticketPlaceId >>= (`L.lookup` names)}
   pure API.RecoveryListResp {requests = map withName page, summary = Common.Summary {totalCount = length rows, count = length page}, agents = Nothing}
-
-toSummary :: DVR.VehicleRecovery -> API.RecoverySummary
-toSummary recovery =
-  API.RecoverySummary
-    { id = recovery.id,
-      recoveryType = recovery.recoveryType,
-      vehicleNumber = recovery.vehicleNumber,
-      vehicleType = recovery.vehicleType,
-      status = recovery.status,
-      agencyId = recovery.agencyId,
-      agentId = recovery.agentId,
-      truckRegistration = recovery.truckRegistration,
-      destinationName = recovery.destinationName,
-      totalFee = recovery.totalFee,
-      paymentStatus = recovery.paymentStatus,
-      createdAt = recovery.createdAt,
-      deliveredAt = recovery.deliveredAt,
-      updatedAt = recovery.updatedAt,
-      paidAt = recovery.paidAt,
-      closedAt = recovery.closedAt,
-      ticketPlaceId = recovery.ticketPlaceId,
-      placeName = Nothing
-    }
 
 detail :: DVR.VehicleRecovery -> Flow API.RecoveryDetail
 detail recovery = do
@@ -274,7 +251,7 @@ detail recovery = do
   let feeRunning = recovery.status == feeDueStatus recovery.recoveryType && recovery.paymentStatus == DVR.Unpaid
   pure
     API.RecoveryDetail
-      { request = toSummary recovery,
+      { request = PV.toSummary recovery,
         pickupLat = recovery.pickupLat,
         pickupLon = recovery.pickupLon,
         destinationLat = recovery.destinationLat,

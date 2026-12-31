@@ -51,4 +51,4 @@ main = do
 
   -- -- Let the Logs be flushed
   -- threadDelaySec (Seconds 10)
-  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, ParkingDutyTests.tests, ParkingPushTests.tests, CorporateShuttleTripRulesTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests, PartnerOfferEnrollmentConfigTests.tests, RiderPaymentTests.tests, SpecialRideTests.tests]
+  defaultMain $ testGroup "rider-app" [CorporateShuttleLocalTimeTests.tests, CorporateShuttleTripRulesTests.tests, FRFSSellerSigningKeyTests.tests, TimeWindowBookingTests.tests, CollectedFarePayableTests.tests, openMeterTransitionsTests, PartnerOfferEnrollmentConfigTests.tests, RiderPaymentTests.tests, SpecialRideTests.tests, SupportRefundPolicyTests.tests, PickupEtaNotificationTests.tests, FavouriteBusTierTests.tests, DisplayTagTests.tests, ParkingDutyTests.tests, ParkingPushTests.tests]

@@ -87,6 +87,7 @@ data RiderJobType
   | FavouriteBusCardStart
   | FavouriteBusRouteTick
   | FRFSTripCancel
+  | SendPickupEtaNotification
   | OnePassSweep
   | ParkingStayEndReminder
   deriving (Generic, FromDhall, Eq, Ord, Show, Read, FromJSON, ToJSON)

@@ -136,6 +136,11 @@ types:
     dynamicDayCount: Maybe Bool
     dayCountRecommendations: Maybe [Int]
     routePassConfig: Maybe RoutePassConfigAPIEntity
+    passTypeId: Maybe (Id PassType)
+    tags: Maybe [PassTagAPIEntity]
+    rules: Maybe [PassRuleAPIEntity]
+    termsUrl: "Maybe !Text"
+    maxSwitchCount: Maybe Int
     topUpRecommendations: "Maybe [HighPrecMoney]"
     bonusPercentage: Maybe HighPrecMoney
     derive: "Show"
@@ -223,7 +228,7 @@ types:
   PurchasedPassTransactionAPIEntity:
     id: Id PurchasedPassPayment
     purchasedPassPaymentId: Id PurchasedPassPayment
-    passName: "Maybe !Text"
+    passName: Maybe TranslatedText
     passCode: "!Text"
     createdAt: UTCTime
     startDate: Day

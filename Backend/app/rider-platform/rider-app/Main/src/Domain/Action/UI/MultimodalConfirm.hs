@@ -52,6 +52,7 @@ module Domain.Action.UI.MultimodalConfirm
     postStoreTowerInfo,
     getMultimodalTrackStopRoutes,
     getMultimodalRouteTraffic,
+    postMultimodalFavouriteBusUpcoming,
   )
 where
 

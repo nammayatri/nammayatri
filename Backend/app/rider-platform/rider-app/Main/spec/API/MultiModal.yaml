@@ -977,3 +977,10 @@ apis:
         routeCode: Text
       response:
         type: RouteTraffic
+  - POST:
+      endpoint: /multimodal/favouriteBus/upcoming
+      auth: TokenAuth
+      request:
+        type: FavouriteBusUpcomingReq
+      response:
+        type: "[FavouriteBusUpcomingResp]"

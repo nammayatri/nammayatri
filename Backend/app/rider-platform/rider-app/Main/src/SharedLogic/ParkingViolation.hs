@@ -16,6 +16,7 @@ module SharedLogic.ParkingViolation
     toView,
     withTowings,
     withTowing,
+    toSummary,
     RiderViolation (..),
     violationsOfRider,
     violationOfRider,
@@ -288,19 +289,39 @@ toView alert = case alert.requestData of
           reporterType = alert.requestorType,
           createdAt = alert.createdAt,
           updatedAt = alert.updatedAt,
-          towingId = Nothing, -- filled in by withTowings
-          clampingId = Nothing
+          recovery = Nothing -- filled in by withTowings
         }
   _ -> Nothing
 
--- | Fills in the towing of each Towing violation, with one query for all of them.
--- | Links each approved towing or clamping violation to its recovery.
+-- | Fills in the towing or clamping each approved fine became, with one query for all of them.
 withTowings :: [API.ParkingViolation] -> Flow [API.ParkingViolation]
 withTowings views = do
   let recoveryViolationIds = [view.id.getId | view <- views, view.violationType `elem` [Towing, Clamping]]
   recoveries <- if null recoveryViolationIds then pure [] else QVRE.findBySources DVR.ViolationRequest recoveryViolationIds
-  let recoveryOf recoveryType (view :: API.ParkingViolation) = (.id) <$> find (\r -> r.sourceId == view.id.getId && r.recoveryType == recoveryType) recoveries
-  pure [(view :: API.ParkingViolation) {API.towingId = recoveryOf DVR.Towing view, API.clampingId = recoveryOf DVR.Clamping view} | view <- views]
+  pure [(view :: API.ParkingViolation) {API.recovery = toSummary <$> find (\r -> r.sourceId == view.id.getId) recoveries} | view <- views]
+
+toSummary :: DVR.VehicleRecovery -> API.RecoverySummary
+toSummary recovery =
+  API.RecoverySummary
+    { id = recovery.id,
+      recoveryType = recovery.recoveryType,
+      vehicleNumber = recovery.vehicleNumber,
+      vehicleType = recovery.vehicleType,
+      status = recovery.status,
+      agencyId = recovery.agencyId,
+      agentId = recovery.agentId,
+      truckRegistration = recovery.truckRegistration,
+      destinationName = recovery.destinationName,
+      totalFee = recovery.totalFee,
+      paymentStatus = recovery.paymentStatus,
+      createdAt = recovery.createdAt,
+      deliveredAt = recovery.deliveredAt,
+      updatedAt = recovery.updatedAt,
+      paidAt = recovery.paidAt,
+      closedAt = recovery.closedAt,
+      ticketPlaceId = recovery.ticketPlaceId,
+      placeName = Nothing
+    }
 
 withTowing :: API.ParkingViolation -> Flow API.ParkingViolation
 withTowing view = fromMaybe view . listToMaybe <$> withTowings [view]

@@ -698,6 +698,7 @@ library
       SharedLogic.OfferSegment
       SharedLogic.OfferTypes
       SharedLogic.OnePass
+      SharedLogic.OneShotAssignTimer
       SharedLogic.OpenMeter
       SharedLogic.OTP
       SharedLogic.Ownership
@@ -715,6 +716,7 @@ library
       SharedLogic.PersonDefaultEmergencyNumber
       SharedLogic.PersonPTStats
       SharedLogic.PickupETA
+      SharedLogic.PickupEtaNotification
       SharedLogic.PlateOcr
       SharedLogic.PTCircuitBreaker
       SharedLogic.PublicTransport

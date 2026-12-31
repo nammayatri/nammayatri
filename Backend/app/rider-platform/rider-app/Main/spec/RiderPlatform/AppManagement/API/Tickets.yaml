@@ -905,8 +905,7 @@ types:
     reporterType: RequestorType
     createdAt: UTCTime
     updatedAt: UTCTime
-    towingId: Maybe (Id VehicleRecovery) # the towing of an approved Towing violation; Nothing when there is none
-    clampingId: Maybe (Id VehicleRecovery) # the clamping of an approved Clamping violation; Nothing when there is none
+    recovery: Maybe RecoverySummary # the towing or clamping an approved fine became; Nothing when there is none
   ParkingDutyAssign:
     marshalId: Text # dashboard person id of a PARKING_MARSHAL of this place
     serviceId: Maybe (Id TicketService) # the zone; Nothing = assigned at random, spread over the place's zones
@@ -1128,7 +1127,7 @@ types:
     heldUnpaid: Int # unpaid bookings still inside their hold
     businessHourId: Id BusinessHour # with categoryId and peopleCategoryId: what a directBook request needs
     peopleCategoryId: Id ServicePeopleCategory
-    vehicleType: "Maybe !Text" # a bay's vehicle type in a slot-level zone (name is then the bay); otherwise the name
+    vehicleType: "Maybe !Text"
 
   TicketServiceStay:
     bookingServiceId: Id TicketBookingService # the original booking

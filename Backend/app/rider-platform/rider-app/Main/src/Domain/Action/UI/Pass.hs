@@ -1229,7 +1229,7 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
         originalAmount,
         savings = Nothing, -- TODO: Calculate based on benefit
         benefit = pass.benefit,
-        benefitDescription = textAsReceived benefitDescription,
+        benefitDescription = benefitDescription,
         vehicleServiceTierType = pass.applicableVehicleServiceTiers,
         vehicleType = pass.vehicleType,
         maxTrips = pass.maxValidTrips,
@@ -1238,8 +1238,8 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
         frfsCancelLimit = pass.frfsCancelLimit,
         documentsRequired = pass.documentsRequired,
         eligibility = eligibility,
-        name = textAsReceived <$> name,
-        description = textAsReceived <$> description,
+        name = name,
+        description = description,
         code = pass.code,
         offer,
         autoApply = pass.autoApply,
@@ -1254,6 +1254,11 @@ buildPassAPIEntity mbLanguage person eligibilityLogics pass = do
         dynamicDayCount = pass.dynamicDayCount,
         dayCountRecommendations = pass.dayCountRecommendations,
         routePassConfig = mbRoutePassConfig,
+        passTypeId = Just pass.passTypeId,
+        tags,
+        rules,
+        termsUrl = pass.termsUrl,
+        maxSwitchCount = Just maxSwitchCount,
         topUpRecommendations = mbPointsConfig >>= (.topUpRecommendations),
         bonusPercentage = mbPointsConfig >>= (.bonusPercentage)
       }
@@ -1302,17 +1307,17 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass maxSwitch
         originalAmount = originalAmount,
         savings = Nothing,
         benefit = benefit,
-        benefitDescription = textAsReceived benefitDescription,
+        benefitDescription = benefitDescription,
         vehicleServiceTierType = purchasedPass.applicableVehicleServiceTiers,
         vehicleType = purchasedPass.vehicleType,
         maxTrips = purchasedPass.maxValidTrips,
         maxDays = purchasedPass.maxValidDays,
         frfsOverrideConfig = Nothing,
         frfsCancelLimit = Nothing,
-        description = textAsReceived <$> description,
+        description = description,
         documentsRequired = [],
         eligibility = True,
-        name = textAsReceived <$> name,
+        name = name,
         code = purchasedPass.passCode,
         offer = Nothing,
         autoApply = False, -- Auto-apply not relevant for already purchased passes
@@ -1328,6 +1333,11 @@ buildPassAPIEntityFromPurchasedPass mbLanguage _personId purchasedPass maxSwitch
         dynamicDayCount = Nothing,
         dayCountRecommendations = Nothing,
         routePassConfig = Nothing,
+        passTypeId = Just purchasedPass.passTypeId,
+        tags = Nothing,
+        rules = Nothing,
+        termsUrl = Nothing,
+        maxSwitchCount = Just maxSwitchCount,
         -- Catalog-only: the app reads these from availablePasses, not from a purchased pass.
         topUpRecommendations = Nothing,
         bonusPercentage = Nothing
@@ -1362,7 +1372,9 @@ buildPurchasedPassAPIEntity mbLanguage person mbDeviceId today purchasedPass = d
         sortOn (\p -> (p.startDate, Down (fromMaybe maxBound p.availableTripCount))) $
           filter (\p -> p.status `elem` [DPurchasedPass.Active, DPurchasedPass.PreBooked] && p.endDate >= today) paymentsByStartDate
       mbLivePayment = listToMaybe liveTerms
-      mbPayment = mbLivePayment <|> (listToMaybe . sortOn (Down . (.endDate)) . filter ((== DPurchasedPass.Expired) . (.status))) allPayments
+      paymentsByLatestEnd = sortOn (Down . (.endDate)) allPayments
+      mbPayment = mbLivePayment <|> find ((== DPurchasedPass.Expired) . (.status)) paymentsByLatestEnd
+      mbLatestPayment = mbLivePayment <|> listToMaybe paymentsByLatestEnd
   mbOverridePass <- maybe (pure Nothing) CQPass.findById (mbPayment >>= (.passId))
   mbBenefit <- case (mbPayment, mbOverridePass) of
     (Just payment, Just overridePass) -> FRFSPassOverride.benefitForPayment payment overridePass

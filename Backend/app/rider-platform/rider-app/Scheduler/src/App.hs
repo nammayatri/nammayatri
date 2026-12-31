@@ -187,6 +187,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env handleSendLegalPolicyNotification
           & putAppJobHandlerInListWrapper flowRt appEnv finaliseShuttleSessions
           & putAppJobHandlerInListWrapper flowRt appEnv parkingStayEndReminder
+          & putAppJobHandlerInListWrapper flowRt appEnv sendPickupEtaNotification
     }
 
 runRiderAppScheduler ::
