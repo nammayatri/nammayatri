@@ -4,6 +4,8 @@ Apply the Mauritania (+222) patches to a checkout of the Namma Yatri backend.
 
     ./apply-patches.py <source-root>
 
+then the ones of closed_engine.py: the engine that talks to this server only.
+
 <source-root> is the directory that contains Backend/ — i.e. the root of a
 checkout of nammayatri at the pinned 2023 baseline
 (03a753113af1fdcddf3378d9dc2fc31170e385e4).
@@ -18,9 +20,9 @@ which is how SMS-pumping fraud works.
 
 History: +213 (Algeria) until 2026-09-03, +222 (Mauritania) alone until
 2026-09-13, and both since -- the client chose to run the two countries side
-by side. The sign-in checks accept either code and either length; the three
-phone LOOKUPS below (dashboard, Exotel calls, onboarding by phone) stay +222:
-none of them is reached by the app, and each can only look in one country.
+by side. The sign-in checks accept either code and either length; the two
+phone LOOKUPS below (dashboard, onboarding by phone) stay +222: neither is
+reached by the app, and each can only look in one country.
 
 The script is idempotent — running it twice is a no-op — and it fails loudly
 rather than silently skipping a site, because a missed patch produces a binary
@@ -29,6 +31,8 @@ that looks fine and still rejects +222 at runtime.
 
 import sys
 from pathlib import Path
+
+import closed_engine
 
 BACKEND = "Backend"
 RIDER_SRC = f"{BACKEND}/app/rider-platform/rider-app/Main/src"
@@ -109,13 +113,6 @@ PATCHES = [
         'mobileIndianCode = "+91"',
         'mobileIndianCode = "+222"',
         "driver: dashboard driver lookup default country code",
-    ),
-    (
-        f"{DRIVER}/UI/Call.hs",
-        61,
-        'QPerson.findByMobileNumber "+91" mobileNumberHash',
-        'QPerson.findByMobileNumber "+222" mobileNumberHash',
-        "driver: Exotel inbound-call driver lookup",
     ),
     (
         f"{DRIVER}/UI/DriverOnboarding/Image.hs",
@@ -1280,6 +1277,8 @@ def main() -> int:
                 fail(f"{rel}:{i} still hard-codes +91 after patching:\n"
                      f"  {line.strip()}")
 
+    print("\nThe closed engine (closed_engine.py):")
+    closed_engine.apply(root, fail)
     return 0
 
 

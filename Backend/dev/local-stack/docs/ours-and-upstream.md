@@ -23,7 +23,7 @@ Not in this repository at all: the passenger and driver app (React Native,
 
 | Path | Status |
 |---|---|
-| `Backend/app/`, `Backend/lib/` | Upstream's Haskell, **not what runs**. The server runs upstream `03a7531` (2023) plus 54 patches applied in CI; this tree is ~10 800 commits newer and diverges on whole subsystems. Ask the server (`/openapi`, `strings` on the binary), not the tree ([driver-api.md](driver-api.md)). |
+| `Backend/app/`, `Backend/lib/` | Upstream's Haskell, **not what runs**. The server runs upstream `03a7531` (2023) plus our patches (53, and the closed engine) applied in CI; this tree is ~10 800 commits newer and diverges on whole subsystems. Ask the server (`/openapi`, `strings` on the binary), not the tree ([driver-api.md](driver-api.md)). |
 | `Backend/dhall-configs/`, `Backend/dev/` (outside `local-stack/`) | Upstream's. The deployment's configuration is in `local-stack/stack/` and in its database. |
 | `Frontend/` | Upstream's PureScript app. **We do not build or ship it.** Identical to upstream since phase 2 (`117ad97b03` reverted four early edits). |
 | `.github/workflows/` (other than ours) | Upstream's CI. It does not run usefully here. |

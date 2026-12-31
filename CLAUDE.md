@@ -525,7 +525,9 @@ rclone sees only what it uploaded since then; older backups are in Drive's
   rule, absolute). The approved addresses are in `tests/outside-addresses.test.js`,
   and a new one anywhere in `stack/` or `ops/` fails it: ask him first, never
   add it yourself. The engine's own way out is a list of two
-  (`maps-shim/outgoing.js`); upstream's defaults count as configured.
+  (`maps-shim/outgoing.js`); upstream's defaults count as configured. An engine
+  built since 2026-12-31 also refuses by itself (`closed_engine.py`), and
+  `stack/engine-check.sh` reads the programs to prove it.
   `local-stack/docs/outgoing.md`.
 - **A new `stack/db/*.sql` is applied to the LIVE database by the next release.**
   Anything that is not a migration (a read, a list of accounts) goes beside the

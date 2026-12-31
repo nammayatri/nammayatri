@@ -103,7 +103,7 @@ Comments in the code and in `CLAUDE.md` cite README sections by name ("README �
 | Two test drivers, at the two ends of the journey | [docs/drivers.md](docs/drivers.md#two-test-drivers-at-the-two-ends-of-the-journey) |
 | Playing a driver — `./simulate-driver.py` | [docs/drivers.md](docs/drivers.md#playing-a-driver--simulate-driverpy) |
 | The driver API — and why the source tree lies about it | [docs/driver-api.md](docs/driver-api.md#the-driver-api--and-why-the-source-tree-lies-about-it) |
-| Driver documents — why `register/*` is deliberately never called | [docs/driver-api.md](docs/driver-api.md#driver-documents--why-register-is-deliberately-never-called) |
+| Driver documents — never through the engine | [docs/driver-api.md](docs/driver-api.md#driver-documents--never-through-the-engine) |
 | A ride from the driver's side — measured, and where `/openapi` is wrong | [docs/driver-api.md](docs/driver-api.md#a-ride-from-the-drivers-side--measured-and-where-openapi-is-wrong) |
 | Not connected yet: rider → driver | [docs/riders.md](docs/riders.md#not-connected-yet-rider--driver) |
 | The rider API — what the app uses, and what is sitting there unused | [docs/riders.md](docs/riders.md#the-rider-api--what-the-app-uses-and-what-is-sitting-there-unused) |

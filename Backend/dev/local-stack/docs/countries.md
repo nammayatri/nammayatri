@@ -459,7 +459,8 @@ With more than one merchant per process, **audit every per-message lock**.
 
 ### Deploying the pieces
 
-    bash deploy-backend.sh            # patch inside BOTH binaries, rollback tag, swap
+    bash deploy-backend.sh check      # look inside the new image; changes nothing
+    bash deploy-backend.sh            # the same, then rollback tag and swap
     bash deploy-backend.sh rollback   # newest ny-rider:rollback-* back
     bash deploy-shims.sh              # restart guard + shim, prove +213 refused, +222 ok,
                                       #   wallet rows, restriction list republished

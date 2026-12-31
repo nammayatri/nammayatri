@@ -2,15 +2,19 @@
 #
 # Produces four Linux x86-64 ELF binaries:
 #
-#   rider-app-exe                 patched: accepts +222 instead of +91
-#   dynamic-offer-driver-app-exe  patched: accepts +222 instead of +91
+#   rider-app-exe                 patched
+#   dynamic-offer-driver-app-exe  patched
 #   beckn-gateway-exe             not in the published Docker image
 #   mock-registry-exe             not in the published Docker image
 #
-# The two patched apps unblock Algerian phone numbers. The gateway and registry
-# are the connector between the rider side (BAP) and the driver side (BPP) —
-# without them a ride search returns a route but no price and the driver never
-# sees the request. Both gaps are the same gap: one successful build.
+# The patches: our two countries, and since 2026-12-31 the closed engine -- the
+# outside services we do not use are taken out, and the engine calls only the
+# programs of its own server (.github/scripts/algeria/closed_engine.py). All
+# four carry that last one: it is in the library they share.
+#
+# The gateway and the registry are the connector between the rider side (BAP)
+# and the driver side (BPP) — without them a ride search returns a route but no
+# price and the driver never sees the request.
 #
 # HOW TO START A BUILD
 #
@@ -59,7 +63,7 @@ on:
         default: "03a753113af1fdcddf3378d9dc2fc31170e385e4"
         required: true
       apply_patches:
-        description: "Apply the Mauritania +222 patches"
+        description: "Apply our patches (the two countries, the closed engine)"
         type: boolean
         default: true
       build_gateway:
@@ -67,7 +71,7 @@ on:
         type: boolean
         default: true
       build_allocator:
-        description: "Also build driver-offer-allocator (not needed for +222)"
+        description: "Also build driver-offer-allocator (we do not run it)"
         type: boolean
         default: false
       jobs:
@@ -164,30 +168,30 @@ jobs:
             || { echo "FAILED: no Backend/stack.yaml at this ref — it is not the 2023 baseline"; exit 1; }
           echo "checked out $(git rev-parse HEAD)"
 
-      - name: Apply the Mauritania +222 patches
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.apply_patches }}
-        run: python3 .github/scripts/algeria/apply-patches.py "$SRC"
-
-      - name: Make beckn-gateway and mock-registry project packages
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_gateway }}
-        # stack builds dependency packages library-only; only project packages
-        # get their executables built. As a plain extra-dep we would get the
-        # gateway library and no beckn-gateway-exe.
+      - name: Make the gateway and the shared library project packages
+        # Always, and BEFORE the patches: they edit shared-kernel, so it has to
+        # be a folder here. And stack builds dependency packages library-only:
+        # as a plain extra-dep we would get the gateway library and no
+        # beckn-gateway-exe.
         run: |
           set -euo pipefail
-          # The script prints `commit=<sha>` on stdout — the commit stack.yaml
-          # pinned — so we clone exactly the revision that was being depended on.
-          commit="$(python3 .github/scripts/algeria/prepare-stack-yaml.py "$SRC" | sed -n 's/^commit=//p')"
-          test -n "$commit"
-          if [ ! -d "$SRC/beckn-gateway/.git" ]; then
-            git init -q "$SRC/beckn-gateway"
-            git -C "$SRC/beckn-gateway" remote add origin https://github.com/nammayatri/beckn-gateway.git
-            git -C "$SRC/beckn-gateway" fetch --depth 1 -q origin "$commit"
-            git -C "$SRC/beckn-gateway" checkout -q FETCH_HEAD
-          fi
+          # One line per repository: <name> <url> <the commit stack.yaml pinned>.
+          python3 .github/scripts/algeria/prepare-stack-yaml.py "$SRC" > repos.txt
+          test "$(wc -l < repos.txt)" = 2
+          while read -r name url commit; do
+            git init -q "$SRC/$name"
+            git -C "$SRC/$name" remote add origin "$url"
+            git -C "$SRC/$name" fetch --depth 1 -q origin "$commit"
+            git -C "$SRC/$name" checkout -q FETCH_HEAD
+            echo "$name at $(git -C "$SRC/$name" rev-parse HEAD)"
+          done < repos.txt
           test -f "$SRC/beckn-gateway/app/gateway/package.yaml"
           test -f "$SRC/beckn-gateway/app/mock-registry/package.yaml"
-          echo "beckn-gateway at $commit"
+          test -f "$SRC/shared-kernel/lib/mobility-core/mobility-core.cabal"
+
+      - name: Apply our patches
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.apply_patches }}
+        run: python3 .github/scripts/algeria/apply-patches.py "$SRC"
 
       - name: Record what is being built
         run: |
@@ -201,9 +205,14 @@ jobs:
             echo "image   $BUILD_IMAGE"
             echo "patched $APPLY_PATCHES"
             echo '```'
+            echo "### files removed"
+            echo '```'
+            git --no-pager diff --name-only --diff-filter=D || true
+            echo '```'
             echo "### patches"
             echo '```diff'
-            git --no-pager diff --unified=0 || true
+            git --no-pager diff --unified=0 --diff-filter=M || true
+            git -C shared-kernel --no-pager diff --unified=0 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -240,7 +249,7 @@ jobs:
           docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
           # --entrypoint sleep: the image sets ENTRYPOINT ["/usr/local/sbin/pid1"],
           #   FP Complete's init wrapper. We only need something to exec into.
-          # --dns 1.1.1.1: see the casa step below. GitHub runners have no IPv6
+          # --dns 1.1.1.1: see the package store step below. GitHub runners have no IPv6
           #   route, and the default resolver can hand back only an AAAA record.
           docker run -d --name "$CONTAINER" --platform linux/amd64 \
             --entrypoint sleep \
@@ -303,24 +312,24 @@ jobs:
             echo "C libraries ok"
           '
 
-      - name: Pin casa.fpcomplete.com to IPv4 and check it is reachable
-        # stack 2.3.3 reads the snapshot definition from casa and treats a
-        # failure as fatal — verified by blocking it, which killed the build
-        # even with everything else cached. It is Cloudflare-fronted with both A
-        # and AAAA records, and a host with no IPv6 route hangs on the AAAA
-        # address until timeout rather than failing fast. Check it now instead
-        # of discovering it an hour in.
+      - name: Pin the package store to IPv4 and check it is reachable
+        # stack 2.3.3 reads the snapshot and every package from a "casa" store
+        # and treats a failure as fatal. Its built-in address,
+        # casa.fpcomplete.com, no longer exists (2026-12-30); prepare-stack-yaml.py
+        # names casa.stackage.org instead, the same store. Pinned to IPv4: a
+        # runner has no IPv6 route and would hang on an AAAA address. Checked
+        # here instead of discovered an hour in.
         run: |
           set -euo pipefail
+          grep -qx 'casa-repo-prefix: https://casa.stackage.org' "$SRC/Backend/stack.yaml"
           docker exec "$CONTAINER" bash -c '
-            grep -q casa.fpcomplete.com /etc/hosts && exit 0
-            ip=$(getent ahostsv4 casa.fpcomplete.com | head -1 | cut -d" " -f1)
-            [ -n "$ip" ] && echo "$ip casa.fpcomplete.com" >> /etc/hosts
-            echo "casa.fpcomplete.com -> ${ip:-unresolved}"'
+            ip=$(getent ahostsv4 casa.stackage.org | head -1 | cut -d" " -f1)
+            [ -n "$ip" ] && echo "$ip casa.stackage.org" >> /etc/hosts
+            echo "casa.stackage.org -> ${ip:-unresolved}"'
           docker exec "$CONTAINER" bash -c \
-            'timeout 25 curl -s -o /dev/null -X POST https://casa.fpcomplete.com/v1/pull' \
-            || { echo "FAILED: cannot reach casa.fpcomplete.com — stack 2.3.3 cannot build without it"; exit 1; }
-          echo "casa.fpcomplete.com reachable"
+            'timeout 25 curl -sS -o /dev/null -X POST https://casa.stackage.org/v1/pull' \
+            || { echo "FAILED: cannot reach casa.stackage.org — stack 2.3.3 cannot build without it"; exit 1; }
+          echo "casa.stackage.org reachable"
 
       - name: Merge the cache into the image's stack root
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache }}
@@ -506,6 +515,8 @@ jobs:
     name: "publish image"
     needs: build
     runs-on: ubuntu-latest
+    env:
+      APPLY_PATCHES: ${{ github.event_name != 'workflow_dispatch' || inputs.apply_patches }}
     # Only the four executables are needed from the build, and they are already
     # verified as Linux x86-64 ELF by the time this runs.
     permissions:
@@ -537,6 +548,9 @@ jobs:
             file -b "$f" | grep -q 'ELF 64-bit.*x86-64' \
               || { echo "FAILED: $f is not a Linux x86-64 ELF"; exit 1; }
           done
+          # Our patches are in the programs and what we took out is gone. The
+          # server asks the same script again before it swaps.
+          if [ "$APPLY_PATCHES" = "true" ]; then sh ../engine-check.sh .; fi
           echo "four Linux x86-64 executables, ready to package"
 
       - name: Log in to the container registry

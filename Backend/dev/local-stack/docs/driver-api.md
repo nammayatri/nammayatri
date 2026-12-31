@@ -181,79 +181,23 @@ digits; first name 3 letters, last name 2 (Ba, Sy, Ly); 50 characters at most.
 
 Tests: `tests/auth-guard-driver-name.test.js`, `tests/driver-name.test.js`.
 
-## Driver documents — why `register/*` is deliberately never called
+## Driver documents — never through the engine
 
-**`POST /ui/driver/register/validateImage` sends the photo to India.** Not
-figuratively: the route stores nothing itself, it forwards the image to
-**Idfy**, an Indian document-verification service, and returns Idfy's verdict.
-The only document types the binary knows are `ind_driving_license` and `ind_rc`
-— *ind* as in India — so it could not read an Algerian licence even if we paid
-for it.
+The client's rule (2026-08-19): a driver's papers, his car's model and colour go
+to **our own admin website**. The app sends them to admin-api
+(`/driver/documents`, `/driver/declaration`), and the office attaches the car
+(`POST /ui/org/vehicle/…` answers `403 ACCESS_DENIED` to a driver's own token).
 
-Measured 2026-08-18. Left alone it answers:
+Upstream's routes for this, `/ui/driver/register/*`, handed the picture to an
+outside verification service. We never called them, the edge answers 404 to them,
+and an engine built since 2026-12-31 does not have them
+([outgoing.md](outgoing.md)). What stays of that part: `GET
+/dashboard/<merchant>/driver/getDocument/<id>`, which the console reads, and
+`/ui/driver/referral`.
 
-```
-500 IDFY_ERROR: ConnectionError … Connection refused
-```
-
-because `idfyCfg.url` is `http://localhost:6235` — a mock upstream expects for
-local development and this stack has never run. So **nothing has ever left the
-country**, and that is luck rather than design: real Idfy credentials in that
-config would send every driver's licence to a third party abroad.
-
-**Nobody can call them from outside either**: the edge answers
-404 to everything under `/ui/driver/register/` ([outgoing.md](outgoing.md)).
-
-### The decision, 2026-08-19
-
-The client's rule is that driver documents, vehicle model, colour and the rest
-go to **our own admin website**, and that nothing touches an Indian service.
-
-So the app does **not** call these routes at all:
-
-| Route | Why not |
-|---|---|
-| `POST /ui/driver/register/validateImage` | forwards the image to Idfy |
-| `POST /ui/driver/register/dl` | needs an `imageId` only Idfy can issue |
-| `POST /ui/driver/register/rc` | same |
-| `GET /ui/driver/register/status` | reports Idfy's verdict, so it will read `NO_DOC_AVAILABLE` for ever |
-
-Documents will go to a service of ours, into our own storage, read by the admin
-site when it exists. Until then the agency collects papers the way it already
-does, and enables the driver from the office side — which it has to do anyway,
-because **attaching a vehicle is an office operation** (`POST /ui/org/vehicle/…`
-answers `403 ACCESS_DENIED` to a driver's own token).
-
-The consequence to hold on to: **D7 must read our store, never
-`register/status`.** The backend's verification fields stay empty by design, and
-a screen that trusted them would tell every driver his file had not arrived.
-
-### The contract, if it is ever needed again
-
-Mapped from the binary rather than from Idfy's public documentation, which
-describes a newer service. Kept because rediscovering it cost an evening.
-
-```
-POST /v3/tasks/sync/validate/document
-headers   api-key, account-id
-body      { task_id, group_id, data: { doc_type, document1: <base64> } }
-
-reply     decodes as Idfy.Types.Response.IdfyResponse:
-          action, task_id, group_id, request_id, status, type,
-          created_at, completed_at,
-          result: { detected_doc_type, readability { is_readable, confidence },
-                    source_output, extraction_output }
-```
-
-`action` and `created_at` are the two whose absence produces
-`DecodeFailure … key "…" not found` and a 500 that reads, from the app, as *the
-service is unreachable* rather than *a field is missing*. The readability
-verdict was never made to come back positive: `true`, `"yes"` and `1` all
-produced `400 IMAGE_NOT_READABLE`, so the value it wants is still unknown. It
-does not matter now, and it is written down in case it ever does.
-
-There is also a webhook, `POST /service/idfy/verification`, for the asynchronous
-path. Unused for the same reason.
+**Read our store, never the engine's verification fields.** They are empty by
+design, and a screen that trusted them would tell every driver that his file had
+not arrived.
 
 ## A ride from the driver's side — measured, and where `/openapi` is wrong
 

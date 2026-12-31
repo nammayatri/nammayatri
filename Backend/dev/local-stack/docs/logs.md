@@ -21,6 +21,9 @@ nginx's own errors (`[error]`) quote the request whole, and no setting changes
 that. They are written only when a request is refused by a limit or a service
 does not answer.
 
+In an engine built since 2026-12-31 the program keeps the rule by itself, whatever
+the `level`: the line of a request is its method, its path and its status.
+
 Tests: `tests/log-lines.test.js`, and the last check of `tests/auth-guard-routes.test.js`
 and `tests/maps-shim-routes.test.js`, which read what the services really wrote.
 

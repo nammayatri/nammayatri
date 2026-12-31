@@ -30,8 +30,8 @@ import yaml
 # Steps that must run on a push. If any of these skips, the artifact is either
 # wrong (unpatched, no gateway) or the run throws away its progress.
 MUST_RUN_ON_PUSH = {
-    "Apply the Algeria +213 patches",
-    "Make beckn-gateway and mock-registry project packages",
+    "Apply our patches",
+    "Make the gateway and the shared library project packages",
     "Restore stack cache",
     "Merge the cache into the image's stack root",
     "Build beckn-gateway and mock-registry",

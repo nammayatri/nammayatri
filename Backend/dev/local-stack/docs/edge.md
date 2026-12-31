@@ -83,7 +83,7 @@ caller and each a `location =`, never a prefix:
 **Closed on purpose:** the engine's routes for outside services
 (`/v2/exotel/`, `/v2/language/`, `/v2/whatsapp/`, `/v2/webengage/`, `/v2/update/`,
 `/v2/ride/<id>/call…`, `/ui/driver/register/`, `/ui/exotel/`, `/ui/whatsapp/`)
-answer 404. No app of ours has ever called one; `tests/edge-unused-routes.test.js`
+answer 404, and an engine built since 2026-12-31 no longer has them. No app of ours has ever called one; `tests/edge-unused-routes.test.js`
 holds both lists, the closed and the open. Why: [outgoing.md](outgoing.md).
 
 admin-api's `/internal/*` is deliberately **not** among them: it is how the

@@ -28,14 +28,13 @@ addresses, with the reason for each, is in `tests/outside-addresses.test.js`.
    put a shim between.
 
 The test reads our code. It cannot see inside the engine, which is upstream's
-compiled program. Four things do, below.
+compiled program. Five things do, below.
 
-## The engine: four locks
+## The engine: five locks
 
 The engine (`ny-rider`, `ny-driver`, and the smaller programs of the same image:
-`ny-beckn-gateway`, `ny-mock-registry`, `ny-mock-google`) contains the code of services Mova never
-chose. That code only goes with a rebuild; until then it has nothing to use and
-no way out.
+`ny-beckn-gateway`, `ny-mock-registry`, `ny-mock-google`) is upstream's program, written
+for services Mova never chose. Each lock below holds alone.
 
 1. **No address and no account.** `stack/engine-config/` holds upstream's
    `common.dhall` and `rider-app.dhall` with every outside address replaced by a
@@ -50,6 +49,18 @@ no way out.
 4. **A wall.** `engine-outgoing.sh` is a firewall rule: the five containers reach
    this machine and nothing else, whatever they try. `setup.sh` installs it on
    a new server, and stops if it is not proved on.
+5. **The program itself**, in an engine built since 2026-12-31. The parts for
+   those services are taken out before it is compiled, and the one function every
+   HTTP call goes through refuses any address that is not this server
+   (`.github/scripts/algeria/closed_engine.py`, which lists what was removed). A
+   refusal is `movin: outside address refused <host>` in the engine's log.
+   `engine-check.sh` looks for it inside the programs: GitHub runs it before the
+   image is published, `deploy-backend.sh` before it swaps.
+
+Two calls do not go through that function: passetto, on this machine, and
+Google's sign-in for notifications, on the approved list. The names of some
+removed services are still in the programs, as the shape of a setting or in the
+library they share; nothing calls them.
 
 A backup from before 2026-12-30 still holds the rows of lock 1. `restore.sh`
 removes them in the same transaction as the data, so the engine never starts on

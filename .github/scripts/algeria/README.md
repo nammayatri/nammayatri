@@ -43,26 +43,20 @@ The image is namespaced by whoever owns the repo, so moving this to the company
 org publishes to the company org with no edit. Authentication is `GITHUB_TOKEN`
 — there is no secret to configure.
 
-It is built from `Backend/dev/local-stack/Dockerfile.rider`, the same file the
+It is built from `Backend/dev/local-stack/stack/Dockerfile.rider`, the same file the
 local stack uses, so the published image and a locally built one cannot drift.
 That Dockerfile also installs a modern `librdkafka` over the published base
 image, which ships 0.11 — too old for these binaries, which call
 `rd_kafka_destroy_flags()`.
 
-To deploy from it instead of building locally:
-
-```bash
-export NY_IMAGE=ghcr.io/nammayatri-algeria/ny-backend:latest
-docker compose pull rider-app
-docker compose up -d --no-build
-```
-
-
+Before the push, `stack/engine-check.sh` reads the four programs: our patches in
+them, what we took out gone. To deploy, on the server: `bash deploy-backend.sh
+check`, then `bash deploy-backend.sh` (`rollback` goes back).
 
 | Binary | Why we need it |
 |---|---|
-| `rider-app-exe` | patched to accept `+213` |
-| `dynamic-offer-driver-app-exe` | patched to accept `+213` |
+| `rider-app-exe` | patched |
+| `dynamic-offer-driver-app-exe` | patched |
 | `beckn-gateway-exe` | not in the published Docker image |
 | `mock-registry-exe` | not in the published Docker image |
 | `driver-offer-allocator-exe` | only if you tick `build_allocator` |
@@ -79,8 +73,8 @@ and the driver never sees it. Compiling it is the same job as compiling the
 
 ## The five patches
 
-> **The first five, from August 2026.** `apply-patches.py` holds **54** on
-> 2026-10-08, across 29 files: both countries' dial codes and lengths, the gps
+> **The first five, from August 2026.** `apply-patches.py` holds **53** on
+> 2026-12-31, plus the closed engine below: both countries' dial codes and lengths, the gps
 > parser, the per-merchant search lock, the dispatch filter's Redis key, the car
 > on each offer and the passenger's choice of driver. The script's own comments
 > are the list; the table below is the original `+91` set, since widened to
@@ -95,7 +89,7 @@ still rejects `+213` at runtime.
 | rider `Domain/Action/UI/Registration.hs` | 81 | `P.mobileIndianCode` → `("+213" :: Regex)` |
 | driver `Domain/Action/UI/Registration.hs` | 76 | `P.mobileIndianCode` → `("+213" :: P.Regex)` |
 | driver `Domain/Action/Dashboard/Driver.hs` | 301 | `mobileIndianCode = "+91"` → `"+213"` |
-| driver `Domain/Action/UI/Call.hs` | 61 | `findByMobileNumber "+91"` → `"+213"` |
+| driver `Domain/Action/UI/Call.hs` | 61 | `findByMobileNumber "+91"` → `"+213"` (the file is removed since 2026-12-31) |
 | driver `Domain/Action/UI/DriverOnboarding/Image.hs` | 189 | `findByMobileNumber "+91"` → `"+213"` |
 
 **The two `Registration.hs` sites are not the same edit.** `Regex` is a type
@@ -117,12 +111,26 @@ We hardcode `+213` rather than switching to the permissive
 the world trigger an OTP SMS, which is how SMS-pumping fraud works. Widening it
 later is a one-line change.
 
-### Still `+91`, deliberately not touched
+## The closed engine — `closed_engine.py`, since 2026-12-31
 
-`rider-app` `Domain/Action/UI/Call.hs:131,134` hardcodes `+91` for exophone
-lookup and reverse phone lookup in the Exotel call flow. It is not on the patch
-list and not on the registration path, so it does not block anything today. It
-will matter if and when inbound calls get wired up.
+The engine calls the programs of its own server and nobody else. The rule and
+the other locks are in `Backend/dev/local-stack/docs/outgoing.md`; this is what
+the build does, 69 edits, 15 cuts and 33 files removed:
+
+- the parts for outside services we do not use are taken out, routes included.
+  The file lists each one, and what was kept and why;
+- `callAPI'`, which every HTTP call goes through, refuses an address that is not
+  this server;
+- a notification carries its type and nothing else: the app writes its own words;
+- a log line keeps to `docs/logs.md`: the method, the path, the status.
+
+**The settings keep their shape.** Dhall is checked field by field, so a field
+taken out of `AppCfg` would make the settings file of the running engine
+unreadable by the new one, and a rollback impossible. The fields stay, unread;
+only the copy the program works with loses them.
+
+It is all or nothing: every place is checked before the first is written, and it
+stops if a file that stays still imports one that went.
 
 ---
 
@@ -162,12 +170,13 @@ apt in this image is a trap in two ways, both of which cost us a run:
   earlier version of this workflow did exactly that "as a fallback" and broke
   the step it was meant to rescue.
 
-**`casa.fpcomplete.com` must be reachable.** stack 2.3.3 reads the snapshot
-definition from it and treats failure as fatal — verified by blocking it, which
-killed the build with everything else already cached. It is Cloudflare-fronted
-with both A and AAAA records, and GitHub runners have no IPv6 route, so it can
-hang on the AAAA address until timeout instead of failing fast. The workflow
-pins it to IPv4 in `/etc/hosts` and checks it up front rather than an hour in.
+**`casa.stackage.org` must be reachable.** stack 2.3.3 takes the snapshot and
+every package from a "casa" store and treats a failure as fatal. Its built-in
+address, `casa.fpcomplete.com`, no longer exists; `prepare-stack-yaml.py` writes
+the new one in `stack.yaml` (checked 2026-12-31: every package the build pins is
+there). GitHub runners have no IPv6 route and would hang on an AAAA address, so
+the workflow pins it to IPv4 in `/etc/hosts` and checks it up front rather than
+an hour in.
 
 **`--allow-different-user` and `chown -R root:root`.** The bind mount carries
 the runner's uid; stack runs as root inside the container and refuses to build
@@ -225,6 +234,9 @@ python3 .github/scripts/algeria/validate-workflow.py
 dependency packages **library-only** — executables are built only for project
 packages. As a plain extra-dep we would get `libbeckn-gateway` and no
 `beckn-gateway-exe`, which is the one thing we need.
+
+The same for `shared-kernel`, for another reason: as an extra-dep stack fetches
+it by itself, out of reach of our patches, and `closed_engine.py` edits it.
 
 `prepare-stack-yaml.py` moves the two subdirs from `extra-deps:` to
 `packages:`, pointing at a sibling clone at the same pinned commit
@@ -299,9 +311,9 @@ than a change of dependency. Switching over is a search-and-replace in
 forked:
 
 - `fpco/stack-build:lts-16.31`, a third-party image on Docker Hub
-- `casa.fpcomplete.com`, a live service stack 2.3.3 contacts and treats failure
-  as fatal — and FP Complete's infrastructure is already partly rotted (their
-  Hackage mirror returns 403)
+- `casa.stackage.org`, a live service stack 2.3.3 contacts and treats failure
+  as fatal. It already had to replace `casa.fpcomplete.com`, which disappeared
+  (seen 2026-12-30)
 
 The published container image is what actually protects against those, because
 a finished image no longer needs any of them.
@@ -328,8 +340,13 @@ git clone --depth 1 https://github.com/nammayatri/nammayatri.git src \
   && git -C src fetch --depth 1 origin 03a753113af1fdcddf3378d9dc2fc31170e385e4 \
   && git -C src checkout FETCH_HEAD
 
+# first: it prints which revision of the two libraries to clone, and the
+# patches need src/shared-kernel
+python3 .github/scripts/algeria/prepare-stack-yaml.py  src | while read -r name url sha; do
+  git init -q "src/$name" && git -C "src/$name" fetch --depth 1 -q "$url" "$sha" \
+    && git -C "src/$name" checkout -q FETCH_HEAD
+done
 python3 .github/scripts/algeria/apply-patches.py       src
-python3 .github/scripts/algeria/prepare-stack-yaml.py  src
 ```
 
 Both are idempotent. There is also a self-contained Docker build script that
