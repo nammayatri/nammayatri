@@ -1525,9 +1525,10 @@ cancelFRFSTicketBooking booking = do
   void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "cancelled_by_application" booking
 
 postFrfsBookingCanCancel :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Id DFRFSTicketBooking.FRFSTicketBooking -> Environment.Flow APISuccess.APISuccess
-postFrfsBookingCanCancel (_, merchantId) bookingId = do
+postFrfsBookingCanCancel (mbPersonId, merchantId) bookingId = do
   merchant <- CQM.findById merchantId >>= fromMaybeM (InvalidRequest "Invalid merchant id")
   ticketBooking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Invalid ticketBookingId")
+  whenJust mbPersonId $ \personId -> unless (personId == ticketBooking.riderId) $ throwError AccessDenied
   merchantOperatingCity <- CQMOC.findById ticketBooking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantOperatingCityId- " <> show ticketBooking.merchantOperatingCityId)
   bapConfig <- getOneConfig (BecknConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId, merchantId = merchant.id.getId, domain = Just (show Spec.FRFS), vehicleCategory = Just (frfsVehicleCategoryToBecknVehicleCategory ticketBooking.vehicleType), becknProtocol = Nothing}) (Just (maybeToList <$> CQBC.findByMerchantIdDomainVehicleAndMerchantOperatingCityIdWithFallback merchantOperatingCity.id merchant.id (show Spec.FRFS) (frfsVehicleCategoryToBecknVehicleCategory ticketBooking.vehicleType))) >>= fromMaybeM (InternalError "Beckn Config not found")
   mbLiveDecision <- FRFSLiveTrip.getLiveTripDecision ticketBooking
@@ -1537,8 +1538,9 @@ postFrfsBookingCanCancel (_, merchantId) bookingId = do
   return APISuccess.Success
 
 getFrfsBookingCanCancelStatus :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Id DFRFSTicketBooking.FRFSTicketBooking -> Environment.Flow API.Types.UI.FRFSTicketService.FRFSCanCancelStatus
-getFrfsBookingCanCancelStatus _ bookingId = do
+getFrfsBookingCanCancelStatus (mbPersonId, _) bookingId = do
   ticketBooking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Invalid ticketBookingId")
+  whenJust mbPersonId $ \personId -> unless (personId == ticketBooking.riderId) $ throwError AccessDenied
   -- Both stay Nothing when the tier is uncapped, so a client can tell that apart from "none used".
   mbQuota <- FRFSUtils.getCancellationQuota ticketBooking
   mbCancellationsUsed <- forM mbQuota FRFSUtils.getCancellationsUsed
@@ -1728,8 +1730,9 @@ postFrfsBookingReschedule' (mbPersonId, merchantId) isDashboard oldBookingId req
             throwError $ InvalidRequest "Reschedule failed: the selected trip could not be confirmed. Your original booking is unchanged."
 
 getFrfsBookingCancelStatus :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Id DFRFSTicketBooking.FRFSTicketBooking -> Environment.Flow FRFSTicketService.FRFSCancelStatus
-getFrfsBookingCancelStatus _ bookingId = do
+getFrfsBookingCancelStatus (mbPersonId, _) bookingId = do
   ticketBooking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Invalid booking id")
+  whenJust mbPersonId $ \personId -> unless (personId == ticketBooking.riderId) $ throwError AccessDenied
   pure
     FRFSTicketService.FRFSCancelStatus
       { cancellationCharges = getAbsoluteValue ticketBooking.cancellationCharges,

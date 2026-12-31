@@ -116,7 +116,7 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
         void $ Redis.del (FRFSUtils.makecancelledTtlKey booking.id)
         void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.COUNTER_CANCELLED "operator_cancelled" booking
         void . withTryCatch "frfsOperatorCancel:release" $
-          FRFSCancelEffects.releaseCancelledBooking False True booking (Just person) fareParameters.totalQuantity
+          FRFSCancelEffects.releaseCancelledBooking False True booking (Just person) fareParameters.totalQuantity 0
       ProviderCancel -> do
         void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.COUNTER_CANCELLED "counter_cancelled" booking
         markTicketsAndRecon DFRFSTicket.COUNTER_CANCELLED booking
@@ -159,6 +159,7 @@ handleCancelledStatus _merchant booking refundAmount cancellationCharges _messag
       booking
       (Just person)
       fareParameters.totalQuantity
+      (if cancelMode == RiderOrSystemCancel then abs cancellationCharges else 0)
   -- NOTE: the counters are not idempotent -- a replayed cancel callback decrements the ticket count again
   -- and rewrites settlement. That is pre-existing behaviour, left exactly as it is on main.
   releaseSeatsIfHeld booking quoteCategories

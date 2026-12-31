@@ -33,13 +33,16 @@ module SharedLogic.OnePass
     settleRedemptionForBooking,
     releaseRedemption,
     reverseRedemption,
+    reverseRedemptionCharging,
+    riderCancellationCharge,
     reverseGrant,
     grantUnspent,
+    refundingTermWithPoints,
   )
 where
 
 import qualified BecknV2.FRFS.Enums as Spec
-import Control.Monad.Extra (mapMaybeM)
+import Control.Monad.Extra (findM, mapMaybeM)
 import Data.Time (addDays, utctDay)
 import qualified Domain.Types.FRFSSearch as DFRFSSearch
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
@@ -153,9 +156,20 @@ reserveForBooking ::
   Id DFRFSTicketBooking.FRFSTicketBooking ->
   HighPrecMoney ->
   m (Either HoldError ())
-reserveForBooking term bookingId amount = do
-  ensureGranted term
-  PassPoints.holdForBooking term bookingId amount
+reserveForBooking term bookingId amount =
+  refundingTermWithPoints term.personId >>= \case
+    Just refunding -> do
+      logError $ "OnePass:reserveForBooking purse frozen by a refund in progress termId=" <> refunding.id.getId <> " bookingId=" <> bookingId.getId
+      pure . Left $ TermNotSpendable refunding.status
+    Nothing -> do
+      ensureGranted term
+      PassPoints.holdForBooking term bookingId amount
+
+-- | A refund takes its points back only when it succeeds, so until then nothing may spend from or add to the purse.
+refundingTermWithPoints :: (OnePassFlow m r) => Id DP.Person -> m (Maybe DPPP.PurchasedPassPayment)
+refundingTermWithPoints personId =
+  QPurchasedPassPayment.findAllByPersonIdAndStatuses Nothing Nothing personId [DPurchasedPass.RefundPending, DPurchasedPass.RefundInitiated]
+    >>= findM PassPoints.grantLive
 
 -- | How recently a sibling must have started to still be worth a grant retry, on startDate rather
 -- than endDate -- a long-validity term stays Active for months after any retry would have landed.
@@ -176,7 +190,7 @@ ensureGranted term = do
       Nothing -> pure ()
       Just pointsConfig ->
         void . withTryCatch "OnePass:ensureGranted" $
-          PassPoints.grantPoints t (DPassOverrideConfig.bonusPercentage pointsConfig)
+          FRFSPassOverride.grantBonusPercentage t.merchantOperatingCityId pointsConfig >>= PassPoints.grantPoints t . Just
 
 -- | Commit the points a booking reserved, now that its ticket exists.
 --
@@ -214,13 +228,28 @@ reverseRedemption ::
   DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
   m (Either FinanceError ())
-reverseRedemption booking reason =
+reverseRedemption booking reason = reverseRedemptionCharging booking reason 0
+
+-- | 'reverseRedemption' that keeps a cancellation charge: the fare comes back and the charge is taken as its own ledger entry.
+reverseRedemptionCharging ::
+  (OnePassFlow m r, Finance.HasActorInfo m r) =>
+  DFRFSTicketBooking.FRFSTicketBooking ->
+  Text ->
+  HighPrecMoney ->
+  m (Either FinanceError ())
+reverseRedemptionCharging booking reason cancellationCharge =
   termForBooking booking >>= \case
     Nothing -> pure (Right ())
     Just term ->
       FRFSPassOverride.isPointsTerm term >>= \case
         False -> pure (Right ())
-        True -> PassPoints.reverseSettled term booking.id reason
+        True -> PassPoints.reverseSettled term booking.id reason cancellationCharge
+
+-- | What a cancelled booking's own row says the rider's cancellation costs; nothing for a booking that ended any other way.
+riderCancellationCharge :: DFRFSTicketBooking.FRFSTicketBooking -> HighPrecMoney
+riderCancellationCharge booking
+  | booking.status == DFRFSTicketBookingStatus.CANCELLED && booking.customerCancelled = maybe 0 abs booking.cancellationCharges
+  | otherwise = 0
 
 -- | Claw back a refunded term's grant. A safe no-op for any non-points term, since it never had a purse.
 reverseGrant ::

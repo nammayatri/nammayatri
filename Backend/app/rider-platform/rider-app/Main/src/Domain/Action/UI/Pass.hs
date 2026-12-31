@@ -44,7 +44,7 @@ import qualified BecknV2.FRFS.Enums as FRFSEnums
 import BecknV2.FRFS.Utils (frfsVehicleCategoryToBecknVehicleCategory)
 import qualified BecknV2.OnDemand.Enums as Enums
 import Control.Applicative ((<|>))
-import Control.Monad.Extra (mapMaybeM, whenJustM)
+import Control.Monad.Extra (anyM, mapMaybeM, whenJustM)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as AKey
 import qualified Data.Aeson.KeyMap as AKeyMap
@@ -127,6 +127,7 @@ import qualified SharedLogic.IntegratedBPPConfig as SIBC
 import qualified SharedLogic.MessageBuilder as MessageBuilder
 import SharedLogic.Offer as SOffer
 import qualified SharedLogic.OfferSegment as SOfferSegment
+import qualified SharedLogic.OnePass as OnePass
 import qualified SharedLogic.Pass.Eligibility as SLE
 import qualified SharedLogic.PaymentVendorSplits as PaymentVendorSplits
 import qualified SharedLogic.PersonPTStats as SPUS
@@ -277,7 +278,10 @@ postMultimodalPassSelectUtil isDashboard (mbPersonId, merchantId) passId mbDevic
   -- overrides it for this one purchase, same role mbRouteTerm plays for a route pass. The grant
   -- itself is never a separate value -- always this amount plus the pass's own bonusPercentage.
   mbTopUpAmount <- case mbOverrideEntry of
-    Just (FRFSPassOverride.PointsBenefit _) -> FRFSPassOverride.validateTopUpAmount selection.topUpAmount
+    Just (FRFSPassOverride.PointsBenefit _) -> do
+      whenJustM (OnePass.refundingTermWithPoints personId) $ \_ ->
+        throwError (InvalidRequest "A refund on this pass is still in progress, it can be bought again once the refund completes")
+      FRFSPassOverride.validateTopUpAmount selection.topUpAmount
     _ -> pure Nothing
   mbRouteTerm <- case mbOverrideEntry of
     Just (FRFSPassOverride.PassTicketBenefit config) -> Just <$> RoutePassPricing.resolveRoutePassTerm person pass config selection
@@ -761,7 +765,7 @@ createPassCatalog merchantShortId opCity req = do
   unless (passType.merchantOperatingCityId == merchantOperatingCity.id) $
     throwError (InvalidRequest $ "Pass type " <> req.passTypeId.getId <> " does not belong to city " <> show opCity)
   assertPassCodeFree req.code merchantOperatingCity.id
-  mbOverrideConfig <- mapM parseOverrideBenefitConfig req.overrideBenefitConfigJson
+  mbOverrideConfig <- mapM (parseOverrideBenefitConfig merchantOperatingCity.id) req.overrideBenefitConfigJson
   rules <- mapM validatePassRules req.rules
   tags <- mapM (validatePassTags merchantOperatingCity.id) req.tags
   termsUrl <- mapM validatePassTermsUrl req.termsUrl
@@ -833,7 +837,7 @@ updatePassCatalogLocked merchantShortId opCity passId req = do
       throwError (InvalidRequest $ "Pass type " <> newPassTypeId.getId <> " does not belong to city " <> show opCity)
   whenJust (mfilter (/= passRow.code) req.code) $ \newCode ->
     assertPassCodeFree newCode merchantOperatingCity.id
-  mbOverrideConfig <- mapM parseOverrideBenefitConfig req.overrideBenefitConfigJson
+  mbOverrideConfig <- mapM (parseOverrideBenefitConfig merchantOperatingCity.id) req.overrideBenefitConfigJson
   mbRules <- mapM validatePassRules req.rules
   mbTags <- mapM (validatePassTags merchantOperatingCity.id) req.tags
   mbTermsUrl <- mapM validatePassTermsUrl req.termsUrl
@@ -1034,15 +1038,20 @@ assertPassSellable pass = do
   unless (isEnabledPassType passType && isEnabledCategory passCategory) $
     throwError (InvalidRequest "Pass is not enabled")
 
-parseOverrideBenefitConfig :: A.Value -> Environment.Flow DPassOverrideConfig.OverrideBenefitConfig
-parseOverrideBenefitConfig configJson = do
+parseOverrideBenefitConfig :: Id.Id DMOC.MerchantOperatingCity -> A.Value -> Environment.Flow DPassOverrideConfig.OverrideBenefitConfig
+parseOverrideBenefitConfig merchantOperatingCityId configJson = do
   config <- case A.fromJSON configJson of
     A.Success parsed -> pure parsed
     A.Error err -> throwError (InvalidRequest $ "overrideBenefitConfigJson does not parse: " <> T.pack err)
   case config.overrideBenefits of
     [entry] -> case FRFSPassOverride.validateEntry entry of
       Left reason -> throwError (InvalidRequest $ "overrideBenefitConfigJson is invalid: " <> reason)
-      Right _ -> pure config
+      Right _ -> do
+        mbBonusCap <- FRFSPassOverride.bonusPercentageCap merchantOperatingCityId
+        whenJust ((,) <$> mbBonusCap <*> (DPassOverrideConfig.entryPoints entry >>= (.bonusPercentage))) $ \(bonusCap, bonus) ->
+          when (bonus > bonusCap) $
+            throwError (InvalidRequest $ "overrideBenefitConfigJson is invalid: points: bonus_percentage cannot be more than " <> show bonusCap <> " in this city")
+        pure config
     [] -> throwError (InvalidRequest "overrideBenefitConfigJson has no override_benefits entry")
     _ -> throwError (InvalidRequest "overrideBenefitConfigJson must have exactly one override_benefits entry")
 
@@ -1512,6 +1521,11 @@ passOrderStatusHandler paymentOrderId _merchantId status = do
           -- a pass-level refund state can come from a different payment (e.g., prior refund of
           -- Payment A), which shouldn't block a legitimate retry via Payment B.
           let isPaymentInRefundFlow = purchasedPassPayment.status `elem` refundStatuses
+          -- The gateway took the money back after the term went live, so a purse gives its points back too.
+          when (mbPassStatus == Just DPurchasedPass.Refunded && purchasedPassPayment.status `elem` activeLikeStatuses) $
+            whenM (FRFSPassOverride.isPointsTerm purchasedPassPayment) $ do
+              QPurchasedPassPayment.updateStatusByOrderId DPurchasedPass.Refunded paymentOrderId
+              void . withTryCatch "passOrderStatusHandler:reverseGrant" $ OnePass.reverseGrant purchasedPassPayment "FRFS pass payment auto-refunded"
           whenJust mbPassStatus $ \passStatus -> unless isPaymentInRefundFlow $ do
             when (purchasedPassPayment.status `notElem` activeLikeStatuses) $ do
               QPurchasedPassPayment.updateStatusByOrderId passStatus paymentOrderId
@@ -1618,7 +1632,7 @@ grantOnePassPointsIfApplicable term =
   FRFSPassOverride.pointsConfigForPayment term >>= \case
     Nothing -> pure ()
     Just pointsConfig ->
-      PassPoints.grantPoints term (DPassOverrideConfig.bonusPercentage pointsConfig) >>= \case
+      (FRFSPassOverride.grantBonusPercentage term.merchantOperatingCityId pointsConfig >>= PassPoints.grantPoints term . Just) >>= \case
         Left err -> logError $ "Pass: One Pass grant refused termId=" <> term.id.getId <> " err=" <> show err
         Right _ -> pure ()
 
@@ -1869,6 +1883,9 @@ postMultimodalPassVerify (mbCallerPersonId, merchantId) purchasedPassId passVeri
   person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
   purchasedPass <- QPurchasedPass.findById purchasedPassId >>= fromMaybeM (PurchasedPassNotFound purchasedPassId.getId)
   unless (purchasedPass.personId == personId) $ throwError AccessDenied
+  -- A purse pays per ticket; verifying it on a vehicle would be a ride with no points taken.
+  whenM (QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id >>= anyM FRFSPassOverride.isPointsTerm) $
+    throwError (InvalidRequest "This pass is used by booking a ticket with it, it cannot be verified on a vehicle")
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
   let timeDiffFromUtc = maybe (Seconds 19800) (.timeDiffFromUtc) mbRiderConfig
   istTime <- getLocalCurrentTime timeDiffFromUtc
@@ -2437,6 +2454,9 @@ postMultimodalPassActivateTodayUtil isDashboard (mbCallerPersonId, _merchantId) 
   unless isDashboard $ do
     personId <- mbCallerPersonId & fromMaybeM (PersonNotFound "personId")
     unless (purchasedPass.personId == personId) $ throwError AccessDenied
+    -- A purse's dates move only by paying for a top-up; moving them here would keep its points usable for free.
+    whenM (QPurchasedPassPayment.findAllByPurchasedPassId purchasedPass.id >>= anyM FRFSPassOverride.isPointsTerm) $
+      throwError (PassActivationNotReady purchasedPass.id.getId "This pass cannot be rescheduled")
   mbRiderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = purchasedPass.merchantOperatingCityId.getId}) Nothing
   let timeDiffFromUtc = maybe (Seconds 19800) (.timeDiffFromUtc) mbRiderConfig
   istTime <- getLocalCurrentTime timeDiffFromUtc

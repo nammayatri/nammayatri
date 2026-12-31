@@ -37,6 +37,7 @@ module SharedLogic.Finance.PassPoints
     reverseSettled,
     reverseGrant,
     grantUnspent,
+    grantLive,
     movePurse,
   )
 where
@@ -60,6 +61,7 @@ import qualified Lib.Finance.Core.Types as Finance
 import Lib.Finance.Domain.Types.Account (Account (..), AccountType (..), CounterpartyType (..))
 import qualified Lib.Finance.Domain.Types.Account as FAccount
 import Lib.Finance.Domain.Types.LedgerEntry (EntryStatus (SETTLED, VOIDED), EntryType (LiabilityCreated, LiabilitySettled), LedgerEntry (..))
+import qualified Lib.Finance.Domain.Types.LedgerEntry as LE
 import qualified Lib.Finance.Domain.Types.Transfer as DT hiding (CoveredRef (..))
 import Lib.Finance.Error.Types (AccountErrorCode (..), FinanceError (..), LedgerErrorCode (DuplicateEntry))
 import Lib.Finance.FinanceM (AccountRole (PrepaidOwner, SellerExpense, SellerRevenue), FinanceCtx, runFinance, transfer, transferPendingWithEntryType, transferWithEntryType)
@@ -78,6 +80,10 @@ onePassGrantRefType = "OnePassGrant"
 -- | Reference id is the FRFS ticket booking id, so a hold exists only once its booking does.
 onePassRedemptionRefType :: Text
 onePassRedemptionRefType = "OnePassRedemption"
+
+-- | Reference id is the FRFS ticket booking id, like the redemption the charge is taken from.
+onePassCancellationChargeRefType :: Text
+onePassCancellationChargeRefType = "OnePassCancellationCharge"
 
 -- | Same term id as 'onePassGrantRefType' -- the subsidy leg and the grant it explains always key
 -- off the same purchase/top-up event.
@@ -209,7 +215,7 @@ purseCtx term referenceId =
 grantPoints ::
   (BeamFlow.BeamFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
-  -- | The row's @bonus_percentage@; 'Nothing' or <= -100 defaults to 0, granting what was paid.
+  -- | The bonus to grant on top of what was paid; 'Nothing' or a negative one grants what was paid.
   Maybe HighPrecMoney ->
   m (Either FinanceError ())
 grantPoints term mbBonusPercentage
@@ -246,9 +252,7 @@ grantPoints term mbBonusPercentage
                 pure (Right ())
   where
     granted = term.amount * (1 + bonusPercentage / 100)
-    bonusPercentage = case mbBonusPercentage of
-      Just p | p > -100 -> p
-      _ -> 0
+    bonusPercentage = max 0 (fromMaybe 0 mbBonusPercentage)
 
 -- | Second leg, best-effort: the subsidy account funds the bonus's extra into the merchant's
 -- Revenue account. Never propagates a failure -- the grant already landed, which is what matters.
@@ -471,32 +475,91 @@ voidHoldLocked term bookingId reason =
 -- | Credit back a settled redemption whose ticket went away, as a reversing entry so the history shows
 -- both. Only reserved, it is voided instead. Idempotent on the kernel's leg rule.
 --
+-- A cancellation charge is not netted off the reversal: the fare comes back whole and the charge is
+-- posted as its own entry, so the ledger shows what was charged and why.
+--
 -- Returns the ledger's own refusal rather than swallowing it, so a caller with retry state (a
--- pending-refund marker) knows not to clear it on a failed reversal.
+-- pending-refund marker) knows not to clear it on a failed reversal or a failed charge.
 reverseSettled ::
   (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
   DPPP.PurchasedPassPayment ->
   Id DFRFSTicketBooking.FRFSTicketBooking ->
   Text ->
+  -- | Points kept as the cancellation charge; 0 returns everything.
+  HighPrecMoney ->
   m (Either FinanceError ())
-reverseSettled term bookingId reason =
+reverseSettled term bookingId reason cancellationCharge =
   FinanceBalance.withOwnerLock (purseLockKey term.personId) $
-    liveHold term bookingId >>= \case
+    findPointsAccount term.merchantId.getId term.personId >>= \case
       Nothing -> do
-        logInfo $ "PassPoints:reverseSettled nothing to reverse bookingId=" <> bookingId.getId
+        logInfo $ "PassPoints:reverseSettled no purse, nothing to reverse bookingId=" <> bookingId.getId
         pure (Right ())
-      Just (_, entry)
-        | entry.status /= SETTLED -> Right <$> voidHoldLocked term bookingId reason
-      Just (_, entry) -> do
-        result <- LedgerService.createReversal entry.id reason
-        invalidateAvailablePointsCache term.purchasedPassId
-        case result of
-          Left err -> do
-            logError $ "PassPoints:reverseSettled refused passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show err
-            pure (Left err)
-          Right reversal -> do
-            logInfo $ "PassPoints:reverseSettled passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
+      Just pointsAcc -> do
+        entries <- LedgerService.getEntriesByReference onePassRedemptionRefType bookingId.getId
+        -- What a ticket took from the purse, returned since or not: points only held never bought one, so a booking that failed is never charged.
+        let farePaid = maximum (0 : [entry.amount | entry <- entries, entry.fromAccountId == pointsAcc.id, entry.status == SETTLED, isNothing entry.reversalOf])
+        returned <- case liveRedemption pointsAcc.id entries of
+          Nothing -> do
+            logInfo $ "PassPoints:reverseSettled nothing to reverse bookingId=" <> bookingId.getId
             pure (Right ())
+          Just entry
+            | entry.status /= SETTLED -> Right <$> voidHoldLocked term bookingId reason
+          Just entry -> do
+            result <- LedgerService.createReversal entry.id reason
+            invalidateAvailablePointsCache term.purchasedPassId
+            case result of
+              Left err -> do
+                logError $ "PassPoints:reverseSettled refused passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " err=" <> show err
+                pure (Left err)
+              Right reversal -> do
+                logInfo $ "PassPoints:reverseSettled passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " amount=" <> show entry.amount <> " reversalId=" <> reversal.id.getId
+                pure (Right ())
+        case returned of
+          Left err -> pure (Left err)
+          Right () -> chargeCancellation term pointsAcc bookingId farePaid (min farePaid cancellationCharge)
+
+-- | Take a cancellation charge from the purse, once per booking, for callers holding the owner lock.
+chargeCancellation ::
+  (BeamFlow.BeamFlow m r, CacheFlow m r, Redis.HedisFlow m r, Finance.HasActorInfo m r) =>
+  DPPP.PurchasedPassPayment ->
+  Account ->
+  Id DFRFSTicketBooking.FRFSTicketBooking ->
+  HighPrecMoney ->
+  HighPrecMoney ->
+  m (Either FinanceError ())
+chargeCancellation term pointsAcc bookingId farePaid charge
+  | charge <= 0 = pure (Right ())
+  | otherwise =
+    -- The reversal above wrote, which ends the lock's master reads; the charge must see what is already posted and the balance just restored.
+    withMasterReads $
+      (isJust . liveRedemption pointsAcc.id <$> LedgerService.getEntriesByReference onePassCancellationChargeRefType bookingId.getId) >>= \case
+        True -> do
+          logInfo $ "PassPoints:chargeCancellation already charged bookingId=" <> bookingId.getId
+          pure (Right ())
+        False -> do
+          posted <-
+            runFinance (purseCtx term bookingId.getId) $
+              transferWithEntryType LiabilitySettled Nothing PrepaidOwner SellerRevenue charge onePassCancellationChargeRefType (Just (cancellationChargeMetadata bookingId farePaid charge))
+          invalidateAvailablePointsCache term.purchasedPassId
+          case posted of
+            Left err -> do
+              logError $ "PassPoints:chargeCancellation refused passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " charge=" <> show charge <> " err=" <> show err
+              pure (Left err)
+            Right (mbEntryId, _) -> do
+              logInfo $ "PassPoints:chargeCancellation passId=" <> term.purchasedPassId.getId <> " bookingId=" <> bookingId.getId <> " farePaid=" <> show farePaid <> " charge=" <> show charge <> " entryId=" <> show (mbEntryId <&> (.getId))
+              pure (Right ())
+
+cancellationChargeMetadata :: Id DFRFSTicketBooking.FRFSTicketBooking -> HighPrecMoney -> HighPrecMoney -> LE.LedgerEntryMetadata
+cancellationChargeMetadata bookingId farePaid charge =
+  LE.LedgerEntryMetadata
+    { LE.d2cReferralEarnings = Nothing,
+      LE.d2dReferralEarnings = Nothing,
+      LE.dailyStatsId = Nothing,
+      LE.driverPayable = Nothing,
+      LE.payoutOrderId = Nothing,
+      LE.reason = Just $ "FRFS cancellation charge bookingId=" <> bookingId.getId <> " farePaid=" <> show farePaid <> " charge=" <> show charge <> " returned=" <> show (farePaid - charge),
+      LE.subscriptionAllocations = Nothing
+    }
 
 -- | The purse's grant among one term's entries that is neither voided nor reversed -- mirrors
 -- 'liveRedemption', but a grant moves money INTO the purse, so it's the 'toAccountId' side.
@@ -610,6 +673,16 @@ grantUnspent term =
       findGrant pointsAcc.id term.id >>= \case
         Nothing -> pure True
         Just grant -> (>= grant.amount) <$> uncachedAvailablePoints term.merchantOperatingCityId pointsAcc
+
+-- | Whether this term's grant is still in the purse, neither reversed nor absent.
+grantLive ::
+  (BeamFlow.BeamFlow m r) =>
+  DPPP.PurchasedPassPayment ->
+  m Bool
+grantLive term =
+  findPointsAccount term.merchantId.getId term.personId >>= \case
+    Nothing -> pure False
+    Just pointsAcc -> isJust <$> findGrant pointsAcc.id term.id
 
 -- | Credit a refunded term's grant back out of the purse, unconditionally: a grant already spent
 -- takes the purse negative rather than being left unreversed and silently kept by the rider.
