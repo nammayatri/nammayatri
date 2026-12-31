@@ -57,6 +57,7 @@ data OverlayContent = OverlayContent
   { language :: Kernel.External.Types.Language,
     title :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     description :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    readAloudText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     okButtonText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     cancelButtonText :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }

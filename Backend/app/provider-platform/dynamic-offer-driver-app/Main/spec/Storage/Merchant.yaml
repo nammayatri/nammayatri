@@ -526,6 +526,7 @@ Overlay:
     socialMediaLinks: "Maybe [FCMMediaLink]"
     vehicleCategory: Maybe VehicleCategory|NoRelation
     showPushNotification: Maybe Bool
+    readAloudText: Maybe Text
 
   excludedFields:
     - updatedAt

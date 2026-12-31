@@ -32,6 +32,7 @@ data OverlayD (s :: UsageSafety) = Overlay
     method :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     okButtonText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     overlayKey :: Kernel.Prelude.Text,
+    readAloudText :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     reqBody :: Data.Aeson.Value,
     secondaryActions :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     secondaryActions2 :: Kernel.Prelude.Maybe [Kernel.External.Notification.FCM.Types.FCMActions],
@@ -53,7 +54,7 @@ data OverlayCondition
   | InactiveAutopay
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
-type Overlay = OverlayD ('Safe)
+type Overlay = OverlayD 'Safe
 
 instance FromJSON (OverlayD 'Unsafe)
 
@@ -63,4 +64,4 @@ instance FromJSON (OverlayD 'Safe)
 
 instance ToJSON (OverlayD 'Safe)
 
-$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''OverlayCondition))
+$(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''OverlayCondition)
