@@ -154,11 +154,10 @@ sendScheduledRideAssignedOnUpdate Job {id, jobInfo} = withLogTag ("JobId-" <> id
         logWarning "Scheduled ride activation checks are off for this booking, activating scheduled ride without scheduler checks"
         activateScheduledRide driverId bookingId booking ride driver vehicle transporterConfig
         return Complete
-      | otherwise =
-        maybe
-          (cancelOrReallocateWithReason ride "Ride is Reallocated latestScheduledPickup not found" (RideCancel.ApplicationRequestorId id.getId))
-          (runScheduledActivationChecks ride driverInfo booking driver vehicle transporterConfig)
-          driverInfo.latestScheduledBooking
+      -- the checks are against this booking's own pickup, time and place: the driver's earliest hold
+      -- (driverInfo.latestScheduledBooking / latestScheduledPickup) is this booking only while a driver may hold one
+      -- scheduled ride, and may be cleared
+      | otherwise = runScheduledActivationChecks ride driverInfo booking driver vehicle transporterConfig booking.startTime
       where
         activationChecksEnabled = scheduledRideActivationChecksEnabled booking.tripCategory transporterConfig.scheduledRideConfig
 
@@ -174,7 +173,7 @@ sendScheduledRideAssignedOnUpdate Job {id, jobInfo} = withLogTag ("JobId-" <> id
     runScheduledActivationChecks ride driverInfo booking driver vehicle transporterConfig scheduledPickupTime
       | not driverInfo.active = do
         cancelOrReallocateWithReason ride "Ride is Reallocated because driver is not active" (RideCancel.ApplicationRequestorId id.getId)
-      | driverInfo.onRide = waitForCurrentRideToFinish ride driverInfo transporterConfig scheduledPickupTime
+      | driverInfo.onRide = waitForCurrentRideToFinish ride booking transporterConfig scheduledPickupTime
       | otherwise = checkFreeDriverCanReachPickup ride booking driver vehicle transporterConfig scheduledPickupTime
 
     checkFreeDriverCanReachPickup ride booking driver vehicle transporterConfig scheduledPickupTime = do
@@ -202,14 +201,14 @@ sendScheduledRideAssignedOnUpdate Job {id, jobInfo} = withLogTag ("JobId-" <> id
         )
         mbCurrentDriverLocation
 
-    waitForCurrentRideToFinish ride driverInfo transporterConfig scheduledPickupTime = do
+    waitForCurrentRideToFinish ride booking transporterConfig scheduledPickupTime = do
       now <- getCurrentTime
       mbCurrentRideData <- runMaybeT $ do
         activeRide <- MaybeT $ QRide.getLatestActiveByDriverId driverId
-        scheduledPickup <- MaybeT $ return driverInfo.latestScheduledPickup
         merchantId <- MaybeT $ return ride.merchantId
         dropLoc' <- MaybeT $ return activeRide.toLocation
         let dropLoc = LatLong {lat = dropLoc'.lat, lon = dropLoc'.lon}
+            scheduledPickup = LatLong {lat = booking.fromLocation.lat, lon = booking.fromLocation.lon}
         return (dropLoc, merchantId, scheduledPickup)
       maybe
         (cancelOrReallocateWithReason ride "Ride is Reallocated because any one of the above values are Nothing." (RideCancel.ApplicationRequestorId id.getId))
@@ -297,42 +296,77 @@ activateScheduledRide ::
   DVeh.Vehicle ->
   DTC.TransporterConfig ->
   m ()
-activateScheduledRide driverId bookingId booking ride driver vehicle transporterConfig = do
-  let merchantId = booking.providerId
-      merchantOperatingCityId = booking.merchantOperatingCityId
-  -- activation releases this hold: re-point the gate at the earliest remaining one (single-slot -> clear)
-  -- recompute the gate under the per-driver hold lock to avoid racing an accept/release
-  CS.withDriverScheduledHoldLock driverId $ do
-    mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig driverId bookingId
-    void $ QDI.updateOnRideAndLatestScheduledBookingAndPickup True (fst <$> mbNextHold) (snd <$> mbNextHold) driverId
-  whenJust (booking.toLocation) $ \toLoc -> do
-    QDI.updateTripCategoryAndTripEndLocationByDriverId driverId (Just ride.tripCategory) (Just (Maps.LatLong toLoc.lat toLoc.lon))
-  void $ QRide.updateStatus ride.id DRide.NEW
-  void $ LF.rideDetails ride.id DRide.NEW booking.providerId ride.driverId booking.fromLocation.lat booking.fromLocation.lon (Just ride.isAdvanceBooking) (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = transporterConfig.enableManualArrival}))
-  -- Forked: a BAP NACK throws, and the tail below still has the pickup monitor to schedule.
-  fork "scheduled ride activation push to BAP" $ do
-    notifyDriverOnScheduledRideAssigned booking ride driver
-    -- The job still reports Complete so the pickup monitor gets scheduled, so a dropped push is only visible here: name the ids, since nothing retries.
-    let logPushFailure pushResult = case pushResult of
-          Left err -> logError $ "scheduled ride activation push to BAP failed; bookingId=" <> booking.id.getId <> " rideId=" <> ride.id.getId <> " bapId=" <> booking.bapId <> "; error: " <> show err
-          Right _ -> pure ()
-    -- 3P BAPs NACK a repeated RIDE_ASSIGNED; ours take it fine, so their activation message is unchanged.
-    isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
-    -- ride is the pre-activation copy (UPCOMING); the push must say NEW, or ours keeps the ride upcoming.
-    let activatedRide = ride {DRide.status = DRide.NEW}
-    -- For 3P BAPs, only the driver's /arrived/pickup call announces arrival, even if the driver is already at the pickup.
-    if isValueAddNP
-      then withTryCatch "scheduledRideActivationPush" (sendRideAssignedUpdateToBAP booking activatedRide driver vehicle) >>= logPushFailure
-      else withTryCatch "scheduledRideActivationPush" (sendRideEnroutePickupStatusToBAP booking ride driver vehicle) >>= logPushFailure
-  -- On activation, start the per-tick pickup monitor (distance or ETA per scheduledMonitoringMode); no-op when scheduled monitoring is unconfigured.
-  whenJust transporterConfig.pickupStallMonitoringConfig $ \monitoringConfig ->
-    when (isJust monitoringConfig.scheduledMonitoringMode) $
-      createJobIn @_ @'CheckDriverPickupProgress (Just merchantId) (Just merchantOperatingCityId) (fromIntegral monitoringConfig.tickIntervalSec) $
-        CheckDriverPickupProgressJobData
-          { bookingId = booking.id,
-            rideId = ride.id,
-            driverId = driverId
-          }
+activateScheduledRide driverId bookingId booking ride driver vehicle transporterConfig =
+  -- under the ride's activation lock, and only while the ride is still upcoming: the scheduler's job, the driver's own
+  -- read of the ride ('activateScheduledRideIfDue') and an activation at the pickup can all arrive at once
+  Redis.whenWithLockRedis (activationLockKey ride.id) 10 $ do
+    stillUpcoming <- maybe False ((== DRide.UPCOMING) . (.status)) <$> QRide.findById ride.id
+    when stillUpcoming $ do
+      let merchantId = booking.providerId
+          merchantOperatingCityId = booking.merchantOperatingCityId
+      -- activation releases this hold: re-point the gate at the earliest remaining one (single-slot -> clear)
+      -- recompute the gate under the per-driver hold lock to avoid racing an accept/release
+      CS.withDriverScheduledHoldLock driverId $ do
+        mbNextHold <- SBOC.nextScheduledHoldAfterRelease transporterConfig driverId bookingId
+        void $ QDI.updateOnRideAndLatestScheduledBookingAndPickup True (fst <$> mbNextHold) (snd <$> mbNextHold) driverId
+      whenJust (booking.toLocation) $ \toLoc -> do
+        QDI.updateTripCategoryAndTripEndLocationByDriverId driverId (Just ride.tripCategory) (Just (Maps.LatLong toLoc.lat toLoc.lon))
+      void $ QRide.updateStatus ride.id DRide.NEW
+      void $ LF.rideDetails ride.id DRide.NEW booking.providerId ride.driverId booking.fromLocation.lat booking.fromLocation.lon (Just ride.isAdvanceBooking) (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong (booking.fromLocation.lat) (booking.fromLocation.lon), minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = transporterConfig.enableManualArrival}))
+      -- Forked: a BAP NACK throws, and the tail below still has the pickup monitor to schedule.
+      fork "scheduled ride activation push to BAP" $ do
+        notifyDriverOnScheduledRideAssigned booking ride driver
+        -- The job still reports Complete so the pickup monitor gets scheduled, so a dropped push is only visible here: name the ids, since nothing retries.
+        let logPushFailure pushResult = case pushResult of
+              Left err -> logError $ "scheduled ride activation push to BAP failed; bookingId=" <> booking.id.getId <> " rideId=" <> ride.id.getId <> " bapId=" <> booking.bapId <> "; error: " <> show err
+              Right _ -> pure ()
+        -- 3P BAPs NACK a repeated RIDE_ASSIGNED; ours take it fine, so their activation message is unchanged.
+        isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
+        -- ride is the pre-activation copy (UPCOMING); the push must say NEW, or ours keeps the ride upcoming.
+        let activatedRide = ride {DRide.status = DRide.NEW}
+        -- For 3P BAPs, only the driver's /arrived/pickup call announces arrival, even if the driver is already at the pickup.
+        if isValueAddNP
+          then withTryCatch "scheduledRideActivationPush" (sendRideAssignedUpdateToBAP booking activatedRide driver vehicle) >>= logPushFailure
+          else withTryCatch "scheduledRideActivationPush" (sendRideEnroutePickupStatusToBAP booking ride driver vehicle) >>= logPushFailure
+      -- On activation, start the per-tick pickup monitor (distance or ETA per scheduledMonitoringMode); no-op when scheduled monitoring is unconfigured.
+      whenJust transporterConfig.pickupStallMonitoringConfig $ \monitoringConfig ->
+        when (isJust monitoringConfig.scheduledMonitoringMode) $
+          createJobIn @_ @'CheckDriverPickupProgress (Just merchantId) (Just merchantOperatingCityId) (fromIntegral monitoringConfig.tickIntervalSec) $
+            CheckDriverPickupProgressJobData
+              { bookingId = booking.id,
+                rideId = ride.id,
+                driverId = driverId
+              }
+
+activationLockKey :: Id DRide.Ride -> Text
+activationLockKey rideId = "ScheduledRideActivation:" <> rideId.getId
+
+-- | A scheduled ride still upcoming once its activation time (pickup less the buffer) has passed is activated by the
+-- driver's own read of it: the scheduler's job ('sendScheduledRideAssignedOnUpdate') did not run, or not yet. The driver
+-- asking for the ride is live, so the job's reallocation checks are not run; a driver on another ride is left to the
+-- job, which waits for that ride. Gives the ride as it is now.
+activateScheduledRideIfDue ::
+  ScheduledRideAssignedOnUpdateFlow m r c =>
+  DRide.Ride ->
+  DRB.Booking ->
+  m DRide.Ride
+activateScheduledRideIfDue ride booking
+  | ride.status /= DRide.UPCOMING || not booking.isScheduled = pure ride
+  | otherwise = do
+    now <- getCurrentTime
+    mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+    case mbTransporterConfig of
+      Just transporterConfig | addUTCTime (negate transporterConfig.scheduleRideBufferTime) booking.startTime <= now -> do
+        driverInfo <- QDI.findById ride.driverId
+        driver <- runInReplica $ QP.findById ride.driverId
+        vehicle <- runInReplica $ QVeh.findById ride.driverId
+        case (driverInfo, driver, vehicle) of
+          (Just info, Just driver', Just vehicle') | not info.onRide -> do
+            logInfo $ "scheduled ride " <> ride.id.getId <> " activated on the driver's read: its activation time has passed"
+            activateScheduledRide ride.driverId booking.id booking ride driver' vehicle' transporterConfig
+            fromMaybe ride {DRide.status = DRide.NEW} <$> QRide.findById ride.id
+          _ -> pure ride
+      _ -> pure ride
 
 cancelOrReallocate ::
   ( EsqDBFlow m r,

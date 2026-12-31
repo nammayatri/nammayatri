@@ -3,6 +3,7 @@
 
 module Domain.Types.SavedReqLocation where
 
+import qualified BecknV2.FRFS.Enums
 import Data.Aeson
 import qualified Domain.Types.Merchant
 import qualified Domain.Types.MerchantOperatingCity
@@ -40,6 +41,7 @@ data SavedReqLocation = SavedReqLocation
     preferredServiceTierType :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType,
     recurrenceRuleDays :: Kernel.Prelude.Maybe [Kernel.Prelude.Int],
     reminderScheduleVersion :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    reminderServiceTiers :: Kernel.Prelude.Maybe [BecknV2.FRFS.Enums.ServiceTierType],
     reminderTime :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     reminderWindowMins :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     riderGeoHash :: Kernel.Prelude.Maybe Kernel.Prelude.Text,

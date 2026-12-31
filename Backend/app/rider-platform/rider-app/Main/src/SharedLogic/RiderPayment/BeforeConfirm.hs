@@ -89,6 +89,7 @@ import qualified Lib.Payment.Domain.Types.PaymentOrder as DOrder
 import qualified Lib.Payment.Storage.Queries.PaymentOrder as QOrder
 import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import SharedLogic.JobScheduler
+import SharedLogic.OneShotAssignTimer (StepTimer)
 import qualified SharedLogic.Payment as SPayment
 import SharedLogic.RiderPayment.Charge (Charge)
 import qualified SharedLogic.RiderPayment.Charge as Charge
@@ -194,18 +195,19 @@ data PlanOutcome = PlanOutcome
 
 -- | At confirm: plan and authorize every Charge the city's policy times BeforeConfirm. A reserve that
 --   throws is treated as unfunded (the deadline job still ends the booking).
-planAtConfirm :: (HoldFlow m r c) => DRB.Booking -> DQuote.Quote -> Maybe Bool -> m PlanOutcome
-planAtConfirm booking quote supportsBookingDeposit = do
+planAtConfirm :: (HoldFlow m r c) => StepTimer m -> DRB.Booking -> DQuote.Quote -> Maybe Bool -> m PlanOutcome
+planAtConfirm timer booking quote supportsBookingDeposit = do
   planned <- fmap catMaybes . forM candidatePurposes $ \purpose -> do
-    policy <- policyFor booking purpose
+    let step name = show purpose <> "." <> name :: Text
+    policy <- timer (step "policy") $ policyFor booking purpose
     if not (policy.enabled && policy.timing == RC.BeforeConfirm)
       then pure Nothing
       else
-        plannedAmountFor booking quote supportsBookingDeposit purpose >>= \case
+        timer (step "amount") (plannedAmountFor booking quote supportsBookingDeposit purpose) >>= \case
           Nothing -> pure Nothing
           Just amount -> do
-            charge <- ensureCharge booking purpose amount policy
-            res <- withTryCatch "beforeConfirm:reserve" $ reserve booking policy charge
+            charge <- timer (step "saveCharge") $ ensureCharge booking purpose amount policy
+            res <- timer (step "reserve") . withTryCatch "beforeConfirm:reserve" $ reserve booking policy charge
             awaiting <- case res of
               Right held -> pure (not held)
               Left err -> do
@@ -304,7 +306,7 @@ data TopUpResult
 topUp :: DRB.Booking -> Charge -> Bool -> Flow (TopUpResult, HighPrecMoney)
 topUp booking charge isMockPayment = do
   policy <- policyFor booking charge.purpose
-  available <- Wallet.availableBalance booking.merchantOperatingCityId booking.riderId
+  available <- Wallet.availableBalance booking.merchantId booking.merchantOperatingCityId booking.riderId
   held <- reserve booking policy charge
   if held
     then do

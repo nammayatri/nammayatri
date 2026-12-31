@@ -2605,7 +2605,6 @@ RideRelatedNotificationConfig:
     onScheduledBooking: Bool
     onlyIfOffline: Bool
     eventTime: EventTime
-    repeatInterval: Maybe Seconds
     merchantId: Id Merchant
     merchantOperatingCityId: Id MerchantOperatingCity
   beamType:

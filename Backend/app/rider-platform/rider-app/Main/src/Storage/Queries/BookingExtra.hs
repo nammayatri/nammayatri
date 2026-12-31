@@ -28,6 +28,7 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import qualified Sequelize as Se
 import qualified SharedLogic.LocationMapping as SLM
+import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
 import SharedLogic.Ownership ()
 import qualified Storage.Beam.Booking as BeamB
 import qualified Storage.Beam.Common as BeamCommon
@@ -43,8 +44,11 @@ createBooking' :: (MonadFlow m, EsqDBFlow m r) => Booking -> m ()
 createBooking' = createWithKV
 
 createBooking :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Booking -> m ()
-createBooking booking = do
-  processSingleLocation booking.fromLocation SLM.buildPickUpLocationMapping
+createBooking = createBookingTimed noStepTimer
+
+createBookingTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Booking -> m ()
+createBookingTimed timer booking = do
+  processSingleLocation "pickup" booking.fromLocation SLM.buildPickUpLocationMapping
   (mbToLocation, stops) <-
     case booking.bookingDetails of
       DRB.OneWayDetails detail -> return (Just detail.toLocation, DRB.ownStops booking.tripCategory detail.stops)
@@ -58,14 +62,14 @@ createBooking booking = do
       -- Same shape as RentalDetails (reused RentalBookingDetails type) — a stop
       -- location if the rider added one, no other stops, no fixed destination.
       DRB.EasyBookingDetails detail -> return (detail.stopLocation, [])
-  when (notNull stops) $ processMultipleLocations stops
-  whenJust mbToLocation $ \toLocation -> processSingleLocation toLocation SLM.buildDropLocationMapping
-  createBooking' booking
+  when (notNull stops) $ timer "stops" $ processMultipleLocations stops
+  whenJust mbToLocation $ \toLocation -> processSingleLocation "drop" toLocation (SLM.buildDropLocationMappingTimed $ \step -> timer ("drop.buildMapping." <> step))
+  timer "row" $ createBooking' booking
   where
-    processSingleLocation location locationMappingCreator = do
-      locationMap <- locationMappingCreator location.id booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId)
-      QLM.create locationMap
-      whenNothingM_ (QL.findById location.id) $ do QL.create location
+    processSingleLocation name location locationMappingCreator = do
+      locationMap <- timer (name <> ".buildMapping") $ locationMappingCreator location.id booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId)
+      timer (name <> ".saveMapping") $ QLM.create locationMap
+      whenNothingM_ (timer (name <> ".findLocation") $ QL.findById location.id) $ do timer (name <> ".saveLocation") $ QL.create location
 
     processMultipleLocations locations = do
       locationMappings <- SLM.buildStopsLocationMapping locations booking.id.getId DLM.BOOKING (Just booking.merchantId) (Just booking.merchantOperatingCityId)
@@ -93,17 +97,20 @@ activeBookingCacheTtl bookingIds = do
       else max defaultActiveBookingCacheTtl (ceiling (T.diffUTCTime (maximum scheduledExpiries) now))
 
 addActiveBookingAvailableInCache :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> m ()
-addActiveBookingAvailableInCache personId rbId = do
+addActiveBookingAvailableInCache = addActiveBookingAvailableInCacheTimed noStepTimer
+
+addActiveBookingAvailableInCacheTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Id Person -> Id Booking -> m ()
+addActiveBookingAvailableInCacheTimed timer personId rbId = do
   let cacheKey = mkActiveRidePersonIdCacheKey (getId personId)
-  getActiveRideAvailableFromCacheKey personId >>= \case
+  timer "read" (getActiveRideAvailableFromCacheKey personId) >>= \case
     Just existingBookingIds ->
       when (not (rbId `elem` existingBookingIds)) $ do
         let updatedIds = rbId : existingBookingIds
-        ttl <- activeBookingCacheTtl updatedIds
-        Hedis.setExp cacheKey (getId <$> updatedIds) ttl
+        ttl <- timer "readBookingsForTtl" $ activeBookingCacheTtl updatedIds
+        timer "write" $ Hedis.setExp cacheKey (getId <$> updatedIds) ttl
     Nothing -> do
-      ttl <- activeBookingCacheTtl [rbId]
-      Hedis.setExp cacheKey [getId rbId] ttl
+      ttl <- timer "readBookingsForTtl" $ activeBookingCacheTtl [rbId]
+      timer "write" $ Hedis.setExp cacheKey [getId rbId] ttl
 
 removeActiveBookingAvailableInCache :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> m ()
 removeActiveBookingAvailableInCache personId rbId = do
@@ -126,6 +133,12 @@ getActiveRideAvailableFromCacheKey personId = do
 
 bookingTerminalStatuses :: [BookingStatus]
 bookingTerminalStatuses = [DRB.COMPLETED, DRB.CANCELLED] <> DRB.replacedBookingStatuses
+
+-- | The booking is a scheduled ride: the BPP holds its ride UPCOMING until it activates it.
+updateIsScheduled :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Bool -> m ()
+updateIsScheduled (Id bookingId) isScheduled = do
+  now <- getCurrentTime
+  updateOneWithKV [Se.Set BeamB.isScheduled (Just isScheduled), Se.Set BeamB.updatedAt now] [Se.Is BeamB.id (Se.Eq bookingId)]
 
 updateStatus :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> BookingStatus -> m ()
 updateStatus personId rbId rbStatus = do
@@ -168,12 +181,14 @@ updateRequiresPaymentBeforeConfirm rbId flag = do
 
 -- | A seat on a shared-route run re-planned before the BPP knew it: its run (fulfillmentId, the run's key), its trip
 -- (bppEstimateId, the item), when it boards and for how long, at what fare.
-updateRunSeat :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Text -> Text -> UTCTime -> Maybe Seconds -> Price -> ServiceTierType -> m ()
-updateRunSeat (Id bookingId) runKey tripId startTime estimatedDuration fare vehicleServiceTier = do
+updateRunSeat :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> Text -> Text -> UTCTime -> Maybe Seconds -> Price -> ServiceTierType -> Maybe Text -> Maybe UTCTime -> m ()
+updateRunSeat (Id bookingId) runKey tripId startTime estimatedDuration fare vehicleServiceTier routeCode slotTime = do
   now <- getCurrentTime
   updateOneWithKV
     [ Se.Set BeamB.fulfillmentId (Just runKey),
       Se.Set BeamB.itemId tripId,
+      Se.Set BeamB.routeCode routeCode,
+      Se.Set BeamB.slotTime slotTime,
       Se.Set BeamB.vehicleVariant vehicleServiceTier,
       Se.Set BeamB.startTime startTime,
       Se.Set BeamB.estimatedDuration estimatedDuration,
@@ -281,7 +296,10 @@ findLatestByRiderId (Id riderId) =
     <&> listToMaybe
 
 findLatestSelfAndPartyBookingByRiderId :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> m (Maybe Booking)
-findLatestSelfAndPartyBookingByRiderId (Id riderId) =
+findLatestSelfAndPartyBookingByRiderId = findLatestSelfAndPartyBookingByRiderIdTimed noStepTimer
+
+findLatestSelfAndPartyBookingByRiderIdTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Id Person -> m (Maybe Booking)
+findLatestSelfAndPartyBookingByRiderIdTimed timer (Id riderId) =
   do
     let options =
           [ Se.And
@@ -297,13 +315,13 @@ findLatestSelfAndPartyBookingByRiderId (Id riderId) =
         sortBy' = Se.Desc BeamB.createdAt
         limit' = Just 1
     res <-
-      findAllWithOptionsKV options sortBy' limit' Nothing
+      timer "ownBooking" (findAllWithOptionsKV options sortBy' limit' Nothing)
         <&> listToMaybe
     if isNothing res
       then do
-        bookingParty <- QBPL.findOneActivePartyByRiderId (Id riderId)
+        bookingParty <- timer "bookingParty" $ QBPL.findOneActivePartyByRiderId (Id riderId)
         case bookingParty of
-          Just bp -> findById bp.bookingId
+          Just bp -> timer "partyBooking" $ findById bp.bookingId
           Nothing -> return Nothing
       else return res
 
@@ -341,6 +359,19 @@ findCountByRideIdStatusAndVehicleServiceTierType (Id personId) status vehicleSer
         [Se.Is BeamB.riderId $ Se.Eq personId, Se.Is BeamB.status $ Se.Eq status, Se.Is BeamB.vehicleVariant $ Se.In vehicleServiceTierType]
     ]
     <&> length
+
+-- | A rider's seats on corporate shuttle runs (SharedLogic.CorporateShuttle.Trips) that board in the window, whatever
+-- their status: by rider (the KV secondary key and the database index), the category and the window all in the query.
+findAllSharedRouteByRiderIdInWindow :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> UTCTime -> UTCTime -> m [Booking]
+findAllSharedRouteByRiderIdInWindow (Id riderId) from to =
+  findAllWithKV
+    [ Se.And
+        [ Se.Is BeamB.riderId $ Se.Eq riderId,
+          Se.Is BeamB.tripCategory $ Se.Eq (Just (SharedRoute OnDemandStaticOffer)),
+          Se.Is BeamB.startTime $ Se.GreaterThanOrEq from,
+          Se.Is BeamB.startTime $ Se.LessThan to
+        ]
+    ]
 
 findByRiderIdAndStatus :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> [BookingStatus] -> m [Booking]
 findByRiderIdAndStatus (Id personId) statusList = findAllWithKV [Se.And [Se.Is BeamB.riderId $ Se.Eq personId, Se.Is BeamB.status $ Se.In statusList]]
@@ -468,12 +499,6 @@ updateRentalStops bookingId mbNextStopLocationId = do
       Se.Set BeamB.updatedAt now
     ]
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
-
-findAllByPersonIdLimitOffset :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Maybe Integer -> Maybe Integer -> m [Booking]
-findAllByPersonIdLimitOffset (Id personId) mlimit moffset = do
-  let limit' = fmap fromIntegral $ mlimit <|> Just 100
-      offset' = fmap fromIntegral $ moffset <|> Just 0
-  findAllWithOptionsKV [Se.Is BeamB.riderId $ Se.Eq personId] (Se.Desc BeamB.createdAt) limit' offset'
 
 findStuckBookings :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Merchant -> DMOC.MerchantOperatingCity -> [Id Booking] -> UTCTime -> m [Booking]
 findStuckBookings merchant moCity bookingIds now =
@@ -694,6 +719,23 @@ updateServiceTierOnChange bookingId newServiceTier mbNewFare mbNewQuoteId mbServ
       seatSets = maybe [] (\s -> [Se.Set BeamB.vehicleServiceTierSeatingCapacity (Just s)]) mbSeatingCapacity
       luggageSets = maybe [] (\l -> [Se.Set BeamB.vehicleServiceTierLuggageCapacity (Just l)]) mbLuggageCapacity
   updateOneWithKV (baseSets <> fareSets <> quoteSets <> nameSets <> descSets <> acSets <> acThresholdSets <> seatSets <> luggageSets) [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
+-- | An AC upgrade the driver accepted: the new fare, and the booking is AC from now on.
+updateAcUpgradeFare ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id DRB.Booking ->
+  HighPrecMoney ->
+  Bool ->
+  m ()
+updateAcUpgradeFare bookingId newFare isAc = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.estimatedFare newFare,
+      Se.Set BeamB.estimatedTotalFare newFare,
+      Se.Set BeamB.isAirConditioned (Just isAc),
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
 updateEstimatedFare ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>

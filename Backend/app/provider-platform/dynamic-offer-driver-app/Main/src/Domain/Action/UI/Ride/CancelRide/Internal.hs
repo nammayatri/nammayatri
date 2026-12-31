@@ -108,7 +108,7 @@ import SharedLogic.Finance.Wallet
 import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.GoogleTranslate (TranslateFlow)
 import qualified SharedLogic.MetricsLabels as SML
-import SharedLogic.Ride (releaseLien, updateOnRideStatusWithAdvancedRideCheck)
+import SharedLogic.Ride (cancelRideTransactionKey, releaseLien, updateOnRideStatusWithAdvancedRideCheck)
 import SharedLogic.RuleBasedTierUpgrade
 import qualified SharedLogic.ScheduledBooking.OverlapCheck as SBOC
 import qualified SharedLogic.SearchTryLocker as CS
@@ -205,7 +205,7 @@ cancelRideImpl ::
   Bool ->
   m ()
 cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellationRateBasedBlocking allowSnapshotVehicleFallback = do
-  isLocked <- Redis.tryLockRedis (buildCancelRideTransactionKey rideId) 15
+  isLocked <- Redis.tryLockRedis (cancelRideTransactionKey rideId) 15
   if isLocked
     then do
       finally
@@ -272,11 +272,10 @@ cancelRideImpl rideId rideEndedBy bookingCReason isForceReallocation doCancellat
         )
         ( do
             logDebug $ "CancelRideTransaction:RID:-" <> rideId.getId <> " Unlocked"
-            Redis.unlockRedis (buildCancelRideTransactionKey rideId)
+            Redis.unlockRedis (cancelRideTransactionKey rideId)
         )
     else throwError (InternalError "Ride is already cancelled")
   where
-    buildCancelRideTransactionKey rideId' = "CancelRideTransaction:RID:-" <> rideId'.getId
     isValidRide ride = ride.status `elem` [DRide.NEW, DRide.UPCOMING]
 
 -- | Rider reschedule, BPP side. The search for the new time carries the booking it replaces

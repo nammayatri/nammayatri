@@ -631,3 +631,9 @@ ALTER TABLE atlas_app.booking ADD COLUMN number_of_cabin_bags integer ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.booking ADD COLUMN issued_by_logo_url text ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.booking ADD COLUMN slot_time timestamp with time zone ;
+ALTER TABLE atlas_app.booking ADD COLUMN route_code text ;

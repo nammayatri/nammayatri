@@ -518,8 +518,7 @@ data ScheduledRideNotificationsToDriverJobData = ScheduledRideNotificationsToDri
     notificationKey :: Text,
     onlyIfOffline :: Bool,
     bookingId :: Id DB.Booking,
-    driverId :: Id DP.Person,
-    repeatInterval :: Maybe Seconds
+    driverId :: Id DP.Person
   }
   deriving (Generic, Show, Eq, FromJSON, ToJSON)
 

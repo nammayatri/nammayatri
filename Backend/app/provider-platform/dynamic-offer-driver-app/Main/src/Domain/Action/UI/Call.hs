@@ -160,12 +160,6 @@ data AddOzonetelCampaignDataReq = AddOzonetelCampaignDataReq
 
 type CallCallbackReq = ExotelCallCallbackReq CallAttachments
 
-data CallAttachments = CallAttachments
-  { callStatusId :: Id SCS.CallStatus,
-    entityId :: Text
-  }
-  deriving (Generic, Eq, Show, FromJSON, ToJSON, ToSchema)
-
 data CallStatusAPIEntity = CallStatusAPIEntity
   { callStatusId :: Id CallStatus.CallStatus,
     entityId :: Maybe Text,

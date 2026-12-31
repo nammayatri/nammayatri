@@ -16,7 +16,7 @@ module Storage.Queries.DriverInformation.Internal where
 import qualified Domain.Types.DriverInformation as DriverInfo
 import qualified Domain.Types.Person as DP
 import Domain.Types.VehicleCategory as DV
-import Kernel.Beam.Functions (findAllWithKV, findAllWithKVInBatch, updateOneWithKV)
+import Kernel.Beam.Functions (findAllWithKVInBatch, updateOneWithKV)
 import Kernel.Prelude
 import Kernel.Types.Id
 import Kernel.Utils.Common
@@ -35,8 +35,10 @@ getDriverInfos ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   [Text] ->
   m [DriverInfo.DriverInformation]
-getDriverInfos personKeys = do
-  findAllWithKV [Se.Is BeamDI.driverId $ Se.In personKeys]
+getDriverInfos [] = pure []
+getDriverInfos personKeys = findAllWithKVInBatch (clauseFor personKeys) BeamDI.driverId personKeys clauseFor
+  where
+    clauseFor idTexts = [Se.Is BeamDI.driverId $ Se.In idTexts]
 
 getSpecialLocWarriorDriverInfos :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Text] -> m [DriverInfo.DriverInformation]
 getSpecialLocWarriorDriverInfos [] = pure []

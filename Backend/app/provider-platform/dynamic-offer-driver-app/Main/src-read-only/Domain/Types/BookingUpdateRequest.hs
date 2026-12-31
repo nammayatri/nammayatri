@@ -52,6 +52,7 @@ data BookingUpdateRequest = BookingUpdateRequest
 data BookingUpdateRequestChangeType
   = DESTINATION
   | STOPS
+  | AC_UPGRADE
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 data BookingUpdateRequestStatus

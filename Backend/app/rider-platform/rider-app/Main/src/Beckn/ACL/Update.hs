@@ -25,6 +25,7 @@ module Beckn.ACL.Update
     UpdateStopsBuildStop (..),
     ChangeServiceTierBuildReqDetails (..),
     AddBaggageBuildReqDetails (..),
+    AcUpgradeBuildReqDetails (..),
     UpdateStatus (..),
   )
 where
@@ -68,6 +69,7 @@ data UpdateBuildReqDetails
   | UUpdateStopsBuildReqDetails UpdateStopsBuildReqDetails
   | UChangeServiceTierBuildReqDetails ChangeServiceTierBuildReqDetails
   | UAddBaggageBuildReqDetails AddBaggageBuildReqDetails
+  | UAcUpgradeBuildReqDetails AcUpgradeBuildReqDetails
 
 data PaymentCompletedBuildReqDetails = PaymentCompletedBuildReqDetails
   { bppRideId :: Id DRide.BPPRide,
@@ -111,6 +113,13 @@ data ChangeServiceTierBuildReqDetails = ChangeServiceTierBuildReqDetails
 
 newtype AddBaggageBuildReqDetails = AddBaggageBuildReqDetails
   { numberOfLuggages :: Int
+  }
+
+-- | A rider's AC upgrade on an assigned ride: SOFT_UPDATE asks for the fee and fare, CONFIRM_UPDATE sends the
+-- request to the driver. The message id is the rider's booking update request id at both steps.
+data AcUpgradeBuildReqDetails = AcUpgradeBuildReqDetails
+  { bppRideId :: Id DRide.BPPRide,
+    status :: UpdateStatus
   }
 
 buildUpdateReq ::
@@ -482,6 +491,50 @@ mkUpdateMessage req (UAddBaggageBuildReqDetails details) = do
                                   Spec.Descriptor
                                     { descriptorLongDesc = Nothing,
                                       descriptorCode = Just $ show Enums.ADD_BAGGAGE,
+                                      descriptorName = Nothing,
+                                      descriptorShortDesc = Nothing
+                                    }
+                            },
+                      fulfillmentTags = Nothing,
+                      fulfillmentType = Nothing,
+                      fulfillmentVehicle = Nothing
+                    }
+                ]
+          },
+      updateReqMessageUpdateTarget = "order.fullfillments"
+    }
+mkUpdateMessage req (UAcUpgradeBuildReqDetails details) = do
+  Spec.UpdateReqMessage
+    { updateReqMessageOrder =
+        Spec.Order
+          { orderDocuments = Nothing,
+            orderBilling = Nothing,
+            orderCancellation = Nothing,
+            orderCancellationTerms = Nothing,
+            orderId = Just $ req.bppBookingId.getId,
+            orderProvider = Nothing,
+            orderQuote = Nothing,
+            orderCreatedAt = Nothing,
+            orderUpdatedAt = Nothing,
+            orderStatus = Just $ show details.status,
+            orderPayments = Nothing,
+            orderTags = Nothing,
+            orderItems = Nothing,
+            orderFulfillments =
+              Just
+                [ Spec.Fulfillment
+                    { fulfillmentId = Just details.bppRideId.getId,
+                      fulfillmentStops = Nothing,
+                      fulfillmentAgent = Nothing,
+                      fulfillmentCustomer = Nothing,
+                      fulfillmentState =
+                        Just $
+                          Spec.FulfillmentState
+                            { fulfillmentStateDescriptor =
+                                Just $
+                                  Spec.Descriptor
+                                    { descriptorLongDesc = Nothing,
+                                      descriptorCode = Just $ show Enums.AC_UPGRADE,
                                       descriptorName = Nothing,
                                       descriptorShortDesc = Nothing
                                     }

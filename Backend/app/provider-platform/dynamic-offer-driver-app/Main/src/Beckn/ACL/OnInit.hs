@@ -65,7 +65,7 @@ tfFulfillments res =
     [ emptyFulfillment
         { Spec.fulfillmentCustomer = tfCustomer res,
           Spec.fulfillmentId = Just res.booking.quoteId,
-          Spec.fulfillmentStops = Utils.mkStops' res.booking.fromLocation res.booking.toLocation res.booking.stops Nothing Nothing (Just res.booking.startTime) (Utils.mkScheduledPickupDuration res.booking.isScheduled),
+          Spec.fulfillmentStops = Utils.mkStops' res.booking.fromLocation res.booking.toLocation res.booking.stops Nothing Nothing (Just res.booking.startTime) (Utils.mkScheduledPickupDuration res.scheduleRideBufferTime res.booking.isScheduled),
           Spec.fulfillmentType = Just $ UtilsV2.tripCategoryToFulfillmentType res.booking.tripCategory,
           Spec.fulfillmentVehicle = tfVehicle res
         }

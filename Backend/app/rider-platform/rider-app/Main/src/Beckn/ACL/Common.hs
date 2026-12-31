@@ -141,6 +141,10 @@ parseBookingDetails order msgId = do
       isTierUpgrade = fromMaybe False (readMaybe . T.unpack =<< Utils.getTag Tag.IS_TIER_UPGRADE fulfillmentTagGroups)
       assignedServiceTierName = Utils.getTag Tag.ASSIGNED_SERVICE_TIER_NAME fulfillmentTagGroups
       betterDriverAbortRadiusMeters = Meters <$> (readMaybe . T.unpack =<< Utils.getTag Tag.BETTER_DRIVER_ABORT_RADIUS_METERS fulfillmentTagGroups)
+      offeredAcUpgradeCharge =
+        if Utils.getTag Tag.AC_UPGRADE_AVAILABLE fulfillmentTagGroups == Just (show True)
+          then readMaybe . T.unpack =<< Utils.getTag Tag.AC_UPGRADE_CHARGE fulfillmentTagGroups
+          else Nothing
       driverCallIdentity = Utils.getTag Tag.DRIVER_CALL_IDENTITY tagGroups
   pure $
     Common.BookingDetails
@@ -170,6 +174,10 @@ parseRideAssignedEvent order msgId txnId bppUri = do
       isAlreadyFav = isJust $ Utils.getTag Tag.IS_ALREADY_FAVOURITE tagGroups
       isSafetyPlus = isJust $ Utils.getTag Tag.IS_SAFETY_PLUS tagGroups
       isScheduledRideActivated = isJust $ Utils.getTag Tag.IS_SCHEDULED_RIDE_ACTIVATED tagGroups
+      -- the tag, because a BPP sticking to ONDC codes reports an upcoming ride as RIDE_ASSIGNED
+      isUpcoming =
+        isJust (Utils.getTag Tag.IS_SCHEDULED_RIDE_UPCOMING tagGroups)
+          || (order.orderFulfillments >>= listToMaybe >>= (.fulfillmentState) >>= (.fulfillmentStateDescriptor) >>= (.descriptorCode)) == Just "SCHEDULED_RIDE_ASSIGNED"
       favCount :: Maybe Int = readMaybe . T.unpack =<< Utils.getTag Tag.FAVOURITE_COUNT tagGroups
       orderTagGroups = order.orderTags
       bppInvoiceProviderFields =

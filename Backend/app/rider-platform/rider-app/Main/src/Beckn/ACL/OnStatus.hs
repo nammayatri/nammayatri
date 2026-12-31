@@ -58,6 +58,10 @@ buildOnStatusReqV2 req txnId = do
         "RIDE_BOOKING_REALLOCATION" -> parseRideBookingReallocationOrder order messageId txnId
         "ACTIVE" -> do
           case eventType of
+            -- a scheduled ride the BPP still holds upcoming
+            "SCHEDULED_RIDE_ASSIGNED" -> do
+              assignedReq <- Common.parseRideAssignedEvent order messageId txnId bppUri
+              return $ DOnStatus.RideAssignedDetails assignedReq
             "RIDE_ASSIGNED" -> do
               assignedReq <- Common.parseRideAssignedEvent order messageId txnId bppUri
               return $ DOnStatus.RideAssignedDetails assignedReq

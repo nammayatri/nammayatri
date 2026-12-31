@@ -48,7 +48,8 @@ data DOnSelectReq = DOnSelectReq
     searchRequest :: SearchRequest,
     driverQuote :: DQuote.DriverQuote,
     taggings :: Tags.Taggings,
-    now :: UTCTime
+    now :: UTCTime,
+    scheduleRideBufferTime :: NominalDiffTime
   }
 
 data TransporterInfo = TransporterInfo
@@ -86,7 +87,7 @@ mkFulfillmentV2 :: DOnSelectReq -> DQuote.DriverQuote -> Bool -> Spec.Fulfillmen
 mkFulfillmentV2 dReq quote isValueAddNP = do
   emptyFulfillment
     { Spec.fulfillmentId = Just quote.id.getId,
-      Spec.fulfillmentStops = Utils.mkStops' dReq.searchRequest.fromLocation dReq.searchRequest.toLocation dReq.searchRequest.stops Nothing Nothing (Just dReq.searchRequest.startTime) (Utils.mkScheduledPickupDuration dReq.searchRequest.isScheduled),
+      Spec.fulfillmentStops = Utils.mkStops' dReq.searchRequest.fromLocation dReq.searchRequest.toLocation dReq.searchRequest.stops Nothing Nothing (Just dReq.searchRequest.startTime) (Utils.mkScheduledPickupDuration dReq.scheduleRideBufferTime dReq.searchRequest.isScheduled),
       Spec.fulfillmentVehicle = Just $ mkVehicleV2 quote,
       Spec.fulfillmentType = Just $ UtilsV2.tripCategoryToFulfillmentType quote.tripCategory,
       Spec.fulfillmentAgent = Just $ mkAgentV2 quote isValueAddNP

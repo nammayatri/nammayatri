@@ -1,5 +1,6 @@
 imports:
   Text: Data.Text
+  TranslatedText: Domain.Types.TranslationKey
   Maybe: Data.Maybe
   PassCategory: Domain.Types.PassCategory
   PassType: Domain.Types.PassType
@@ -140,6 +141,8 @@ types:
     rules: Maybe [PassRuleAPIEntity]
     termsUrl: "Maybe !Text"
     maxSwitchCount: Maybe Int
+    topUpRecommendations: "Maybe [HighPrecMoney]"
+    bonusPercentage: Maybe HighPrecMoney
     derive: "Show"
 
   PassInfoAPIEntity:
@@ -171,6 +174,7 @@ types:
     tripCount: Maybe Int
     validityDays: Maybe Int
     roundTrip: Maybe Bool
+    topUpAmount: Maybe HighPrecMoney
 
   PassSwitchDeviceIdReq:
     deviceId: Maybe Text
@@ -202,6 +206,7 @@ types:
     overlappingPasses: [PurchasedPassTransactionAPIEntity]
     isPreferredSourceAndDestinationSet: Bool
     routePass: Maybe RoutePassAPIEntity
+    onePass: Maybe OnePassAPIEntity
     derive: "Show"
 
   PassDetailsAPIEntity:
@@ -269,6 +274,15 @@ types:
     imeiNumber: Text
     derive: "Show"
 
+
+  # What the purse holds, plus its per-booking limits.
+  OnePassAPIEntity:
+    availablePoints: HighPrecMoney
+    grantedPoints: HighPrecMoney
+    maxFarePerTicket: Maybe HighPrecMoney
+    maxTicketsPerBooking: Maybe Int
+    applicableVehicleTypes: "[VehicleCategory]"
+    derive: "Show"
 
 apis:
   - GET:

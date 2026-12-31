@@ -385,7 +385,7 @@ handleRideEndNotifications ev = withRideAndBooking ev $ \ride booking -> do
       DRN.END_TIME
       booking.configInExperimentVersions
   forM_ rideRelatedNotificationConfigList $
-    SN.pushReminderUpdatesInScheduler booking ride now (cast ride.driverId)
+    SN.queueReminderUpdate booking ride now (cast ride.driverId)
 
 ------------------------------------------------------------
 -- P1b-8 : Leaderboard

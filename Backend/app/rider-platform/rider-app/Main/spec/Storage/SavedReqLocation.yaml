@@ -68,6 +68,7 @@ SavedReqLocation:
     notifyOnce: Maybe Bool
     notifyOnceDate: Maybe UTCTime
     liveShard: Maybe Int
+    reminderServiceTiers: "Maybe [BecknV2.FRFS.Enums.ServiceTierType]"
 
   default:
     kind: "'PLACE'"
@@ -95,6 +96,7 @@ SavedReqLocation:
     merchantId: character varying(36)
     merchantOperatingCityId: character varying(36)
     activityPushToken: text
+    reminderServiceTiers: text[]
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <SavedReqLocationKind>

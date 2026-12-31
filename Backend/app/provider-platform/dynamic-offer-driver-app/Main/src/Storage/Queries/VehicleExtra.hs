@@ -231,11 +231,15 @@ findAllByRegistrationNos registrationNos =
     then pure []
     else findAllWithKV [Se.Is BeamV.registrationNo $ Se.In registrationNos]
 
+-- | Redis first: Postgres is read only for the drivers with no vehicle in Redis. driverId is the primary key.
 findAllByDriverIds :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => [Id Person] -> m [Vehicle]
 findAllByDriverIds driverIds =
   if null driverIds
     then pure []
-    else findAllWithKV [Se.Is BeamV.driverId $ Se.In (getId <$> driverIds)]
+    else findAllWithKVInBatch (clauseFor ids) BeamV.driverId ids clauseFor
+  where
+    ids = getId <$> driverIds
+    clauseFor idTexts = [Se.Is BeamV.driverId $ Se.In idTexts]
 
 -- Wrapper for src-read-only function with LTS sync
 

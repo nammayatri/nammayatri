@@ -178,6 +178,8 @@ types:
     tripId: Maybe Text
     seatIds: Maybe [(Id Seat)]
     platformType: Maybe PlatformType
+    crisSdkResponse: Maybe CrisSdkResponse
+    vehicleType: Maybe VehicleCategory
 
   FRFSPassInstantBookResp:
     booking: Maybe FRFSTicketBookingStatusAPIRes
@@ -449,6 +451,12 @@ types:
     waypoints: Maybe [LatLong]
     timeBounds: Maybe TimeBound
     integratedBppConfigId: Id IntegratedBPPConfig
+    availableServiceTiers: Maybe [FRFSServiceTierAPI]
+    derive: "Show"
+
+  FRFSServiceTierAPI:
+    serviceTierType: ServiceTierType
+    name: "Maybe !Text"
     derive: "Show"
 
   FRFSRouteLegAPI:

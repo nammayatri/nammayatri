@@ -191,6 +191,7 @@ createNudgeBookingAndRideInDB merchant driver vehicle merchantOpCityId driverLoc
             rideEditCharge = Nothing,
             fareRoundOff = Nothing,
             minimumFareAddition = Nothing,
+            acUpgradeCharge = Nothing,
             rideTaxCgst = Nothing,
             rideTaxSgst = Nothing,
             rideTaxIgst = Nothing,
@@ -369,6 +370,7 @@ createNudgeBookingAndRideInDB merchant driver vehicle merchantOpCityId driverLoc
             tripId = Nothing,
             fixedPriceIncludedCharges = Nothing,
             fixedPriceRedemptionMethod = Nothing,
+            selectedOfferId = Nothing,
             isSpotRide = Nothing,
             paymentStatus = Nothing
           }

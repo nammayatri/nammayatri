@@ -177,7 +177,7 @@ settleDue charge booking = do
 --   negative (the fee is dues: the BPP told Due until a top-up clears it).
 afterSettled :: (CancellationFlow m r c) => DP.Person -> DRB.Booking -> DRide.Ride -> m ()
 afterSettled rider booking ride = do
-  owed <- Wallet.dues booking.merchantOperatingCityId booking.riderId
+  owed <- Wallet.dues booking.merchantId booking.merchantOperatingCityId booking.riderId
   if owed <= 0
     then do
       paidInvoiceTypes <- RidePaymentFinance.markRideInvoicePaid ride.id.getId

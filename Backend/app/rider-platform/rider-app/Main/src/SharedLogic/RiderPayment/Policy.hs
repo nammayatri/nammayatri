@@ -30,6 +30,7 @@ module SharedLogic.RiderPayment.Policy
     resolveForCity,
     defaultPolicy,
     applyRow,
+    withFundingMode,
     riderChargePolicyErrors,
     bookingPaysOnline,
     instrumentDecidesFunding,
@@ -235,6 +236,14 @@ applyRow base row =
       autoRefundUnspentTopUp = row.autoRefundUnspentTopUp,
       refundsEnabled = row.refundsEnabled
     }
+
+-- | The policy for the way this fare is really paid. A cash fare has nothing to capture later, so it
+--   settles at ride end whatever the row's settle delay says: the cashback payout job reads only
+--   settled entries and does not come back for one that settles after it ran.
+withFundingMode :: RC.FundingMode -> ChargePolicy -> ChargePolicy
+withFundingMode fundingMode policy = case fundingMode of
+  RC.Cash -> policy {fundingMode, settleDelay = 0}
+  RC.ViaWallet -> policy {fundingMode}
 
 -- | Every rule a policy row has to satisfy. Pure, so the dashboard can run it on the staged row and
 --   unit tests can pin it.

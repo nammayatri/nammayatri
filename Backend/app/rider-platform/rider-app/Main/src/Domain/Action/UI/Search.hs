@@ -909,6 +909,7 @@ buildSearchRequest searchRequestId mbClientId person pickup merchantOperatingCit
         isSilentReallocationEnabled = mbIsSilentReallocationEnabled,
         silentReallocationWindowSeconds = mbSilentReallocationWindowSeconds,
         rescheduledFromBookingId = Nothing, -- set by 'search' for a reschedule search
+        isScheduled = Nothing, -- what the provider says of the search, set by its on_search (Domain.Action.Beckn.OnSearch)
         ..
       }
   where

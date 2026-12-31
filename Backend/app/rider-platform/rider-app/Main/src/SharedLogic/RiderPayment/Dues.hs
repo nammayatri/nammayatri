@@ -61,7 +61,7 @@ import qualified Tools.Fields as Fields
 --   make it up and the rides they came from.
 duesView :: (FinanceBeamFlow.BeamFlow m r) => DP.Person -> m APIRidePayment.GetDueAmountResp
 duesView person = do
-  breakdown <- Wallet.duesBreakdown person.merchantOperatingCityId person.id
+  breakdown <- Wallet.duesBreakdown person.merchantId person.merchantOperatingCityId person.id
   let byRef refType = sum [amt | (r, amt) <- breakdown.byReferenceType, r == refType]
       perRide rideId =
         APIRidePayment.DueAmountRide
@@ -86,12 +86,12 @@ duesView person = do
 clearDues :: DP.Person -> Maybe Payment.PaymentMethodId -> Bool -> Flow APIRidePayment.ClearDuesResp
 clearDues person mbPaymentMethodId isMockPayment =
   -- the wallet account lock: the credit below and any hold on the wallet are serialised by the kernel
-  Wallet.withRiderWalletLock person.id $ do
-    owed <- Wallet.dues person.merchantOperatingCityId person.id
+  Wallet.withRiderWalletLock person.merchantId person.id $ do
+    owed <- Wallet.dues person.merchantId person.merchantOperatingCityId person.id
     when (owed <= 0) $ throwError $ InvalidRequest "No pending dues to clear"
     -- the rides whose fees make up the dues, read before the credit wipes the negative balance:
     -- every one of them is cleared below, not only the most recent ride
-    dueRideIds <- map Id . (.referenceIds) <$> Wallet.duesBreakdown person.merchantOperatingCityId person.id
+    dueRideIds <- map Id . (.referenceIds) <$> Wallet.duesBreakdown person.merchantId person.merchantOperatingCityId person.id
     mbLatest <- QRide.findMostRecentRideForRider person.id
     (ride, booking) <- mbLatest & fromMaybeM (InvalidRequest "No ride found for the dues")
     mbMerchant <- CQM.findById booking.merchantId
@@ -124,7 +124,7 @@ clearDues person mbPaymentMethodId isMockPayment =
             pure $ failure (userMessage (show err))
           Right Nothing -> pure $ failure "Payment order expired, please try again."
           Right (Just resp) -> do
-            captured <- withTryCatch "clearDues:capture" $ TopUp.captureIntoWallet (Wallet.withRiderWalletLock person.id) booking person resp ride.id
+            captured <- withTryCatch "clearDues:capture" $ TopUp.captureIntoWallet (Wallet.withRiderWalletLock person.merchantId person.id) booking person resp ride.id
             case captured of
               Right True -> do
                 afterWalletCredited person dueRideIds
@@ -174,7 +174,7 @@ isDuesOrderRef = T.isPrefixOf "dues:"
 --   its fare was left unpaid, is paid now; a cancellation fee that went due is told settled to the BPP.
 afterWalletCredited :: (RideFare.FareFlow m r c) => DP.Person -> [Id DRide.Ride] -> m ()
 afterWalletCredited person dueRideIds = do
-  owed <- Wallet.dues person.merchantOperatingCityId person.id
+  owed <- Wallet.dues person.merchantId person.merchantOperatingCityId person.id
   when (owed <= 0) $ do
     mbLatest <- QRide.findMostRecentRideForRider person.id
     whenJust mbLatest $ \(latest, _booking) -> do
@@ -209,7 +209,7 @@ guardNewRide person = do
         unless paid blockOnDues
   where
     blockOnDues =
-      Wallet.duesBlock person.merchantOperatingCityId person.id >>= \case
+      Wallet.duesBlock person.merchantId person.merchantOperatingCityId person.id >>= \case
         Just owed -> do
           logError $ "blocking new ride: rider " <> person.id.getId <> " owes " <> show owed
           throwError $ InvalidRequest "You have pending dues from a previous ride. Please clear your dues before booking a new ride."
@@ -221,6 +221,6 @@ onWalletTopUpCharged order = do
   let riderId = cast @DPayment.Person @DP.Person order.personId
   person <- QPerson.findById riderId >>= fromMaybeM (PersonNotFound riderId.getId)
   mocId <- maybe (pure person.merchantOperatingCityId) (pure . cast) order.merchantOperatingCityId
-  dueRideIds <- map Id . (.referenceIds) <$> Wallet.duesBreakdown mocId person.id
-  Wallet.withRiderWalletLock person.id $ TopUp.creditCharged person.id (cast order.merchantId) mocId order
+  dueRideIds <- map Id . (.referenceIds) <$> Wallet.duesBreakdown person.merchantId mocId person.id
+  Wallet.withRiderWalletLock person.merchantId person.id $ TopUp.creditCharged person.id (cast order.merchantId) mocId order
   afterWalletCredited person dueRideIds

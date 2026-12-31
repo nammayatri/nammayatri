@@ -295,6 +295,25 @@ updateSpecialZoneOtpCode bookingId specialZoneOtpCode = do
     [Se.Set BeamB.specialZoneOtpCode $ Just specialZoneOtpCode, Se.Set BeamB.updatedAt now]
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
+-- | An accepted AC upgrade (or one dropped on reallocation): the AC flag, the fare parameters carrying the fee
+-- and the fare.
+updateAcUpgradeFare ::
+  (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
+  Id Booking ->
+  Maybe Bool ->
+  Id DFP.FareParameters ->
+  HighPrecMoney ->
+  m ()
+updateAcUpgradeFare bookingId isAirConditioned fareParamsId newEstimatedFare = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamB.isAirConditioned isAirConditioned,
+      Se.Set BeamB.fareParametersId (getId fareParamsId),
+      Se.Set BeamB.estimatedFare newEstimatedFare,
+      Se.Set BeamB.updatedAt now
+    ]
+    [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
 updateNumberOfLuggagesAndFare ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Id Booking ->
@@ -355,9 +374,14 @@ cancelBookings bookingIds now =
 findFareForCancelledBookings :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Booking] -> m HighPrecMoney
 findFareForCancelledBookings bookingIds = findAllWithKV [Se.And [Se.Is BeamB.status $ Se.Eq CANCELLED, Se.Is BeamB.id $ Se.In $ getId <$> bookingIds]] <&> sum . map Domain.Types.Booking.estimatedFare
 
+-- | Redis first: Postgres is read only for the bookings with no row in Redis. id is the primary key.
 findAllByIds :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => [Id Booking] -> m [Booking]
 findAllByIds [] = pure []
-findAllByIds bookingIds = findAllWithKV [Se.Is BeamB.id $ Se.In $ getId <$> bookingIds]
+findAllByIds bookingIds =
+  findAllWithKVInBatch (clauseFor ids) BeamB.id ids clauseFor
+  where
+    ids = getId <$> bookingIds
+    clauseFor idTexts = [Se.Is BeamB.id $ Se.In idTexts]
 
 -- RSF E4: bookings among these ids that this BAP made and paid online (a cash ride is collected by the
 -- driver, so the BAP never settles it). Both instrument conditions are spelled out so Postgres and KV agree.
@@ -478,14 +502,13 @@ updateCustomerLanguage bookingId lang = do
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
 findBookingsFromDB :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [Id Booking] -> m [Booking]
-findBookingsFromDB bookingIds = findAllWithKV [Se.Is BeamB.id $ Se.In (getId <$> bookingIds)]
+findBookingsFromDB = findAllByIds
 
 findByIds ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
   [Id Booking] ->
   m [Booking]
-findByIds bookingIds = do
-  findAllWithKV [Se.Is BeamB.id $ Se.In $ getId <$> bookingIds]
+findByIds = findAllByIds
 
 updateExotelCallDeclinedTime :: (MonadFlow m, EsqDBFlow m r) => Id Booking -> m ()
 updateExotelCallDeclinedTime bookingId = do

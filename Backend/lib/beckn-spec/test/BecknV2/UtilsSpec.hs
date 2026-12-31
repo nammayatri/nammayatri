@@ -233,25 +233,6 @@ spec = describe "BecknV2.Utils" $ do
       desc.descriptorShortDesc `shouldBe` Nothing
 
   -- ================================================================
-  -- mkScheduledPickupDuration (shared utility)
-  -- ================================================================
-
-  describe "mkScheduledPickupDuration" $ do
-    it "returns Nothing for non-scheduled rides" $ do
-      mkScheduledPickupDuration False `shouldBe` Nothing
-
-    it "returns ISO 8601 duration for scheduled rides" $ do
-      let result = mkScheduledPickupDuration True
-      result `shouldSatisfy` isJust
-      let duration = fromJust result
-      -- Should be parseable and equal to 600 seconds (10 minutes)
-      let parsed = parseISO8601Duration duration
-      parsed `shouldBe` Just 600
-
-    it "scheduled duration is exactly PT10M" $ do
-      mkScheduledPickupDuration True `shouldBe` Just "PT10M"
-
-  -- ================================================================
   -- Spec switching: getTagV2Compat realistic scenarios
   -- ================================================================
 

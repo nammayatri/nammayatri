@@ -67,6 +67,7 @@ import "rider-app" SharedLogic.Scheduler.Jobs.FinaliseShuttleSessions
 import "rider-app" SharedLogic.Scheduler.Jobs.MetroBusinessHour
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularInstance
 import "rider-app" SharedLogic.Scheduler.Jobs.NyRegularMaster
+import "rider-app" SharedLogic.Scheduler.Jobs.OnePassSweep
 import "rider-app" SharedLogic.Scheduler.Jobs.PartnerInvoiceDataExport
 import "rider-app" SharedLogic.Scheduler.Jobs.PassExpiryReminderMaster
 import "rider-app" SharedLogic.Scheduler.Jobs.PaymentOrderStatusCheck
@@ -78,7 +79,6 @@ import "rider-app" SharedLogic.Scheduler.Jobs.RiderChargeDeadline
 import "rider-app" SharedLogic.Scheduler.Jobs.SafetyCSAlert
 import "rider-app" SharedLogic.Scheduler.Jobs.SafetyIVR
 import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
-import "rider-app" SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
 import "rider-app" SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendPickupEtaNotification
 import "rider-app" SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
@@ -151,7 +151,6 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env checkExotelCallStatusAndNotifyBPP
           & putJobHandlerInListWrapper flowRt env sendSafetyCSAlert
           & putJobHandlerInListWrapper flowRt env sendCustomerRefund
-          & putJobHandlerInListWrapper flowRt env sendScheduledRidePopupToRider
           & putJobHandlerInListWrapper flowRt env executeCashRideCashbackPayoutJob
           & putJobHandlerInListWrapper flowRt env postRideSafetyNotification
           & putJobHandlerInListWrapper flowRt env runDailyJob
@@ -180,6 +179,7 @@ schedulerHandle flowRt env appEnv =
           & putJobHandlerInListWrapper flowRt env frfsSeatHoldReaper
           & putJobHandlerInListWrapper flowRt env partnerInvoiceDataExportJob
           & putJobHandlerInListWrapper flowRt env dailyPassStatusUpdate
+          & putJobHandlerInListWrapper flowRt env onePassSweep
           & putJobHandlerInListWrapper flowRt env runSettlementReportIngestionJob
           & putJobHandlerInListWrapper flowRt env reconcileRewardInflight
           & putJobHandlerInListWrapper flowRt env riderChargeDeadlineJob

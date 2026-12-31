@@ -567,3 +567,9 @@ ALTER TABLE atlas_app.search_request ADD COLUMN silent_reallocation_window_secon
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.search_request ADD COLUMN rescheduled_from_booking_id text ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.search_request ADD COLUMN is_scheduled boolean ;

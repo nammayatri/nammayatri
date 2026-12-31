@@ -84,7 +84,6 @@ Merchant:
     numOfAllowedEditPickupLocationAttemptsThreshold: Int
     numOfAllowedEditLocationAttemptsThreshold : Int
     publicMediaFileUrlPattern: Text
-    scheduleRideBufferTime: NominalDiffTime
     fakeOtpMobileNumbers: "[Text]"
     fakeOtpEmails: "[Text]"
     kaptureDisposition: Text # deprecated
@@ -124,7 +123,6 @@ Merchant:
     gatewayUrl: Text
     registryUrl: Text
     driverOfferBaseUrl: Text
-    scheduleRideBufferTime: Seconds
     driverOnTheWayNotifyExpiry: Maybe Seconds
     arrivingPickupThreshold: HighPrecDistance
     gatewayAndRegistryPriorityList: Maybe [GatewayAndRegistryService]
@@ -140,7 +138,6 @@ Merchant:
     gatewayUrl: Kernel.Prelude.showBaseUrl|I
     registryUrl: Kernel.Prelude.showBaseUrl|I
     driverOfferBaseUrl: Kernel.Prelude.showBaseUrl|I
-    scheduleRideBufferTime: Kernel.Utils.Common.nominalDiffTimeToSeconds|I
     driverOnTheWayNotifyExpiry: (Just driverOnTheWayNotifyExpiry)|E
     distanceUnit: (Just $ Kernel.Types.Distance.unit editPickupDistanceThreshold)|E
     editPickupDistanceThreshold: Kernel.Utils.Common.distanceToHighPrecMeters|I
@@ -161,7 +158,6 @@ Merchant:
     gatewayUrl: Kernel.Prelude.parseBaseUrl|IM
     registryUrl: Kernel.Prelude.parseBaseUrl|IM
     driverOfferBaseUrl: Kernel.Prelude.parseBaseUrl|IM
-    scheduleRideBufferTime: Kernel.Utils.Common.secondsToNominalDiffTime|I
     arrivedPickupThreshold: maybe (Kernel.Types.Common.Distance 50 Kernel.Types.Common.Meter) (Kernel.Utils.Common.mkDistanceWithDefaultMeters distanceUnit arrivedPickupThresholdValue) arrivedPickupThreshold|E
     arrivingPickupThreshold: Kernel.Types.Common.Distance arrivingPickupThreshold (fromMaybe Kernel.Types.Common.Meter distanceUnit)|E
     editPickupDistanceThreshold: Kernel.Utils.Common.mkDistanceWithDefault distanceUnit editPickupDistanceThresholdValue editPickupDistanceThreshold|E
@@ -203,7 +199,6 @@ Merchant:
     driverOfferMerchantId: varchar(255)
     geoHashPrecisionValue: INT
     cipherText: text
-    scheduleRideBufferTime: integer
     trackingShortUrlPattern: text
     bapUniqueKeyId: text
     bapId: text
@@ -224,7 +219,6 @@ Merchant:
     arrivedPickupThreshold: "50"
     arrivingPickupThreshold: "100"
     driverOnTheWayNotifyExpiry: "3600"
-    scheduleRideBufferTime: "1800"
     numOfAllowedEditPickupLocationAttemptsThreshold: "2"
     numOfAllowedEditLocationAttemptsThreshold : "3"
     driverDistanceThresholdFromPickup: "100"

@@ -224,7 +224,7 @@ settleRiderPayoutViaKernel refType refId refs merchantId merchantOpCityId curren
     QTransfer.findByReference refType refId >>= \case
       Just t -> pure (Just t)
       Nothing ->
-        Wallet.findWalletAccount (Id riderId) >>= \case
+        Wallet.findWalletAccount (Id merchantId) (Id riderId) >>= \case
           Nothing -> do
             logError $ "payout settle " <> refId <> ": no wallet account for rider " <> riderId <> "; nothing ledgered to settle"
             pure Nothing

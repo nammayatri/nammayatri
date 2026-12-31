@@ -13,10 +13,12 @@
 -}
 module Tools.Call
   ( module Reexport,
+    CallAttachments (..),
     initiateCall,
   )
 where
 
+import qualified Domain.Types.CallStatus as SCS
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.MerchantServiceConfig as DMSC
@@ -61,3 +63,11 @@ runWithServiceConfig func getCfg merchantId merchantOpCityId req = do
   case merchantCallServiceConfig.serviceConfig of
     DMSC.CallServiceConfig msc -> func msc req
     _ -> throwError $ InternalError "Unknown ServiceConfig"
+
+-- | What a call made for a ride or a booking carries, and gets back in the provider's callback: the call status row,
+-- and the entity (ride, booking, driver) the call was about.
+data CallAttachments = CallAttachments
+  { callStatusId :: Id SCS.CallStatus,
+    entityId :: Text
+  }
+  deriving (Generic, Eq, Show, FromJSON, ToJSON, ToSchema)
