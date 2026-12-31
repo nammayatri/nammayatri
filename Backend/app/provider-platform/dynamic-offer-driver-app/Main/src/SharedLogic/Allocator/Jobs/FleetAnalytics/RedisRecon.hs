@@ -14,7 +14,7 @@ import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import Lib.Scheduler
 import Lib.Scheduler.JobStorageType.SchedulerType (createJobIn)
 import SharedLogic.Allocator
-import SharedLogic.FleetAnalytics.Realtime (reconcileFleetLiveRedis, reconcileOperatorLiveRedis, reconcileOperatorsRedis)
+import SharedLogic.FleetAnalytics.Realtime (reconcileFleetLiveRedis, reconcileFleetRateRedis, reconcileOperatorLiveRedis, reconcileOperatorsRedis)
 import Storage.Beam.SchedulerJob ()
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.FleetOperatorStatsExtra as QFleetOpsExtra
@@ -90,7 +90,7 @@ runFleetAnalyticsRedisReconJob Job {id, jobInfo} = withLogTag ("JobId-" <> id.ge
     enqueue delay jobData =
       createJobIn @_ @'FleetAnalyticsRedisRecon Nothing Nothing (secondsToNominalDiffTime $ Seconds delay) jobData
 
--- One page of fleet_operator_stats. Operators always get the six Redis counters.
+-- One page of fleet_operator_stats. Operators and fleet owners always get the six Redis counters.
 -- When reconLiveCounters is set, operator live counts are rewritten on the stats row
 -- and fleet live gauges are rewritten in Redis. Nothing means this pass is finished.
 runBatch ::
@@ -113,7 +113,10 @@ runBatch cursor pageSize reconLiveCounters = do
       operatorIds = map (.id.getId) operatorPeople
       fleetOwnerIds = [person.id.getId | person <- people, person.role == DP.FLEET_OWNER]
   kvStats <- if null operatorIds then pure [] else QFleetOpsExtra.findAllByFleetOperatorIds operatorIds
-  drifted <- reconcileOperatorsRedis kvStats
+  fleetKvStats <- if null fleetOwnerIds then pure [] else QFleetOpsExtra.findAllByFleetOperatorIds fleetOwnerIds
+  operatorDrifted <- reconcileOperatorsRedis kvStats
+  fleetDrifted <- reconcileFleetRateRedis fleetKvStats
+  let drifted = operatorDrifted + fleetDrifted
   liveDrifted <-
     if reconLiveCounters
       then do
@@ -128,7 +131,7 @@ runBatch cursor pageSize reconLiveCounters = do
           else case reverse ids of
             (lastId : _) -> Just lastId
             [] -> Nothing
-      checked = length kvStats + if reconLiveCounters then length fleetOwnerIds else 0
+      checked = length kvStats + length fleetKvStats + if reconLiveCounters then length fleetOwnerIds else 0
   pure (checked, drifted + liveDrifted, mbNextCursor)
   where
     operatorLiveInput person = do

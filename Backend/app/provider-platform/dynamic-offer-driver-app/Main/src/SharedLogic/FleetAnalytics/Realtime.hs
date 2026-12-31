@@ -19,6 +19,7 @@ module SharedLogic.FleetAnalytics.Realtime
     withFleetEventClaim,
     incrOperatorCounter,
     reconcileOperatorsRedis,
+    reconcileFleetRateRedis,
     reconcileFleetLiveRedis,
     reconcileOperatorLiveRedis,
   )
@@ -50,6 +51,7 @@ import qualified Storage.Clickhouse.SubscriptionPurchase as CSubscriptionPurchas
 import qualified Storage.Queries.DriverInformationExtra as QDI
 import qualified Storage.Queries.DriverOperatorAssociationExtra as QDOA
 import qualified Storage.Queries.FleetDriverAssociationExtra as QFDA
+import qualified Storage.Queries.FleetOperatorStats as QFleetOps
 import qualified Storage.Queries.FleetOperatorStatsExtra as QFleetOpsExtra
 import qualified Storage.Queries.SubscriptionPurchaseExtra as QSubscriptionPurchase
 import qualified Storage.Queries.VehicleExtra as QVehicle
@@ -99,8 +101,9 @@ publishFleetRealtimeEvent transporterConfig eventId analyticsFact = do
     Right _ -> pure True
 
 -- | Postgres writes, then Redis counters, for one entity. "db" means Postgres is committed, so a
--- retry increments Redis only. A Postgres failure deletes the claim. A Redis failure leaves "db".
--- Taken inside the entity lock, so the lease covers the Postgres writes and not the lock wait.
+-- retry increments Redis only. Each metric is marked when its Redis update returns, so a retry
+-- skips the metrics that already succeeded. A Postgres failure deletes the claim. A Redis failure
+-- leaves "db". Taken inside the entity lock, so the lease covers the Postgres writes and not the lock wait.
 withFleetEventClaim ::
   ( MonadFlow m,
     Redis.HedisFlow m r
@@ -108,7 +111,7 @@ withFleetEventClaim ::
   Text ->
   Text ->
   m () ->
-  m () ->
+  ((Text -> m () -> m ()) -> m ()) ->
   m ()
 withFleetEventClaim eventId entityId postgresWrite redisWrite = do
   let claimKey = "event:" <> eventId <> ":" <> entityId
@@ -131,10 +134,27 @@ withFleetEventClaim eventId entityId postgresWrite redisWrite = do
               applyRedis claimKey
   where
     applyRedis claimKey = do
-      redisResult <- try @_ @SomeException redisWrite
+      redisResult <- try @_ @SomeException $ redisWrite (applyMetricOnce claimKey)
       case redisResult of
         Right () -> void $ Redis.setExp claimKey ("done" :: Text) doneTtlSeconds
         Left err -> throwM err
+
+applyMetricOnce ::
+  ( MonadFlow m,
+    Redis.HedisFlow m r
+  ) =>
+  Text ->
+  Text ->
+  m () ->
+  m ()
+applyMetricOnce claimKey metric action = do
+  let doneKey = claimKey <> ":metric:" <> metric
+  mb <- Redis.get @Text doneKey
+  case mb of
+    Just _ -> pure ()
+    Nothing -> do
+      action
+      void $ Redis.setExp doneKey ("1" :: Text) doneTtlSeconds
 
 -- | The six operator counters events write, with the fleet_operator_stats column behind each.
 operatorKvMetrics :: [(AllTimeMetric, DFS.FleetOperatorStats -> Maybe Int)]
@@ -172,7 +192,8 @@ incrOperatorCounter transporterConfig operatorId metric amount =
 
 -- Association counters stay on the request path. This SET repairs the six
 -- operator counters to the KV row in either direction. A null row leaves Redis.
--- One MGET and the page of stats rows. The SET under the lock uses those reads.
+-- One MGET and the page of stats rows decide whether to lock. The SET under the lock
+-- reads the stats row again, so an event between the page read and the lock is not overwritten.
 -- Returns how many of those keys were set.
 reconcileOperatorsRedis ::
   ( MonadFlow m,
@@ -182,9 +203,31 @@ reconcileOperatorsRedis ::
   ) =>
   [DFS.FleetOperatorStats] ->
   m Int
-reconcileOperatorsRedis statsList = do
+reconcileOperatorsRedis = reconcileRateRedis makeOperatorAnalyticsKey "operator"
+
+reconcileFleetRateRedis ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  [DFS.FleetOperatorStats] ->
+  m Int
+reconcileFleetRateRedis = reconcileRateRedis makeFleetRateKey "fleetOwner"
+
+reconcileRateRedis ::
+  ( MonadFlow m,
+    EsqDBFlow m r,
+    CacheFlow m r,
+    Redis.HedisFlow m r
+  ) =>
+  (Text -> AllTimeMetric -> Text) ->
+  Text ->
+  [DFS.FleetOperatorStats] ->
+  m Int
+reconcileRateRedis makeKey roleLabel statsList = do
   let keys =
-        [ makeOperatorAnalyticsKey stats.fleetOperatorId metric
+        [ makeKey stats.fleetOperatorId metric
           | stats <- statsList,
             (metric, _) <- operatorKvMetrics
         ]
@@ -192,27 +235,31 @@ reconcileOperatorsRedis statsList = do
     if null keys
       then pure Map.empty
       else Map.fromList <$> Redis.mGetClusterWithKeys @Int keys
-  sum <$> traverse (reconcileOperatorRedis found) statsList
+  sum <$> traverse (reconcileOneRateRedis makeKey roleLabel found) statsList
 
-reconcileOperatorRedis ::
+reconcileOneRateRedis ::
   ( MonadFlow m,
     EsqDBFlow m r,
     CacheFlow m r,
     Redis.HedisFlow m r
   ) =>
+  (Text -> AllTimeMetric -> Text) ->
+  Text ->
   Map.Map Text Int ->
   DFS.FleetOperatorStats ->
   m Int
-reconcileOperatorRedis found stats = do
-  let operatorId = stats.fleetOperatorId
+reconcileOneRateRedis makeKey roleLabel found stats = do
+  let entityId = stats.fleetOperatorId
       metrics = operatorKvMetrics
   let decide (metric, readMetric) =
-        let mbRedis = Map.lookup (makeOperatorAnalyticsKey operatorId metric) found
+        let mbRedis = Map.lookup (makeKey entityId metric) found
          in case (readMetric stats, mbRedis) of
               (Nothing, _) -> do
                 logInfo $
-                  "fleet analytics recon kv null, redis left unchanged operator="
-                    <> operatorId
+                  "fleet analytics recon kv null, redis left unchanged "
+                    <> roleLabel
+                    <> "="
+                    <> entityId
                     <> " metric="
                     <> show metric
                     <> " redis="
@@ -223,21 +270,33 @@ reconcileOperatorRedis found stats = do
   pending <- catMaybes <$> mapM decide metrics
   if null pending
     then pure 0
-    else Redis.withWaitAndLockRedis (SFleetOperatorStats.makeFleetOperatorMetricLockKey operatorId) 10 5000 $
-      fmap sum $
-        forM pending $ \(metric, kv, mbRedis) -> do
-          let key = makeOperatorAnalyticsKey operatorId metric
-          logError $
-            "fleet analytics recon set from kv operator="
-              <> operatorId
-              <> " metric="
-              <> show metric
-              <> " redis="
-              <> show mbRedis
-              <> " kv="
-              <> show kv
-          Redis.set key kv
-          pure 1
+    else Redis.withWaitAndLockRedis (SFleetOperatorStats.makeFleetOperatorMetricLockKey entityId) 10 5000 $ do
+      mbFresh <- QFleetOps.findByPrimaryKey entityId
+      case mbFresh of
+        Nothing -> pure 0
+        Just fresh ->
+          fmap sum $
+            forM (map (\(metric, _, _) -> metric) pending) $ \metric -> do
+              let key = makeKey entityId metric
+                  mbKv = lookup metric metrics >>= (\readMetric -> readMetric fresh)
+              mbRedis <- Redis.get @Int key
+              case (mbKv, mbRedis) of
+                (Nothing, _) -> pure 0
+                (Just kv, Just redisVal) | redisVal == kv -> pure 0
+                (Just kv, _) -> do
+                  logError $
+                    "fleet analytics recon set from kv "
+                      <> roleLabel
+                      <> "="
+                      <> entityId
+                      <> " metric="
+                      <> show metric
+                      <> " redis="
+                      <> show mbRedis
+                      <> " kv="
+                      <> show kv
+                  Redis.set key kv
+                  pure 1
 
 -- Active drivers, active vehicles, and online drivers are current row counts, not
 -- running totals. One link, vehicle, and driver-info read for the page, then one MGET.
