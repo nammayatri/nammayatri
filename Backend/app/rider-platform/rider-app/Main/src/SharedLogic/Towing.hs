@@ -527,7 +527,9 @@ payByRider person recovery = do
   unless (isPayable recovery) $ throwError $ InvalidRequest ("The fine can be paid only once the vehicle is " <> show (feeDueStatus recovery.recoveryType) <> ", and only once")
   placeId <- recovery.ticketPlaceId & fromMaybeM (InvalidRequest "This fine has no parking place")
   place <- QTP.findById (Id placeId) >>= fromMaybeM (InvalidRequest "Parking place not found")
-  city <- CQMOC.findById place.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound place.merchantOperatingCityId.getId)
+  -- the place's own city, else the payer's when that one cannot be loaded
+  mbPlaceCity <- CQMOC.findById place.merchantOperatingCityId
+  city <- maybe (CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)) pure mbPlaceCity
   now <- getCurrentTime
   mbOpen <- openOrder recovery
   whenJust mbOpen $ \order ->

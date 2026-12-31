@@ -370,6 +370,7 @@ apis:
         offset: Int
         status: BookingStatus
         vendorBookingId: Text # only the rider's bookings for this parking vendor booking id
+        placeType: PlaceType # Parking: only the rider's parking bookings, from every city of the merchant; absent: as before (default city)
       response:
         type: "[API.Types.UI.TicketService.TicketBookingAPIEntityV2]"
 

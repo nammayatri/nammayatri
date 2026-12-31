@@ -43,13 +43,13 @@ getAllBookingsByPersonId ::
   Maybe Int ->
   Maybe Int ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
-  [Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity] ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
   m [Domain.Types.TicketBooking.TicketBooking]
 getAllBookingsByPersonId limit offset personId merchantOperatingCityId = do
   findAllWithOptionsKV
     [ Se.And
         [ Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId),
-          Se.Is Beam.merchantOperatingCityId $ Se.In (Kernel.Types.Id.getId <$> merchantOperatingCityId)
+          Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)
         ]
     ]
     (Se.Desc Beam.createdAt)
@@ -61,14 +61,14 @@ getAllBookingsByPersonIdAndStatus ::
   Maybe Int ->
   Maybe Int ->
   Kernel.Types.Id.Id Domain.Types.Person.Person ->
-  [Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity] ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
   Domain.Types.Extra.TicketBooking.BookingStatus ->
   m [Domain.Types.TicketBooking.TicketBooking]
 getAllBookingsByPersonIdAndStatus limit offset personId merchantOperatingCityId status = do
   findAllWithOptionsKV
     [ Se.And
         [ Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId),
-          Se.Is Beam.merchantOperatingCityId $ Se.In (Kernel.Types.Id.getId <$> merchantOperatingCityId),
+          Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId),
           Se.Is Beam.status $ Se.Eq status
         ]
     ]
@@ -90,6 +90,44 @@ getAllBookingsByPlaceIdAndVisitDate ticketPlaceId visitDate status = do
           Se.Is Beam.status $ Se.Eq status
         ]
     ]
+
+getParkingBookingsByPersonId ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Maybe Int ->
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  [Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace] ->
+  m [Domain.Types.TicketBooking.TicketBooking]
+getParkingBookingsByPersonId limit offset personId ticketPlaceId = do
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId),
+          Se.Is Beam.ticketPlaceId $ Se.In (Kernel.Types.Id.getId <$> ticketPlaceId)
+        ]
+    ]
+    (Se.Desc Beam.createdAt)
+    limit
+    offset
+
+getParkingBookingsByPersonIdAndStatus ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Maybe Int ->
+  Maybe Int ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  [Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace] ->
+  Domain.Types.Extra.TicketBooking.BookingStatus ->
+  m [Domain.Types.TicketBooking.TicketBooking]
+getParkingBookingsByPersonIdAndStatus limit offset personId ticketPlaceId status = do
+  findAllWithOptionsKV
+    [ Se.And
+        [ Se.Is Beam.personId $ Se.Eq (Kernel.Types.Id.getId personId),
+          Se.Is Beam.ticketPlaceId $ Se.In (Kernel.Types.Id.getId <$> ticketPlaceId),
+          Se.Is Beam.status $ Se.Eq status
+        ]
+    ]
+    (Se.Desc Beam.createdAt)
+    limit
+    offset
 
 updatePaymentMethodByShortId ::
   (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>

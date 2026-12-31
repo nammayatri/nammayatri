@@ -162,17 +162,27 @@ getTicketPlaces (_, merchantId) = do
 isParkingPlace :: Domain.Types.TicketPlace.TicketPlace -> Bool
 isParkingPlace place = place.placeType == Domain.Types.TicketPlace.Parking
 
--- | The operating city a booking of this place is made in, and its payment account is looked up in: a parking place books in its own
--- (the cluster's) city, every other place in the merchant's default city.
+-- | The operating city a booking of this place is made in, and its payment account is looked up in. Only a parking place is booked in
+-- another city than today's: its own (the cluster's) city, else the booker's own when that one cannot be loaded. A place that is not
+-- parking (or not found, which the booking then reports as it always did), or a parking place with neither city found, books in the
+-- merchant's default city, as every booking did before.
 bookingCityOfPlace ::
   Kernel.Types.Id.Id Domain.Types.Merchant.Merchant ->
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
   Kernel.Types.Id.Id Domain.Types.TicketPlace.TicketPlace ->
   Environment.Flow MerchantOperatingCity.MerchantOperatingCity
-bookingCityOfPlace merchantId placeId = do
-  place <- QTicketPlace.findById placeId >>= fromMaybeM (TicketPlaceNotFound placeId.getId)
-  if isParkingPlace place
-    then CQMOC.findById place.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound place.merchantOperatingCityId.getId)
-    else CQM.getDefaultMerchantOperatingCity merchantId
+bookingCityOfPlace merchantId personId placeId = do
+  mbPlace <- QTicketPlace.findById placeId
+  mbParkingCity <- case mbPlace of
+    Just place | isParkingPlace place -> do
+      mbPlaceCity <- CQMOC.findById place.merchantOperatingCityId
+      case mbPlaceCity of
+        Just placeCity -> pure (Just placeCity)
+        Nothing -> do
+          mbPerson <- B.runInReplica $ QP.findById personId
+          maybe (pure Nothing) (CQMOC.findById . (.merchantOperatingCityId)) mbPerson
+    _ -> pure Nothing
+  maybe (CQM.getDefaultMerchantOperatingCity merchantId) pure mbParkingCity
 
 parkingOnlyViaCluster :: GenericError
 parkingOnlyViaCluster = InvalidRequest "Parking tickets are booked and checked through the dashboard"
@@ -380,7 +390,7 @@ bookTicketPlaceWithBooking :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Per
 bookTicketPlaceWithBooking (mbPersonId, merchantId) placeId req = do
   personId_ <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
   person <- B.runInReplica $ QP.findById personId_ >>= fromMaybeM (PersonNotFound personId_.getId)
-  merchantOpCity <- bookingCityOfPlace merchantId placeId
+  merchantOpCity <- bookingCityOfPlace merchantId personId_ placeId
 
   checkExtensionsOwnedBy personId_ req
   (timeWindowServiceIds, requestedUnitsCount) <- splitTimeWindowServices req
@@ -1045,11 +1055,10 @@ createTicketBookingServiceCategory merchantOperatingCityId ticketBookingServiceI
     )
 
 getTicketBookings :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Domain.Types.TicketBooking.BookingStatus -> Environment.Flow [API.Types.UI.TicketService.TicketBookingAPIEntity]
-getTicketBookings (mbPersonId, _) mbLimit mbOffset status_ = do
+getTicketBookings (mbPersonId, merchantId_) mbLimit mbOffset status_ = do
   personId_ <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-  person <- B.runInReplica $ QP.findById personId_ >>= fromMaybeM (PersonNotFound personId_.getId)
-  let cityIds = [person.merchantOperatingCityId]
-  ticketBookings <- QTB.getAllBookingsByPersonIdAndStatus mbLimit mbOffset personId_ cityIds status_
+  merchantOpCity <- CQM.getDefaultMerchantOperatingCity merchantId_
+  ticketBookings <- QTB.getAllBookingsByPersonIdAndStatus mbLimit mbOffset personId_ merchantOpCity.id status_
   convertToApiEntity `mapM` ticketBookings
   where
     convertToApiEntity :: DTTB.TicketBooking -> Environment.Flow TicketBookingAPIEntity
@@ -1106,17 +1115,31 @@ parkingStaysOf booking place = do
               }
       _ -> pure Nothing
 
-getTicketBookingsV2 :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe Domain.Types.TicketBooking.BookingStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
-getTicketBookingsV2 (mbPersonId, _) mbLimit mbOffset mbStatus mbVendorBookingId = do
-  personId_ <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
-  person <- B.runInReplica $ QP.findById personId_ >>= fromMaybeM (PersonNotFound personId_.getId)
-  let cityIds = [person.merchantOperatingCityId]
+-- | The rider's parking bookings from every city of the merchant: parking bookings are made in the zone's own city, which need not be the
+-- rider's or the default one. The parking places are looked up first so the limit and offset count parking bookings only.
+parkingBookingsOf ::
+  Kernel.Types.Id.Id Domain.Types.Person.Person ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Int ->
+  Kernel.Prelude.Maybe Domain.Types.TicketBooking.BookingStatus ->
+  Environment.Flow [DTTB.TicketBooking]
+parkingBookingsOf personId_ mbLimit mbOffset mbStatus = do
+  parkingPlaceIds <- map (.id) <$> QTicketPlace.findAllByPlaceType Domain.Types.TicketPlace.Parking
+  case mbStatus of
+    Just status -> QTB.getParkingBookingsByPersonIdAndStatus mbLimit mbOffset personId_ parkingPlaceIds status
+    Nothing -> QTB.getParkingBookingsByPersonId mbLimit mbOffset personId_ parkingPlaceIds
 
-  -- Use different query based on whether status is provided
-  ticketBookings <- case (mbVendorBookingId, mbStatus) of
-    (Just _, _) -> filter (\b -> b.personId == personId_ && maybe True (== b.status) mbStatus) <$> QTB.findAllByVendorBookingId mbVendorBookingId
-    (_, Just status) -> QTB.getAllBookingsByPersonIdAndStatus mbLimit mbOffset personId_ cityIds status
-    (_, Nothing) -> QTB.getAllBookingsByPersonId mbLimit mbOffset personId_ cityIds
+getTicketBookingsV2 :: (Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe (Kernel.Prelude.Int) -> Kernel.Prelude.Maybe Domain.Types.TicketPlace.PlaceType -> Kernel.Prelude.Maybe Domain.Types.TicketBooking.BookingStatus -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow [API.Types.UI.TicketService.TicketBookingAPIEntityV2]
+getTicketBookingsV2 (mbPersonId, merchantId_) mbLimit mbOffset mbPlaceType mbStatus mbVendorBookingId = do
+  personId_ <- mbPersonId & fromMaybeM (PersonNotFound "No person found")
+  merchantOpCity <- CQM.getDefaultMerchantOperatingCity merchantId_
+
+  -- Use different query based on whether status is provided. Only placeType=Parking takes the parking branch; without it the list is as it always was.
+  ticketBookings <- case (mbVendorBookingId, mbPlaceType, mbStatus) of
+    (Just _, _, _) -> filter (\b -> b.personId == personId_ && maybe True (== b.status) mbStatus) <$> QTB.findAllByVendorBookingId mbVendorBookingId
+    (_, Just Domain.Types.TicketPlace.Parking, _) -> parkingBookingsOf personId_ mbLimit mbOffset mbStatus
+    (_, _, Just status) -> QTB.getAllBookingsByPersonIdAndStatus mbLimit mbOffset personId_ merchantOpCity.id status
+    (_, _, Nothing) -> QTB.getAllBookingsByPersonId mbLimit mbOffset personId_ merchantOpCity.id
 
   mapM convertToApiEntityV2 ticketBookings
   where
@@ -2118,7 +2141,7 @@ createDirectBookingForCash ::
   Environment.Flow DTTB.TicketBooking
 createDirectBookingForCash (personId, merchantId) mbRequestorId placeId req = do
   void $ B.runInReplica $ QP.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
-  merchantOpCity <- bookingCityOfPlace merchantId placeId
+  merchantOpCity <- bookingCityOfPlace merchantId personId placeId
   checkExtensionsOwnedBy personId req
 
   -- Setup seat management and block seats

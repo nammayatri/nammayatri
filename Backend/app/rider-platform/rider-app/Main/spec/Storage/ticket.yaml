@@ -170,6 +170,9 @@ TicketPlace:
     findAllRecommendationTicketPlaces:
       kvFunction: findAllWithKV
       where: recommend
+    findAllByPlaceType:
+      kvFunction: findAllWithKV
+      where: placeType
     updateRecommendById:
       kvFunction: updateOneWithKV
       params: [recommend]
@@ -694,10 +697,7 @@ TicketBooking:
     getAllBookingsByPersonIdAndStatus:
       kvFunction: findAllWithOptionsKV
       where:
-        and:
-          - personId
-          - in: [merchantOperatingCityId]
-          - status
+        and: [personId, merchantOperatingCityId, status]
     getAllBookingsByPlaceIdAndVisitDate:
       kvFunction: findAllWithKV
       where:
@@ -713,9 +713,26 @@ TicketBooking:
     getAllBookingsByPersonId:
       kvFunction: findAllWithOptionsKV
       where:
+        and: [personId, merchantOperatingCityId]
+      orderBy:
+        field: createdAt
+        order: desc
+    getParkingBookingsByPersonIdAndStatus:
+      kvFunction: findAllWithOptionsKV
+      where:
         and:
           - personId
-          - in: [merchantOperatingCityId]
+          - in: [ticketPlaceId]
+          - status
+      orderBy:
+        field: createdAt
+        order: desc
+    getParkingBookingsByPersonId:
+      kvFunction: findAllWithOptionsKV
+      where:
+        and:
+          - personId
+          - in: [ticketPlaceId]
       orderBy:
         field: createdAt
         order: desc
