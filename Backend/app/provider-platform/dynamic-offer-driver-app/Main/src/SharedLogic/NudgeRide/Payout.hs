@@ -30,6 +30,7 @@ import qualified SharedLogic.Finance.Wallet as SLFW
 import Storage.Beam.Finance ()
 import Storage.Beam.IncentiveJourney ()
 import Storage.Beam.Payment ()
+import qualified Storage.Queries.Ride as QRide
 
 data NudgePayoutConfig = NudgePayoutConfig
   { payoutAmountPerKm :: HighPrecMoney,
@@ -83,13 +84,16 @@ triggerNudgeRidePayout ::
   m ()
 triggerNudgeRidePayout booking ride driverId = do
   mbPayoutCfg <- getPayoutConfigFromCohort driverId
-  let payoutAmt = case mbPayoutCfg of
+  let traveledMeters = Meters $ round ride.traveledDistance.getHighPrecMeters
+      computedFare = booking.estimatedFare
+      (payoutAmt, chargeableDist) = case mbPayoutCfg of
         Just cfg ->
           let traveledKm = realToFrac ride.traveledDistance.getHighPrecMeters / 1000.0 :: Double
               chargeableKm = max 0.0 (traveledKm - cfg.bufferDistanceKm)
               rawAmt = realToFrac chargeableKm * cfg.payoutAmountPerKm
-           in min booking.estimatedFare rawAmt
-        Nothing -> booking.estimatedFare
+           in (min computedFare rawAmt, Meters $ round (chargeableKm * 1000))
+        Nothing -> (computedFare, traveledMeters)
+  QRide.updateFareAndChargeableDistance payoutAmt chargeableDist ride.id
   when (payoutAmt > 0) $ do
     res <-
       SLFW.createWalletEntryDelta
