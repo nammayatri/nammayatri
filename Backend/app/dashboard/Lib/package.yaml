@@ -74,6 +74,7 @@ dependencies:
   - aeson
   - webauthn
   - crypton
+  - file-embed
   - validation
   - hourglass
   - hashable

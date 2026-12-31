@@ -155,7 +155,8 @@ buildMerchant req = do
         singleActiveSessionOnly = Just False,
         trackLoginLogoutForRoles = [],
         adminEmailDomains = [],
-        fleetScopeMode = DFSM.OFF
+        fleetScopeMode = DFSM.OFF,
+        passwordPolicy = Nothing
       }
 
 changeMerchantEnableState ::

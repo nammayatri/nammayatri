@@ -17,12 +17,14 @@ module Storage.Queries.Merchant where
 
 import qualified Data.Text as T
 import Domain.Types.Merchant as Domain
+import qualified Domain.Types.PasswordPolicy as DPP
 import qualified Domain.Types.Role as DRole
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
 import Kernel.Types.Beckn.City (City)
 import Kernel.Types.Id
+import Kernel.Utils.Text (decodeFromText, encodeToText)
 import Sequelize as Se
 import Storage.Beam.BeamFlow
 import qualified Storage.Beam.Merchant as BeamM
@@ -96,6 +98,12 @@ updateEnableStatus mShortId status = do
     [Se.Is BeamM.shortId $ Se.Eq $ getShortId mShortId]
   bumpMerchants
 
+updatePasswordPolicy :: BeamFlow m r => Id Merchant -> Maybe DPP.PasswordPolicy -> m ()
+updatePasswordPolicy merchantId policy =
+  updateWithKV
+    [Se.Set BeamM.passwordPolicy (encodeToText <$> policy)]
+    [Se.Is BeamM.id $ Se.Eq $ getId merchantId]
+
 instance FromTType' BeamM.Merchant Domain.Merchant where
   fromTType' BeamM.MerchantT {..} = do
     pure $
@@ -107,6 +115,7 @@ instance FromTType' BeamM.Merchant Domain.Merchant where
               (Just token, Just hash) -> Just $ EncryptedHashed (Encrypted token) hash
               _ -> Nothing,
             trackLoginLogoutForRoles = mapMaybe parseDashboardAccessType trackLoginLogoutForRoles,
+            passwordPolicy = passwordPolicy >>= decodeFromText,
             ..
           }
 
@@ -118,6 +127,7 @@ instance ToTType' BeamM.Merchant Domain.Merchant where
         authTokenEncrypted = authToken <&> (unEncrypted . (.encrypted)),
         authTokenHash = authToken <&> (.hash),
         trackLoginLogoutForRoles = showDashboardAccessType <$> trackLoginLogoutForRoles,
+        passwordPolicy = encodeToText <$> passwordPolicy,
         ..
       }
 

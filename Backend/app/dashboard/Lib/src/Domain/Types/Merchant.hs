@@ -17,6 +17,7 @@
 module Domain.Types.Merchant where
 
 import qualified Domain.Types.FleetScopeMode as DFSM
+import qualified Domain.Types.PasswordPolicy as DPP
 import qualified Domain.Types.Role as DRole
 import qualified Domain.Types.ServerName as DSN
 import Kernel.External.Encryption
@@ -45,7 +46,8 @@ data MerchantE e = Merchant
     -- e.g. ["maruti.co.in"]. Empty list leaves the restriction switched off.
     adminEmailDomains :: [Text],
     -- | Whether, and how, scoped role assignments apply to this merchant. See 'DFSM.FleetScopeMode'.
-    fleetScopeMode :: DFSM.FleetScopeMode
+    fleetScopeMode :: DFSM.FleetScopeMode,
+    passwordPolicy :: Maybe DPP.PasswordPolicy
   }
   deriving (Generic)
 

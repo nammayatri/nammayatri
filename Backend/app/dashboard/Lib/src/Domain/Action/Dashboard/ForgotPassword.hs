@@ -34,7 +34,6 @@ where
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Text as T
 import Domain.Action.Dashboard.PasswordEmail (buildPasswordEmailTargets, sendPasswordEmail)
-import Domain.Action.Dashboard.Person (validateStrongPassword)
 import Domain.Action.Dashboard.ResetLink
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.ServerName as DTServer
@@ -49,6 +48,7 @@ import Kernel.Types.Id
 import Kernel.Types.SlidingWindowLimiter (APIRateLimitOptions (..))
 import Kernel.Utils.Common
 import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
+import qualified SharedLogic.Password as SPassword
 import qualified SharedLogic.Transaction as STransaction
 import Storage.Beam.BeamFlow
 import qualified Storage.Queries.Person as QP
@@ -154,7 +154,7 @@ resetPassword req = do
   unless (isEligible person) $ throwError (InvalidRequest invalidLink)
   -- Password rules are checked before the token is used up, so a rejected password does not
   -- cost the user their link.
-  validateStrongPassword req.newPassword
+  SPassword.validatePassword person.merchantId (Just personId) person.passwordHash Nothing (Just person.firstName) req.newPassword
   newHash <- getDbHash req.newPassword
   when (Just newHash == person.passwordHash) $
     throwError $ InvalidRequest "New password must be different from your current password."
@@ -171,6 +171,7 @@ resetPassword req = do
     QReg.deleteAllByPersonIds [personId]
     Auth.clearTokenCache tokens
     QP.updatePersonPassword personId newHash
+    SPassword.recordPasswordHistory person.merchantId personId newHash
   case result of
     Left err -> do
       Redis.del (claimKey tokenHash)
