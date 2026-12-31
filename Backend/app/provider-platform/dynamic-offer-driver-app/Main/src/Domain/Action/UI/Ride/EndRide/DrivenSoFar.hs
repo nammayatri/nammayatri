@@ -22,13 +22,22 @@
 module Domain.Action.UI.Ride.EndRide.DrivenSoFar
   ( DrivenSoFar (..),
     drivenSoFarFromPoints,
+    pathLength,
+    pathNotSnappedYet,
   )
 where
 
+import Control.Applicative ((<|>))
+import qualified Domain.Types.Booking as SRB
+import qualified Domain.Types.Ride as DRide
+import Kernel.External.Maps.HasCoordinates (getCoordinates)
 import Kernel.External.Maps.Types (LatLong)
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common (HighPrecMeters)
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
+import Kernel.Utils.Common (CacheFlow)
+import qualified Lib.LocationUpdates.Internal as LocUpdInternal
 
 data DrivenSoFar = DrivenSoFar
   { distance :: HighPrecMeters,
@@ -61,11 +70,24 @@ drivenSoFarFromPoints ::
   DrivenSoFar
 drivenSoFarFromPoints droppedPointsThreshold snappedDistance mbStartPoint bufferedPoints currentPoint =
   DrivenSoFar
-    { distance = snappedDistance + pathLength,
+    { distance = snappedDistance + pathLength (knownPoints <> [currentPoint]),
       hasGpsPoints = snappedDistance > 0 || length bufferedPoints >= 2 || (length bufferedPoints == 1 && currentPointNearLastKnown)
     }
   where
     knownPoints = maybeToList mbStartPoint <> bufferedPoints
-    path = knownPoints <> [currentPoint]
-    pathLength = sum (zipWith distanceBetweenInMeters path (drop 1 path))
     currentPointNearLastKnown = maybe True (\lastKnown -> distanceBetweenInMeters lastKnown currentPoint < droppedPointsThreshold) (listToMaybe (reverse knownPoints))
+
+-- | The length of a path of points, joined by straight lines.
+pathLength :: [LatLong] -> HighPrecMeters
+pathLength path = sum (zipWith distanceBetweenInMeters path (drop 1 path))
+
+-- | The driven path not measured yet: where it starts (the last snapped point, or the trip start when nothing has been
+-- snapped) and the points buffered for the next snap batch.
+pathNotSnappedYet :: CacheFlow m r => SRB.Booking -> DRide.Ride -> m (Maybe LatLong, [LatLong])
+pathNotSnappedYet booking ride = do
+  bufferedPoints <- LocUpdInternal.getAllWaypointsImplementation ride.driverId
+  mbSnapState :: Maybe LocUpdInternal.SnapToRoadState <- Redis.safeGet (LocUpdInternal.onRideSnapToRoadStateKey ride.driverId)
+  let lastSnappedPoint = mbSnapState >>= (.distanceCalcReferencePoint)
+      tripStart = ride.tripStartPos <|> Just (getCoordinates booking.fromLocation)
+      startPoint = lastSnappedPoint <|> (if ride.traveledDistance > 0 then Nothing else tripStart)
+  pure (startPoint, bufferedPoints)

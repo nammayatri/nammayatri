@@ -1012,7 +1012,7 @@ onUpdate' = \case
               QBUR.updateBppStatusById (Just DBUR.DRIVER_ACCEPTED) bookingUpdateRequestId
               -- The accept is saved: a failed push (e.g. no push row for the city) must not fail the callback, or the
               -- provider would take it for an accept that never arrived.
-              void . withTryCatch "acUpgrade:notifyOnTripUpdate" $ Notify.notifyOnTripUpdate booking ride Nothing
+              void . withTryCatch "acUpgrade:notifyAccepted" $ Notify.notifyOnAcUpgradeAccepted booking {DRB.estimatedFare = fare} ride
   OUValidatedAddBaggageReq ValidatedAddBaggageReq {..} -> do
     logInfo $ "Add baggage confirmed for booking: " <> booking.id.getId <> " to count: " <> show numberOfLuggages <> ", newFare: " <> show newEstimatedFare
     whenJust newEstimatedFare $ \fare ->

@@ -3,9 +3,11 @@
 -- 1. The rider asks (on-us update AC_UPGRADE, SOFT_UPDATE): the booking is checked, a booking update request
 --    (changeType AC_UPGRADE) is saved with fare parameters carrying the fee, and the fee and new fare go back as a
 --    soft on_update.
--- 2. The rider confirms (CONFIRM_UPDATE): the request goes to the driver as the AC_UPGRADE_REQUEST overlay.
+-- 2. The rider confirms (CONFIRM_UPDATE): the request goes to the driver as a trip-edit push (changeType AC_UPGRADE)
+--    with the AC_UPGRADE_REQUEST overlay, the fares and the time to answer.
 -- 3. The driver answers through the edit-booking respond API ('respondAcUpgrade'). On accept the booking and ride
---    are marked AC, the booking takes the new fare, and the rider gets a confirmed on_update; otherwise an error.
+--    are marked AC, the booking takes the new fare, the rider gets a confirmed on_update and the driver a push that
+--    refreshes the ride; otherwise the rider gets an error.
 --
 -- Nothing changes on the booking or ride before the driver accepts.
 module SharedLogic.AcUpgradeFlow
@@ -19,17 +21,20 @@ where
 import qualified BecknV2.OnDemand.Enums as Enums
 import qualified Data.Text as T
 import qualified Domain.Action.UI.Ride.Common as RideCommon
+import qualified Domain.Action.UI.Ride.EndRide.DrivenSoFar as DrivenSoFar
 import qualified Domain.Types.Booking as DBooking
 import qualified Domain.Types.BookingUpdateRequest as DBUR
+import qualified Domain.Types.DriverInformation as Fields
 import qualified Domain.Types.FareParameters as DFParams
 import qualified Domain.Types.FarePolicy as Fields
 import qualified Domain.Types.OnUpdate as OU
 import qualified Domain.Types.Overlay as DOverlay
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
-import qualified Domain.Types.RideEditChargeConfig as Fields
+import qualified Domain.Types.RideEditChargeConfig as DRECC
 import qualified Domain.Types.TransporterConfig as Fields
 import Environment
+import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.External.Notification.FCM.Types as FCM
 import qualified Kernel.External.Notification.FCM.Types as CallAPIDetails (CallAPIDetails (..))
 import Kernel.Prelude
@@ -43,12 +48,15 @@ import Kernel.Utils.Error.BaseError.HTTPError.BecknAPIError (BecknAPICallError (
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
 import qualified SharedLogic.AcUpgrade as AC
 import qualified SharedLogic.CallBAP as CallBAP
+import qualified SharedLogic.External.LocationTrackingService.Flow as LTS
+import qualified SharedLogic.External.LocationTrackingService.Types as Fields
 import qualified SharedLogic.FarePolicy as SFP
 import SharedLogic.Ride (cancelRideTransactionKey, editDestinationLockKey, recomputeRideFinancialsForFareUpdate, startRideTransactionKey)
 import qualified SharedLogic.SearchTryLocker as CS
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingUpdateRequest as QBUR
+import qualified Storage.Queries.DriverInformation as QDI
 import qualified Storage.Queries.FareParameters as QFP
 import qualified Storage.Queries.Person as QPerson
 import qualified Storage.Queries.Ride as QRide
@@ -77,7 +85,8 @@ requestAcUpgrade req = do
 previewAcUpgrade :: DBooking.Booking -> DRide.Ride -> Text -> Flow ()
 previewAcUpgrade booking ride bapBookingUpdateRequestId = do
   now <- getCurrentTime
-  (mbRule, eligibility) <- AC.checkAcUpgrade booking ride
+  travelled <- distanceTravelledForFee booking ride
+  (mbRule, eligibility) <- AC.checkAcUpgrade booking ride {DRide.traveledDistance = travelled}
   case eligibility of
     Left reason -> do
       logInfo $ "AC upgrade refused for bookingId " <> booking.id.getId <> ": " <> show reason
@@ -96,7 +105,7 @@ previewAcUpgrade booking ride bapBookingUpdateRequestId = do
                 bapBookingUpdateRequestId,
                 status = DBUR.SOFT,
                 -- Where the ride stood when the rider asked: a slab fee is worked out again from here on a later edit.
-                travelledDistance = Just ride.traveledDistance,
+                travelledDistance = Just travelled,
                 estimatedDistance = metersToHighPrecMeters <$> booking.estimatedDistance,
                 maxEstimatedDistance = booking.maxEstimatedDistance,
                 -- The booked fare plus the fee: a static quote's booked fare leaves conditional charges out, and the
@@ -130,6 +139,27 @@ previewAcUpgrade booking ride bapBookingUpdateRequestId = do
       QBUR.create bookingUpdateReq
       CallBAP.sendAcUpgradeUpdateToBAP booking ride.id bookingUpdateReq fareParams charge OU.SOFT_UPDATE
 
+-- | The distance driven so far, which a slab fee mid-ride goes by. The ride's own travelled distance stays 0 until the
+-- end when the driver follows the route, so the GPS points not measured yet are added to it: those buffered here, then
+-- those the location tracking service still holds. If that service can't be reached, the buffered points alone are used.
+-- Any other fee doesn't depend on it, so nothing is read.
+distanceTravelledForFee :: DBooking.Booking -> DRide.Ride -> Flow HighPrecMeters
+distanceTravelledForFee booking ride = do
+  mbRule <- AC.getAcUpgradeRule booking.merchantOperatingCityId booking.vehicleServiceTier
+  if ride.status == DRide.INPROGRESS && ((.chargeType) <$> mbRule) == Just DRECC.SLAB
+    then do
+      (startPoint, bufferedPoints) <- DrivenSoFar.pathNotSnappedYet booking ride
+      latestPoints <-
+        withTryCatch "acUpgrade:driverLocation" (LTS.driverLocation ride.id booking.providerId ride.driverId) >>= \case
+          Right res -> pure $ map (\point -> LatLong point.lat point.lon) res.loc
+          Left err -> do
+            logWarning $ "AC upgrade: driver location not read for rideId " <> ride.id.getId <> ", using the buffered points: " <> show err
+            pure []
+      let travelled = ride.traveledDistance + DrivenSoFar.pathLength (maybeToList startPoint <> bufferedPoints <> latestPoints)
+      logInfo $ "AC upgrade: distance travelled so far for rideId " <> ride.id.getId <> ": " <> show travelled <> " (measured " <> show ride.traveledDistance <> ", points " <> show (length bufferedPoints + length latestPoints) <> ")"
+      pure travelled
+    else pure ride.traveledDistance
+
 -- | The rider confirmed the fee: the request goes to the driver. The booking is checked again, since the driver's car,
 -- the ride or another request may have changed since the preview; the driver's time to answer starts now.
 confirmAcUpgrade :: DBooking.Booking -> DRide.Ride -> Text -> Flow ()
@@ -139,7 +169,8 @@ confirmAcUpgrade booking ride bapBookingUpdateRequestId = do
   unless (bookingUpdateReq.bookingId == booking.id) $ throwError (InvalidRequest $ "BookingUpdateRequest " <> bapBookingUpdateRequestId <> " does not belong to bookingId " <> booking.id.getId)
   unless (bookingUpdateReq.changeType == Just DBUR.AC_UPGRADE) $ throwError (InvalidRequest "BookingUpdateRequest is not an AC upgrade")
   when (bookingUpdateReq.status /= DBUR.SOFT) $ throwError (InvalidRequest "BookingUpdateRequest is not in SOFT state")
-  (_, eligibility) <- AC.checkAcUpgrade booking ride
+  travelled <- distanceTravelledForFee booking ride
+  (_, eligibility) <- AC.checkAcUpgrade booking ride {DRide.traveledDistance = travelled}
   -- These run after the update was acknowledged, so a refusal goes back to the rider as an error, not as a throw.
   let mbRefusal
         | bookingUpdateReq.validTill < now = Just AC.AC_PREVIEW_EXPIRED
@@ -165,8 +196,9 @@ confirmAcUpgrade booking ride bapBookingUpdateRequestId = do
           CallBAP.sendAcUpgradeErrToBAP booking bapBookingUpdateRequestId (show AC.NOT_ENABLED) (AC.ineligibilityMessage AC.NOT_ENABLED)
         Just overlay -> do
           -- The time to answer is the rule's timeout, saved at the preview; it runs from now, not from the preview.
-          let timeToAnswer = diffUTCTime bookingUpdateReq.validTill bookingUpdateReq.createdAt
-          QBUR.updateByPrimaryKey bookingUpdateReq {DBUR.status = DBUR.USER_CONFIRMED, DBUR.validTill = addUTCTime timeToAnswer now, DBUR.updatedAt = now}
+          let answerBy = addUTCTime (diffUTCTime bookingUpdateReq.validTill bookingUpdateReq.createdAt) now
+          QBUR.updateByPrimaryKey bookingUpdateReq {DBUR.status = DBUR.USER_CONFIRMED, DBUR.validTill = answerBy, DBUR.updatedAt = now}
+          hasAdvanceBooking <- maybe False (.hasAdvanceBooking) <$> QDI.findById ride.driverId
           let fillTemplate = T.replace (Notify.templateText "acUpgradeCharge") (showPrice charge fareParams.currency) . T.replace (Notify.templateText "bookingUpdateRequestId") bookingUpdateReq.id.getId
               overlay' =
                 overlay
@@ -175,7 +207,29 @@ confirmAcUpgrade booking ride bapBookingUpdateRequestId = do
                     DOverlay.actions2 = map (withRequestId bookingUpdateReq.id.getId) overlay.actions2,
                     DOverlay.secondaryActions2 = map (withRequestId bookingUpdateReq.id.getId) <$> overlay.secondaryActions2
                   }
-          Notify.sendOverlay booking.merchantOperatingCityId driver (Notify.mkOverlayReq overlay')
+              distance = fromMaybe 0 bookingUpdateReq.estimatedDistance
+              distanceWithUnit = convertHighPrecMetersToDistance bookingUpdateReq.distanceUnit distance
+              -- The route doesn't change: no locations, and the same distance before and after.
+              entityData =
+                Notify.UpdateLocationNotificationReq
+                  { rideId = ride.id,
+                    hasAdvanceBooking,
+                    origin = Nothing,
+                    destination = Nothing,
+                    stops = Nothing,
+                    oldStops = Nothing,
+                    changeType = bookingUpdateReq.changeType,
+                    bookingUpdateRequestId = bookingUpdateReq.id,
+                    newEstimatedDistance = distance,
+                    newEstimatedDistanceWithUnit = distanceWithUnit,
+                    newEstimatedFare = bookingUpdateReq.estimatedFare,
+                    oldEstimatedDistance = distance,
+                    oldEstimatedDistanceWithUnit = distanceWithUnit,
+                    oldEstimatedFare = bookingUpdateReq.oldEstimatedFare,
+                    validTill = answerBy,
+                    notifiedAt = Just now
+                  }
+          Notify.sendUpdateLocOverlay booking.merchantOperatingCityId driver (Notify.mkOverlayReq overlay') entityData
     showPrice amount currency = show currency <> " " <> highPrecMoneyToText amount
 
 -- | The overlay's API actions carry the request id the driver answers.
@@ -213,6 +267,8 @@ respondAcUpgrade driverId bookingUpdateReqId accepted ignored = do
         let code = if ignored then AC.AC_UNANSWERED_BY_DRIVER else AC.AC_DECLINED_BY_DRIVER
         CallBAP.sendAcUpgradeErrToBAP booking bookingUpdateReq.bapBookingUpdateRequestId (show code) (AC.ineligibilityMessage code)
       else acceptAcUpgrade booking ride bookingUpdateReq facts
+    -- Answered: the iOS app must not open the request again from its saved copy.
+    void . Redis.withCrossAppRedis $ Redis.del (Notify.editDestinationPayloadKey driverId bookingUpdateReqId)
   either (const $ throwError (InvalidRequest "Another change to this ride is being saved. Please try again.")) (const $ pure Success) result
 
 -- | What the accept decision needs from the booking and its requests.
@@ -317,7 +373,7 @@ sendAccept :: DBooking.Booking -> DRide.Ride -> DBUR.BookingUpdateRequest -> DFP
 sendAccept booking ride bookingUpdateReq fareParams charge canUndo = do
   sent <- withTryCatch "acUpgrade:sendAcceptToBAP" $ CallBAP.sendAcUpgradeUpdateToBAP booking ride.id bookingUpdateReq fareParams charge OU.CONFIRM_UPDATE
   case sent of
-    Right _ -> QBUR.updateStatusById DBUR.DRIVER_ACCEPTED bookingUpdateReq.id
+    Right _ -> QBUR.updateStatusById DBUR.DRIVER_ACCEPTED bookingUpdateReq.id >> notifyDriver
     Left err
       | isAcceptRefusal err -> do
         logError $ "AC upgrade accept refused by the rider side for bookingId " <> booking.id.getId <> ": " <> show err
@@ -331,6 +387,12 @@ sendAccept booking ride bookingUpdateReq fareParams charge canUndo = do
         -- Tagged: the resends run in this pod's memory, so a restart before they finish leaves this as the last log.
         logError $ "AC_UPGRADE_ACCEPT_RESENDING: AC upgrade accept for bookingId " <> booking.id.getId <> ", rideId " <> ride.id.getId <> " not confirmed by the rider side, sending again: " <> show err
         fork "acUpgrade:resendAccept" $ resendAccept booking.id ride.id bookingUpdateReq (3 :: Int)
+        notifyDriver
+  where
+    -- The fee is on the driver's booking: the app refreshes the fare. Forked: a failed push must not fail the accept.
+    notifyDriver = fork "acUpgrade:notifyDriver" $ do
+      driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+      Notify.notifyAcUpgradeAccepted booking.merchantOperatingCityId driver charge fareParams.currency
 
 -- | Only the rider side's own check (INVALID_REQUEST, raised before it writes) is a refusal: any other error may come
 -- after some of its writes, so it is treated like a lost reply.

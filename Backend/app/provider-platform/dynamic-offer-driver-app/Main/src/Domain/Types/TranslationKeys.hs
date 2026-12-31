@@ -468,6 +468,7 @@ data DriverPushKey
   | DriverPush_Ride_ScheduledAssignedWithGroup
   | DriverPush_Ride_EditDestinationAccepted
   | DriverPush_Ride_StopsChangeAccepted
+  | DriverPush_Ride_AcUpgradeAccepted
   | DriverPush_Ride_PickupInstructions
   | DriverPush_Ride_NewAvailable
   | DriverPush_Ride_Started
@@ -615,6 +616,7 @@ instance IsTranslationKey DriverPushKey where
            DriverPush_Ride_ScheduledAssignedWithGroup,
            DriverPush_Ride_EditDestinationAccepted,
            DriverPush_Ride_StopsChangeAccepted,
+           DriverPush_Ride_AcUpgradeAccepted,
            DriverPush_Ride_PickupInstructions,
            DriverPush_Ride_NewAvailable,
            DriverPush_Ride_Started,
@@ -739,6 +741,7 @@ instance IsTranslationKey DriverPushKey where
     DriverPush_Ride_ScheduledAssignedWithGroup -> Nothing
     DriverPush_Ride_EditDestinationAccepted -> Nothing
     DriverPush_Ride_StopsChangeAccepted -> Nothing
+    DriverPush_Ride_AcUpgradeAccepted -> Nothing
     DriverPush_Ride_PickupInstructions -> Nothing
     DriverPush_Ride_NewAvailable -> Just "NEW_RIDE_AVAILABLE"
     DriverPush_Ride_Started -> Just "RIDE_STARTED"
@@ -861,6 +864,7 @@ pushNotificationType = \case
   DriverPush_Ride_ScheduledAssignedWithGroup -> Just FCM.SCHEDULED_RIDE_NOTIFICATION
   DriverPush_Ride_EditDestinationAccepted -> Just FCM.DRIVER_ACCEPTED_EDITED_LOCATION
   DriverPush_Ride_StopsChangeAccepted -> Just FCM.DRIVER_ACCEPTED_EDITED_LOCATION
+  DriverPush_Ride_AcUpgradeAccepted -> Just FCM.DRIVER_ACCEPTED_EDITED_LOCATION
   DriverPush_Ride_PickupInstructions -> Just FCM.PICKUP_INSTRUCTIONS
   DriverPush_Ride_Started -> Just FCM.TRIP_STARTED
   DriverPush_Ride_StartedAc -> Just FCM.TRIP_STARTED

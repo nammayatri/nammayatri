@@ -792,8 +792,7 @@ requestOneWayStopChange personId merchantId booking details maxStops minDistance
     throwStopChangeError StopTooClose StopChange_Error_StopTooClose "This stop is too close to another point on your trip."
   now <- getCurrentTime
   bookingUpdateRequests <- QBUR.findAllByBookingId booking.id
-  let isWaitingForDriver bur = bur.status == Fields.CONFIRM && isNothing bur.bppStatus && maybe False (> now) bur.validTill
-  when (any isWaitingForDriver bookingUpdateRequests) $
+  when (any (EditLocationThrottle.isWaitingForDriver now) bookingUpdateRequests) $
     throwError (InvalidRequest "A change to this ride is waiting for the driver's answer")
   EditLocationThrottle.gateEditLocAttempts booking.id merchant.numOfAllowedEditLocationAttemptsThreshold
   EditLocationThrottle.decEditLocSoftAttempts booking.id

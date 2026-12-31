@@ -191,7 +191,7 @@ markUnansweredAcUpgrade personId bookingUpdateReq = do
           else do
             person <- QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
             let code = BecknEnums.AC_UNANSWERED_BY_DRIVER
-            (title, body) <- Notify.editDestErrorContent True person (show code) "Your driver did not respond to the AC request."
+            (title, body) <- Notify.editDestErrorContent True person (show code) "Your driver hasn't responded yet. Your original fare remains unchanged"
             let errorObj = DBUR.ErrorObj {errorCode = title, errorMessage = body}
             QBUR.updateErrorObjById (Just errorObj) current.id
             QBUR.updateBppStatusById (Just DBUR.DRIVER_UNANSWERED) current.id

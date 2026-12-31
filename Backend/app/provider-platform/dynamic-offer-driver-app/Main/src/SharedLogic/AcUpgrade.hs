@@ -1,11 +1,14 @@
 {-# LANGUAGE TupleSections #-}
 
 -- | AC upgrade: a rider on a ride whose tier is non-AC, and whose driver's car has working AC, asks to turn the AC on.
+-- The rider can ask only once the ride has started: the driver can't change after that, so the fee stays with the
+-- driver who agreed to it.
 -- The tier stays the same; once the driver accepts, a fee from the city's AC rule ('AcUpgradeChargeRule', the
 -- acUpgradeCharge column of ride_edit_charge_config) is added to the fare as its own line (acUpgradeCharge).
 --
 -- The fee is flat, or the charge of the slab that holds the distance left to travel when the rider asks: the booked
--- distance before pickup, the booked distance minus the distance travelled during the ride. It is fixed on accept
+-- distance minus the distance driven so far. The offer sent on assignment has the whole trip's fee, so a slab fee can
+-- come out lower when the rider asks. It is fixed on accept
 -- and worked out again only when a destination or stop edit changes the distance left ('acUpgradeChargeAfterEdit').
 module SharedLogic.AcUpgrade
   ( AcUpgradeIneligibility,
@@ -52,21 +55,19 @@ import qualified Domain.Types.Overlay as DOverlay
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.Ride as DRide
 import Domain.Types.RideEditChargeConfig
-import Domain.Types.TransporterConfig (TransporterConfig (..))
 import qualified Domain.Types.VehicleServiceTier as DVST
 import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
-import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import Lib.ConfigPilot.Interface.Types (getConfig)
 import SharedLogic.ClientFeatures (ClientFeature (AC_UPGRADE), supportsClientFeature)
 import qualified SharedLogic.DriverPreferenceLocks as SDPL
 import SharedLogic.MerchantPaymentMethod (resolveBookingPaymentMethodInfo)
 import qualified Storage.CachedQueries.Merchant.Overlay as CMP
 import qualified Storage.CachedQueries.VehicleServiceTier as CQVST
 import Storage.ConfigPilot.Config.RideEditChargeConfig (RideEditChargeConfigDimensions (..))
-import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.Booking as QRB
 import qualified Storage.Queries.BookingUpdateRequest as QBUR
 import qualified Storage.Queries.FareParameters as QFP
@@ -103,9 +104,6 @@ acUpgradeEligibility facts = do
   check (facts.bookingIsAirConditioned /= Just True && isNothing facts.bookingAcUpgradeCharge) ALREADY_UPGRADED
   check (facts.tripCategory `elem` rule.tripCategories) TRIP_NOT_SUPPORTED
   check (facts.rideStatus `elem` rule.allowedRideStatuses) RIDE_STATUS_NOT_ALLOWED
-  -- Mid-ride the distance travelled isn't known here (the ride's travelled distance stays 0 until the end on a ride
-  -- that didn't deviate), so a slab fee would be priced on the whole trip: a slab rule is for rides not started yet.
-  check (not (rule.chargeType == SLAB && facts.rideStatus == DRide.INPROGRESS)) RIDE_STATUS_NOT_ALLOWED
   check (facts.vehicleAirConditioned == Just True) VEHICLE_HAS_NO_AC
   check (fromMaybe 0 facts.airConditionScore <= rule.acScoreThreshold && facts.acUsageRestrictionType /= DI.ToggleNotAllowed) AC_RESTRICTED
   check facts.driverAppSupportsAcUpgrade DRIVER_APP_NOT_SUPPORTED
@@ -153,9 +151,8 @@ acUpgradeRuleErrors rule =
     <> ["acUpgradeCharge.acScoreThreshold can't be negative" | rule.acScoreThreshold < 0]
     <> ["acUpgradeCharge.maxAttemptsPerRide must be at least 1" | rule.maxAttemptsPerRide < 1]
     <> ["acUpgradeCharge.requestTimeoutSeconds must be more than 0" | maybe False (<= 0) rule.requestTimeoutSeconds]
-    -- The rider is offered AC when the driver is assigned, so a rule without NEW never shows the offer.
-    <> ["acUpgradeCharge.allowedRideStatuses must include NEW" | DRide.NEW `notElem` rule.allowedRideStatuses]
-    <> ["acUpgradeCharge.allowedRideStatuses can't include INPROGRESS when chargeType is SLAB: the distance left isn't known mid-ride" | rule.chargeType == SLAB && DRide.INPROGRESS `elem` rule.allowedRideStatuses]
+    -- The rider can ask only once the ride has started, so a rule without INPROGRESS never offers AC.
+    <> ["acUpgradeCharge.allowedRideStatuses must include INPROGRESS" | DRide.INPROGRESS `notElem` rule.allowedRideStatuses]
     <> ["acUpgradeCharge.tripCategories has an unknown trip category: " <> c | c <- rule.tripCategories, isNothing (readMaybe (T.unpack c) :: Maybe DTC.TripCategory)]
     <> concatMap slabErrors rule.slabs
     <> [ "acUpgradeCharge slabs " <> slabName a <> " and " <> slabName b <> " must follow on from each other (no gap or overlap)"
@@ -225,8 +222,8 @@ ineligibilityMessage = \case
   NO_FEE_FOR_DISTANCE -> "AC upgrade is not available for this distance."
   PAYMENT_NOT_SUPPORTED -> "AC upgrade is not available with this payment method."
   MULTIMODAL_NOT_SUPPORTED -> "AC upgrade is not available for this journey."
-  AC_DECLINED_BY_DRIVER -> "Your driver declined the AC request."
-  AC_UNANSWERED_BY_DRIVER -> "Your driver did not respond to the AC request."
+  AC_DECLINED_BY_DRIVER -> "Your driver couldn't accommodate the AC upgrade request. Your current fare remains unchanged"
+  AC_UNANSWERED_BY_DRIVER -> "Your driver hasn't responded yet. Your original fare remains unchanged"
   AC_DRIVER_CHANGED -> "Your driver changed. Please ask for AC again."
   AC_PREVIEW_EXPIRED -> "This AC price has expired. Please ask for AC again."
 
@@ -234,29 +231,23 @@ ineligibilityMessage = \case
 requestPredatesRide :: DBUR.BookingUpdateRequest -> DRide.Ride -> Bool
 requestPredatesRide request ride = request.createdAt < ride.createdAt
 
--- | The AC fee to put on a ride-assigned message, if the rider may ask for AC. It never fails the message: a
--- failure to work it out is logged and the ride goes out without the offer.
+-- | The AC fee to put on a ride-assigned message, if the rider may ask for AC once the ride starts: the ride is checked
+-- as if it had started, and checked again when the rider asks. It never fails the message: a failure to work it out is
+-- logged and the ride goes out without the offer.
 offerAcUpgrade :: SDPL.LockFlow m r => DBooking.Booking -> DRide.Ride -> m (Maybe HighPrecMoney)
 offerAcUpgrade booking ride =
-  withTryCatch "offerAcUpgrade" (checkAcUpgrade booking ride) >>= \case
+  withTryCatch "offerAcUpgrade" (checkAcUpgrade booking ride {DRide.status = DRide.INPROGRESS}) >>= \case
     Left err -> do
       logError $ "AC upgrade offer not worked out for ride " <> ride.id.getId <> ": " <> show err
       pure Nothing
     Right (_, result) -> pure $ either (const Nothing) Just result
 
--- | Whether riders can ask for AC in the city (or the tier): an enabled rule, and the city allows it.
+-- | Whether riders can ask for AC in the city (or the tier): it has an enabled rule.
 acUpgradeEnabledFor :: (CacheFlow m r, MonadFlow m, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> DTC.ServiceTierType -> m Bool
-acUpgradeEnabledFor cityId tier = do
-  ruleOn <- isJust . mfilter (.enabled) <$> getAcUpgradeRule cityId tier
-  if ruleOn then not <$> acUpgradeBlockedInCity cityId else pure False
+acUpgradeEnabledFor cityId tier = isJust . mfilter (.enabled) <$> getAcUpgradeRule cityId tier
 
--- | A better driver taking over a reused booking doesn't tell the rider yet (that flow's gap), so the rider would keep
--- the AC fee the provider drops: AC upgrade stays off where both are on, until that is fixed.
-acUpgradeBlockedInCity :: (CacheFlow m r, MonadFlow m, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> m Bool
-acUpgradeBlockedInCity cityId = do
-  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = cityId.getId}) Nothing
-  pure $ maybe False (\tc -> tc.enableBppReallocation == Just True && isJust tc.betterDriverSearchMaxRadiusMeters) mbTransporterConfig
-
+-- | Checks the booking and works out the fee. A slab fee mid-ride goes by the ride's 'traveledDistance', which stays 0
+-- until the end on a ride that didn't deviate: the caller puts the distance driven so far on the ride it passes.
 checkAcUpgrade :: SDPL.LockFlow m r => DBooking.Booking -> DRide.Ride -> m (Maybe AcUpgradeChargeRule, Either AcUpgradeIneligibility HighPrecMoney)
 checkAcUpgrade booking ride = do
   now <- getCurrentTime
@@ -264,13 +255,7 @@ checkAcUpgrade booking ride = do
   case mfilter (.enabled) mbRule of
     -- Most cities have no rule: nothing else is read.
     Nothing -> pure (mbRule, Left NOT_ENABLED)
-    Just _ -> do
-      blocked <- acUpgradeBlockedInCity booking.merchantOperatingCityId
-      if blocked
-        then do
-          logWarning $ "AC upgrade off in " <> booking.merchantOperatingCityId.getId <> ": better-driver takeover with BPP reallocation is on"
-          pure (mbRule, Left NOT_ENABLED)
-        else checkEligible now mbRule
+    Just _ -> checkEligible now mbRule
   where
     checkEligible now mbRule = do
       mbLocked <- SDPL.findWithPreferenceLocks ride.driverId
