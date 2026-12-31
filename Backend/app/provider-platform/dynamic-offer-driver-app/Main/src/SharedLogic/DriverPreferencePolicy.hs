@@ -24,6 +24,8 @@ module SharedLogic.DriverPreferencePolicy
     managedByText,
     saveDriverPrefLock,
     saveCityPreferencePolicy,
+    validateCityPolicy,
+    cityPolicyErrors,
     cityLockPriority,
     cityMarkSinceFor,
     validatePreferencePolicy,
@@ -366,14 +368,18 @@ saveDriverPrefLock merchantId cityId lockerType lockerId priority mbNew = do
           forM_ entries $ \entry -> markOutdated entry.driverId
           when (length ids >= cityMarkBatchSize) $ whenJust (listToMaybe (reverse ids)) (markFrom . Just)
 
--- | From when a saved city policy must mark the drivers it covers, if it must: only when the row had or now has something
--- applied on read, and from the row's creation (this save's time, for a brand-new row: a pod that remembered "no row" can
--- build the entry of a driver who joined just after it).
+-- | From when a saved city policy must mark the drivers it covers, if it must: only when its locks change (a starting
+-- value, a message or a hidden preference changes nothing in dispatch), and from the row's creation (this save's time, for
+-- a brand-new row: a pod that remembered "no row" can build the entry of a driver who joined just after it). Saving the
+-- same locks again marks nobody, so it does not retry a marking run that failed.
 cityMarkSinceFor :: DPL.LockerType -> UTCTime -> Maybe DPL.DriverPreferenceLock -> Maybe PreferencePolicy -> Maybe UTCTime
 cityMarkSinceFor lockerType now mbExisting savedPolicy = do
   guard (lockerType == DPL.City)
-  guard (any appliesWhenRead (map (.policy) (maybeToList mbExisting) <> maybeToList savedPolicy))
+  guard (maybe [] (lockedRules . (.policy)) mbExisting /= maybe [] lockedRules savedPolicy)
   pure (maybe now (.createdAt) mbExisting)
+  where
+    lockedRules :: PreferencePolicy -> [(DriverPreference, Maybe PreferenceValue)]
+    lockedRules policy = [(rule.preference, rule.value) | rule <- policy.rules, rule.mode == Locked]
 
 -- | How many of a city's drivers are looked up and marked at a time.
 cityMarkBatchSize :: Int
@@ -390,13 +396,30 @@ saveCityPreferencePolicy ::
   PreferencePolicy ->
   m ()
 saveCityPreferencePolicy merchantId cityId policy = do
-  validatePreferencePolicy policy
+  validateCityPolicy policy
   saveDriverPrefLock merchantId cityId DPL.City cityId.getId cityLockPriority (Just policy)
   IM.refreshInMem (cityLockCacheKey cityId)
 
 -- | Below a fleet's (10) and a campaign's (100), so their rule wins for the same preference.
 cityLockPriority :: Int
 cityLockPriority = 0
+
+-- | A city's policy gets a fleet's checks and one more: it can't lock AC on. Only a campaign's lock turns AC on (a driver's
+-- AC stays as it is under a city's), so the rule would be saved and do nothing.
+validateCityPolicy :: MonadFlow m => PreferencePolicy -> m ()
+validateCityPolicy policy = do
+  validatePreferencePolicy policy
+  whenJust (listToMaybe (cityPolicyErrors policy)) $ throwError . InvalidPreferencePolicy
+
+-- | What a city's policy may not have, beyond a fleet's checks.
+cityPolicyErrors :: PreferencePolicy -> [Text]
+cityPolicyErrors policy =
+  [ "AirConditioned can't be locked on by a city: only a campaign's lock turns AC on"
+    | rule <- policy.rules,
+      rule.preference == AirConditioned,
+      rule.mode == Locked,
+      rule.value == Just (ToggleValue True)
+  ]
 
 validatePreferencePolicy :: MonadFlow m => PreferencePolicy -> m ()
 validatePreferencePolicy policy =

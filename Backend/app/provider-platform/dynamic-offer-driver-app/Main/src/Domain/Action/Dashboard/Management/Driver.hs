@@ -218,6 +218,7 @@ import qualified Storage.Queries.DailyStats as QDailyStats
 import qualified Storage.Queries.DriverBlockTransactions as QDBT
 import qualified Storage.Queries.DriverIdentityInfo as QDII
 import qualified Storage.Queries.DriverInformation as QDriverInfo
+import qualified Storage.Queries.DriverInformationExtra as QDIE
 import qualified Storage.Queries.DriverLicense as QDriverLicense
 import qualified Storage.Queries.DriverPanCard as QPanCard
 import qualified Storage.Queries.DriverPlan as QDP
@@ -1076,6 +1077,8 @@ postDriverChangeOperatingCity merchantShortId opCity driverId req = do
   unless (merchant.id == driver.merchantId && merchantOpCityId == driver.merchantOperatingCityId) $ throwError (PersonDoesNotExist personId.getId)
   merchantOpCityId' <- CQMOC.getMerchantOpCityId Nothing merchant (Just $ req.operatingCity)
   QPerson.updateMerchantOperatingCityId personId merchantOpCityId'
+  -- The driver's information carries the city too: a city's rules are looked up by it, and their locks are worked out again.
+  QDIE.updateMerchantOperatingCityId merchantOpCityId' personId
   QReg.updateMerchantOperatingCityId merchantOpCityId'.getId personId.getId merchant.id.getId
   DReg.cleanCachedTokens personId
   pure Success

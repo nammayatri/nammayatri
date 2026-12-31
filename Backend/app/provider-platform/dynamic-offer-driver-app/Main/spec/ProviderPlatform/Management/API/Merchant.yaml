@@ -114,7 +114,7 @@ apis:
       response:
         type: CityDriverPreferencePolicyRes
       migrate:
-        capability: city-operations.driver.write
+        capability: city-config.launch.read
   - POST: # CityDriverPreferencePolicyUpdateAPI
       endpoint: /config/driverPreferencePolicy/update
       auth: ApiAuthV2
@@ -123,7 +123,7 @@ apis:
       response:
         type: APISuccess
       migrate:
-        capability: city-operations.driver.write
+        capability: city-config.launch.write
   - GET: # DriverPoolConfigAPI
       endpoint: /config/driverPool
       auth: ApiAuthV2

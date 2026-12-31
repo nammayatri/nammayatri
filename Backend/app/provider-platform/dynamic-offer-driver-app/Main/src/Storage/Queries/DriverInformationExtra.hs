@@ -855,6 +855,15 @@ findDriverIdsByCityJoinedSince cityId since mbLastId batchSize =
       (Just batchSize)
       Nothing
 
+-- | Moves a driver's information to another operating city, and marks their dispatch summary so their locks are worked out
+-- again for the new city (a city's rules cover its drivers, and 'findDriverIdsByCityJoinedSince' reads this city).
+updateMerchantOperatingCityId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) => Id DMOC.MerchantOperatingCity -> Id Person.Person -> m ()
+updateMerchantOperatingCityId cityId driverId = do
+  now <- getCurrentTime
+  updateOneWithKV [Se.Set BeamDI.merchantOperatingCityId (Just (getId cityId)), Se.Set BeamDI.updatedAt now] [Se.Is BeamDI.driverId $ Se.Eq (getId driverId)]
+  LTSSync.syncDriverPoolDataToLTS (cast driverId) $
+    LTSSync.emptyUpdate {LTSSync.locksOutdated = LTSSync.Set (Just True)}
+
 updateOnRide :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) => Bool -> Id Person.Person -> m ()
 updateOnRide onRide driverId = do
   now <- getCurrentTime

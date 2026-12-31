@@ -31,6 +31,7 @@ module SharedLogic.DriverPreferenceLocks
     cityMayLock,
     cityCashRideLockFor,
     cityRowCovering,
+    cityLocksCovering,
     appliesWhenRead,
     mergeLocksByPriority,
     resolveLocks,
@@ -168,7 +169,7 @@ resolveDriverLocks driver mbDriverInfo cityId = do
   campaigns <- resolveCampaignLocks cityId driver.driverTag
   rows <- readLockRows (maybeToList ((.fleetOwnerId) <$> association) <> campaignLockerIds campaigns)
   -- Read like the profile's other city lookups: a failure reads as 'no city row' and does not fail the request.
-  cityRow <- cityRowCovering ((.createdAt) <$> mbDriverInfo) <$> findCityLockRowOrNothing cityId
+  cityRow <- cityLocksCovering ((.createdAt) <$> mbDriverInfo) <$> findCityLockRowOrNothing cityId
   -- A link whose label isn't set yet is only asked about when a city's cash ride rule could be applied wrongly.
   activeFleetLink <-
     if isNothing association && maybe False (any ((== CashRide) . (.preference)) . (.policy.rules)) cityRow
@@ -207,6 +208,17 @@ cityRowCovering mbJoined mbRow = do
   row <- mbRow
   guard (joined >= row.createdAt)
   pure row
+
+-- | The city's row as locks see it: only its locks and hidden preferences. A starting value ('DefaultOnJoin') is written
+-- once at sign-up (cash ride, by 'cashRideStartFrom') and is no part of a driver's locks: kept here, it would be written
+-- again when the driver joins a fleet or activates an RC, over what the driver chose, and would make every read look for
+-- locks. Nothing when the row, so cut down, has no lock and hides nothing.
+cityLocksCovering :: Maybe UTCTime -> Maybe DPL.DriverPreferenceLock -> Maybe DPL.DriverPreferenceLock
+cityLocksCovering mbJoined mbRow = do
+  row <- cityRowCovering mbJoined mbRow
+  let policy = PreferencePolicy {hidden = row.policy.hidden, rules = filter ((== Locked) . (.mode)) row.policy.rules}
+  guard (appliesWhenRead policy)
+  pure row {DPL.policy = policy}
 
 -- | What resolving a driver's locks reads besides the driver, so a caller that already has it (or reads it for many
 -- drivers at once) does not read it again.
@@ -344,11 +356,13 @@ withoutCityCashRide row
     row {DPL.policy = PreferencePolicy {hidden = row.policy.hidden, rules = filter ((/= CashRide) . (.preference)) row.policy.rules}}
   | otherwise = row
 
--- | For each preference, the rule of the highest-priority row that has one, with that row's locker type.
+-- | For each preference, the rule that wins: a lock before a starting value (a 'DefaultOnJoin' rule locks nothing, so it
+-- must not hide a lock below it), and among rules of the same kind the highest-priority row's, with that row's locker type.
 winningRules :: [DPL.DriverPreferenceLock] -> [(DPL.LockerType, PreferenceRule)]
 winningRules rows =
   DL.nubBy (\(_, a) (_, b) -> a.preference == b.preference) $
-    concatMap (\row -> map (row.lockerType,) row.policy.rules) (byPriority rows)
+    DL.sortOn (\(_, rule) -> rule.mode /= Locked) $
+      concatMap (\row -> map (row.lockerType,) row.policy.rules) (byPriority rows)
 
 -- | Highest priority first; between rows of the same priority, the newer one first. A city's row always comes after every
 -- fleet's and campaign's, even a campaign whose priority is 0 (which its save allows): city rules rank below them by kind,
@@ -514,8 +528,9 @@ findAllPreferenceLocks mbAssociations drivers = do
   cityRows <- fmap (HashMap.fromList . catMaybes) . forM (DL.nub (map (\(driver :: DriverRecords) -> driver.person.merchantOperatingCityId) drivers)) $ \cityId ->
     fmap (cityId,) <$> findCityLockRow cityId
   let locking = [row.lockerId | row <- Map.elems rows, locksSomething row.policy]
-      cityRowOf (driver :: DriverRecords) = cityRowCovering (Just driver.driverInfo.createdAt) (HashMap.lookup driver.person.merchantOperatingCityId cityRows)
-      lockedByCity driver = maybe False (locksSomething . (.policy)) (cityRowOf driver)
+      cityRowOf (driver :: DriverRecords) = cityLocksCovering (Just driver.driverInfo.createdAt) (HashMap.lookup driver.person.merchantOperatingCityId cityRows)
+      -- Dispatch uses a city's locks, not its hidden preferences.
+      lockedByCity driver = maybe False (any ((== Locked) . (.mode)) . (.policy.rules)) (cityRowOf driver)
       lockableDrivers = filter (\driver -> any (`elem` locking) (lockersOf driver) || lockedByCity driver) drivers
   -- Each city's clock once, and each campaign's controls once, however many drivers share them.
   let campaignDrivers = filter (\driver -> hasCampaignTag driver.person.driverTag) lockableDrivers
@@ -568,7 +583,7 @@ hasTierSelected knownPerson knownInfo vehicle tier = do
 -- | Whether a city's row can lock a driver who joined at this time: it covers them and has something applied on read.
 -- (A city's row is remembered for a minute, so asking is cheap.)
 cityMayLock :: UTCTime -> Maybe DPL.DriverPreferenceLock -> Bool
-cityMayLock joined mbRow = maybe False (appliesWhenRead . (.policy)) (cityRowCovering (Just joined) mbRow)
+cityMayLock joined mbRow = isJust (cityLocksCovering (Just joined) mbRow)
 
 -- | A fleet driver's association with the fleet's cash-ride lock in place of its own value.
 lockCashRide ::
