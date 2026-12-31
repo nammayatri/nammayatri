@@ -53,19 +53,19 @@ apis:
 
 types:
   CreateOverlayReq:
-    - overlayKey: Text
-    - udf1: Maybe Text
-    - actions: [Text]
-    - link: Maybe Text
-    - imageUrl: Maybe Text
+    - overlayKey: "!Text"
+    - udf1: "Maybe !Text"
+    - actions: "[!Text]"
+    - link: "Maybe !Text"
+    - imageUrl: "Maybe !Text"
     - reqBody: Value
-    - method: Maybe Text
-    - endPoint: Maybe Text
+    - method: "Maybe !Text"
+    - endPoint: "Maybe !Text"
     - contents: [OverlayContent]
     - delay: Maybe Int
-    - contactSupportNumber: Maybe Text
-    - toastMessage: Maybe Text
-    - secondaryActions: Maybe [Text]
+    - contactSupportNumber: "Maybe !Text"
+    - toastMessage: "Maybe !Text"
+    - secondaryActions: "Maybe [!Text]"
     - actions2: Maybe [FCMActions]
     - socialMediaLinks: Maybe [FCMMediaLink]
     - secondaryActions2: Maybe [FCMActions]
@@ -74,10 +74,11 @@ types:
     - derive: "'HideSecrets"
   OverlayContent:
     - language: Language
-    - title: Maybe Text
-    - description: Maybe Text
-    - okButtonText: Maybe Text
-    - cancelButtonText: Maybe Text
+    - title: "Maybe !Text"
+    - description: "Maybe !Text"
+    - readAloudText: "Maybe !Text"
+    - okButtonText: "Maybe !Text"
+    - cancelButtonText: "Maybe !Text"
     - derive: "'HideSecrets"
   DeleteOverlayReq:
     - overlayKey: Text
@@ -88,22 +89,22 @@ types:
     - recordType: Type
     - type: [OverlayItem]
   OverlayItem:
-    - overlayKey: Text
-    - udf1: Maybe Text
-    - actions: [Text]
-    - link: Maybe Text
-    - imageUrl: Maybe Text
-    - title: Maybe Text
-    - description: Maybe Text
-    - okButtonText: Maybe Text
-    - cancelButtonText: Maybe Text
+    - overlayKey: "!Text"
+    - udf1: "Maybe !Text"
+    - actions: "[!Text]"
+    - link: "Maybe !Text"
+    - imageUrl: "Maybe !Text"
+    - title: "Maybe !Text"
+    - description: "Maybe !Text"
+    - okButtonText: "Maybe !Text"
+    - cancelButtonText: "Maybe !Text"
     - reqBody: Value
-    - method: Maybe Text
-    - endPoint: Maybe Text
+    - method: "Maybe !Text"
+    - endPoint: "Maybe !Text"
     - delay: Maybe Int
-    - contactSupportNumber: Maybe Text
-    - toastMessage: Maybe Text
-    - secondaryActions: Maybe [Text]
+    - contactSupportNumber: "Maybe !Text"
+    - toastMessage: "Maybe !Text"
+    - secondaryActions: "Maybe [!Text]"
     - socialMediaLinks: Maybe [FCMMediaLink]
     - showPushNotification: Maybe Bool
     - derive: "'HideSecrets"

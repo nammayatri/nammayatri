@@ -621,5 +621,6 @@ mkRuleOverlayReq params =
       toastMessage = Nothing,
       secondaryActions = Nothing,
       socialMediaLinks = Nothing,
-      showPushNotification = Nothing
+      showPushNotification = Nothing,
+      readAloudText = Nothing
     }
