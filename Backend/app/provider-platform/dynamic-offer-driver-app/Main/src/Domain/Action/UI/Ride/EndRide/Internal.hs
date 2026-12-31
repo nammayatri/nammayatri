@@ -237,27 +237,36 @@ endRideTransaction driverId booking ride mbFareParams mbRiderDetailsId newFarePa
   updateOnRideStatusWithAdvancedRideCheck ride.driverId (Just ride)
   oldDriverInfo <- QDI.findById (cast ride.driverId) >>= fromMaybeM (PersonNotFound ride.driverId.getId)
   let newFlowStatus = DDriverMode.getDriverFlowStatus oldDriverInfo.mode oldDriverInfo.active
-  DDriverMode.updateDriverModeAndFlowStatus driverId thresholdConfig oldDriverInfo.active Nothing newFlowStatus oldDriverInfo (Just False) Nothing
-  let driverInfo = oldDriverInfo {DI.driverFlowStatus = Just newFlowStatus}
-  whenJust mbRiderDetailsId $ \riderDetailsId -> do
-    QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
-  whenJust mbFareParams QFare.create
   merchant <- CQM.findById booking.providerId >>= fromMaybeM (MerchantNotFound booking.providerId.getId)
   mbFinanceFleetOwnerId <- QFDAE.resolveFinanceFleetOwner ride.driverId ride.fleetOwnerId
-  let settlementOwnerId = maybe ride.driverId.getId (.getId) mbFinanceFleetOwnerId
-  when (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled) $
-    markPrepaidSettlementPending settlementOwnerId ride.id.getId
-  QRB.updateStatus booking.id SRB.COMPLETED
-  QRide.updateAll ride.id ride
-  let safetyPlusCharges = maybe Nothing (\a -> find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) a) $ (mbFareParams <&> (.conditionalCharges)) <|> (Just newFareParams.conditionalCharges)
-  -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
-  -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
-  void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance)
-  when (isJust safetyPlusCharges) $ QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) (fromMaybe 0.0 $ safetyPlusCharges <&> (.charge))
-  Hedis.del $ multipleRouteKey booking.transactionId
-  Hedis.del $ searchRequestKey booking.transactionId
-  clearCachedFarePolicyByEstOrQuoteId booking.quoteId
-  clearTollStartGateBatchCache ride.driverId.getId
+  let driverInfo = oldDriverInfo {DI.driverFlowStatus = Just newFlowStatus}
+      settlementOwnerId = maybe ride.driverId.getId (.getId) mbFinanceFleetOwnerId
+      safetyPlusCharges = maybe Nothing (\a -> find (\ac -> ac.chargeCategory == DAC.SAFETY_PLUS_CHARGES) a) $ (mbFareParams <&> (.conditionalCharges)) <|> (Just newFareParams.conditionalCharges)
+  -- Once the driver is released (above), the rest of the completion writes touch unrelated rows, so they run side by
+  -- side instead of one after another; the steps that must keep their order stay in one branch:
+  --  * the prepaid-settlement marker is set before the ride can read as COMPLETED (ownerHasRideInFlight relies on it),
+  --  * the fare parameters exist before the ride that points at them is saved,
+  --  * the driver's ride count is incremented only once the ride is COMPLETED (a retried end-ride can't count twice).
+  runAlongside
+    "endRideTransaction:writes"
+    [ do
+        when (fromMaybe False merchant.prepaidSubscriptionAndWalletEnabled) $
+          markPrepaidSettlementPending settlementOwnerId ride.id.getId
+        whenJust mbFareParams QFare.create
+        QRB.updateStatus booking.id SRB.COMPLETED
+        QRide.updateAll ride.id ride
+        -- driverRideCount is incremented here for stats persistence; RC-stats-reminders and
+        -- fleet/operator-dashboard side-effects now run in kafka-consumers RIDE_EVENTS_CONSUMER.
+        void $ QDriverStats.incrementTotalRidesAndTotalDistAndIdleTime (cast ride.driverId) (fromMaybe 0 ride.chargeableDistance)
+        when (isJust safetyPlusCharges) $ QDriverStats.incSafetyPlusRiderCountAndEarnings (cast ride.driverId) (fromMaybe 0.0 $ safetyPlusCharges <&> (.charge))
+        Hedis.del $ multipleRouteKey booking.transactionId
+        Hedis.del $ searchRequestKey booking.transactionId
+        clearCachedFarePolicyByEstOrQuoteId booking.quoteId
+        clearTollStartGateBatchCache ride.driverId.getId,
+      whenJust mbRiderDetailsId $ \riderDetailsId ->
+        QRiderDetails.updateCompletedRidesCount riderDetailsId.getId
+    ]
+    (DDriverMode.updateDriverModeAndFlowStatus driverId thresholdConfig oldDriverInfo.active Nothing newFlowStatus oldDriverInfo (Just False) Nothing)
   mbRiderDetails <- join <$> QRD.findById `mapM` mbRiderDetailsId
   let currency = booking.currency
   let customerCancellationDues = fromMaybe 0.0 newFareParams.customerCancellationDues
@@ -1577,3 +1586,11 @@ getDriverFeeBillNumberKey merchantOpCityId serviceName dateStr = Hedis.get (mkDr
 
 mkLockKeyForDriverFeeCalculation :: UTCTime -> UTCTime -> Id MerchantOperatingCity -> Text
 mkLockKeyForDriverFeeCalculation startTime endTime merchantOpCityId = "DriverFeeCalculation:Lock:MerchantId:" <> merchantOpCityId.getId <> ":StartTime:" <> show startTime <> ":EndTime:" <> show endTime
+
+-- | Runs @others@ in parallel with @main@ (which runs on the calling thread) and returns @main@'s result once all of
+-- them have finished. If one of them fails the others still run to completion, then the first failure is rethrown
+-- with its original type.
+runAlongside :: (MonadFlow m, Forkable m, TryException m) => Text -> [m ()] -> m a -> m a
+runAlongside label others main = do
+  results <- mapConcurrentlyInChunks (length others + 1) label identity (fmap (Nothing <$) others <> [Just <$> main])
+  listToMaybe (catMaybes results) & fromMaybeM (InternalError $ label <> ": the main branch returned no result")
