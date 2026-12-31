@@ -348,6 +348,7 @@ buildbookingUpdateRequest booking = do
         validTill = Nothing,
         changeType = Nothing,
         travelledDistance = Nothing,
+        acUpgradeCharge = Nothing,
         distanceUnit = booking.distanceUnit
       }
 

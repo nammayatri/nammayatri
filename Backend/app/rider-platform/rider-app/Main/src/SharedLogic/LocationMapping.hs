@@ -22,6 +22,7 @@ import Kernel.Prelude
 import Kernel.Types.Common
 import Kernel.Types.Id
 import Kernel.Utils.Common
+import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
 import qualified Storage.Queries.LocationMapping as QLM
 
 buildPickUpLocationMapping :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DL.Location -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> m DLM.LocationMapping
@@ -36,15 +37,18 @@ buildPickUpLocationMapping locationId entityId tag merchantId merchantOperatingC
   return DLM.LocationMapping {..}
 
 buildDropLocationMapping :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DL.Location -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> m DLM.LocationMapping
-buildDropLocationMapping locationId entityId tag merchantId merchantOperatingCityId = do
+buildDropLocationMapping = buildDropLocationMappingTimed noStepTimer
+
+buildDropLocationMappingTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Id DL.Location -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> m DLM.LocationMapping
+buildDropLocationMappingTimed timer locationId entityId tag merchantId merchantOperatingCityId = do
   id <- generateGUID
-  prevOrder <- QLM.maxOrderByEntity entityId
+  prevOrder <- timer "maxOrder" $ QLM.maxOrderByEntity entityId
   let order = prevOrder + 1
   now <- getCurrentTime
   let version = QLM.latestTag
       createdAt = now
       updatedAt = now
-  QLM.updatePastMappingVersions entityId order
+  timer "retireOld" $ QLM.updatePastMappingVersions entityId order
   return DLM.LocationMapping {..}
 
 buildLocationMapping' :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DL.Location -> Text -> DLM.LocationMappingTags -> Maybe (Id Merchant) -> Maybe (Id MerchantOperatingCity) -> Int -> m DLM.LocationMapping

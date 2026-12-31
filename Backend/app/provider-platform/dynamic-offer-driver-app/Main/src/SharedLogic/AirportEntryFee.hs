@@ -246,6 +246,7 @@ deductAirportEntryFeeAtStartRide enabled ride booking = do
               fromLocationAddress = listToMaybe $ catMaybes [booking.fromLocation.address.area, booking.fromLocation.address.street, booking.fromLocation.address.city],
               issuedToName = Nothing,
               initialSettlementStatus = Nothing,
+              invoiceIssuedById = Nothing,
               enableWalletGatedTierCheck = fromMaybe False transporterConfig.driverWalletConfig.enableWalletGatedTierCheck,
               buyerCounterpartyId = Nothing
             }

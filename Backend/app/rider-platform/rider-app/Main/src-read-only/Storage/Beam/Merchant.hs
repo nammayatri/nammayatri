@@ -61,7 +61,6 @@ data MerchantT f = MerchantT
     onlinePayment :: B.C f Kernel.Prelude.Bool,
     publicMediaFileUrlPattern :: B.C f Kernel.Prelude.Text,
     registryUrl :: B.C f Kernel.Prelude.Text,
-    scheduleRideBufferTime :: B.C f Kernel.Types.Common.Seconds,
     shortId :: B.C f Kernel.Prelude.Text,
     signatureExpiry :: B.C f Kernel.Prelude.Int,
     signingPrivateKey :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Base64.Base64),

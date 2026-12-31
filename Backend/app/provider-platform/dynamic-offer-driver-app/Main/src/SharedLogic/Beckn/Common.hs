@@ -58,7 +58,9 @@ data DRideAssignedReq = DRideAssignedReq
     isTierUpgrade :: Bool,
     assignedServiceTierType :: Maybe Text,
     assignedServiceTierName :: Maybe Text,
-    betterDriverAbortRadiusMeters :: Maybe Meters
+    betterDriverAbortRadiusMeters :: Maybe Meters,
+    -- | The fee for turning the AC on, when the rider may ask this driver for it (sent as AC_UPGRADE_DETAILS).
+    acUpgradeOffer :: Maybe HighPrecMoney
   }
 
 data DRideStartedReq = DRideStartedReq

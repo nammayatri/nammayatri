@@ -5,7 +5,6 @@ import Beckn.OnDemand.Utils.OnSearch
 import qualified BecknV2.OnDemand.Types
 import qualified BecknV2.OnDemand.Utils.Common
 import qualified BecknV2.OnDemand.Utils.Context
-import qualified BecknV2.Utils as BUtils
 import qualified Data.List
 import qualified Data.Text
 import qualified Domain.Action.Beckn.Search
@@ -86,10 +85,10 @@ tfProviderFulfillments res isValueAddNP pricing = do
       fulfillmentCustomer_ = Nothing
       fulfillmentId_ = Just pricing.pricingId
       fulfillmentState_ = Nothing
-      -- ONDC v2.1.0: For scheduled rides (startTime > now), include pickup time window
-      -- duration so the BAP knows this is a scheduled fulfillment with a pickup window.
-      isScheduled = res.startTime > res.now
-      mbScheduledPickupDuration = if isScheduled then Just (BUtils.formatTimeDifference res.transporterConfig.scheduleRideBufferTime) else Nothing
+      -- ONDC v2.1.0: a scheduled ride (decided here, 'isScheduledForSearch') carries its pickup time window, so the
+      -- BAP knows this is a scheduled fulfillment and marks its booking so.
+      isScheduled = res.isScheduled
+      mbScheduledPickupDuration = Beckn.OnDemand.Utils.Common.mkScheduledPickupDuration res.transporterConfig.scheduleRideBufferTime isScheduled
       -- Addresses are for external BAPs; our own BAP does not read on_search stops, so it keeps the coordinates-only payload.
       fulfillmentStops_
         | isValueAddNP = Beckn.OnDemand.Utils.Common.mkStops (Kernel.External.Maps.getCoordinates res.fromLocation) (Kernel.External.Maps.getCoordinates <$> res.toLocation) (map Kernel.External.Maps.getCoordinates res.stops) res.startTime mbScheduledPickupDuration

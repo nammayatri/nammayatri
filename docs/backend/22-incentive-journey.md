@@ -398,6 +398,8 @@ Domain.Action.Beckn.Common (ride completed)
   → evaluateRiderJourney
 ```
 
+Pickup/drop special-location ids come from `booking.pickupArea` (the `Area` string copied at confirm). Do not read `search_request` or `estimate` on ride end; those rows are not kept in Postgres after booking.
+
 Idempotency: Redis SETNX `{actor}:ride:processed:incentiveJourney:{rideId}` TTL **86400s**.
 
 ### 9.2 Pipeline (`evaluateIncentiveJourneys`)

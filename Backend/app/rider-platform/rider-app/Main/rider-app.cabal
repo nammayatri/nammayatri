@@ -330,6 +330,7 @@ library
       Domain.Action.Rewards.LiveReward
       Domain.Action.UI.AadhaarVerification
       Domain.Action.UI.Aarokya
+      Domain.Action.UI.AcUpgrade
       Domain.Action.UI.AddBaggage
       Domain.Action.UI.AlertWebhook
       Domain.Action.UI.AppInstalls
@@ -595,6 +596,7 @@ library
       Lib.JourneyModule.State.Utils
       Lib.JourneyModule.Types
       Lib.JourneyModule.Utils
+      SharedLogic.AcUpgradeLock
       SharedLogic.AppAttestation
       SharedLogic.BehaviourManagement.CustomerCancellationRate
       SharedLogic.BetterRoutePoint
@@ -647,6 +649,7 @@ library
       SharedLogic.FavouriteBusSchedule
       SharedLogic.FeedbackForm
       SharedLogic.Finance.CashbackPayout
+      SharedLogic.Finance.PassPoints
       SharedLogic.Finance.Rails
       SharedLogic.Finance.RidePayment
       SharedLogic.FRFSCancel
@@ -692,6 +695,8 @@ library
       SharedLogic.Offer
       SharedLogic.OfferSegment
       SharedLogic.OfferTypes
+      SharedLogic.OnePass
+      SharedLogic.OneShotAssignTimer
       SharedLogic.OpenMeter
       SharedLogic.OTP
       SharedLogic.Ownership
@@ -750,6 +755,7 @@ library
       SharedLogic.Scheduler.Jobs.MetroBusinessHour
       SharedLogic.Scheduler.Jobs.NyRegularInstance
       SharedLogic.Scheduler.Jobs.NyRegularMaster
+      SharedLogic.Scheduler.Jobs.OnePassSweep
       SharedLogic.Scheduler.Jobs.PartnerInvoiceDataExport
       SharedLogic.Scheduler.Jobs.PassExpiryReminderMaster
       SharedLogic.Scheduler.Jobs.PaymentOrderStatusCheck
@@ -761,7 +767,6 @@ library
       SharedLogic.Scheduler.Jobs.SafetyCSAlert
       SharedLogic.Scheduler.Jobs.SafetyIVR
       SharedLogic.Scheduler.Jobs.ScheduledRideNotificationsToRider
-      SharedLogic.Scheduler.Jobs.ScheduledRidePopupToRider
       SharedLogic.Scheduler.Jobs.SendLegalPolicyNotification
       SharedLogic.Scheduler.Jobs.SendPickupEtaNotification
       SharedLogic.Scheduler.Jobs.SendRideInvoiceEmail
@@ -1141,6 +1146,7 @@ library
       API.Action.DashboardAuth.RideBooking.Registration
       API.Action.DashboardAuth.RideBooking.Search
       API.Action.DashboardAuth.RideBooking.Select
+      API.Action.UI.AcUpgrade
       API.Action.UI.AlertWebhook
       API.Action.UI.AssetManifest
       API.Action.UI.AssetReleaseInternal
@@ -1321,6 +1327,7 @@ library
       API.Types.RiderPlatform.Management.SosMedia
       API.Types.RiderPlatform.Management.SupportRefund
       API.Types.RiderPlatform.Management.Translation
+      API.Types.UI.AcUpgrade
       API.Types.UI.AlertWebhook
       API.Types.UI.AssetManifest
       API.Types.UI.AssetReleaseInternal
@@ -2337,6 +2344,7 @@ test-suite rider-app-test
       CorporateShuttleLocalTimeTests
       CorporateShuttleTripRulesTests
       DisplayTagTests
+      FavouriteBusTierTests
       FRFS.DirectQR
       FRFSSellerSigningKeyTests
       OpenMeter.TransitionsSpec

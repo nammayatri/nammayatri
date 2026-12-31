@@ -557,6 +557,7 @@ getDriverRateCard (mbPersonId, _, merchantOperatingCityId) reqDistance reqDurati
                   addOnCharges = Nothing,
                   negotiatedFareDelta = Nothing,
                   rideEditCharge = Nothing,
+                  acUpgradeCharge = Nothing,
                   customerExtraFee = Nothing,
                   negativeFareAdjustment = Nothing,
                   nightShiftCharge = Nothing,

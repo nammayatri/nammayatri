@@ -80,7 +80,7 @@ findCashbackPayoutAmount personId = do
     Just payoutVpa -> do
       -- the kernel's payable entries of the wallet, each with its net effect on the balance
       unsettledWithNet <-
-        Wallet.findWalletAccount personId >>= \case
+        Wallet.findWalletAccount person.merchantId personId >>= \case
           Nothing -> pure []
           Just acc -> do
             breakdown <- FinanceBalance.getBalanceBreakdown person.merchantOperatingCityId.getId acc []
@@ -154,7 +154,7 @@ submitCashbackPayout CashbackPayoutPlan {..} = do
   -- OwnerPayoutLiability hold, and records the outcome on the finance_transfer row.
   payoutRequest <- PayoutRequest.buildPayoutRequest submission
   PayoutRequest.createPayoutRequest payoutRequest
-  mbAccount <- Wallet.findWalletAccount person.id
+  mbAccount <- Wallet.findWalletAccount person.merchantId person.id
   case mbAccount of
     Nothing ->
       -- cashbackEntries exist, so the wallet account must too; never submit unledgered

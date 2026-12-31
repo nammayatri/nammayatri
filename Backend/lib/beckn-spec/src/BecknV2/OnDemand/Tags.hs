@@ -113,6 +113,7 @@ data BecknTagGroup
   | BPP_INVOICE_INFO
   | BOOKING_DEPOSIT_INFO
   | CHANGE_SERVICE_TIER_DETAILS
+  | AC_UPGRADE_DETAILS -- on-us: a rider's AC upgrade on a ride whose tier is non-AC (at ride assignment and in its on_update)
   | LOCATION_ADDRESS
   | -- v2.1.0 tag groups
     FEATURE_LIST -- item features (AC, etc.)
@@ -577,6 +578,7 @@ data BecknTag
   | IS_ALREADY_FAVOURITE
   | FAVOURITE_COUNT
   | IS_SCHEDULED_RIDE_ACTIVATED -- scheduled ride activated at the BPP (UPCOMING -> NEW)
+  | IS_SCHEDULED_RIDE_UPCOMING -- scheduled ride assigned but still UPCOMING at the BPP
   | DRIVER_CALL_IDENTITY -- DRIVER_DETAILS: driver's per-person Twilio in-app call identity
   | -- Driver arrived info tags
     ARRIVAL_TIME
@@ -690,6 +692,9 @@ data BecknTag
   | SUPPLIER_ID -- BPP_INVOICE_INFO: supplier (fleet owner / merchant) id
   | -- Change service tier tags
     NEW_VEHICLE_SERVICE_TIER -- CHANGE_SERVICE_TIER_DETAILS: target tier type
+  | -- AC upgrade tags
+    AC_UPGRADE_AVAILABLE -- AC_UPGRADE_DETAILS: "true" when the rider may ask this driver to turn the AC on (sent at ride assignment)
+  | AC_UPGRADE_CHARGE -- AC_UPGRADE_DETAILS: the fee; at ride assignment the fee for the booked distance, in on_update the fee asked or applied
   | -- Tier upgrade tags (within-family, post-assignment upgrade signal at on_update / ride_assigned)
     IS_TIER_UPGRADE -- GENERAL_INFO: "true" iff assigned tier ranks above booked tier
   | ASSIGNED_SERVICE_TIER_TYPE -- GENERAL_INFO: assigned tier enum (e.g. "SEDAN")
@@ -777,6 +782,7 @@ instance CompleteTag BecknTag where
     SAFETY_PLUS_CHARGES -> (Just "safety plus charges", Nothing)
     IS_SAFETY_PLUS -> (Just "is safety plus", Nothing)
     IS_SCHEDULED_RIDE_ACTIVATED -> (Just "is scheduled ride activated", Nothing)
+    IS_SCHEDULED_RIDE_UPCOMING -> (Just "is scheduled ride upcoming", Nothing)
     NO_CHARGES -> (Just "no conditional charges", Nothing)
     IS_INSURED -> (Just "is insured", Nothing)
     INSURED_AMOUNT -> (Just "insured amount", Nothing)
@@ -910,6 +916,7 @@ instance CompleteTag BecknTag where
     IS_ALREADY_FAVOURITE -> DRIVER_DETAILS
     FAVOURITE_COUNT -> DRIVER_DETAILS
     IS_SCHEDULED_RIDE_ACTIVATED -> DRIVER_DETAILS
+    IS_SCHEDULED_RIDE_UPCOMING -> DRIVER_DETAILS
     DRIVER_CALL_IDENTITY -> DRIVER_DETAILS
     -- Ride distance details tags
     CHARGEABLE_DISTANCE -> RIDE_DISTANCE_DETAILS
@@ -977,6 +984,8 @@ instance CompleteTag BecknTag where
     INITIATED_AS -> DELIVERY
     -- Change service tier tags
     NEW_VEHICLE_SERVICE_TIER -> CHANGE_SERVICE_TIER_DETAILS
+    AC_UPGRADE_AVAILABLE -> AC_UPGRADE_DETAILS
+    AC_UPGRADE_CHARGE -> AC_UPGRADE_DETAILS
     -- Tier upgrade tags
     IS_TIER_UPGRADE -> GENERAL_INFO
     ASSIGNED_SERVICE_TIER_TYPE -> GENERAL_INFO

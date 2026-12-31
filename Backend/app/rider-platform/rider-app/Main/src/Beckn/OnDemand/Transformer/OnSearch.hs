@@ -23,7 +23,10 @@ buildOnSearchReq req provider items fulfillments validTill = do
   providerInfo_ <- tfProviderInfo req
   (estimatesInfo_, quotesInfo_) <- partitionEithers <$> traverse (tfQuotesInfo provider fulfillments validTill) items
   requestId_ <- BecknV2.OnDemand.Utils.Common.getTransactionId req.onSearchReqContext
-  pure $ Domain.Action.Beckn.OnSearch.DOnSearchReq {estimatesInfo = estimatesInfo_, paymentMethodsInfo = paymentMethodsInfo_, providerInfo = providerInfo_, quotesInfo = quotesInfo_, requestId = Id requestId_, ..}
+  -- a scheduled ride: the provider's fulfillment gives its start stop a pickup time window (the driver platform decides
+  -- what is scheduled, by its own buffer)
+  let isScheduled_ = any (\fulfillment -> Kernel.Prelude.isJust (fulfillment.fulfillmentStops >>= BecknV2.OnDemand.Utils.Common.getStartLocation >>= (.stopTime) >>= (.timeDuration))) fulfillments
+  pure $ Domain.Action.Beckn.OnSearch.DOnSearchReq {estimatesInfo = estimatesInfo_, paymentMethodsInfo = paymentMethodsInfo_, providerInfo = providerInfo_, quotesInfo = quotesInfo_, requestId = Id requestId_, isScheduled = isScheduled_, ..}
 
 tfProviderInfo :: (Monad m, Kernel.Types.App.MonadFlow m) => BecknV2.OnDemand.Types.OnSearchReq -> m Domain.Action.Beckn.OnSearch.ProviderInfo
 tfProviderInfo req = do

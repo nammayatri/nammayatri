@@ -170,3 +170,12 @@ ALTER TABLE atlas_app.merchant ADD COLUMN driver_offer_merchant_short_id text ;
 
 ------- SQL updates -------
 
+
+
+
+------- SQL updates -------
+
+
+--- Now DSL don't allow dropping tables instead we will drop not null constraint if any .Please be careful while running ---
+ALTER TABLE atlas_app.merchant ALTER COLUMN schedule_ride_buffer_time DROP NOT NULL;
+--- Drop section ends. Please check before running ---

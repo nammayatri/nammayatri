@@ -18,6 +18,7 @@ module SharedLogic.FavouriteBusSchedule
     isDayChosen,
     isInWindow,
     windowSecondsFrom,
+    isOnceRunOver,
   )
 where
 
@@ -58,6 +59,11 @@ windowSecondsFrom offset reminderTime windowMins startedAt = fromMaybe full $ do
   pure $ max 0 (full - floor (Time.diffUTCTime startedAt start))
   where
     full = 60 * windowMins
+
+-- | A one-time reminder's single run is over once the window of its run date has closed.
+isOnceRunOver :: Time.NominalDiffTime -> UTCTime -> Text -> Int -> UTCTime -> Bool
+isOnceRunOver offset now reminderTime windowMins runDate =
+  Time.addUTCTime (fromIntegral (windowSecondsFrom offset reminderTime windowMins runDate)) runDate <= now
 
 isDayChosen :: Time.NominalDiffTime -> UTCTime -> [Int] -> Bool
 isDayChosen offset now days = (fromEnum . Time.dayOfWeek . Time.utctDay $ Time.addUTCTime offset now) `elem` days
