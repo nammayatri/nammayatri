@@ -72,7 +72,7 @@ import Kernel.Types.Id
 import Kernel.Types.Version (CloudType)
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
-import Lib.Finance (AccountRole (..), EntryStatus (..), FinanceCtx (supplierId), FinanceM, InvoiceConfig (..), InvoiceLineItem (..), ItemType (..), LineItemDescription (..), getEntriesByReference, includeEntryIds, invoice, settleEntry, transferPending, updateEntryStatus, voidEntry, withOwnerLock)
+import Lib.Finance (AccountRole (..), EntryStatus (..), FinanceCtx (supplierId), FinanceM, InvoiceConfig (..), InvoiceLineItem (..), ItemType (..), LineItemDescription (..), getEntriesByReference, includeEntryIds, invoice, settleEntry, transfer, transferPending, updateEntryStatus, voidEntry, withOwnerLock)
 import qualified Lib.Finance.Core.Types as Finance
 import qualified Lib.Finance.Domain.Types.Invoice as FInvoice
 import qualified Lib.Finance.Domain.Types.LedgerEntry as Fields
@@ -503,20 +503,26 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
                 pure mbAmount
         -- Resolve rider's payment-mode choice from booking.paymentMethodId — same logic as EndRide.
         -- Cash → "CASH", anything else (Card/UPI/Wallet/NetBanking/BoothOnline) → "ONLINE".
-        isOnline <- do
-          let forceOnline = fromMaybe False transporterConfig.driverWalletConfig.forceOnlineLedger
-          if forceOnline
-            then pure True
-            else do
-              mbPaymentMethod <- forM booking.paymentMethodId $ \paymentMethodId ->
-                CQMPM.findByIdAndMerchantOpCityId paymentMethodId booking.merchantOperatingCityId
-                  >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
-              case mbPaymentMethod of
-                Nothing -> pure False
-                Just paymentMethod -> case paymentMethod.paymentInstrument of
-                  DMPM.Cash -> pure False
-                  _ -> pure True
-        ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig isOnline Nothing
+        let requireBapConfirm = fromMaybe False transporterConfig.driverWalletConfig.requireBapSettlementConfirmation
+            forceOnline = fromMaybe False transporterConfig.driverWalletConfig.forceOnlineLedger
+        mbPaymentMethod <-
+          if requireBapConfirm || not forceOnline
+            then forM booking.paymentMethodId $ \paymentMethodId ->
+              CQMPM.findByIdAndMerchantOpCityId paymentMethodId booking.merchantOperatingCityId
+                >>= fromMaybeM (MerchantPaymentMethodNotFound paymentMethodId.getId)
+            else pure Nothing
+        let isOnline =
+              forceOnline
+                || case mbPaymentMethod of
+                  Nothing -> False
+                  Just paymentMethod -> case paymentMethod.paymentInstrument of
+                    DMPM.Cash -> False
+                    _ -> True
+            isCollectedByBap = maybe False ((== DMPM.BAP) . (.collectedBy)) mbPaymentMethod
+        isExternalBap <- if requireBapConfirm && isCollectedByBap then not <$> CQVAN.isValueAddNP booking.bapId else pure False
+        let shouldSetBapPending = requireBapConfirm && isCollectedByBap && isExternalBap
+            initialSettlementStatus = if shouldSetBapPending then Just Fields.EXTERNAL_PENDING else Nothing
+        ctx <- buildFinanceCtx booking ride (Just driver) mbPanCard mbDriverInfo transporterConfig isOnline initialSettlementStatus
         rideGstBreakdown <-
           computeGstBreakdownForRideOwner
             rideGst
@@ -577,7 +583,11 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
           -- (no linked entries → no GST tax transaction).
           when (baseCancellation + taxOnCancellation > 0) $ do
             mapM_
-              (\(amt, ref, dest) -> void $ transferPending BuyerAsset dest amt ref)
+              ( \(amt, ref, dest) ->
+                  if shouldSetBapPending
+                    then void $ transfer BuyerAsset dest amt ref Nothing
+                    else void $ transferPending BuyerAsset dest amt ref
+              )
               cancellationComponents
             whenJust mbTdsAmount $ \tdsAmount ->
               void $ transferPending OwnerLiability GovtDirect tdsAmount walletReferenceTDSDeductionCancellation
