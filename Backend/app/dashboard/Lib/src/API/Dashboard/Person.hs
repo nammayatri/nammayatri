@@ -42,6 +42,10 @@ type API =
            :> Get '[JSON] DPerson.ListPersonRes
            :<|> DashboardAuth 'DASHBOARD_ADMIN
              :> Capture "personId" (Id DP.Person)
+             :> "details"
+             :> Get '[JSON] DP.PersonAPIEntity
+           :<|> DashboardAuth 'DASHBOARD_ADMIN
+             :> Capture "personId" (Id DP.Person)
              :> "assignRole"
              :> Capture "roleId" (Id DRole.Role)
              :> Post '[JSON] APISuccess
@@ -157,6 +161,7 @@ type API =
 handler :: DashboardLoginFlow r => FlowServerR r API
 handler =
   ( listPerson
+      :<|> getPersonDetails
       :<|> assignRole
       :<|> grantRole
       :<|> revokeRole
@@ -188,6 +193,9 @@ handler =
 listPerson :: DashboardLoginFlow r => TokenInfo -> Maybe Text -> Maybe Integer -> Maybe Integer -> Maybe (Id DP.Person) -> FlowHandlerR r DPerson.ListPersonRes
 listPerson tokenInfo mbSearchString mbLimit mbPersonId =
   withDashboardDbFlowHandlerAPI . DPerson.listPerson tokenInfo mbSearchString mbLimit mbPersonId
+
+getPersonDetails :: DashboardLoginFlow r => TokenInfo -> Id DP.Person -> FlowHandlerR r DP.PersonAPIEntity
+getPersonDetails tokenInfo = withDashboardDbFlowHandlerAPI . DPerson.getPersonDetails tokenInfo
 
 createPerson :: DashboardLoginFlow r => TokenInfo -> DPerson.CreatePersonReq -> FlowHandlerR r DPerson.CreatePersonRes
 createPerson tokenInfo = withDashboardDbFlowHandlerAPI . DPerson.createPerson tokenInfo

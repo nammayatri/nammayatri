@@ -606,6 +606,28 @@ listPerson _ mbSearchStringRaw mbLimit mbOffset mbPersonId = do
   let summary = Summary {totalCount = 10000, count}
   pure $ ListPersonRes {list = res, summary = summary}
 
+-- | One person by id, for the user detail screen. A SUPER_ADMIN sees anyone; any other admin sees
+-- a person who shares at least one merchant with them or holds no merchant access at all, the
+-- same persons the merchant-scoped user search returns.
+getPersonDetails ::
+  (BeamFlow m r, EncFlow m r) =>
+  TokenInfo ->
+  Id DP.Person ->
+  m DP.PersonAPIEntity
+getPersonDetails tokenInfo personId = do
+  person <- QP.findById personId >>= fromMaybeM (PersonDoesNotExist personId.getId)
+  personAccess <- QAccess.findAllMerchantAccessByPersonId personId
+  unlessM (isSuperAdmin tokenInfo.personId) $ do
+    callerMerchants <- map (.merchantId) <$> QAccess.findAllMerchantAccessByPersonId tokenInfo.personId
+    let personMerchants = map (.merchantId) personAccess
+    unless (null personMerchants || any (`elem` callerMerchants) personMerchants) $
+      throwError AccessDenied
+  role <- QRole.findById person.roleId >>= fromMaybeM (RoleDoesNotExist person.roleId.getId)
+  decPerson <- decrypt person
+  let merchantShortIds = map (.merchantShortId) personAccess
+      cities = map (.operatingCity) personAccess
+  pure $ AP.makePersonAPIEntity decPerson role (nub merchantShortIds) (Just $ makeAvailableCitiesForMerchant merchantShortIds cities) [] Nothing
+
 maxPTPageSize :: Integer
 maxPTPageSize = 100
 
