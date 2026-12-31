@@ -278,6 +278,9 @@ data ValidatedRideAssignedReq = ValidatedRideAssignedReq
     -- directly in its final state (TRIP_ASSIGNED, bppBookingId set), so the two
     -- corresponding writes here must be skipped. False on every Beckn path.
     bookingPrePersisted :: Bool,
+    -- | The ride of a booking that one-shot has just created, built before that booking was saved ('prepareRide') and not
+    -- saved yet. Nothing when the booking may already have a ride, which is then looked up.
+    preparedRide :: Maybe DRide.Ride,
     -- | The BPP activated this scheduled ride (its ride is NEW), so it is no longer upcoming.
     isScheduledRideActivated :: Bool,
     -- | The BPP holds the ride UPCOMING until it activates it (see 'RideAssignedReq').
@@ -542,6 +545,21 @@ notifyRideRelatedNotificationOnEvent booking ride now timeDiffEvent = do
   rideRelatedNotificationConfigList <- SN.forTripCategory booking.tripCategory <$> getConfig (RideRelatedNotificationConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId, timeDiffEvent = Just timeDiffEvent}) Nothing
   forM_ rideRelatedNotificationConfigList (SN.pushReminderUpdatesInScheduler booking ride now)
 
+-- | The ride is as the BPP holds it: upcoming until the BPP activates it (its scheduled ride buffer before the pickup,
+-- a clock kept there alone), NEW from the activation on.
+assignedRideStatus :: ValidatedRideAssignedReq -> DRide.RideStatus
+assignedRideStatus req
+  | req.isScheduledRideActivated = DRide.NEW
+  | req.isUpcoming = DRide.UPCOMING
+  | otherwise = DRide.NEW
+
+-- | Builds, without saving, the ride that 'rideAssignedReqHandler' takes as preparedRide.
+prepareRide :: (MonadFlow m, EncFlow m r, CacheFlow m r, EsqDBFlow m r, HasFlowEnv m r '["version" ::: DeploymentVersion], HasFlowEnv m r '["isMetroTestTransaction" ::: Bool], HasFlowEnv m r '["cloudType" ::: Maybe CloudType], OneShotTimerFlow m r) => ValidatedRideAssignedReq -> m DRide.Ride
+prepareRide req = do
+  mbMerchant <- CQM.findById req.booking.merchantId
+  now <- getCurrentTime
+  timeOneShotStep req.bookingPrePersisted "rideAssigned.buildRide" $ buildRide req mbMerchant now (assignedRideStatus req)
+
 rideAssignedReqHandler ::
   ( HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl, "nwAddress" ::: BaseUrl, "smsCfg" ::: SmsConfig, "version" ::: DeploymentVersion, "cloudType" ::: Maybe CloudType],
     HasFlowEnv m r '["maxNotificationShards" ::: Int],
@@ -592,18 +610,13 @@ rideAssignedReqHandler req = do
           }
   mbMerchant <- timeOneShotStep req.bookingPrePersisted "rideAssigned.readMerchant" $ CQM.findById booking.merchantId
   now <- getCurrentTime
-  -- the ride is as the BPP holds it: upcoming until the BPP activates it (its scheduled ride buffer before the pickup,
-  -- a clock kept there alone), NEW from the activation on
-  let rideStatus
-        | req.isScheduledRideActivated = DRide.NEW
-        | req.isUpcoming = DRide.UPCOMING
-        | otherwise = DRide.NEW
+  let rideStatus = assignedRideStatus req
   -- this booking's ride on the BPP ride: a shared-route run's seats all share the BPP ride, each with a ride of its own.
   -- A run's assignment reaches every seat once per callback, and the driver platform can send two at once (scheduled,
   -- then activated): a seat's ride is looked up and made under a lock of the seat's own, so the second
   -- finds the first's ride and updates it instead of making another. A plain booking is handled as it always was.
   withSeatRideLock booking $ do
-    bookingRides <- timeOneShotStep req.bookingPrePersisted "rideAssigned.findExistingRide" $ QRide.findAllByRBId booking.id
+    bookingRides <- if isJust req.preparedRide then pure [] else timeOneShotStep req.bookingPrePersisted "rideAssigned.findExistingRide" $ QRide.findAllByRBId booking.id
     let mbRide = find ((== bppRideId) . (.bppRideId)) bookingRides
     -- the seat may have ended while this waited for the lock (Trips.cancelUnservedSeats): it is not brought back
     seatEnded <- if Trip.hasSharedRouteTrip booking.tripCategory then maybe False ((`elem` DRB.terminalBookingStatus) . (.status)) <$> QRB.findById booking.id else pure False
@@ -672,7 +685,7 @@ rideAssignedReqHandler req = do
       m ()
     assignRideUpdate req'@ValidatedRideAssignedReq {..} mbMerchant rideStatus now = do
       let BookingDetails {..} = req'.bookingDetails
-      ride <- timeOneShotStep req'.bookingPrePersisted "rideAssigned.buildRide" $ buildRide req' mbMerchant now rideStatus
+      ride <- maybe (timeOneShotStep req'.bookingPrePersisted "rideAssigned.buildRide" $ buildRide req' mbMerchant now rideStatus) pure preparedRide
       -- One-shot runs this handler synchronously inside the BPP's callback — the BPP
       -- holds the connection (and its retry timer) until we answer, so every inline
       -- second here back-pressures the whole assignment path. Post-ride side effects
@@ -728,7 +741,7 @@ rideAssignedReqHandler req = do
       -- goes through QRB.updateStatus — the only writer of the ACBL active-booking
       -- cache that getBookingList serves active rides from. Register it directly.
       if req'.bookingPrePersisted
-        then timeOneShotStep req'.bookingPrePersisted "rideAssigned.activeBookingCache" $ QRB.addActiveBookingAvailableInCacheTimed (oneShotStepTimer req'.bookingPrePersisted "rideAssigned.activeBookingCache") booking.riderId booking.id
+        then timeOneShotStep req'.bookingPrePersisted "rideAssigned.activeBookingCache" $ QRB.addNewActiveBookingInCacheTimed (oneShotStepTimer req'.bookingPrePersisted "rideAssigned.activeBookingCache") booking
         else QRB.updateStatus booking.riderId booking.id DRB.TRIP_ASSIGNED
       -- One-shot already stored both on the booking it inserted (SharedLogic.Confirm.confirm).
       unless req'.bookingPrePersisted $ do
@@ -1638,7 +1651,7 @@ validateRideAssignedReq RideAssignedReq {..} = do
         email <- mapM decrypt person.email
         return $ Just OnlinePaymentParameters {driverAccountId = driverAccountId_, ..}
       else return Nothing
-  return $ ValidatedRideAssignedReq {bookingPrePersisted = False, ..}
+  return $ ValidatedRideAssignedReq {bookingPrePersisted = False, preparedRide = Nothing, ..}
   where
     isAssignable booking = booking.status `elem` (if booking.isScheduled then [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW, DRB.TRIP_ASSIGNED] else [DRB.CONFIRMED, DRB.AWAITING_REASSIGNMENT, DRB.NEW])
 

@@ -207,7 +207,7 @@ releaseInitTriggerLock = Redis.unlockRedis . initTriggerLockKey
 -- Success -> allow new ride. Failure -> block ride; user can retry via Get Dues / Clear Dues.
 -- | SIMPLIFIED: Check for failed invoices on most recent ride and block new ride if found
 -- Uses invoice-based approach instead of ride.payment_status
-confirm ::
+type ConfirmFlow m r =
   ( EsqDBFlow m r,
     EsqDBReplicaFlow m r,
     CacheFlow m r,
@@ -226,10 +226,15 @@ confirm ::
     HasField "blackListedJobs" r [Text],
     Finance.HasActorInfo m r,
     OneShotTimerFlow m r
-  ) =>
-  DConfirmReq ->
-  m DConfirmRes
-confirm DConfirmReq {..} = do
+  )
+
+confirm :: ConfirmFlow m r => DConfirmReq -> m DConfirmRes
+confirm req = fst <$> confirmWith (const $ pure ()) req
+
+-- | 'confirm', running an action on the booking just before the booking is saved, after every check has passed. A
+-- one-shot booking is on the rider's screen from the moment it is saved, so what can be done before that goes here.
+confirmWith :: ConfirmFlow m r => (DRB.Booking -> m a) -> DConfirmReq -> m (DConfirmRes, a)
+confirmWith beforeSavingBooking DConfirmReq {..} = do
   let isOneShot = isJust mbOneShotDetails
   now <- getCurrentTime
   when (quote.validTill < now) $ throwError (InvalidRequest $ "Quote expired " <> show quote.id) -- init validation check
@@ -341,6 +346,7 @@ confirm DConfirmReq {..} = do
       Nothing -> return Nothing
   -- check also for the booking parties
   timeOneShotStep isOneShot "createBooking.partiesActiveCheck" $ checkIfActiveRidePresentForParties bookingParties
+  beforeSavingResult <- beforeSavingBooking booking0
   timeOneShotStep isOneShot "createBooking.insertBooking" $ QRideB.createBookingTimed (oneShotStepTimer isOneShot "createBooking.insertBooking") booking0
   timeOneShotStep isOneShot "createBooking.saveParties" $ void $ QBPL.createMany bookingParties
   whenJust mbReplacedBooking $ \swapDetails ->
@@ -400,7 +406,7 @@ confirm DConfirmReq {..} = do
             else pure (Nothing, False)
 
   paymentChargeDetails <- timeOneShotStep isOneShot "createBooking.paymentCharge" $ Settlement.resolvePaymentChargeDetails merchantOperatingCityId paymentInstrument
-  pure $ mkDConfirmRes merchant person searchRequest quote booking bppQuoteId city riderPhone ConfirmPayment {..} confirmResDetails mbBookingOfferEntity (mbFixedPriceTerms >>= (.driverRedemptionMethod)) planned.awaitingFunds (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags) Nothing
+  pure (mkDConfirmRes merchant person searchRequest quote booking bppQuoteId city riderPhone ConfirmPayment {..} confirmResDetails mbBookingOfferEntity (mbFixedPriceTerms >>= (.driverRedemptionMethod)) planned.awaitingFunds (numberOfPassengers, numberOfCheckInBags, numberOfCabinBags) Nothing, beforeSavingResult)
   where
     isSharedRouteQuote q = Trip.hasSharedRouteTrip q.tripCategory
 

@@ -184,8 +184,11 @@ processAssignment req = do
   -- Resume-safe: a previous attempt may have crashed after booking creation; the BPP
   -- retry must continue from the ride step instead of failing on the duplicate guard.
   mbExistingBooking <- withTimeAPI "oneShotAssign" "lookup.existingBooking" $ QRideB.findByBPPBookingId (Id req.bppBookingId)
-  booking <- case mbExistingBooking of
-    Just existingBooking -> pure existingBooking
+  (booking, mbPreparedRide) <- case mbExistingBooking of
+    Just existingBooking -> do
+      -- Safe to repeat: the underlying FareBreakupInfo upsert replaces rather than appends.
+      saveFareBreakup existingBooking
+      pure (existingBooking, Nothing)
     Nothing -> do
       -- Same mutual exclusion the legacy auto-assign/UI-confirm pair uses — it stays,
       -- as the only searchRequest-level guard against a double booking. But for
@@ -219,8 +222,9 @@ processAssignment req = do
         -- not createMany: it swallows a failed write, and the booking below would then point at a quote that was never saved
         withTimeAPI "oneShotAssign" "createBooking.insertQuote" $ QQuote.createQuote' (oneShotStepTimer True "createBooking.insertQuote") quote
         unless (null quoteFareBreakupItems) . withTimeAPI "oneShotAssign" "createBooking.saveQuoteFareBreakup" $ SFareBreakupInfo.upsertFareBreakupInfoTimed (oneShotStepTimer True "createBooking.saveQuoteFareBreakup") quote.id.getId DFareBreakup.QUOTE quoteFareBreakupItems (Just searchRequest.merchantId) (Just searchRequest.merchantOperatingCityId)
-        dConfirmRes <-
-          SConfirm.confirm
+        (dConfirmRes, ride) <-
+          SConfirm.confirmWith
+            prepareAssignment
             SConfirm.DConfirmReq
               { personId = person.id,
                 quote = quote,
@@ -243,7 +247,7 @@ processAssignment req = do
                         betterDriverAbortRadiusMeters = req.betterDriverAbortRadiusMeters
                       }
               }
-        pure dConfirmRes.booking
+        pure (dConfirmRes.booking, Just ride)
       case creationResult of
         Right booking' -> pure booking'
         Left err -> do
@@ -254,13 +258,17 @@ processAssignment req = do
           -- attempts for the transaction behind its waiting lock.
           SConfirm.releaseInitTriggerLock searchRequest.id
           throwM err
-  -- Fare breakup rows are on_init's job in the legacy relay. Runs on the resume path
-  -- too; the underlying FareBreakupInfo upsert replaces rather than appends, so this
-  -- is idempotent.
-  withTimeAPI "oneShotAssign" "createFareBreakup" $ DOnInit.createFareBreakup (oneShotStepTimer True "createFareBreakup") booking dFareBreakups
-  withTimeAPI "oneShotAssign" "rideAssigned" $ DCommon.rideAssignedReqHandler (mkValidatedRideAssignedReq booking)
+  withTimeAPI "oneShotAssign" "rideAssigned" $ DCommon.rideAssignedReqHandler (mkValidatedRideAssignedReq booking mbPreparedRide)
   logInfo $ "One-shot assign completed for booking " <> booking.id.getId <> ", bppRideId " <> req.bppRideId
   where
+    -- Until its ride is saved, a saved booking shows the rider an assigned ride without a driver, so what only needs
+    -- the booking's contents is done before the booking is saved.
+    prepareAssignment booking = do
+      saveFareBreakup booking
+      DCommon.prepareRide (mkValidatedRideAssignedReq booking Nothing)
+    -- Fare breakup rows are on_init's job in the legacy relay.
+    saveFareBreakup booking =
+      withTimeAPI "oneShotAssign" "createFareBreakup" $ DOnInit.createFareBreakup (oneShotStepTimer True "createFareBreakup") booking dFareBreakups
     dFareBreakups =
       req.fareBreakups <&> \item ->
         DCommon.DFareBreakup
@@ -309,7 +317,7 @@ processAssignment req = do
         { title = item.title,
           price = DOnSearch.BreakupPriceInfo {value = mkPrice (Just req.currency) item.amount}
         }
-    mkValidatedRideAssignedReq booking =
+    mkValidatedRideAssignedReq booking preparedRide =
       DCommon.ValidatedRideAssignedReq
         { bookingDetails =
             DCommon.BookingDetails
@@ -351,6 +359,7 @@ processAssignment req = do
           isSynchronousOnUpdateProcessing = True,
           bppInvoiceProviderFields = QRideB.BPPInvoiceProviderFields Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing,
           bookingPrePersisted = True,
+          preparedRide = preparedRide,
           isScheduledRideActivated = False,
           isUpcoming = False
         }
