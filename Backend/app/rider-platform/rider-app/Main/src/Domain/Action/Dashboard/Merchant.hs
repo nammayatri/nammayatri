@@ -51,6 +51,10 @@ module Domain.Action.Dashboard.Merchant
     postMerchantConfigPaymentMethodPaymentChargeUpdate,
     getMerchantRiderConfigCalling,
     postMerchantRiderConfigCallingUpdate,
+    getMerchantRiderConfigTicketService,
+    postMerchantRiderConfigTicketServiceUpdate,
+    postMerchantRiderConfigTicketServiceCopy,
+    postMerchantRiderConfigTicketUsageUpdate,
     postMerchantConfigMerchantCreate,
     postMerchantConfigDebugLogUpdate,
     getMerchantMerchantMessageCatalog,
@@ -62,6 +66,7 @@ where
 import qualified "this" API.Types.RiderPlatform.Management.Merchant as Common
 import qualified BecknV2.FRFS.Enums as FRFS
 import Control.Applicative
+import qualified "lib-dashboard" Dashboard.Common.TicketServiceConfig as DTicket
 import qualified Data.Aeson as JSON
 import qualified Data.Aeson.Types as DAT
 import qualified Data.ByteString as BS
@@ -108,10 +113,12 @@ import qualified "shared-services" IssueManagement.Domain.Action.Dashboard.Issue
 import qualified "shared-services" IssueManagement.Domain.Types.Issue.IssueConfig as DIConfig
 import qualified "shared-services" IssueManagement.Storage.CachedQueries.Issue.IssueConfig as CQIssueConfig
 import qualified "shared-services" IssueManagement.Storage.Queries.Issue.IssueConfig as QIssueConfig
+import Kernel.Beam.Functions (runInMasterDb)
 import Kernel.External.Call (CallService (Exotel))
 import qualified Kernel.External.Maps as Maps
 import Kernel.External.Maps.Types (LatLong (..))
 import qualified Kernel.External.SMS as SMS
+import qualified Kernel.External.Ticket.Interface.Types as Ticket
 import Kernel.External.Types (Language (..))
 import Kernel.Prelude
 import Kernel.Storage.Esqueleto (runTransaction)
@@ -2719,3 +2726,133 @@ postMerchantConfigPaymentMethodPaymentChargeUpdate merchantShortId city paymentM
   invalidateConfigInMem LYT.MerchantPaymentMethod
   logTagInfo "dashboard -> postMerchantConfigPaymentMethodPaymentChargeUpdate : " (paymentMethodId <> " city " <> show merchantOperatingCity.id)
   pure Success
+
+getMerchantRiderConfigTicketService :: ShortId DM.Merchant -> Context.City -> Flow Common.RiderTicketServiceConfigRes
+getMerchantRiderConfigTicketService merchantShortId city = do
+  (merchant, merchantOpCityId) <- findTicketMerchantAndCity merchantShortId city
+  configs <- findTicketServiceConfigs merchantOpCityId
+  inheritedConfigs <- findInheritedTicketConfigs merchant city configs
+  usageConfig <- findTicketUsageConfig merchantOpCityId
+  riderConfig <- findTicketRiderConfig merchantOpCityId
+  pure
+    Common.RiderTicketServiceConfigRes
+      { configs = DTicket.mkTicketServiceConfigs configs,
+        defaultCity = merchant.defaultCity,
+        inheritedServices = DTicket.getSelectableTicketServices inheritedConfigs,
+        xyneSosChannelSet = DTicket.hasXyneSosChannel (configs <> inheritedConfigs),
+        usage =
+          Common.RiderTicketUsageConfig
+            { issueTicketService = usageConfig.issueTicketService,
+              sosTicketService = usageConfig.sosTicketService,
+              additionalIssueTicketServices = fromMaybe [] usageConfig.additionalIssueTicketServices,
+              additionalSosTicketServices = usageConfig.additionalSosTicketServices,
+              kaptureQueue = riderConfig.kaptureConfig.queue,
+              kaptureSosQueue = riderConfig.kaptureConfig.sosQueue,
+              kaptureFeedbackQueue = riderConfig.kaptureConfig.l0FeedbackQueue,
+              kaptureDisposition = riderConfig.kaptureConfig.disposition,
+              kaptureDeleteAccountCategory = riderConfig.kaptureConfig.deleteAccountCategory,
+              enableXyneSupportBot = fromMaybe False riderConfig.enableXyneSupportBot
+            }
+      }
+
+postMerchantRiderConfigTicketServiceUpdate :: ShortId DM.Merchant -> Context.City -> DTicket.TicketServiceConfigUpdateReq -> Flow APISuccess
+postMerchantRiderConfigTicketServiceUpdate merchantShortId city req = do
+  (merchant, merchantOpCityId) <- findTicketMerchantAndCity merchantShortId city
+  saved <- findTicketServiceConfigs merchantOpCityId
+  DTicket.buildTicketServiceConfigs saved req >>= saveTicketServiceConfigs merchant.id merchantOpCityId
+  logTagInfo "dashboard -> postMerchantRiderConfigTicketServiceUpdate : " (show merchantOpCityId)
+  pure Success
+
+postMerchantRiderConfigTicketServiceCopy :: ShortId DM.Merchant -> Context.City -> DTicket.TicketServiceConfigCopyReq -> Flow APISuccess
+postMerchantRiderConfigTicketServiceCopy merchantShortId city req = do
+  (merchant, merchantOpCityId) <- findTicketMerchantAndCity merchantShortId city
+  (_, sourceOpCityId) <- findTicketMerchantAndCity (ShortId req.sourceMerchantShortId) req.sourceCity
+  when (sourceOpCityId == merchantOpCityId) $ throwError (InvalidRequest "Pick a different city to copy from")
+  source <- findTicketServiceConfigs sourceOpCityId
+  target <- findTicketServiceConfigs merchantOpCityId
+  config <- DTicket.resolveTicketServiceCopy req source target
+  saveTicketServiceConfigs merchant.id merchantOpCityId [config]
+  logTagInfo "dashboard -> postMerchantRiderConfigTicketServiceCopy : " (show merchantOpCityId <> " from: " <> show sourceOpCityId <> " service: " <> show req.service)
+  pure Success
+
+postMerchantRiderConfigTicketUsageUpdate :: ShortId DM.Merchant -> Context.City -> Common.RiderTicketUsageConfig -> Flow APISuccess
+postMerchantRiderConfigTicketUsageUpdate merchantShortId city req = do
+  (merchant, merchantOpCityId) <- findTicketMerchantAndCity merchantShortId city
+  configs <- findTicketServiceConfigs merchantOpCityId
+  inheritedServices <- DTicket.getSelectableTicketServices <$> findInheritedTicketConfigs merchant city configs
+  usageConfig <- findTicketUsageConfig merchantOpCityId
+  void $ findTicketRiderConfig merchantOpCityId
+  let additionalServices = DL.nub req.additionalIssueTicketServices
+      additionalSosServices = (DL.nub <$> req.additionalSosTicketServices) <|> usageConfig.additionalSosTicketServices
+      sosService = fromMaybe req.issueTicketService req.sosTicketService
+  when (length (filter (/= req.issueTicketService) additionalServices) > 1) $ throwError (InvalidRequest "Only one additional ticket service is supported")
+  whenJust additionalSosServices $ \services -> do
+    when (length services > 1) $ throwError (InvalidRequest "Only one secondary SOS ticket service is supported")
+    when (sosService `elem` services) $ throwError (InvalidRequest "The primary and secondary SOS ticket services must be different")
+  let requested = req.issueTicketService : maybeToList req.sosTicketService <> additionalServices <> fromMaybe [] additionalSosServices
+  DTicket.validateTicketServiceSwitch
+    (DTicket.getSelectableTicketServices configs <> inheritedServices)
+    (usageConfig.issueTicketService : maybeToList usageConfig.sosTicketService <> fromMaybe [] usageConfig.additionalIssueTicketServices <> fromMaybe [] usageConfig.additionalSosTicketServices)
+    requested
+  DTicket.validateKaptureRouting requested [("queue", req.kaptureQueue), ("disposition", req.kaptureDisposition)]
+  QMSUC.updateTicketServices req.issueTicketService req.sosTicketService (if null additionalServices then Nothing else Just additionalServices) additionalSosServices merchantOpCityId
+  QRiderConfig.updateTicketSettings
+    ICommon.KaptureConfig
+      { queue = req.kaptureQueue,
+        -- A blank queue would be used as it is, instead of falling back to the main one.
+        sosQueue = req.kaptureSosQueue >>= nonBlank,
+        l0FeedbackQueue = req.kaptureFeedbackQueue >>= nonBlank,
+        disposition = req.kaptureDisposition,
+        deleteAccountCategory = req.kaptureDeleteAccountCategory >>= nonBlank
+      }
+    (Just req.enableXyneSupportBot)
+    merchantOpCityId
+  CQMSUC.clearCache merchantOpCityId
+  invalidateConfigInMem LYT.MerchantServiceUsageConfigRider
+  QRC.clearCache merchantOpCityId
+  invalidateConfigInMem LYT.RiderConfig
+  logTagInfo "dashboard -> postMerchantRiderConfigTicketUsageUpdate : " (show merchantOpCityId <> " service: " <> show req.issueTicketService)
+  pure Success
+  where
+    nonBlank value = let trimmed = T.strip value in if T.null trimmed then Nothing else Just trimmed
+
+findTicketMerchantAndCity :: ShortId DM.Merchant -> Context.City -> Flow (DM.Merchant, Id DMOC.MerchantOperatingCity)
+findTicketMerchantAndCity merchantShortId city = do
+  merchant <- findMerchantByShortId merchantShortId
+  merchantOperatingCity <-
+    CQMOC.findByMerchantShortIdAndCity merchantShortId city
+      >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show city)
+  pure (merchant, merchantOperatingCity.id)
+
+-- Read from the master database, like the service configs, so a read right after a
+-- save sees it.
+findTicketUsageConfig :: Id DMOC.MerchantOperatingCity -> Flow DMSUC.MerchantServiceUsageConfig
+findTicketUsageConfig merchantOpCityId =
+  runInMasterDb (QMSUC.findByMerchantOperatingCityId merchantOpCityId)
+    >>= fromMaybeM (MerchantServiceUsageConfigNotFound merchantOpCityId.getId)
+
+findTicketRiderConfig :: Id DMOC.MerchantOperatingCity -> Flow DRC.RiderConfig
+findTicketRiderConfig merchantOpCityId =
+  runInMasterDb (QRiderConfig.findByPrimaryKey merchantOpCityId)
+    >>= fromMaybeM (InvalidRequest "RiderConfig not found for this merchant operating city")
+
+findTicketServiceConfigs :: Id DMOC.MerchantOperatingCity -> Flow [Ticket.IssueTicketServiceConfig]
+findTicketServiceConfigs merchantOpCityId = do
+  rows <- SQMSC.findAllByCityAndServices merchantOpCityId $ DMSC.IssueTicketService <$> [Ticket.Kapture, Ticket.Zendesk, Ticket.XyneSpaces]
+  pure [config | DMSC.IssueTicketServiceConfig config <- map (.serviceConfig) rows]
+
+findInheritedTicketConfigs :: DM.Merchant -> Context.City -> [Ticket.IssueTicketServiceConfig] -> Flow [Ticket.IssueTicketServiceConfig]
+findInheritedTicketConfigs merchant city ownConfigs
+  | city == merchant.defaultCity = pure []
+  | otherwise = do
+    mbDefaultCity <- CQMOC.findByMerchantShortIdAndCity merchant.shortId merchant.defaultCity
+    defaultConfigs <- maybe (pure []) (findTicketServiceConfigs . (.id)) mbDefaultCity
+    let ownServices = map DTicket.getTicketService ownConfigs
+    pure $ filter ((`notElem` ownServices) . DTicket.getTicketService) defaultConfigs
+
+saveTicketServiceConfigs :: Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> [Ticket.IssueTicketServiceConfig] -> Flow ()
+saveTicketServiceConfigs merchantId merchantOpCityId configs = do
+  forM_ configs $ \config -> do
+    buildMerchantServiceConfig merchantId merchantOpCityId (DMSC.IssueTicketServiceConfig config) >>= SQMSC.upsertCityMerchantServiceConfig
+    CQMSC.clearCache merchantId merchantOpCityId (DMSC.IssueTicketService $ DTicket.getTicketService config)
+  invalidateConfigInMem LYT.MerchantServiceConfig

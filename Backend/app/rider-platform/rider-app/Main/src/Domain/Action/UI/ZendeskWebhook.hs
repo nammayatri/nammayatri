@@ -9,6 +9,7 @@ import qualified IssueManagement.Storage.Queries.Issue.IssueReport as QIR
 import Kernel.Types.APISuccess (APISuccess (..))
 import Kernel.Utils.Common
 import qualified Safety.Domain.Types.Sos as DSos
+import qualified Safety.Storage.CachedQueries.Sos as SafetyCQSos
 import qualified Safety.Storage.Queries.Sos as SafetyQSos
 import Storage.Beam.IssueManagement ()
 import Storage.Beam.Sos ()
@@ -33,7 +34,7 @@ handleTicketClosed ticketId = do
   mbSos <- SafetyQSos.findByTicketId (Just ticketId)
   case mbSos of
     Just sos -> do
-      SafetyQSos.updateStatus DSos.Resolved sos.id
+      SafetyCQSos.withSosWriteLock sos.id $ SafetyQSos.updateStatus DSos.Resolved sos.id
       logInfo $ "ZendeskWebhook: SOS resolved for ticketId=" <> ticketId
     Nothing -> do
       QIR.updateIssueStatus ticketId IssueCommon.RESOLVED

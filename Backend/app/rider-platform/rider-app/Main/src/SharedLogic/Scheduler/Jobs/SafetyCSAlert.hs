@@ -39,6 +39,8 @@ import Lib.ConfigPilot.Interface.Types (getConfig)
 import Lib.Scheduler
 import qualified Safety.Domain.Action.UI.Sos as SafetySos
 import qualified Safety.Domain.Types.Sos as SafetyDSos
+import qualified Safety.Storage.CachedQueries.Sos as CQSos
+import qualified Safety.Storage.Queries.Sos as QSos
 import SharedLogic.DriverNumber (getDriverMobileNumber)
 import SharedLogic.JobScheduler
 import SharedLogic.Person as SLP
@@ -110,6 +112,8 @@ createSafetyTicket person ride = do
   rideInfo <- buildRideInfo ride person phoneNumber
   let kaptureQueue = fromMaybe riderConfig.kaptureConfig.queue riderConfig.kaptureConfig.sosQueue
   sosDetails <- buildSosDetails person SosReq {flow = SafetyDSos.CSAlertSosTicket, rideId = Just (cast ride.id), isRideEnded = Nothing, notifyAllContacts = Nothing, customerLocation = Nothing, sendPNOnPostRideSOS = Nothing, triggerApiList = Nothing} Nothing
+  -- Saved before the ticket is created, so the secondary ticket id has a row to go to.
+  void $ SafetySos.createSos sosDetails
   ticketResponse <- withTryCatch "createTicket:safetyCSAlert" (createSosTicket person.merchantId person.merchantOperatingCityId sosDetails.id.getId (mkTicket person phoneNumber mediaLinks (Just rideInfo) SafetyDSos.CSAlertSosTicket riderConfig.kaptureConfig.disposition kaptureQueue))
   ticketId <- do
     case ticketResponse of
@@ -120,8 +124,10 @@ createSafetyTicket person ride = do
       Left err -> do
         logError $ "Ticket didn't created when rider didn't picked up call with error : " <> show err
         return Nothing
-  -- SOS persistence via shared-services Safety library
-  void $ SafetySos.createSos sosDetails {SafetyDSos.ticketId = ticketId}
+  -- Only the row is updated: 'SafetySos.updateSosTicketId' would also cache this SOS
+  -- as the ride's, in place of one the rider raised.
+  whenJust ticketId $ \newTicketId ->
+    CQSos.withSosWriteLock sosDetails.id $ QSos.updateTicketId (Just newTicketId) sosDetails.id
 
 mkTicket :: DP.Person -> Maybe Text -> [Text] -> Maybe Ticket.RideInfo -> SafetyDSos.SosType -> Text -> Text -> Ticket.CreateTicketReq
 mkTicket person phoneNumber mediaLinks mbInfo flow disposition queue = do
@@ -208,6 +214,7 @@ buildSosDetails person req ticketId = do
         flow = req.flow,
         rideId = Just rideId,
         ticketId = ticketId,
+        additionalTicketId = Nothing,
         requesterId = Nothing,
         mediaFiles = [],
         merchantId = Just (cast person.merchantId),

@@ -41,11 +41,16 @@ import qualified Kernel.External.Ticket.Interface.Types as Ticket
 import qualified Kernel.External.Ticket.Interface.Types as UpdateTicketReq (UpdateTicketReq (..))
 import qualified Kernel.External.Ticket.Types as TicketTypes
 import qualified Kernel.External.Ticket.XyneSpaces.Config as XyneSpaces
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Common
 import Kernel.Types.Error
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getConfig, getOneConfig)
+import qualified Safety.Domain.Types.Sos as DSos
+import qualified Safety.Storage.CachedQueries.Sos as CQSos
+import qualified Safety.Storage.Queries.Sos as QSos
+import Storage.Beam.Sos ()
 import Storage.ConfigPilot.Config.MerchantServiceConfig (MerchantServiceConfigDimensions (..))
 import Storage.ConfigPilot.Config.MerchantServiceUsageConfig (MerchantServiceUsageConfigDimensions (..))
 
@@ -82,10 +87,13 @@ createTicket merchantId mocId req = do
         -- Kernel error type accepted by 'throwError'.
         throwError $ InternalError $ "createTicket failed: " <> show primaryErr
 
+-- | SOS create-ticket entry point. Calls the primary provider (blocking) and,
+-- in the background, the city's secondary SOS provider when it has one. A
+-- secondary failure is logged and never reaches the caller.
 createSosTicket :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Ticket.CreateTicketReq -> m Ticket.CreateTicketResp
 createSosTicket merchantId mocId sosId req = do
-  fork "createSosTicket:xyne" $ mirrorSosTicketToXyne merchantId mocId sosId req
-  resolveAndCallTicketService (\cfg -> fromMaybe cfg.issueTicketService cfg.sosTicketService) TI.createTicket merchantId mocId req
+  fork "createSosTicket:secondary" $ createSecondarySosTicket merchantId mocId sosId req
+  resolveAndCallTicketService primarySosService (createSosTicketOn sosId) merchantId mocId req
 
 -- | Regular-issue update-ticket entry point. Updates the primary provider's
 -- ticket (using 'req.ticketId') and, when present, also updates the
@@ -105,81 +113,133 @@ updateTicket merchantId mocId additionalTicketId req = do
 
 updateSosTicket :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Ticket.UpdateTicketReq -> m Ticket.UpdateTicketResp
 updateSosTicket merchantId mocId sosId req = do
-  fork "updateSosTicket:xyne" $ mirrorSosTicketUpdateToXyne merchantId mocId sosId req
-  resolveAndCallTicketService (\cfg -> fromMaybe cfg.issueTicketService cfg.sosTicketService) TI.updateTicket merchantId mocId req
+  fork "updateSosTicket:secondary" $ updateSecondarySosTicket merchantId mocId sosId req
+  resolveAndCallTicketService primarySosService (updateSosTicketOn sosId) merchantId mocId req
 
-mirrorSosTicketToXyne :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Ticket.CreateTicketReq -> m ()
-mirrorSosTicketToXyne merchantId mocId sosId req = do
-  result <- withTryCatch "createSosTicket:xyne" $ do
-    mbTarget <- resolveXyneSosTarget merchantId mocId
-    forM mbTarget $ \(xyneConfig, sosChannelId) -> do
-      logXyneHealth "createSosTicket:xyne" sosId xyneConfig
-      TI.createTicket
-        xyneConfig
-        (req :: Ticket.CreateTicketReq)
-          { Ticket.issueId = Just sosId,
-            Ticket.xyneChannelId = Just sosChannelId,
-            Ticket.xyneExternalId = Just (sosId <> "|sos-create")
-          }
+primarySosService :: DMSUC.MerchantServiceUsageConfig -> TicketTypes.IssueTicketService
+primarySosService usageConfig = fromMaybe usageConfig.issueTicketService usageConfig.sosTicketService
+
+-- | The provider that also gets the city's SOS tickets. Until a city has its own
+-- setting ('additionalSosTicketServices' is 'Nothing'), XyneSpaces gets them when
+-- it is listed for issue tickets. An empty list means no secondary.
+secondarySosService :: DMSUC.MerchantServiceUsageConfig -> Maybe TicketTypes.IssueTicketService
+secondarySosService usageConfig =
+  find (/= primarySosService usageConfig) $
+    fromMaybe
+      (filter (== TicketTypes.XyneSpaces) $ fromMaybe [] usageConfig.additionalIssueTicketServices)
+      usageConfig.additionalSosTicketServices
+
+createSecondarySosTicket :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Ticket.CreateTicketReq -> m ()
+createSecondarySosTicket merchantId mocId sosId req = do
+  result <- withTryCatch "createSosTicket:secondary" $ do
+    mbTarget <- resolveSecondarySosTarget merchantId mocId
+    fmap join . forM mbTarget $ \(service, config) ->
+      createOnce service $ do
+        logXyneHealth "createSosTicket:secondary" sosId config
+        resp <- createSosTicketOn sosId config req
+        CQSos.withSosWriteLock (Id sosId) $ QSos.updateAdditionalTicketId (Just resp.ticketId) (Id sosId)
+        pure (service, resp.ticketId)
   case result of
-    Right (Just resp) -> logInfo $ "createSosTicket:xyne success sosId=" <> sosId <> " ticketId=" <> resp.ticketId
+    Right (Just (service, ticketId)) -> logInfo $ "createSosTicket:secondary success service=" <> show service <> " sosId=" <> sosId <> " ticketId=" <> ticketId
     Right Nothing -> pure ()
-    Left err -> logError $ "createSosTicket:xyne failed sosId=" <> sosId <> " mocId=" <> mocId.getId <> " err=" <> show err
+    Left err -> logError $ "createSosTicket:secondary failed sosId=" <> sosId <> " mocId=" <> mocId.getId <> " err=" <> show err
+  where
+    -- Callers create the ticket again when the primary failed. Xyne recognises the
+    -- SOS by its external id; the others would open a second ticket.
+    createOnce TicketTypes.XyneSpaces create = Just <$> create
+    createOnce _ create = do
+      isFirst <- Redis.tryLockRedis secondarySosTicketKey secondarySosTicketKeyExpiry
+      if isFirst
+        then createUnlessSaved create `catchAny` \err -> Redis.unlockRedis secondarySosTicketKey >> throwM err
+        else pure Nothing
+    -- The key expires, the saved ticket id doesn't.
+    createUnlessSaved create = do
+      mbSos <- QSos.findById (Id sosId)
+      if isJust (mbSos >>= DSos.additionalTicketId) then pure Nothing else Just <$> create
+    secondarySosTicketKey = "Sos:SecondaryTicket:SosId-" <> sosId
+    secondarySosTicketKeyExpiry = 24 * 60 * 60
 
-mirrorSosTicketUpdateToXyne :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Ticket.UpdateTicketReq -> m ()
-mirrorSosTicketUpdateToXyne merchantId mocId sosId req = do
-  result <- withTryCatch "updateSosTicket:xyne" $ do
-    mbTarget <- resolveXyneSosTarget merchantId mocId
-    forM mbTarget $ \(xyneConfig, sosChannelId) -> do
-      logXyneHealth "updateSosTicket:xyne" sosId xyneConfig
-      let details = req.issueDetails
-          xyneDetails =
-            Ticket.UpdateIssueDetails
-              { issueDescription = details >>= (.issueDescription),
-                issueId = Just sosId,
-                mediaFiles = details >>= (.mediaFiles),
-                subCategory = details >>= (.subCategory),
-                vehicleCategory = details >>= (.vehicleCategory),
-                category = (details >>= (.category)) <|> Just "Code Red"
-              }
-      TI.updateTicket
-        xyneConfig
-        (req :: Ticket.UpdateTicketReq)
-          { Ticket.issueDetails = Just xyneDetails,
-            Ticket.xyneChannelId = Just sosChannelId
-          }
-  case result of
-    Right (Just _) -> logInfo $ "updateSosTicket:xyne success sosId=" <> sosId
-    Right Nothing -> pure ()
-    Left err -> logError $ "updateSosTicket:xyne failed sosId=" <> sosId <> " mocId=" <> mocId.getId <> " err=" <> show err
+updateSecondarySosTicket :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Id DM.Merchant -> Id DMOC.MerchantOperatingCity -> Text -> Ticket.UpdateTicketReq -> m ()
+updateSecondarySosTicket merchantId mocId sosId req = do
+  result <- withTryCatch "updateSosTicket:secondary" $ do
+    mbTarget <- resolveSecondarySosTarget merchantId mocId
+    whenJust mbTarget $ \(service, config) -> do
+      logXyneHealth "updateSosTicket:secondary" sosId config
+      mbTicketId <- (>>= DSos.additionalTicketId) <$> QSos.findById (Id sosId)
+      -- Xyne finds the ticket by the SOS id, so it can be updated without a ticket id.
+      case mbTicketId <|> bool Nothing (Just req.ticketId) (service == TicketTypes.XyneSpaces) of
+        Nothing -> logWarning $ "updateSosTicket:secondary skipped, no ticket saved service=" <> show service <> " sosId=" <> sosId
+        Just ticketId -> do
+          -- The requester id belongs to the primary provider.
+          void $ updateSosTicketOn sosId config req {UpdateTicketReq.ticketId = ticketId, UpdateTicketReq.requesterId = Nothing}
+          logInfo $ "updateSosTicket:secondary success service=" <> show service <> " sosId=" <> sosId
+  whenLeft result $ \err -> logError $ "updateSosTicket:secondary failed sosId=" <> sosId <> " mocId=" <> mocId.getId <> " err=" <> show err
 
+-- | XyneSpaces threads messages by our own id, which the shared SOS request does
+-- not carry, and keeps SOS tickets in a channel of their own when it has one.
+createSosTicketOn :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Text -> Ticket.IssueTicketServiceConfig -> Ticket.CreateTicketReq -> m Ticket.CreateTicketResp
+createSosTicketOn sosId config req =
+  TI.createTicket config $ case config of
+    Ticket.XyneSpacesConfig cfg ->
+      (req :: Ticket.CreateTicketReq)
+        { Ticket.issueId = Just sosId,
+          Ticket.xyneChannelId = cfg.sosChannelId,
+          Ticket.xyneExternalId = Just (sosId <> "|sos-create")
+        }
+    _ -> req
+
+updateSosTicketOn :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Text -> Ticket.IssueTicketServiceConfig -> Ticket.UpdateTicketReq -> m Ticket.UpdateTicketResp
+updateSosTicketOn sosId config req =
+  TI.updateTicket config $ case config of
+    Ticket.XyneSpacesConfig cfg ->
+      (req :: Ticket.UpdateTicketReq)
+        { Ticket.issueDetails = Just xyneDetails,
+          Ticket.xyneChannelId = cfg.sosChannelId
+        }
+    _ -> req
+  where
+    details = req.issueDetails
+    xyneDetails =
+      Ticket.UpdateIssueDetails
+        { issueDescription = details >>= (.issueDescription),
+          issueId = Just sosId,
+          mediaFiles = details >>= (.mediaFiles),
+          subCategory = details >>= (.subCategory),
+          vehicleCategory = details >>= (.vehicleCategory),
+          category = (details >>= (.category)) <|> Just "Code Red"
+        }
+
+-- | Only a warning: the ticket is sent either way.
 logXyneHealth :: (EncFlow m r, EsqDBFlow m r, CacheFlow m r) => Text -> Text -> Ticket.IssueTicketServiceConfig -> m ()
-logXyneHealth logTag sosId xyneConfig = do
-  health <- withTryCatch "xyneHealthCheck" (TI.isTicketServiceHealthy xyneConfig)
-  case health of
-    Right True -> pure ()
-    Right False -> logWarning $ logTag <> " Xyne health check not OK sosId=" <> sosId <> "; sending anyway"
-    Left err -> logWarning $ logTag <> " Xyne health check failed sosId=" <> sosId <> " err=" <> show err <> "; sending anyway"
+logXyneHealth logTag sosId config = case config of
+  Ticket.XyneSpacesConfig _ ->
+    withTryCatch "xyneHealthCheck" (TI.isTicketServiceHealthy config) >>= \case
+      Right True -> pure ()
+      Right False -> logWarning $ logTag <> " Xyne health check not OK sosId=" <> sosId <> "; sending anyway"
+      Left err -> logWarning $ logTag <> " Xyne health check failed sosId=" <> sosId <> " err=" <> show err <> "; sending anyway"
+  _ -> pure ()
 
-resolveXyneSosTarget ::
+-- | The secondary SOS provider and its config. XyneSpaces only counts once it has
+-- an SOS channel, so SOS tickets never land in its regular channel as a copy.
+resolveSecondarySosTarget ::
   (EncFlow m r, EsqDBFlow m r, CacheFlow m r) =>
   Id DM.Merchant ->
   Id DMOC.MerchantOperatingCity ->
-  m (Maybe (Ticket.IssueTicketServiceConfig, Text))
-resolveXyneSosTarget merchantId mocId = do
-  merchantConfig <- fetchUsageConfig mocId
-  let sosProvider = fromMaybe merchantConfig.issueTicketService merchantConfig.sosTicketService
-      secondaries = fromMaybe [] merchantConfig.additionalIssueTicketServices
-  if sosProvider == TicketTypes.XyneSpaces || TicketTypes.XyneSpaces `notElem` secondaries
-    then pure Nothing
-    else do
-      mbXyneServiceConfig <-
-        getOneConfig
-          (MerchantServiceConfigDimensions {merchantOperatingCityId = mocId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.IssueTicketService TicketTypes.XyneSpaces)})
-          Nothing
-      pure $ case mbXyneServiceConfig <&> (.serviceConfig) of
-        Just (DMSC.IssueTicketServiceConfig xyneConfig@(Ticket.XyneSpacesConfig cfg)) -> cfg.sosChannelId <&> (xyneConfig,)
-        _ -> Nothing
+  m (Maybe (TicketTypes.IssueTicketService, Ticket.IssueTicketServiceConfig))
+resolveSecondarySosTarget merchantId mocId = do
+  mbService <- secondarySosService <$> fetchUsageConfig mocId
+  fmap join . forM mbService $ \service -> do
+    mbServiceConfig <-
+      getOneConfig
+        (MerchantServiceConfigDimensions {merchantOperatingCityId = mocId.getId, merchantId = merchantId.getId, serviceName = Just (DMSC.IssueTicketService service)})
+        Nothing
+    case mbServiceConfig <&> (.serviceConfig) of
+      Just (DMSC.IssueTicketServiceConfig (Ticket.XyneSpacesConfig cfg))
+        | isNothing cfg.sosChannelId -> pure Nothing
+      Just (DMSC.IssueTicketServiceConfig config) -> pure $ Just (service, config)
+      _ -> do
+        logError $ "No config for the secondary SOS ticket service=" <> show service <> " mocId=" <> mocId.getId
+        pure Nothing
 
 -- | The Xyne channel the city keeps for ride-end feedback tickets, if it has
 -- one. 'Nothing' (no Xyne config, no such channel, or a failed lookup) leaves

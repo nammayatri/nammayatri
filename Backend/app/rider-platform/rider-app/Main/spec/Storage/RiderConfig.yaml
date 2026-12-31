@@ -736,6 +736,10 @@ RiderConfig:
       kvFunction: updateOneWithKV
       params: [enableShareNumberWithDriver, pushConsentToBpp]
       where: merchantOperatingCityId
+    updateTicketSettings:
+      kvFunction: updateOneWithKV
+      params: [kaptureConfig, enableXyneSupportBot]
+      where: merchantOperatingCityId
 
     updateAppAttestationConfig:
       kvFunction: updateOneWithKV

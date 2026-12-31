@@ -6,12 +6,14 @@ module API.Types.RiderPlatform.Management.Endpoints.Merchant where
 import qualified BecknV2.OnDemand.FareBreakup.Tax
 import qualified Dashboard.Common
 import qualified Dashboard.Common.Merchant
+import qualified Dashboard.Common.TicketServiceConfig
 import qualified Data.Aeson
 import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Domain.Types.PaymentChargeBearer
 import EulerHS.Prelude hiding (id, state)
 import qualified EulerHS.Prelude
+import qualified Kernel.External.Ticket.Types
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
 import qualified Kernel.ServantMultipart
@@ -121,6 +123,34 @@ data RiderConfigEstimatesOrderRes = RiderConfigEstimatesOrderRes
 data RiderMerchantMessageCatalogResp = RiderMerchantMessageCatalogResp {values :: [Kernel.Prelude.Text]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RiderTicketServiceConfigRes = RiderTicketServiceConfigRes
+  { configs :: Dashboard.Common.TicketServiceConfig.TicketServiceConfigs,
+    defaultCity :: Kernel.Types.Beckn.Context.City,
+    inheritedServices :: [Kernel.External.Ticket.Types.IssueTicketService],
+    xyneSosChannelSet :: Kernel.Prelude.Bool,
+    usage :: RiderTicketUsageConfig
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data RiderTicketUsageConfig = RiderTicketUsageConfig
+  { issueTicketService :: Kernel.External.Ticket.Types.IssueTicketService,
+    sosTicketService :: Kernel.Prelude.Maybe Kernel.External.Ticket.Types.IssueTicketService,
+    additionalIssueTicketServices :: [Kernel.External.Ticket.Types.IssueTicketService],
+    additionalSosTicketServices :: Kernel.Prelude.Maybe [Kernel.External.Ticket.Types.IssueTicketService],
+    kaptureQueue :: Kernel.Prelude.Text,
+    kaptureSosQueue :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    kaptureFeedbackQueue :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    kaptureDisposition :: Kernel.Prelude.Text,
+    kaptureDeleteAccountCategory :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    enableXyneSupportBot :: Kernel.Prelude.Bool
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+instance Kernel.Types.HideSecrets.HideSecrets RiderTicketUsageConfig where
+  hideSecrets = Kernel.Prelude.identity
 
 data SchedulerTriggerReq = SchedulerTriggerReq {scheduledAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime, jobName :: Kernel.Prelude.Maybe JobName, jobData :: Kernel.Prelude.Text}
   deriving stock (Generic)
@@ -390,6 +420,23 @@ type GetMerchantRiderConfigCalling = "riderConfig" :> "calling" :> Get '[JSON] R
 
 type PostMerchantRiderConfigCallingUpdate = "riderConfig" :> "calling" :> "update" :> ReqBody '[JSON] UpdateRiderCallingConfigReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
+type GetMerchantRiderConfigTicketService = "riderConfig" :> "ticketService" :> Get '[JSON] RiderTicketServiceConfigRes
+
+type PostMerchantRiderConfigTicketServiceUpdate =
+  "riderConfig" :> "ticketService" :> "update"
+    :> ReqBody
+         '[JSON]
+         Dashboard.Common.TicketServiceConfig.TicketServiceConfigUpdateReq
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
+type PostMerchantRiderConfigTicketServiceCopy =
+  "riderConfig" :> "ticketService" :> "copy" :> ReqBody '[JSON] Dashboard.Common.TicketServiceConfig.TicketServiceConfigCopyReq
+    :> Post
+         '[JSON]
+         Kernel.Types.APISuccess.APISuccess
+
+type PostMerchantRiderConfigTicketUsageUpdate = "riderConfig" :> "ticketUsage" :> "update" :> ReqBody '[JSON] RiderTicketUsageConfig :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
+
 type PostMerchantConfigDebugLogUpdate =
   "config" :> "debugLog" :> "update" :> ReqBody '[JSON] Lib.Yudhishthira.Tools.DebugLog.SetJsonLogicDebugReq
     :> Post
@@ -445,6 +492,10 @@ data MerchantUserActionType
   | POST_MERCHANT_CONFIG_PAYMENT_METHOD_PAYMENT_CHARGE_UPDATE
   | GET_MERCHANT_RIDER_CONFIG_CALLING
   | POST_MERCHANT_RIDER_CONFIG_CALLING_UPDATE
+  | GET_MERCHANT_RIDER_CONFIG_TICKET_SERVICE
+  | POST_MERCHANT_RIDER_CONFIG_TICKET_SERVICE_UPDATE
+  | POST_MERCHANT_RIDER_CONFIG_TICKET_SERVICE_COPY
+  | POST_MERCHANT_RIDER_CONFIG_TICKET_USAGE_UPDATE
   | POST_MERCHANT_CONFIG_DEBUG_LOG_UPDATE
   | GET_MERCHANT_MERCHANT_MESSAGE_CATALOG
   | POST_MERCHANT_MERCHANT_MESSAGE_UPSERT

@@ -18,6 +18,7 @@ Sos:
     flow : SosType
     status : SosStatus
     ticketId : Maybe Text
+    additionalTicketId : Maybe Text
     requesterId : Maybe Text
     mediaFiles : "[Id MediaFile]"
     trackingExpiresAt : Maybe UTCTime
@@ -86,6 +87,29 @@ Sos:
     findByTicketId:
       kvFunction: findOneWithKV
       where: ticketId
+    findByAdditionalTicketId:
+      kvFunction: findOneWithKV
+      where: additionalTicketId
+    updateTicketId:
+      kvFunction: updateOneWithKV
+      params: [ticketId]
+      where: id
+    updateAdditionalTicketId:
+      kvFunction: updateOneWithKV
+      params: [additionalTicketId]
+      where: id
+    updateRideAndState:
+      kvFunction: updateOneWithKV
+      params: [entityType, rideId, sosState]
+      where: id
+    updateStatusAndState:
+      kvFunction: updateOneWithKV
+      params: [status, sosState]
+      where: id
+    updateTracking:
+      kvFunction: updateOneWithKV
+      params: [sosState, trackingExpiresAt, ticketId]
+      where: id
     updateRequesterId:
       kvFunction: updateOneWithKV
       params: [requesterId]

@@ -11,6 +11,7 @@ import qualified Domain.Types.Extra.RiderPreferences
 import qualified Domain.Types.MerchantOperatingCity
 import qualified Domain.Types.RiderConfig
 import qualified Domain.Types.ServiceTierType
+import qualified IssueManagement.Common
 import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
@@ -70,6 +71,21 @@ updateCallingConfig enableShareNumberWithDriver pushConsentToBpp merchantOperati
   updateOneWithKV
     [ Se.Set Beam.enableShareNumberWithDriver enableShareNumberWithDriver,
       Se.Set Beam.pushConsentToBpp pushConsentToBpp,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]
+
+updateTicketSettings ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  IssueManagement.Common.KaptureConfig ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Bool ->
+  Kernel.Types.Id.Id Domain.Types.MerchantOperatingCity.MerchantOperatingCity ->
+  m ()
+updateTicketSettings kaptureConfig enableXyneSupportBot merchantOperatingCityId = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.kaptureConfig kaptureConfig,
+      Se.Set Beam.enableXyneSupportBot enableXyneSupportBot,
       Se.Set Beam.updatedAt _now
     ]
     [Se.Is Beam.merchantOperatingCityId $ Se.Eq (Kernel.Types.Id.getId merchantOperatingCityId)]

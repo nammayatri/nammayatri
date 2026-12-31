@@ -27,6 +27,7 @@ instance FromTType' Beam.MerchantServiceUsageConfig Domain.Types.MerchantService
         Domain.Types.MerchantServiceUsageConfig.MerchantServiceUsageConfig
           { aadhaarVerificationService = aadhaarVerificationService,
             additionalIssueTicketServices = additionalIssueTicketServices,
+            additionalSosTicketServices = additionalSosTicketServices,
             autoComplete = autoComplete,
             cancelPaymentIntent = fromMaybe Kernel.External.Payment.Types.Stripe cancelPaymentIntent,
             capturePaymentIntent = capturePaymentIntent,
@@ -83,6 +84,7 @@ instance ToTType' Beam.MerchantServiceUsageConfig Domain.Types.MerchantServiceUs
     Beam.MerchantServiceUsageConfigT
       { Beam.aadhaarVerificationService = aadhaarVerificationService,
         Beam.additionalIssueTicketServices = additionalIssueTicketServices,
+        Beam.additionalSosTicketServices = additionalSosTicketServices,
         Beam.autoComplete = autoComplete,
         Beam.cancelPaymentIntent = Kernel.Prelude.Just cancelPaymentIntent,
         Beam.capturePaymentIntent = capturePaymentIntent,

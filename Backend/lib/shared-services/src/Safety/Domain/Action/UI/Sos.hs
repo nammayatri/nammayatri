@@ -47,11 +47,13 @@ updateSosFromNonRideToRide sos newRideId = do
             DSos.sosState = Just DSos.SosActive
            }
 
-  QSos.updateByPrimaryKey updatedSos
+  CQSos.withSosWriteLock sos.id $ QSos.updateRideAndState updatedSos.entityType updatedSos.rideId updatedSos.sosState sos.id
   CQSos.cacheSosIdByRideId newRideId updatedSos
 
 -- | Update ticketId on an existing SOS (e.g. after creating Kapture ticket when converting non-ride SOS to ride).
 -- Updates DB and cache when SOS has a rideId.
+-- Like the other updates here it writes only its own columns: the secondary
+-- ticket id is saved in the background, and writing the whole row could undo it.
 updateSosTicketId ::
   ( BeamFlow m r,
     CoreMetrics m
@@ -61,7 +63,7 @@ updateSosTicketId ::
   m ()
 updateSosTicketId sos mbTicketId = do
   let updatedSos = sos {DSos.ticketId = mbTicketId}
-  QSos.updateByPrimaryKey updatedSos
+  CQSos.withSosWriteLock sos.id $ QSos.updateTicketId mbTicketId sos.id
   whenJust sos.rideId $ \rid -> CQSos.cacheSosIdByRideId rid updatedSos
 
 -- | Create a new SOS record
@@ -85,7 +87,7 @@ updateSosStatus ::
   DSos.SosStatus ->
   Id DSos.Sos ->
   m ()
-updateSosStatus status sosId = QSos.updateStatus status sosId
+updateSosStatus status sosId = CQSos.withSosWriteLock sosId $ QSos.updateStatus status sosId
 
 -- | Update SOS state
 updateSosState ::
@@ -95,7 +97,7 @@ updateSosState ::
   Maybe DSos.SosState ->
   Id DSos.Sos ->
   m ()
-updateSosState sosState sosId = QSos.updateState sosState sosId
+updateSosState sosState sosId = CQSos.withSosWriteLock sosId $ QSos.updateState sosState sosId
 
 -- | Update SOS media files
 updateSosMediaFiles ::
@@ -105,7 +107,7 @@ updateSosMediaFiles ::
   [Id DMF.MediaFile] ->
   Id DSos.Sos ->
   m ()
-updateSosMediaFiles mediaFiles sosId = QSos.updateMediaFiles mediaFiles sosId
+updateSosMediaFiles mediaFiles sosId = CQSos.withSosWriteLock sosId $ QSos.updateMediaFiles mediaFiles sosId
 
 -- | Update SOS tracking expiration time
 updateSosTrackingExpiresAt ::
@@ -115,7 +117,7 @@ updateSosTrackingExpiresAt ::
   Maybe UTCTime ->
   Id DSos.Sos ->
   m ()
-updateSosTrackingExpiresAt trackingExpiresAt sosId = QSos.updateTrackingExpiresAt trackingExpiresAt sosId
+updateSosTrackingExpiresAt trackingExpiresAt sosId = CQSos.withSosWriteLock sosId $ QSos.updateTrackingExpiresAt trackingExpiresAt sosId
 
 -- | Find SOS by ID
 findSosById ::
@@ -126,14 +128,16 @@ findSosById ::
   m (Maybe DSos.Sos)
 findSosById sosId = QSos.findById sosId
 
--- | Find SOS by ticket ID
-findSosByTicketId ::
+-- | Find SOS by the ticket ID of its primary or its secondary ticket service
+findSosByAnyTicketId ::
   ( BeamFlow m r,
     CoreMetrics m
   ) =>
-  Maybe Text ->
+  Text ->
   m (Maybe DSos.Sos)
-findSosByTicketId ticketId = QSos.findByTicketId ticketId
+findSosByAnyTicketId ticketId =
+  QSos.findByTicketId (Just ticketId)
+    >>= maybe (QSos.findByAdditionalTicketId $ Just ticketId) (pure . Just)
 
 -- | Find SOS by person ID
 findSosByPersonId ::
@@ -249,7 +253,7 @@ markSosAsSafe sosId personId mbIsEndLiveTracking mbIsRideEnded = do
             DSos.sosState = if shouldTransitionToLiveTracking then Just DSos.LiveTracking else sosDetails.sosState,
             DSos.updatedAt = now
           }
-  void $ QSos.updateByPrimaryKey updatedSosDetails
+  CQSos.withSosWriteLock sosId $ QSos.updateStatusAndState updatedSosDetails.status updatedSosDetails.sosState sosId
 
   -- Cache SOS by rideId if ride-based and resolved (Redis - shared-services)
   when (isRideBased && shouldMarkAsResolved) $ do
@@ -323,7 +327,7 @@ createRideBasedSos personId rideId merchantOperatingCityId merchantId flow mbExi
       Just existingSos -> do
         now <- getCurrentTime
         let updatedSos = existingSos {DSos.status = DSos.Pending, DSos.updatedAt = now}
-        void $ QSos.updateByPrimaryKey updatedSos
+        CQSos.withSosWriteLock existingSos.id $ QSos.updateStatus DSos.Pending existingSos.id
 
         -- Cache updated SOS
         CQSos.cacheSosIdByRideId rideId updatedSos
@@ -348,6 +352,7 @@ createRideBasedSos personId rideId merchantOperatingCityId merchantId flow mbExi
                   flow = flow,
                   rideId = Just rideId,
                   ticketId = ticketId,
+                  additionalTicketId = Nothing,
                   requesterId = Nothing,
                   mediaFiles = [],
                   merchantId = Just merchantId,
@@ -400,7 +405,7 @@ createNonRideSos personId mbMerchantId mbMerchantOperatingCityId mbTrackingExpir
         then do
           now <- getCurrentTime
           let updated = active {DSos.sosState = Just state, DSos.updatedAt = now}
-          void $ QSos.updateByPrimaryKey updated
+          CQSos.withSosWriteLock active.id $ QSos.updateState (Just state) active.id
           return updated
         else return active
     Nothing -> do
@@ -414,6 +419,7 @@ createNonRideSos personId mbMerchantId mbMerchantOperatingCityId mbTrackingExpir
                 flow = flow,
                 rideId = Nothing,
                 ticketId = Nothing,
+                additionalTicketId = Nothing,
                 requesterId = Nothing,
                 mediaFiles = [],
                 merchantId = mbMerchantId,
@@ -450,7 +456,7 @@ updateSosStatusWithCache sosId status personId = do
 
   now <- getCurrentTime
   let updatedSos = sos {DSos.status = status, DSos.updatedAt = now}
-  void $ QSos.updateByPrimaryKey updatedSos
+  CQSos.withSosWriteLock sosId $ QSos.updateStatus status sosId
 
   -- If ride-based: cache updated SOS
   when (isRideBasedSos updatedSos.entityType) $
@@ -520,7 +526,7 @@ updateSosStateWithTracking sos personId newState mbTrackingExpiresAt mbTicketId 
             DSos.ticketId = mbTicketId <|> sos.ticketId,
             DSos.updatedAt = now
            }
-  void $ QSos.updateByPrimaryKey updatedSos
+  CQSos.withSosWriteLock sos.id $ QSos.updateTracking updatedSos.sosState updatedSos.trackingExpiresAt updatedSos.ticketId sos.id
 
   return updatedSos
 

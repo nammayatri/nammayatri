@@ -344,6 +344,7 @@ MerchantServiceUsageConfig:
     issueTicketService: IssueTicketService
     sosTicketService: Maybe IssueTicketService
     additionalIssueTicketServices: Maybe [IssueTicketService]
+    additionalSosTicketServices: Maybe [IssueTicketService]
     useFraudDetection: Bool
     enableDashboardSms: Bool
     getExophone: CallService
@@ -389,6 +390,7 @@ MerchantServiceUsageConfig:
     eventTrackingProviders: Maybe [EventTrackingService]
     eventTrackingOverrides: Maybe Value
     additionalIssueTicketServices: Maybe [IssueTicketService]
+    additionalSosTicketServices: Maybe [IssueTicketService]
   fromTType:
     cancelPaymentIntent: fromMaybe (Kernel.External.Payment.Types.Stripe) cancelPaymentIntent|E
     getFrfsAutocompleteDistances: fromMaybe (Kernel.External.Maps.Types.OSRM)|I
@@ -438,6 +440,10 @@ MerchantServiceUsageConfig:
       kvFunction: updateWithKV
       where: merchantOperatingCityId
       params: [whatsappProvidersPriorityList]
+    updateTicketServices:
+      kvFunction: updateOneWithKV
+      where: merchantOperatingCityId
+      params: [issueTicketService, sosTicketService, additionalIssueTicketServices, additionalSosTicketServices]
 
   excludedDefaultQueries:
     - findByPrimaryKey
@@ -460,6 +466,7 @@ MerchantServiceUsageConfig:
     issueTicketService: character varying(30)
     sosTicketService: character varying(30)
     additionalIssueTicketServices: "text[]"
+    additionalSosTicketServices: "text[]"
     notifyPersonProvidersCategories: "text[]"
     notifyPersonProviders: "text[]"
     getExophone: character varying (255)

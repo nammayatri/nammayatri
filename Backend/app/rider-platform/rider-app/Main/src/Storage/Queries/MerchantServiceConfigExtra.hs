@@ -106,6 +106,41 @@ upsertMerchantServiceConfig merchantServiceConfig = do
         ]
     else createWithKV merchantServiceConfig
 
+-- | Saves the city's own row for the service. Unlike 'upsertMerchantServiceConfig',
+-- it doesn't look in the merchant's default city first, so a city that uses the
+-- default city's row gets a row of its own instead of the save doing nothing.
+--
+-- The rider keeps this table in kv_configs' disableForKV, so this writes to
+-- Postgres. With KV on, a new row would also be kept in Redis under the table's
+-- KV key, merchant + service, which has no city: one city's row would then
+-- shadow the merchant's other cities until the drainer catches up.
+upsertCityMerchantServiceConfig :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => MerchantServiceConfig -> m ()
+upsertCityMerchantServiceConfig merchantServiceConfig = do
+  now <- getCurrentTime
+  let (serviceName, configJSON) = getServiceNameConfigJSON merchantServiceConfig.serviceConfig
+      cityAndService =
+        [ Se.And
+            [ Se.Is BeamMSC.merchantOperatingCityId $ Se.Eq $ getId merchantServiceConfig.merchantOperatingCityId,
+              Se.Is BeamMSC.serviceName $ Se.Eq serviceName
+            ]
+        ]
+  existing <- runInMasterDb $ findOneWithKV cityAndService
+  if isJust existing
+    then updateWithKV [Se.Set BeamMSC.configJSON configJSON, Se.Set BeamMSC.updatedAt now] cityAndService
+    else createWithKV merchantServiceConfig
+
+-- | The city's own rows for these services, without the default city's. Read from
+-- the master database, so a dashboard read right after a save sees it.
+findAllByCityAndServices :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id DMOC.MerchantOperatingCity -> [ServiceName] -> m [MerchantServiceConfig]
+findAllByCityAndServices merchantOperatingCityId serviceNames =
+  runInMasterDb $
+    findAllWithKV
+      [ Se.And
+          [ Se.Is BeamMSC.merchantOperatingCityId $ Se.Eq merchantOperatingCityId.getId,
+            Se.Is BeamMSC.serviceName $ Se.In serviceNames
+          ]
+      ]
+
 getServiceNameConfigJSON :: Domain.ServiceConfig -> (Domain.ServiceName, A.Value)
 getServiceNameConfigJSON = \case
   Domain.MapsServiceConfig mapsCfg -> case mapsCfg of

@@ -54,6 +54,10 @@ imports:
   PaymentChargeType: Domain.Types.PaymentChargeBearer
   PaymentChargeBearer: Domain.Types.PaymentChargeBearer
   TaxConfig: BecknV2.OnDemand.FareBreakup.Tax
+  TicketServiceConfigs: Dashboard.Common.TicketServiceConfig
+  TicketServiceConfigUpdateReq: Dashboard.Common.TicketServiceConfig
+  TicketServiceConfigCopyReq: Dashboard.Common.TicketServiceConfig
+  IssueTicketService: Kernel.External.Ticket.Types
 
 module: Merchant
 
@@ -371,6 +375,43 @@ apis:
         type: APISuccess
       migrate:
         capability: city-config.launch.write
+  - GET: # TicketServiceConfigAPI
+      endpoint: /riderConfig/ticketService
+      auth: ApiAuthV2
+      response:
+        type: RiderTicketServiceConfigRes
+      migrate:
+        capability: system-config.merchant.read
+  - POST: # TicketServiceConfigUpdateAPI
+      endpoint: /riderConfig/ticketService/update
+      auth: ApiAuthV2
+      request:
+        type: TicketServiceConfigUpdateReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: system-config.merchant.write
+  - POST: # TicketServiceConfigCopyAPI
+      endpoint: /riderConfig/ticketService/copy
+      auth: ApiAuthV2
+      # Copies credentials out of another merchant and city, so the caller's
+      # access to that source is checked first.
+      appServerHandler: custom
+      request:
+        type: TicketServiceConfigCopyReq
+      response:
+        type: APISuccess
+      migrate:
+        capability: system-config.merchant.write
+  - POST: # TicketServiceUsageConfigUpdateAPI
+      endpoint: /riderConfig/ticketUsage/update
+      auth: ApiAuthV2
+      request:
+        type: RiderTicketUsageConfig
+      response:
+        type: APISuccess
+      migrate:
+        capability: system-config.merchant.write
   - POST: # MerchantConfigDebugLogUpdateAPI
       endpoint: /config/debugLog/update
       auth: ApiAuthV2
@@ -504,6 +545,24 @@ types:
   UpdateRiderCallingConfigReq:
     - mode: CallingMode
     - derive: "'HideSecrets"
+  RiderTicketUsageConfig:
+    - issueTicketService: IssueTicketService
+    - sosTicketService: Maybe IssueTicketService
+    - additionalIssueTicketServices: "[IssueTicketService]"
+    - additionalSosTicketServices: Maybe [IssueTicketService]
+    - kaptureQueue: "!Text"
+    - kaptureSosQueue: "Maybe !Text"
+    - kaptureFeedbackQueue: "Maybe !Text"
+    - kaptureDisposition: "!Text"
+    - kaptureDeleteAccountCategory: "Maybe !Text"
+    - enableXyneSupportBot: Bool
+    - derive: "'HideSecrets"
+  RiderTicketServiceConfigRes:
+    - configs: TicketServiceConfigs
+    - defaultCity: City
+    - inheritedServices: "[IssueTicketService]"
+    - xyneSosChannelSet: Bool
+    - usage: RiderTicketUsageConfig
   RiderMerchantMessageCatalogResp:
     - values: "[!Text]"
   UpsertRiderMerchantMessageReq:

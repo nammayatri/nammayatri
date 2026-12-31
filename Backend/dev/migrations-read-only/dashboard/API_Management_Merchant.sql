@@ -341,3 +341,18 @@ INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, end
 
 -- {"api":"GetMerchantConfigOperatingCityWhiteListList","migration":"capability","param":"system-config.whitelist.read","schema":"atlas_dashboard"}
 INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'system-config.whitelist.read', 'DASHBOARD', 'RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_CONFIG_OPERATING_CITY_WHITE_LIST_LIST' ) ON CONFLICT DO NOTHING;
+
+
+------- SQL updates -------
+
+-- {"api":"GetMerchantRiderConfigTicketService","migration":"capability","param":"system-config.merchant.read","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'system-config.merchant.read', 'DASHBOARD', 'RIDER_MANAGEMENT/MERCHANT/GET_MERCHANT_RIDER_CONFIG_TICKET_SERVICE' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostMerchantRiderConfigTicketServiceUpdate","migration":"capability","param":"system-config.merchant.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'system-config.merchant.write', 'DASHBOARD', 'RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_RIDER_CONFIG_TICKET_SERVICE_UPDATE' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostMerchantRiderConfigTicketServiceCopy","migration":"capability","param":"system-config.merchant.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'system-config.merchant.write', 'DASHBOARD', 'RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_RIDER_CONFIG_TICKET_SERVICE_COPY' ) ON CONFLICT DO NOTHING;
+
+-- {"api":"PostMerchantRiderConfigTicketUsageUpdate","migration":"capability","param":"system-config.merchant.write","schema":"atlas_dashboard"}
+INSERT INTO atlas_dashboard.capability_endpoint (capability_id, server_name, endpoint_id) VALUES ( 'system-config.merchant.write', 'DASHBOARD', 'RIDER_MANAGEMENT/MERCHANT/POST_MERCHANT_RIDER_CONFIG_TICKET_USAGE_UPDATE' ) ON CONFLICT DO NOTHING;
