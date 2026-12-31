@@ -23,6 +23,7 @@ import qualified Domain.Types.Location as DL
 import qualified Domain.Types.LocationAddress as DLA
 import Domain.Types.Merchant
 import Domain.Types.MerchantOperatingCity as DMOC
+import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
 import qualified Domain.Types.Person
 import qualified Domain.Types.PurchasedPassPayment as DPPP
 import qualified Domain.Types.RiderConfig as DRC
@@ -105,6 +106,8 @@ data RescheduleCtx = RescheduleCtx
 
 confirmAndUpsertBooking :: (CallExternalBPP.FRFSConfirmFlow m r c, HasField "cloudType" r (Maybe CloudType)) => Id Domain.Types.Person.Person -> DFRFSQuote.FRFSQuote -> [API.Types.UI.FRFSTicketService.FRFSCategorySelectionReq] -> Maybe CrisSdkResponse -> Maybe Bool -> Maybe Bool -> DIBC.IntegratedBPPConfig -> Maybe Text -> Maybe Bool -> Maybe Text -> Maybe RescheduleCtx -> Maybe (Id DPPP.PurchasedPassPayment) -> Bool -> m (Domain.Types.Person.Person, DFRFSTicketBooking.FRFSTicketBooking, FRFSUtils.FRFSFareParameters, [FRFSQuoteCategory.FRFSQuoteCategory], Bool)
 confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse isSingleMode mbIsMockPayment integratedBppConfig mbRequestedTripId isSpotBooking mbVehicleNumber mbRescheduleCtx mbPurchasedPassPaymentId passSelectionAuthoritative = do
+  -- A negative quantity would cut the price paid while the ticket still carries the other categories' counts.
+  when (any ((< 0) . (.quantity)) selectedQuoteCategories) $ throwError (InvalidRequest "Ticket quantity cannot be negative")
   Metrics.withTimeFRFSMerchant "frfsConfirm" "confirmLockTotal" quote.merchantId.getId $
     Hedis.withWaitAndLockMasterCloudCrossAppRedis "frfsConfirm" "waitForConfirmLock" (mkConfirmLockKey quote.searchId.getId) confirmLockTtlSec confirmLockRetryDelayMicros $ do
       quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId quote.id
@@ -452,6 +455,10 @@ confirmAndUpsertBooking personId quote selectedQuoteCategories crisSdkResponse i
         when (FRFSPassOverride.isPointsPass applicablePass) $ do
           let term = applicablePass.purchasedPassPayment
               required = fareParameters.totalPrice.amount
+              coveredCategories = maybe [ADULT] DPassOverrideConfig.pointsTicketCategories applicablePass.pointsConfig
+          -- Checked where points are reserved, so every way of booking with the pass meets it.
+          whenJust (find (\priceItem -> priceItem.quantity > 0 && not (priceItem.categoryType `elem` coveredCategories)) fareParameters.priceItems) $ \priceItem ->
+            failReservation mayFailBooking booking $ "This pass cannot be used for " <> show priceItem.categoryType <> " tickets, purchasedPassPaymentId=" <> term.id.getId
           reservedAmount <- OnePass.heldPointsForBookings term.id [booking.id]
           when (reservedAmount /= required) $ do
             when (reservedAmount > 0) $
@@ -750,12 +757,13 @@ postFrfsQuoteV2ConfirmUtil (mbPersonId, merchantId_) quote selectedQuoteCategori
         -- Re-verified here too: a reconfirm can reach this inline path on stale 'noPaymentDue' state
         -- whose hold has since been voided by something else (a race, a sweep, a term switch).
         Just claimedBooking ->
-          withTryCatch "FRFSConfirm:passCoveredHoldStillLive" (FRFSPassConfirm.holdStillLive claimedBooking) >>= \case
+          withTryCatch "FRFSConfirm:passCoveredHoldCoversFare" (FRFSPassConfirm.holdCoversFare claimedBooking fareParameters.totalPrice.amount) >>= \case
             Right True -> confirmPassCoveredInline claimedBooking
             holdNotLive -> do
-              logError $ "FRFSConfirm: no live One Pass hold at inline confirm time, refusing to issue a free ticket bookingId=" <> claimedBooking.id.getId <> " result=" <> show holdNotLive
-              void $ QFRFSTicketBooking.updateFailureReasonById (Just "One Pass hold missing at confirm time") claimedBooking.id
+              logError $ "FRFSConfirm: One Pass hold does not cover the fare at inline confirm time, refusing to issue the ticket bookingId=" <> claimedBooking.id.getId <> " result=" <> show holdNotLive
+              void $ QFRFSTicketBooking.updateFailureReasonById (Just "One Pass hold does not match the fare at confirm time") claimedBooking.id
               void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_hold_missing" claimedBooking
+              FRFSPassConfirm.returnPointsOnFailedConfirm claimedBooking
               FRFSUtils.releasePaymentSuccessLock claimedBooking.id
     else do
       mbCoveredJourneyBookings <-

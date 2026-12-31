@@ -14,15 +14,17 @@ module SharedLogic.FRFSPassConfirm
   ( confirmPassCoveredLegs,
     confirmPassCoveredLegsOfJourney,
     confirmOne,
-    holdStillLive,
+    holdCoversFare,
     returnPointsOnFailedConfirm,
   )
 where
 
 import qualified BecknV2.FRFS.Enums as Spec
 import BecknV2.FRFS.Utils (frfsVehicleCategoryToBecknVehicleCategory)
+import qualified Domain.Types.FRFSQuoteCategory as DFRFSQuoteCategory
 import qualified Domain.Types.FRFSTicketBooking as DFRFSTicketBooking
 import qualified Domain.Types.FRFSTicketBookingStatus as DFRFSTicketBooking
+import qualified Domain.Types.PurchasedPassPayment as DPPP
 import qualified ExternalBPP.CallAPI.Confirm as CallExternalBPP
 import qualified ExternalBPP.CallAPI.Types as CallExternalBPP
 import Kernel.External.Encryption
@@ -86,23 +88,31 @@ confirmPassCoveredLegs bookings = do
   forM_ coveredLegs $ \booking ->
     void $ withTryCatch "FRFSPassConfirm:confirmLeg" (confirmOne booking)
 
--- | A points-funded booking must have a live hold before it's ever confirmed with the BPP, or a
--- reserve that failed after the booking was created would let a ticket go out for free.
-holdStillLive ::
+-- | A points-funded booking is confirmed only while its hold pays exactly for the fare being issued:
+-- a missing hold would be a free ticket, and a smaller one a ticket bought for less than it costs.
+holdCoversFare ::
   (CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r) =>
   DFRFSTicketBooking.FRFSTicketBooking ->
+  HighPrecMoney ->
   m Bool
-holdStillLive booking
-  -- A zero-fare leg was never held in the first place (holdForBooking refuses a non-positive
-  -- amount), so no live hold is the expected, not the suspicious, state.
-  | booking.totalPrice.amount <= 0 = pure True
-  | otherwise =
-    OnePass.termForBooking booking >>= \case
-      Nothing -> pure True
-      Just term ->
-        FRFSPassOverride.isPointsTerm term >>= \case
-          False -> pure True
-          True -> OnePass.hasReservationForBooking term booking.id
+holdCoversFare booking fare =
+  OnePass.termForBooking booking >>= \case
+    Nothing -> pure True
+    Just term ->
+      FRFSPassOverride.isPointsTerm term >>= \case
+        False -> pure True
+        -- A zero-fare leg is never held, so nothing held is what covers it.
+        True -> (== fare) <$> OnePass.heldPointsForBookings (DPPP.id term) [booking.id]
+
+-- | The categories to issue, read once so the fare checked against the hold is the fare confirmed.
+categoriesCoveredByHold ::
+  (CacheFlow m r, EsqDBFlow m r, Redis.HedisFlow m r, FinanceBeamFlow.BeamFlow m r) =>
+  DFRFSTicketBooking.FRFSTicketBooking ->
+  m (Maybe [DFRFSQuoteCategory.FRFSQuoteCategory])
+categoriesCoveredByHold booking = do
+  quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId booking.quoteId
+  covered <- holdCoversFare booking (mkFareParameters (mkCategoryPriceItemFromQuoteCategories quoteCategories)).totalPrice.amount
+  pure $ if covered then Just quoteCategories else Nothing
 
 -- | Returned with the failure, so the rider does not wait for OnePassSweep; a no-op for any other pass.
 returnPointsOnFailedConfirm ::
@@ -143,8 +153,8 @@ confirmOne booking = do
     -- Wrapped: an exception here must fail the leg and release the lock just like a 'False' result,
     -- not propagate past this claim and leave the leg stuck CONFIRMING with the lock still held.
     Just latest ->
-      withTryCatch "FRFSPassConfirm:holdStillLive" (holdStillLive latest) >>= \case
-        Right True -> do
+      withTryCatch "FRFSPassConfirm:holdCoversFare" (categoriesCoveredByHold latest) >>= \case
+        Right (Just quoteCategories) -> do
           -- Everything past the claim runs under this, because the claim has already moved the booking
           -- to CONFIRMING: a throw from any of the lookups below -- rider, quote categories, decrypt --
           -- would otherwise leave the leg CONFIRMING with no failure_reason and nothing to resolve it. A
@@ -152,7 +162,6 @@ confirmOne booking = do
           -- only fail it once validTill passed, and only if the rider happened to poll.
           afterClaim <- withTryCatch "FRFSPassConfirm:afterClaim" $ do
             rider <- QP.findById latest.riderId >>= fromMaybeM (PersonNotFound latest.riderId.getId)
-            quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId latest.quoteId
             let mRiderName = rider.firstName <&> (\fName -> rider.lastName & maybe fName (\lName -> fName <> " " <> lName))
             mRiderNumber <- mapM decrypt rider.mobileNumber
             void $ QFRFSTicketBooking.updateOnInitDone (Just True) latest.id
@@ -189,7 +198,8 @@ confirmOne booking = do
               returnPointsOnFailedConfirm latest
           FRFSUtils.releasePaymentSuccessLock latest.id
         holdNotLive -> do
-          logError $ "FRFSPassConfirm: no live One Pass hold at confirm time, refusing to issue a free ticket bookingId=" <> latest.id.getId <> " result=" <> show holdNotLive
-          void $ QFRFSTicketBooking.updateFailureReasonById (Just "One Pass hold missing at confirm time") latest.id
+          logError $ "FRFSPassConfirm: One Pass hold does not cover the fare at confirm time, refusing to issue the ticket bookingId=" <> latest.id.getId <> " result=" <> show (isJust <$> holdNotLive)
+          void $ QFRFSTicketBooking.updateFailureReasonById (Just "One Pass hold does not match the fare at confirm time") latest.id
           void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "pass_hold_missing" latest
+          returnPointsOnFailedConfirm latest
           FRFSUtils.releasePaymentSuccessLock latest.id

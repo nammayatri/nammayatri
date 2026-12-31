@@ -47,6 +47,7 @@ import qualified Domain.Types.Merchant as Merchant
 import Domain.Types.MerchantOperatingCity as DMOC
 import qualified Domain.Types.PartnerOrganization as DPO
 import qualified Domain.Types.Pass as Fields
+import qualified Domain.Types.PassOverrideConfig as DPassOverrideConfig
 import qualified Domain.Types.Person
 import qualified Domain.Types.Person as DP
 import qualified Domain.Types.PersonStats as Fields
@@ -1524,9 +1525,10 @@ cancelFRFSTicketBooking booking = do
   void $ FRFSUtils.markFRFSBookingStatus DFRFSTicketBooking.FAILED "cancelled_by_application" booking
 
 postFrfsBookingCanCancel :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Id DFRFSTicketBooking.FRFSTicketBooking -> Environment.Flow APISuccess.APISuccess
-postFrfsBookingCanCancel (_, merchantId) bookingId = do
+postFrfsBookingCanCancel (mbPersonId, merchantId) bookingId = do
   merchant <- CQM.findById merchantId >>= fromMaybeM (InvalidRequest "Invalid merchant id")
   ticketBooking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Invalid ticketBookingId")
+  whenJust mbPersonId $ \personId -> unless (personId == ticketBooking.riderId) $ throwError AccessDenied
   merchantOperatingCity <- CQMOC.findById ticketBooking.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantOperatingCityId- " <> show ticketBooking.merchantOperatingCityId)
   bapConfig <- getOneConfig (BecknConfigDimensions {merchantOperatingCityId = merchantOperatingCity.id.getId, merchantId = merchant.id.getId, domain = Just (show Spec.FRFS), vehicleCategory = Just (frfsVehicleCategoryToBecknVehicleCategory ticketBooking.vehicleType), becknProtocol = Nothing}) (Just (maybeToList <$> CQBC.findByMerchantIdDomainVehicleAndMerchantOperatingCityIdWithFallback merchantOperatingCity.id merchant.id (show Spec.FRFS) (frfsVehicleCategoryToBecknVehicleCategory ticketBooking.vehicleType))) >>= fromMaybeM (InternalError "Beckn Config not found")
   mbLiveDecision <- FRFSLiveTrip.getLiveTripDecision ticketBooking
@@ -1536,8 +1538,9 @@ postFrfsBookingCanCancel (_, merchantId) bookingId = do
   return APISuccess.Success
 
 getFrfsBookingCanCancelStatus :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Id DFRFSTicketBooking.FRFSTicketBooking -> Environment.Flow API.Types.UI.FRFSTicketService.FRFSCanCancelStatus
-getFrfsBookingCanCancelStatus _ bookingId = do
+getFrfsBookingCanCancelStatus (mbPersonId, _) bookingId = do
   ticketBooking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Invalid ticketBookingId")
+  whenJust mbPersonId $ \personId -> unless (personId == ticketBooking.riderId) $ throwError AccessDenied
   -- Both stay Nothing when the tier is uncapped, so a client can tell that apart from "none used".
   mbQuota <- FRFSUtils.getCancellationQuota ticketBooking
   mbCancellationsUsed <- forM mbQuota FRFSUtils.getCancellationsUsed
@@ -1727,8 +1730,9 @@ postFrfsBookingReschedule' (mbPersonId, merchantId) isDashboard oldBookingId req
             throwError $ InvalidRequest "Reschedule failed: the selected trip could not be confirmed. Your original booking is unchanged."
 
 getFrfsBookingCancelStatus :: (Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.Person.Person), Kernel.Types.Id.Id Domain.Types.Merchant.Merchant) -> Id DFRFSTicketBooking.FRFSTicketBooking -> Environment.Flow FRFSTicketService.FRFSCancelStatus
-getFrfsBookingCancelStatus _ bookingId = do
+getFrfsBookingCancelStatus (mbPersonId, _) bookingId = do
   ticketBooking <- QFRFSTicketBooking.findById bookingId >>= fromMaybeM (InvalidRequest "Invalid booking id")
+  whenJust mbPersonId $ \personId -> unless (personId == ticketBooking.riderId) $ throwError AccessDenied
   pure
     FRFSTicketService.FRFSCancelStatus
       { cancellationCharges = getAbsoluteValue ticketBooking.cancellationCharges,
@@ -2761,8 +2765,10 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
     throwError (PassActivationNotReady payment.id.getId $ "Pass will be active from " <> show payment.startDate)
   passId <- payment.passId & fromMaybeM (InvalidRequest "This purchase is not linked to a pass")
   passRow <- CQPass.findById passId >>= fromMaybeM (InvalidRequest $ "Pass not found: " <> passId.getId)
-  let quantity = fromMaybe 1 req.quantity
-  when (quantity <= 0) $ throwError (InvalidRequest "quantity must be positive")
+  let quantity = sum (map snd categoryQuantities)
+  when (quantity <= 0 || any ((< 0) . snd) categoryQuantities) $ throwError (InvalidRequest "quantity must be positive")
+  unless (length (nub (map fst categoryQuantities)) == length categoryQuantities) $
+    throwError (InvalidRequest "Each ticket category can be given only once")
   mbPassBenefit <- FRFSPassOverride.benefitForPayment payment passRow
   whenJust mbPassBenefit $ \benefit ->
     unless (FRFSPassOverride.withinQuantityCap quantity benefit.maxTicketQuantityPerOverride) $
@@ -2775,6 +2781,10 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
       vehicleType = fromMaybe passRow.vehicleType req.vehicleType
   unless (vehicleType `elem` coveredVehicleTypes) $
     throwError (InvalidRequest $ "This pass cannot be used on " <> show vehicleType)
+  -- A pass that is not a purse books adult tickets only, as it did before categories were accepted.
+  let coveredCategories = maybe [ADULT] DPassOverrideConfig.pointsTicketCategories mbPointsConfig
+  whenJust (find (\(category, selected) -> selected > 0 && category `notElem` coveredCategories) categoryQuantities) $ \(category, _) ->
+    throwError (InvalidRequest $ "This pass cannot be used for " <> show category <> " tickets")
   integratedBPPConfig <- SIBC.findIntegratedBPPConfig Nothing merchantOperatingCity.id (frfsVehicleCategoryToBecknVehicleCategory vehicleType) platformType
   when (FRFSPassOverride.isOndcConfig integratedBPPConfig) $
     throwError (InvalidRequest "Instant booking on a pass is not available for this operator")
@@ -2791,6 +2801,13 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
   where
     instantBookResp booking recentBookingIds isRecentBooking inProgress =
       FRFSTicketService.FRFSPassInstantBookResp {booking, recentBookingIds, isRecentBooking, inProgress, routeCode = Nothing, applicableRouteCodes = Nothing}
+
+    -- 'quantity' alone books that many adult tickets, which is all a client without 'categories' sends.
+    categoryQuantities :: [(FRFSQuoteCategoryType, Int)]
+    categoryQuantities = maybe [(ADULT, fromMaybe 1 req.quantity)] (map (\selection -> (selection.category, selection.quantity))) req.categories
+
+    selectedQuantityOf :: FRFSQuoteCategoryType -> Int
+    selectedQuantityOf category = sum [selected | (selectedCategory, selected) <- categoryQuantities, selectedCategory == category]
 
     inProgressKey = PassInstantBook.inProgressKey req.purchasedPassPaymentId
 
@@ -2899,7 +2916,8 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
                 toStationCode = req.destinationStopCode,
                 routeCode = mbRouteCode,
                 serviceTier = mbServiceTier,
-                quantity = quantity,
+                -- The search prices its pass options on adult tickets; confirm re-prices the real selection.
+                quantity = if selectedQuantityOf ADULT > 0 then selectedQuantityOf ADULT else quantity,
                 platformType = Just integratedBPPConfig.platformType,
                 searchAsParentStops = Nothing,
                 recentLocationId = Nothing,
@@ -2913,14 +2931,15 @@ postFrfsPassInstantBook (mbPersonId, merchantId) mbForceBook req = do
       quoteRes <- pickPassCoveredQuote payment mbServiceTier mbRouteCode searchRes.quotes
       quote <- QFRFSQuote.findById quoteRes.quoteId >>= fromMaybeM (InvalidRequest $ "Invalid quote id: " <> quoteRes.quoteId.getId)
       quoteCategories <- QFRFSQuoteCategory.findAllByQuoteId quote.id
+      whenJust (find (\(category, selected) -> selected > 0 && category `notElem` map (.category) quoteCategories) categoryQuantities) $ \(category, _) ->
+        throwError (InvalidRequest $ "No " <> show category <> " fare is available for this trip")
       let selections =
             [ FRFSTicketService.FRFSCategorySelectionReq
                 { quoteCategoryId = quoteCategory.id,
-                  quantity = if isAdult then quantity else 0,
-                  seatIds = if isAdult then req.seatIds else Nothing
+                  quantity = selectedQuantityOf quoteCategory.category,
+                  seatIds = if quoteCategory.category == ADULT then req.seatIds else Nothing
                 }
-              | quoteCategory <- quoteCategories,
-                let isAdult = quoteCategory.category == ADULT
+              | quoteCategory <- quoteCategories
             ]
       eConfirmRes <- withTryCatch "postFrfsPassInstantBook:confirm" (postFrfsQuoteV2ConfirmUtil (Just personId, merchantId) quote selections req.crisSdkResponse (Just True) Nothing Nothing integratedBPPConfig req.tripId Nothing req.vehicleNumber Nothing (Just req.purchasedPassPaymentId) True)
       confirmRes <- case eConfirmRes of

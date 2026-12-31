@@ -213,8 +213,13 @@ data FRFSJourneyRouteAPI = FRFSJourneyRouteAPI {legs :: [FRFSRouteLegAPI]}
   deriving stock (Generic, Show)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
+data FRFSPassInstantBookCategoryReq = FRFSPassInstantBookCategoryReq {category :: Domain.Types.FRFSQuoteCategoryType.FRFSQuoteCategoryType, quantity :: Kernel.Prelude.Int}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data FRFSPassInstantBookReq = FRFSPassInstantBookReq
-  { crisSdkResponse :: Data.Maybe.Maybe CrisSdkResponse,
+  { categories :: Data.Maybe.Maybe [FRFSPassInstantBookCategoryReq],
+    crisSdkResponse :: Data.Maybe.Maybe CrisSdkResponse,
     destinationStopCode :: Data.Text.Text,
     platformType :: Data.Maybe.Maybe Domain.Types.IntegratedBPPConfig.PlatformType,
     purchasedPassPaymentId :: Kernel.Types.Id.Id Domain.Types.PurchasedPassPayment.PurchasedPassPayment,
