@@ -36,6 +36,7 @@ import qualified "this" API.Types.ProviderPlatform.Management.Ride as MGMT
 import qualified "this" API.Types.ProviderPlatform.Management.Ride as RideListItem (RideListItem (..))
 import qualified Beckn.ACL.Common as BecknACL
 import BecknV2.OnDemand.FareBreakup.SubItems (FareUIComponentType (Deduction), FareUISubItem (..))
+import qualified BecknV2.OnDemand.FareBreakup.Tax as Tax
 import Control.Applicative ((<|>))
 import Data.Coerce (coerce)
 import Data.Either.Extra (mapLeft)
@@ -828,7 +829,7 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
   stopInformationDomain <- runInReplica $ QSI.findAllByRideId ride.id
   let stopInformation = Just $ mkStopInformation <$> stopInformationDomain
   -- Finance data (populated only when financeData=true)
-  (grossRideValue, subscriptionOffsetAmount, cancellationCharges, gstApplicableFlag, gstRate, gstAmount, cgstAmount, sgstAmount, igstAmount, tdsApplicableFlag, tdsRate, tdsAmount, netPayableToDriver, paymentMode, paymentStatus, paymentReferenceInternal, walletTransactions, invoiceIds) <-
+  (grossRideValue, subscriptionOffsetAmount, cancellationCharges, gstApplicableFlag, gstRate, gstAmount, cgstAmount, sgstAmount, igstAmount, vatApplicableFlag, vatRate, vatAmount, tdsApplicableFlag, tdsRate, tdsAmount, netPayableToDriver, paymentMode, paymentStatus, paymentReferenceInternal, walletTransactions, invoiceIds) <-
     -- the FINANCE group is the detail-group equivalent of financeData=true
     if mbFinanceData == Just True || hasGroup Common.FINANCE
       then do
@@ -908,13 +909,36 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
                 filter
                   (\txn -> txn.transactionType == FinanceIndirectTax.RideFare && isFromActive txn.invoiceNumber)
                   indirectTaxTxns
+        let isCancelledRide = ride.status == DRide.CANCELLED
+            isVatBooking = maybe False ((== Tax.VAT) . (.regime)) booking.taxRates
+        mbRideCancellationDues <-
+          if isCancelledRide
+            then runInReplica (QCDD.findByRideId ride.id)
+            else pure Nothing
+        let mbCancellationDues = if isVatBooking then Nothing else mbRideCancellationDues
+            mbCancellationFeeTax = mfilter (> 0) (mbCancellationDues >>= (.cancellationFeeTax))
+            mbCancellationFee = mfilter (> 0) (mbCancellationDues >>= (.cancellationFee))
+            mbCancellationTaxBreakup = mbCancellationDues >>= (.cancellationFeeTaxBreakup)
+            mbVatCancellationDues = if isVatBooking then mbRideCancellationDues else Nothing
+            mbVatCancellationTax = mfilter (> 0) (mbVatCancellationDues >>= (.cancellationFeeTax))
+            mbVatCancellationFee = mfilter (> 0) (mbVatCancellationDues >>= (.cancellationFee))
+            mbVatRideFareTxn = if isVatBooking then mbRideFareTxn else Nothing
         let gvRideValue = mbRideFareTxn <&> (.taxableValue)
-        let gstFlag = Just (isJust mbRideFareTxn)
-        let gstR = mbRideFareTxn <&> (.gstRate)
-        let gstAmt = mbRideFareTxn <&> (.totalGstAmount)
-        let cgstAmt = mbRideFareTxn <&> (.cgstAmount)
-        let sgstAmt = mbRideFareTxn <&> (.sgstAmount)
-        let igstAmt = mbRideFareTxn <&> (.igstAmount)
+        let gstFlag = Just (if isCancelledRide then isJust mbCancellationFeeTax else isJust mbRideFareTxn)
+        let gstR =
+              if isCancelledRide
+                then (\feeTax feeBase -> realToFrac (feeTax / feeBase) * 100) <$> mbCancellationFeeTax <*> mbCancellationFee
+                else mbRideFareTxn <&> (.gstRate)
+        let gstAmt = if isCancelledRide then mbCancellationFeeTax else mbRideFareTxn <&> (.totalGstAmount)
+        let cgstAmt = if isCancelledRide then mbCancellationTaxBreakup >>= (.cgst) else mbRideFareTxn <&> (.cgstAmount)
+        let sgstAmt = if isCancelledRide then mbCancellationTaxBreakup >>= (.sgst) else mbRideFareTxn <&> (.sgstAmount)
+        let igstAmt = if isCancelledRide then mbCancellationTaxBreakup >>= (.igst) else mbRideFareTxn <&> (.igstAmount)
+        let vatFlag = if isVatBooking then Just (if isCancelledRide then isJust mbVatCancellationTax else isJust mbVatRideFareTxn) else Nothing
+        let vatR =
+              if isCancelledRide
+                then (\feeTax feeBase -> realToFrac (feeTax / feeBase) * 100) <$> mbVatCancellationTax <*> mbVatCancellationFee
+                else mbVatRideFareTxn >>= (.taxRate)
+        let vatAmt = if isCancelledRide then mbVatCancellationTax else mbVatRideFareTxn >>= (.totalTaxAmount)
         let invoiceNums = mapMaybe (.invoiceNumber) indirectTaxTxns
         let instrumentIsCash = maybe False (`elem` [DMPM.Cash, DMPM.BoothOnline]) booking.paymentInstrument
             mbInstrumentText = T.pack . show <$> booking.paymentInstrument
@@ -938,6 +962,9 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
             cgstAmt,
             sgstAmt,
             igstAmt,
+            vatFlag,
+            vatR,
+            vatAmt,
             tdsFlag,
             tdsR,
             tdsAmt,
@@ -948,7 +975,7 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
             walletTxns,
             invoiceNums
           )
-      else pure (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, [], [])
+      else pure (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, [], [])
 
   feedbacks <- runInReplica $ QFeedback.findFeedbackFromRatings [ride.id]
   let mbFeedback = listToMaybe feedbacks
@@ -1056,6 +1083,9 @@ rideInfo merchantId merchantOpCityId mbLanguage reqRideId mbFinanceData detailGr
         cgstAmount,
         sgstAmount,
         igstAmount,
+        vatApplicableFlag,
+        vatRate,
+        vatAmount,
         tdsApplicableFlag,
         tdsRate,
         tdsAmount,
