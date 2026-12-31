@@ -415,7 +415,8 @@ listUnverifiedDashboardAccounts mbFromDate mbToDate mbMobileNumber mbStatus mbLi
 -- The merchant short-id comes from the route path. We resolve the requested
 -- dashboard merchant and its logical pair through @merchant_pair@ (so NAMMA_YATRI
 -- pulls in NAMMA_YATRI_PARTNER and vice versa) and list the dashboard persons
--- holding @merchant_access@ to either merchant, in any city.
+-- holding @merchant_access@ to either merchant, in any city, plus the persons
+-- holding no @merchant_access@ at all.
 -- Mirrors the unscoped @/admin/person/list@ response shape, so the per-person
 -- merchant/city access columns are populated identically. Runs entirely against
 -- atlas_dashboard via 'runInDashboardDb'.

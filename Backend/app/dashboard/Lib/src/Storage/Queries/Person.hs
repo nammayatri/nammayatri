@@ -340,19 +340,15 @@ updatePersonUpsertableFields p = do
     [Se.Is BeamP.id $ Se.Eq $ getId p.id]
   bumpPersons [p.id]
 
--- | Unscoped person search. With @Just merchantIds@, a person is kept when they hold a
--- merchant_access row for at least one of those merchants, or hold no merchant_access row at
--- all (so accounts not yet granted access stay findable). @Nothing@ applies no access filter.
 findAllWithLimitOffset ::
   BeamFlow m r =>
-  Maybe [Id Merchant.Merchant] ->
   Maybe Text ->
   Maybe DbHash ->
   Maybe Integer ->
   Maybe Integer ->
   Maybe (Id Person.Person) ->
   m [(Person, Role, [ShortId Merchant.Merchant], [City.City])]
-findAllWithLimitOffset mbVisibleMerchantIds mbSearchString mbSearchStrDBHash mbLimit mbOffset personId = do
+findAllWithLimitOffset mbSearchString mbSearchStrDBHash mbLimit mbOffset personId = do
   dbConf <- getReplicaBeamConfig
   res <- L.runDB dbConf $
     L.findRows $
@@ -367,27 +363,6 @@ findAllWithLimitOffset mbVisibleMerchantIds mbSearchString mbSearchStrDBHash mbL
                         B.||?. maybe (B.sqlBool_ $ B.val_ True) (\searchStrDBHash -> person.emailHash B.==?. B.val_ (Just searchStrDBHash)) mbSearchStrDBHash
                     )
                       B.&&?. maybe (B.sqlBool_ $ B.val_ True) (\defaultPerson -> person.id B.==?. B.val_ (getId defaultPerson)) personId
-                      B.&&?. maybe
-                        (B.sqlBool_ $ B.val_ True)
-                        ( \visibleMerchantIds ->
-                            B.sqlBool_
-                              ( B.exists_ $ do
-                                  access <- B.all_ (SBC.merchantAccess SBC.atlasDB)
-                                  B.guard_'
-                                    ( BeamMA.personId access B.==?. BeamP.id person
-                                        B.&&?. B.sqlBool_ (BeamMA.merchantId access `B.in_` (B.val_ . getId <$> visibleMerchantIds))
-                                    )
-                                  pure access
-                              )
-                              B.||?. B.sqlBool_
-                                ( B.not_ $
-                                    B.exists_ $ do
-                                      access <- B.all_ (SBC.merchantAccess SBC.atlasDB)
-                                      B.guard_' (BeamMA.personId access B.==?. BeamP.id person)
-                                      pure access
-                                )
-                        )
-                        mbVisibleMerchantIds
                 )
                 $ do
                   person <- B.all_ (SBC.person SBC.atlasDB)
@@ -432,7 +407,8 @@ processGroup group =
    in (person, role, merchantIds, cities)
 
 -- Merchant-scoped person search. A person is in scope when they hold a merchant_access
--- row for one of the given merchants, in any operating city; callers pass the
+-- row for one of the given merchants, in any operating city, or when they hold no
+-- merchant_access row at all (so accounts not yet granted access stay findable); callers pass the
 -- requested merchant together with its logical pair (resolved via merchant_pair), so a
 -- primary merchant and its _PARTNER side return one combined list. The left join still
 -- collects every access each person holds, so availableMerchants/cities match the
@@ -459,15 +435,23 @@ findAllByMerchantsWithLimitOffset merchantIds mbSearchString mbSearchStrDBHash m
                         B.||?. maybe (B.sqlBool_ $ B.val_ True) (\searchStrDBHash -> person.mobileNumberHash B.==?. B.val_ searchStrDBHash) mbSearchStrDBHash
                         B.||?. maybe (B.sqlBool_ $ B.val_ True) (\searchStrDBHash -> person.emailHash B.==?. B.val_ (Just searchStrDBHash)) mbSearchStrDBHash
                     )
-                      B.&&?. B.sqlBool_
-                        ( B.exists_ $ do
-                            access <- B.all_ (SBC.merchantAccess SBC.atlasDB)
-                            B.guard_'
-                              ( BeamMA.personId access B.==?. BeamP.id person
-                                  B.&&?. B.sqlBool_ (BeamMA.merchantId access `B.in_` (B.val_ . getId <$> merchantIds))
-                              )
-                            pure access
-                        )
+                      B.&&?. ( B.sqlBool_
+                                 ( B.exists_ $ do
+                                     access <- B.all_ (SBC.merchantAccess SBC.atlasDB)
+                                     B.guard_'
+                                       ( BeamMA.personId access B.==?. BeamP.id person
+                                           B.&&?. B.sqlBool_ (BeamMA.merchantId access `B.in_` (B.val_ . getId <$> merchantIds))
+                                       )
+                                     pure access
+                                 )
+                                 B.||?. B.sqlBool_
+                                   ( B.not_ $
+                                       B.exists_ $ do
+                                         access <- B.all_ (SBC.merchantAccess SBC.atlasDB)
+                                         B.guard_' (BeamMA.personId access B.==?. BeamP.id person)
+                                         pure access
+                                   )
+                             )
                 )
                 $ do
                   person <- B.all_ (SBC.person SBC.atlasDB)

@@ -594,17 +594,10 @@ listPerson ::
   Maybe Integer ->
   Maybe (Id DP.Person) ->
   m ListPersonRes
-listPerson tokenInfo mbSearchStringRaw mbLimit mbOffset mbPersonId = do
+listPerson _ mbSearchStringRaw mbLimit mbOffset mbPersonId = do
   let mbSearchString = (T.strip <$> mbSearchStringRaw) >>= \s -> if T.null s then Nothing else Just s
   mbSearchStrDBHash <- traverse (getDbHash . T.toLower) mbSearchString
-  -- A SUPER_ADMIN sees everyone. Anyone else sees the persons sharing at least one merchant with
-  -- them, plus the persons with no merchant access at all.
-  callerIsSuperAdmin <- isSuperAdmin tokenInfo.personId
-  mbVisibleMerchantIds <-
-    if callerIsSuperAdmin
-      then pure Nothing
-      else Just . nub . map (.merchantId) <$> QAccess.findAllMerchantAccessByPersonId tokenInfo.personId
-  personAndRoleList <- B.runInReplica $ QP.findAllWithLimitOffset mbVisibleMerchantIds mbSearchString mbSearchStrDBHash mbLimit mbOffset mbPersonId
+  personAndRoleList <- B.runInReplica $ QP.findAllWithLimitOffset mbSearchString mbSearchStrDBHash mbLimit mbOffset mbPersonId
   res <- forM personAndRoleList $ \(encPerson, role, merchantAccessList, merchantCityAccessList) -> do
     decPerson <- decrypt encPerson
     let availableCitiesForMerchant = makeAvailableCitiesForMerchant merchantAccessList merchantCityAccessList
