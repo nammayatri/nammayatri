@@ -147,11 +147,16 @@ postNudgeRideRespond (mbPersonId, merchantId, merchantOpCityId) event = do
         driverInfo <- QDI.findById (cast driverId) >>= fromMaybeM (DriverNotFound driverId.getId)
         when (driverInfo.onRide || fromMaybe False driverInfo.onNudgeRide) $
           throwError $ InvalidRequest "Driver is already on a ride"
+        -- Source of truth: the server-computed offer cached when the overlay was sent.
+        -- Absent key => no valid offer for this driver (or a direct /respond call) => reject.
+        mbOffer :: Maybe NudgeRide.StoredNudgeOffer <- Redis.safeGet (NudgeRide.mkNudgeOfferKey driverId)
+        offer <- fromMaybeM (InvalidRequest "No active nudge offer") mbOffer
         merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
         driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
         vehicle <- QVeh.findById driverId >>= fromMaybeM (VehicleNotFound driverId.getId)
         nudgeRideId <- Id <$> generateGUID
-        let driverLoc = fromMaybe startData.hotspotLoc startData.point
+        let hotspotLoc = LatLong offer.hotspotLat offer.hotspotLon
+            driverLoc = fromMaybe hotspotLoc startData.point
         (booking, ride) <-
           NudgeRide.createNudgeBookingAndRideInDB
             merchant
@@ -159,12 +164,14 @@ postNudgeRideRespond (mbPersonId, merchantId, merchantOpCityId) event = do
             vehicle
             merchantOpCityId
             driverLoc
-            startData.hotspotLoc
+            hotspotLoc
             nudgeRideId
             (Just driverLoc)
             False
-            startData.estimatedFare
-            startData.estimatedDistanceMeters
+            offer.estimatedFare
+            offer.estimatedDistanceMeters
+        -- Consume the offer so it cannot be replayed into a second payout.
+        Redis.del (NudgeRide.mkNudgeOfferKey driverId)
         QDI.updateOnNudgeRide (Just True) driverId
         let rideInfo =
               Just $
@@ -173,12 +180,13 @@ postNudgeRideRespond (mbPersonId, merchantId, merchantOpCityId) event = do
                     { pickupLocation = driverLoc,
                       minDistanceBetweenTwoPoints = Nothing,
                       rideStops = Nothing,
-                      dropLocation = Just startData.hotspotLoc,
+                      dropLocation = Just hotspotLoc,
                       isManualArrival = Nothing
                     }
         void $ LF.rideStart ride.id driverLoc.lat driverLoc.lon booking.providerId (cast driverId) rideInfo
         pure API.NudgeRideDecisionResult {nudgeRideId = Just ride.id}
       API.CancelNudge cancelData -> do
+        Redis.del (NudgeRide.mkNudgeOfferKey driverId)
         merchant <- CQM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
         driver <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
         vehicle <- QVeh.findById driverId >>= fromMaybeM (VehicleNotFound driverId.getId)

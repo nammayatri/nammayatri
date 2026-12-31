@@ -7,6 +7,8 @@ module SharedLogic.NudgeRide
     createNudgeBookingAndRide,
     createNudgeBookingAndRideInDB,
     triggerNudgeRidePayout,
+    StoredNudgeOffer (..),
+    mkNudgeOfferKey,
   )
 where
 
@@ -30,6 +32,7 @@ import qualified Kernel.External.Maps as Maps
 import qualified Kernel.External.Notification.FCM.Types as FCM
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude
+import qualified Kernel.Storage.Hedis as Redis
 import Kernel.Types.Id
 import Kernel.Utils.CalculateDistance (distanceBetweenInMeters)
 import Kernel.Utils.Common
@@ -45,6 +48,28 @@ import qualified Storage.Queries.FareParameters as QFP
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.RideDetails as QRideD
 import qualified Tools.Notifications as TN
+
+-- | Server-computed nudge offer, cached in Redis when the overlay is sent and
+-- consumed at /respond. It is the source of truth for the payout: the driver
+-- app's echoed values are ignored, so a tampered fare/distance cannot be paid.
+data StoredNudgeOffer = StoredNudgeOffer
+  { nudgeId :: Text,
+    hotspotLat :: Double,
+    hotspotLon :: Double,
+    estimatedFare :: HighPrecMoney,
+    estimatedDistanceMeters :: Meters
+  }
+  deriving (Generic, Show, FromJSON, ToJSON)
+
+-- | One live offer per driver; /respond rejects when the key is absent, which
+-- also blocks a direct /respond call from a driver who never got an offer.
+mkNudgeOfferKey :: Id Person -> Text
+mkNudgeOfferKey driverId = "nudgeOffer:" <> driverId.getId
+
+-- | How long a sent offer stays acceptable. Separate from nudgeRideTtlSeconds
+-- (the stale-ride cleanup window) so the two can be tuned independently.
+nudgeOfferTtlSeconds :: Int
+nudgeOfferTtlSeconds = 30 * 60
 
 -- | Send the demand-nudge overlay to the driver. Booking and Ride are NOT
 -- created here — they are deferred to StartNudge when the driver accepts.
@@ -68,6 +93,18 @@ createNudgeBookingAndRide driver merchantOpCityId driverLoc hotspotLoc overlay m
         Nothing -> 0
 
   nudgeId <- generateGUID
+
+  -- Cache the server-computed offer so /respond pays from this, not the client echo.
+  Redis.setExp
+    (mkNudgeOfferKey driver.id)
+    StoredNudgeOffer
+      { nudgeId = nudgeId,
+        hotspotLat = hotspotLoc.lat,
+        hotspotLon = hotspotLoc.lon,
+        estimatedFare = estimatedFare,
+        estimatedDistanceMeters = estimatedDistMeters
+      }
+    nudgeOfferTtlSeconds
 
   let baseReq = TN.mkOverlayReq overlay :: FCM.FCMOverlayReq
       baseMap = case baseReq.reqBody of
