@@ -43,12 +43,14 @@ import qualified SharedLogic.CallFRFSBPP as CallFRFSBPP
 import SharedLogic.JobScheduler
 import qualified SharedLogic.Payment as SPayment
 import qualified SharedLogic.RiderPayment.BeforeConfirm as BeforeConfirm
+import qualified SharedLogic.Towing as Towing
 import Storage.Beam.Payment ()
 import qualified Storage.Queries.Person as QPerson
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics.BAPMetrics as Metrics
 import qualified Tools.Payment as Payment
 import qualified UrlShortner.Common as UrlShortner
+import qualified VehicleRecovery.Storage.Queries.VehicleRecovery as QVR
 
 paymentOrderStatusCheckJob ::
   ( EncFlow m r,
@@ -152,8 +154,9 @@ processPaymentOrder ::
   m ()
 processPaymentOrder merchantId merchantOperatingCityId paymentOrder = do
   person <- QPerson.findById (cast paymentOrder.personId) >>= fromMaybeM (PersonNotFound paymentOrder.personId.getId)
+  towingPlaceId <- SPayment.towingPlaceOfOrder paymentOrder
   let paymentServiceType = fromMaybe Payment.FRFSMultiModalBooking paymentOrder.paymentServiceType
-      orderStatusCall = Payment.orderStatus merchantId merchantOperatingCityId Nothing paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
+      orderStatusCall = Payment.orderStatus merchantId merchantOperatingCityId towingPlaceId paymentServiceType (Just person.id.getId) person.clientSdkVersion paymentOrder.isMockPayment
       fulfillmentHandler = mkFulfillmentHandler paymentServiceType (cast merchantId) paymentOrder.id
   void $ SPayment.orderStatusHandler merchantOperatingCityId fulfillmentHandler paymentServiceType paymentOrder orderStatusCall
   where
@@ -166,12 +169,21 @@ processPaymentOrder merchantId merchantOperatingCityId paymentOrder = do
       Payment.FRFSPassPurchase -> do
         status <- DPayment.getTransactionStatus paymentStatusResp
         Pass.passOrderStatusHandler orderId mId status
-      Payment.ParkingBooking -> do
-        status <- DPayment.getTransactionStatus paymentStatusResp
-        ParkingBooking.parkingBookingOrderStatusHandler orderId mId status
+      -- a towing paid online is a Normal order (older ones are ParkingBooking); it is found by its payment order id, as on the webhook path
+      Payment.Normal -> towingOr (SPayment.fallbackOrderStatusHandler paymentStatusResp)
+      Payment.ParkingBooking ->
+        towingOr $ do
+          status <- DPayment.getTransactionStatus paymentStatusResp
+          ParkingBooking.parkingBookingOrderStatusHandler orderId mId status
       Payment.BBPS -> do
         paymentFulfillStatus <- BBPS.bbpsOrderStatusHandler mId paymentStatusResp
         pure (paymentFulfillStatus, Nothing, Nothing)
       Payment.BookingDeposit -> BeforeConfirm.onOrderStatus False orderId paymentStatusResp
       Payment.RideBooking -> BeforeConfirm.onOrderStatus False orderId paymentStatusResp
       _ -> SPayment.fallbackOrderStatusHandler paymentStatusResp
+      where
+        -- a towing is settled through its own handler; any other order takes the given one
+        towingOr otherHandler =
+          QVR.findByPaymentOrderId (Just orderId.getId) >>= \case
+            Just recovery -> Towing.settlePayment recovery paymentStatusResp
+            Nothing -> otherHandler
