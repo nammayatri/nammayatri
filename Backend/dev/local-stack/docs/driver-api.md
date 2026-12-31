@@ -188,12 +188,8 @@ to **our own admin website**. The app sends them to admin-api
 (`/driver/documents`, `/driver/declaration`), and the office attaches the car
 (`POST /ui/org/vehicle/…` answers `403 ACCESS_DENIED` to a driver's own token).
 
-Upstream's routes for this, `/ui/driver/register/*`, handed the picture to an
-outside verification service. We never called them, the edge answers 404 to them,
-and an engine built since 2026-12-31 does not have them
-([outgoing.md](outgoing.md)). What stays of that part: `GET
-/dashboard/<merchant>/driver/getDocument/<id>`, which the console reads, and
-`/ui/driver/referral`.
+The engine's own part in this is `GET
+/dashboard/<merchant>/driver/getDocument/<id>`, which the console reads.
 
 **Read our store, never the engine's verification fields.** They are empty by
 design, and a screen that trusted them would tell every driver that his file had

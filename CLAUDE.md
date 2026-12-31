@@ -133,7 +133,7 @@ Types: feat, fix, chore, ci, docs, perf, refactor, test
 | `10-frfs-public-transport.md` | Metro/bus/public transport |
 | `11-libraries.md` | Shared libraries |
 | `12-multi-cloud.md` | Multi-cloud, KV connector, Redis |
-| `13-external-integrations.md` | Juspay, OSRM, Idfy, SMS, FCM |
+| `13-external-integrations.md` | Juspay, OSRM, SMS, FCM |
 | `14-testing-and-debugging.md` | Debugging patterns |
 | `15-conventions.md` | Haskell conventions |
 | `16-status-definitions.md` | Status enums, state transitions |

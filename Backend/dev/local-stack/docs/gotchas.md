@@ -194,21 +194,6 @@ the Chargily checkout description and the wallet « done » page title
 Nothing here is released: the changed files reach the server only through
 `ops/deploy.sh`, and the Chargily description is what a driver reads on Chargily's page.
 
-## A WhatsApp « opt-in » error after every sign-in: expected
-
-Each sign-in of a new session (a passenger on the rider, a driver on the driver app) logs
-`E500 INTERNAL_ERROR: No whatsapp service provider configured for the merchant` and
-`Thread "whatsapp_opt_api_call" died`. **This text is the expected one.** It is the engine's own
-WhatsApp opt-in: the merchants' provider list is empty on purpose, so the engine stops before any
-call. It runs in a background thread and the sign-in is unaffected (ours goes through the auth guard
-and Meta's webhook). `stack/db/whatsapp-provider.sql` keeps the list empty, and `setup.sh` applies it.
-
-**If the text is ever `Not able to opt whatsapp with all the configured providers`, the list has a
-provider in it** (an old backup restored, or a merchant added by hand): run
-`stack/db/whatsapp-provider.sql`, then remove the `*CachedQueries:MerchantServiceUsageConfig:*` keys
-from Redis. No restart. A provider we do not use must not be configured.
-`tests/whatsapp-provider.test.js`.
-
 ## The engine's log of messages is kept 30 days — 2026-12-29
 
 Both servers write each signed Beckn message they receive into a table of their

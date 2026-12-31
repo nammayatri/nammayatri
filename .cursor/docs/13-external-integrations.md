@@ -39,7 +39,6 @@ Key functions:
 | Location updates lib | `lib/location-updates/` |
 | Driver location tracking | `app/provider-platform/dynamic-offer-driver-app/Main/src/Lib/LocationUpdates.hs` |
 | Google Maps shared logic | `app/provider-platform/dynamic-offer-driver-app/Main/src/SharedLogic/GoogleMaps.hs` |
-| Google translate | `app/rider-platform/rider-app/Main/src/SharedLogic/GoogleTranslate.hs` |
 | Mock Google service | `app/mocks/google/src/` |
 
 Maps functions:
@@ -52,14 +51,6 @@ Maps functions:
 - `getMultimodalWalkDistance` — Multimodal support
 
 ## Document Verification
-
-### Idfy
-
-| Component | Location |
-|-----------|----------|
-| Webhook handler | `app/provider-platform/dynamic-offer-driver-app/Main/src/Domain/Action/UI/DriverOnboarding/IdfyWebhook.hs` |
-| Verification tools | `app/provider-platform/dynamic-offer-driver-app/Main/src/Tools/Verification.hs` |
-| Mock service | `app/mocks/idfy/src/` |
 
 ### HyperVerge
 
@@ -95,16 +86,6 @@ Maps functions:
 | Rider-app WhatsApp | `app/rider-platform/rider-app/Main/src/Tools/Whatsapp.hs` |
 | Driver-app WhatsApp | `app/provider-platform/dynamic-offer-driver-app/Main/src/Domain/Action/UI/Whatsapp.hs` |
 
-## Telephony
-
-### Exotel
-
-| Component | Location |
-|-----------|----------|
-| End ride via call | `app/provider-platform/dynamic-offer-driver-app/Main/src/Domain/Action/UI/ExotelEndRide.hs` |
-| Call status check | `app/provider-platform/dynamic-offer-driver-app/Main/src/SharedLogic/Allocator/Jobs/ScheduledRides/CheckExotelCallStatusAndNotifyBAP.hs` |
-| Call management | `app/rider-platform/rider-app/Main/src/Domain/Action/UI/Call.hs` |
-
 ## Insurance
 
 | Component | Location |
@@ -131,7 +112,6 @@ Maps functions:
 | Mock | Path | Purpose |
 |------|------|---------|
 | Google Maps | `app/mocks/google/src/` | Maps API mock |
-| Idfy | `app/mocks/idfy/src/` | Document verification mock |
 | FCM | `app/mocks/fcm/src/` | Push notification mock |
 | SMS | `app/mocks/sms/src/` | SMS gateway mock |
 

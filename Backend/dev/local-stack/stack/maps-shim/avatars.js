@@ -3,12 +3,9 @@
  * Profile photographs, for both sides of the app.
  *
  * ── Why this is here and not in the backend ─────────────────────────────────
- * There is nowhere in the Haskell to put an image. Measured 2026-08-24: all 46
- * `/ui/` routes on the driver binary, and not one accepts an image for a
- * person; `atlas_app.person` has no image, photo, picture or avatar column at
- * all. The only two image routes that exist anywhere forward the picture to
- * **Idfy in India** — the routes the client banned outright, and the reason the
- * licence and the carte grise already live on the driver's own phone.
+ * There is nowhere in the Haskell to put an image. Measured 2026-08-24: not one
+ * `/ui/` route on the driver binary accepts an image for a person;
+ * `atlas_app.person` has no image, photo, picture or avatar column at all.
  *
  * So the backend never learns what an image is. It carries the driver's **id**
  * on the offer, and that is the whole of its involvement. This file stores the

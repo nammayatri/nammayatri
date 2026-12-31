@@ -54,9 +54,9 @@ function addresses(text) {
 const t = fakes.checker();
 t.section('the scanner sees');
 const seen = (s) => [...addresses(s)].join();
-t.ok(seen("fetch('https://media.smsgupshup.com/GatewayAPI/rest')") === 'media.smsgupshup.com', 'an address in code');
+t.ok(seen("fetch('https://media.provider-one.com/api/rest')") === 'media.provider-one.com', 'an address in code');
 t.ok(seen("https.request({ host: 'api.telegram.org' })") === 'api.telegram.org', 'a name without https://');
-t.ok(seen('url = "https://gye1yw.api.infobip.com"') === 'gye1yw.api.infobip.com', 'a setting');
+t.ok(seen('url = "https://x1.api.provider-two.com"') === 'x1.api.provider-two.com', 'a setting');
 t.ok(seen('http://localhost:9/ http://127.0.0.1:8030 a.b.json') === '', 'and not this machine, nor a file name');
 
 const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '--', 'stack', 'ops'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 })

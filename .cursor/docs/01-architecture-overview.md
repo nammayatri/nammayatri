@@ -41,7 +41,7 @@ The backend is a multi-package Cabal project (~48 packages) following microservi
 | kafka-consumers | `app/kafka-consumers/` | Kafka event consumers |
 | sdk-event-pipeline | `app/sdk-event-pipeline/` | SDK event processing |
 | special-zone | `app/special-zone/` | Special zone management service |
-| mocks | `app/mocks/` | Mock services (google, idfy, fcm, sms) |
+| mocks | `app/mocks/` | Mock services (google, fcm, sms) |
 
 ## Shared Libraries (`lib/`)
 

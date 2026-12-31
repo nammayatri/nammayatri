@@ -24,7 +24,7 @@ This directory contains chunked documentation for the Nammayatri backend. Each d
 | `10-frfs-public-transport.md` | FRFS architecture, ONDC vs Direct, ExternalBPP | Working on metro/bus/public transport features |
 | `11-libraries.md` | All lib/ packages with descriptions | Using or modifying shared libraries |
 | `12-multi-cloud.md` | AWS/GCP model, KV connector, Redis patterns | Debugging multi-cloud issues or understanding data replication |
-| `13-external-integrations.md` | Juspay, OSRM, Idfy, SMS, FCM, WhatsApp | Integrating with external services |
+| `13-external-integrations.md` | Juspay, OSRM, SMS, FCM, WhatsApp | Integrating with external services |
 | `14-testing-and-debugging.md` | Test infra, mock services, debugging patterns | Writing tests or debugging issues |
 | `15-conventions.md` | Module organization, naming, imports, extensions | Following project coding standards |
 | `16-status-definitions.md` | All status enums with state transition diagrams | Understanding booking/ride/ticket state machines |

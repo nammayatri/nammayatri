@@ -48,7 +48,7 @@ const talk = (port, first, then) => new Promise((resolve) => {
 
   t.section('2. everything else');
   dialled.length = 0;
-  for (const a of ['media.smsgupshup.com:443', 'www.googleapis.com:80', 'www.googleapis.com:4430', 'www.googleapis.com.evil.net:443',
+  for (const a of ['api.provider.example:443', 'www.googleapis.com:80', 'www.googleapis.com:4430', 'www.googleapis.com.evil.net:443',
     'evil-www.googleapis.com:443', 'fcm.googleapis.com:443', '127.0.0.1:5434', '[::1]:443', 'www.googleapis.com']) {
     const got = await talk(port, `CONNECT ${a} HTTP/1.1\r\nHost: ${a}\r\n\r\n`);
     t.ok(/^HTTP\/1\.1 403 /.test(got), `${a}: refused`, got);
@@ -56,7 +56,7 @@ const talk = (port, first, then) => new Promise((resolve) => {
   const got = await talk(port, 'GET http://api.example.in/optin?phone=22200000 HTTP/1.1\r\nHost: api.example.in\r\nConnection: close\r\n\r\n');
   t.ok(/^HTTP\/1\.1 403 /.test(got), 'a plain request: refused', got);
   t.ok(dialled.length === 0, 'and none of them was dialled', dialled.join(', '));
-  t.ok(lines.includes('outgoing: refused media.smsgupshup.com:443') && lines.includes('outgoing: refused api.example.in'),
+  t.ok(lines.includes('outgoing: refused api.provider.example:443') && lines.includes('outgoing: refused api.example.in'),
     'each refusal is logged with its address');
   t.ok(!lines.some((l) => /22200000|optin/.test(l)), 'and never with what was asked');
 

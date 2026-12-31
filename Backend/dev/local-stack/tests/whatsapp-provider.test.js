@@ -30,7 +30,7 @@ const SETUP = fs.readFileSync(path.join(STACK, 'setup.sh'), 'utf8');
         sms_providers_priority_list text[] NOT NULL,
         whatsapp_providers_priority_list text[] NOT NULL);
       INSERT INTO ${s}.merchant_service_usage_config VALUES
-        ('m1', 'Google', '{MyValueFirst}', '{"GupShup"}'), ('m2', 'OSRM', '{MyValueFirst}', '{"GupShup"}');`);
+        ('m1', 'Google', '{MyValueFirst}', '{"ProviderA"}'), ('m2', 'OSRM', '{MyValueFirst}', '{"ProviderA"}');`);
   }
   const rows = async () => (await db.query(`
     SELECT 'r' AS side, *, xmin::text AS written FROM atlas_app.merchant_service_usage_config

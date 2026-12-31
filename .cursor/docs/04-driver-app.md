@@ -42,7 +42,6 @@ app/provider-platform/dynamic-offer-driver-app/
 | `Ride.hs` | Ride management |
 | `SearchRequestForDriver.hs` | Search requests received by driver |
 | `EditBooking.hs` | Booking edit handling |
-| `ExotelEndRide.hs` | End ride via Exotel call |
 
 ### Driver Management
 | Module | Purpose |
@@ -200,7 +199,7 @@ BPP receives requests, sends callbacks:
 |--------|---------|
 | `Maps.hs` | Google Maps, OSRM integration |
 | `SMS.hs` | SMS gateway |
-| `Verification.hs` | Idfy/HyperVerge document verification |
+| `Verification.hs` | Document verification |
 | `Insurance.hs` | Insurance integration |
 
 ## Related Docs

@@ -144,11 +144,10 @@ const UPSTREAM_TIMEOUT_MS = 20000;
 
 /**
  * Biggest body accepted. Was 1 MB, which was right when the only callers were
- * sign-in and booking. The driver app posts licence and registration photos to
- * /ui/driver/register/validateImage as base64 -- a 1.5 MB phone photo is ~2 MB
- * encoded -- so a 1 MB cap here would reject document upload with a 413 that
- * looks like a network fault from the phone. nginx has a matching limit; both
- * have to be raised or neither means anything.
+ * sign-in and booking. A 1.5 MB phone photo is ~2 MB once encoded as base64, so
+ * a 1 MB cap here would reject a picture with a 413 that looks like a network
+ * fault from the phone. nginx has a matching limit; both have to be raised or
+ * neither means anything.
  */
 const MAX_BODY = Number(process.env.MAX_BODY || 8 * 1024 * 1024);
 

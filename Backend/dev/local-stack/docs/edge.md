@@ -80,11 +80,9 @@ caller and each a `location =`, never a prefix:
 | `/whatsapp/webhook` | auth-guard | Meta's webhook (2026-09-27) — see *[WhatsApp](sign-in.md#whatsapp--the-webhook-since-2026-09-27)* below |
 | `/sms/inbox` | auth-guard | the office phone's SMS forwarder (2026-09-29) — see *[The SMS inbox](sign-in.md#the-sms-inbox-and-sign-in-by-an-sms-he-sends-2026-09-29)* below |
 
-**Closed on purpose:** the engine's routes for outside services
-(`/v2/exotel/`, `/v2/language/`, `/v2/whatsapp/`, `/v2/webengage/`, `/v2/update/`,
-`/v2/ride/<id>/call…`, `/ui/driver/register/`, `/ui/exotel/`, `/ui/whatsapp/`)
-answer 404, and an engine built since 2026-12-31 no longer has them. No app of ours has ever called one; `tests/edge-unused-routes.test.js`
-holds both lists, the closed and the open. Why: [outgoing.md](outgoing.md).
+**Closed on purpose:** the paths Mova does not use answer 404.
+`tests/edge-unused-routes.test.js` holds both lists, the closed and the open.
+Why: [outgoing.md](outgoing.md).
 
 admin-api's `/internal/*` is deliberately **not** among them: it is how the
 guard reports a driver's rating (see *[Ratings](riders.md#ratings--apply-ratingssh)*), and it answers the box only.

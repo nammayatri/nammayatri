@@ -7,11 +7,10 @@ For local development and testing, mock services simulate external dependencies:
 | Mock | Path | Simulates |
 |------|------|-----------|
 | Google Maps | `app/mocks/google/src/` | Maps API |
-| Idfy | `app/mocks/idfy/src/` | Document verification |
 | FCM | `app/mocks/fcm/src/` | Push notifications |
 | SMS | `app/mocks/sms/src/` | SMS gateway |
 
-Start the per-language mocks (FCM/SMS/Google/Idfy) as part of the backend with
+Start the per-language mocks (FCM/SMS/Google) as part of the backend with
 `, run-mobility-stack-dev`. The unified `mock-server` (Juspay/Stripe/Acko/etc.,
 port 8080) is started separately by `, run-test-context-server` — pair the two
 commands when running integration tests.
