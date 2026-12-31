@@ -337,6 +337,7 @@ createInvoiceWithLayout layout input entryIds = do
             -- JSON snapshot frozen at creation; PDF path, place of supply + B2C QR filled just after.
             renderedInvoiceJson = Just renderedInvoiceSnapshot,
             pdfS3Path = Nothing,
+            unverifiedPdfS3Path = Nothing,
             placeOfSupply = Nothing,
             unsignedQRCode = Nothing
           }

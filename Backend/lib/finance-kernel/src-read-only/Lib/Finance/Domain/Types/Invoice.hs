@@ -56,13 +56,21 @@ data Invoice = Invoice
     taxBreakdown :: Kernel.Prelude.Maybe Data.Aeson.Value,
     totalAmount :: Kernel.Types.Common.HighPrecMoney,
     unsignedQRCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    unverifiedPdfS3Path :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     updatedBy :: Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType,
     updatedById :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     updatedAt :: Kernel.Prelude.UTCTime
   }
   deriving (Generic)
 
-data InvoiceStatus = Draft | Issued | Paid | PartiallyPaid | Cancelled | Voided deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
+data InvoiceStatus
+  = Draft
+  | Issued
+  | Paid
+  | PartiallyPaid
+  | Cancelled
+  | Voided
+  deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema, ToParamSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList ''InvoiceStatus)
 

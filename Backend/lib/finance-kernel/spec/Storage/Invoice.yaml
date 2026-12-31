@@ -60,7 +60,8 @@ Invoice:
     signedQRCode : Maybe Text # SENSITIVE
     paymentMode: Maybe Text
     renderedInvoiceJson: Maybe Value # frozen invoice JSON snapshot (system-comms / ONDC / audit); populated synchronously after creation
-    pdfS3Path: Maybe Text # S3 object path of the rendered PDF; NULL until the async render job completes
+    pdfS3Path: Maybe Text # S3 object path of the published PDF; NULL until render (and signing, when enabled) completes
+    unverifiedPdfS3Path: Maybe Text # S3 object path of the unsigned PDF awaiting digital signature; NULL when none is pending
     placeOfSupply: Maybe Text # GST place of supply (invoice field 16) — ride pickup address + state, combined
     unsignedQRCode: Maybe Text # B2C dynamic QR payload (self-generated, no IRN): GSTIN/UPI/bank/invoice-no/date/total/IGST-CGST-SGST
 
@@ -116,6 +117,11 @@ Invoice:
     updatePdfS3Path:
       kvFunction: updateWithKV
       params: [pdfS3Path, updatedBy, updatedById]
+      where: id
+
+    updateUnverifiedPdfS3Path:
+      kvFunction: updateWithKV
+      params: [unverifiedPdfS3Path, updatedBy, updatedById]
       where: id
 
     updatePlaceOfSupply:

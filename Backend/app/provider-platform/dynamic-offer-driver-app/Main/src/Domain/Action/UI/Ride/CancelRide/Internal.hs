@@ -596,8 +596,11 @@ createCancellationLedgerEntries booking ride baseCancellation cancellationFeeTax
               QRB.updateFinanceInvoiceId booking.id (Just invId.getId)
               -- Render + store the PDF off the cancel path, after the place-of-supply and
               -- QR stamps above (a stored PDF is final), so ONDC on_status can attach it.
-              when (fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))) $
-                createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
+              when
+                ( fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoicePdfS3Storage))
+                    || fromMaybe False (transporterConfig.invoiceConfig >>= (.enableInvoiceDigitalSign))
+                )
+                $ createJobIn @_ @'GenerateInvoicePdf (Just booking.providerId) (Just booking.merchantOperatingCityId) 0 $
                   GenerateInvoicePdfJobData {invoiceId = invId.getId}
         logInfo $ "Created customer cancellation ledger entries for bookingId: " <> booking.id.getId <> " base=" <> show baseCancellation <> " gst=" <> show taxOnCancellation <> " tds=" <> show mbTdsAmount
         whenJust mbRideCreditDebit $ \creditDebit ->

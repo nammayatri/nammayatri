@@ -20,27 +20,32 @@ import qualified Lib.Finance.Storage.Beam.Invoice as Beam
 import Lib.Finance.Storage.Queries.InvoiceExtra as ReExport
 import qualified Sequelize as Se
 
-create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.Invoice.Invoice -> m ())
+create :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.Invoice.Invoice -> m ()
 create = createWithKV
 
-createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => ([Lib.Finance.Domain.Types.Invoice.Invoice] -> m ())
+createMany :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => [Lib.Finance.Domain.Types.Invoice.Invoice] -> m ()
 createMany = traverse_ create
 
-findById :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m (Maybe Lib.Finance.Domain.Types.Invoice.Invoice))
+findById :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m (Maybe Lib.Finance.Domain.Types.Invoice.Invoice)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByIssuedTo :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Domain.Types.Invoice.IssuedToType -> Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.Invoice.Invoice])
+findByIssuedTo :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Domain.Types.Invoice.IssuedToType -> Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.Invoice.Invoice]
 findByIssuedTo issuedToType issuedToId = do findAllWithKV [Se.And [Se.Is Beam.issuedToType $ Se.Eq issuedToType, Se.Is Beam.issuedToId $ Se.Eq issuedToId]]
 
-findByNumber :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Invoice.Invoice))
+findByNumber :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Text -> m (Maybe Lib.Finance.Domain.Types.Invoice.Invoice)
 findByNumber invoiceNumber = do findOneWithKV [Se.Is Beam.invoiceNumber $ Se.Eq invoiceNumber]
 
-findByReferenceId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.Invoice.Invoice])
+findByReferenceId :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> m [Lib.Finance.Domain.Types.Invoice.Invoice]
 findByReferenceId referenceId = do findAllWithKV [Se.Is Beam.referenceId $ Se.Eq referenceId]
 
 updateIrnAndSignedQRByInvoiceId ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice ->
+  m ()
 updateIrnAndSignedQRByInvoiceId irn signedQRCode updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV
@@ -54,14 +59,22 @@ updateIrnAndSignedQRByInvoiceId irn signedQRCode updatedBy updatedById id = do
 
 updatePdfS3Path ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice ->
+  m ()
 updatePdfS3Path pdfS3Path updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.pdfS3Path pdfS3Path, Se.Set Beam.updatedBy updatedBy, Se.Set Beam.updatedById updatedById, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updatePlaceOfSupply ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice ->
+  m ()
 updatePlaceOfSupply placeOfSupply updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV
@@ -74,7 +87,11 @@ updatePlaceOfSupply placeOfSupply updatedBy updatedById id = do
 
 updateRenderedInvoiceJson ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe Data.Aeson.Value -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m ())
+  Kernel.Prelude.Maybe Data.Aeson.Value ->
+  Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice ->
+  m ()
 updateRenderedInvoiceJson renderedInvoiceJson updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV
@@ -87,14 +104,22 @@ updateRenderedInvoiceJson renderedInvoiceJson updatedBy updatedById id = do
 
 updateStatus ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Lib.Finance.Domain.Types.Invoice.InvoiceStatus -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m ())
+  Lib.Finance.Domain.Types.Invoice.InvoiceStatus ->
+  Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice ->
+  m ()
 updateStatus status updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV [Se.Set Beam.status status, Se.Set Beam.updatedBy updatedBy, Se.Set Beam.updatedById updatedById, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 updateUnsignedQRCode ::
   (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
-  (Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m ())
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice ->
+  m ()
 updateUnsignedQRCode unsignedQRCode updatedBy updatedById id = do
   _now <- getCurrentTime
   updateWithKV
@@ -105,10 +130,27 @@ updateUnsignedQRCode unsignedQRCode updatedBy updatedById id = do
     ]
     [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
-findByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m (Maybe Lib.Finance.Domain.Types.Invoice.Invoice))
+updateUnverifiedPdfS3Path ::
+  (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) =>
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe Lib.Finance.Core.Types.ActorType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice ->
+  m ()
+updateUnverifiedPdfS3Path unverifiedPdfS3Path updatedBy updatedById id = do
+  _now <- getCurrentTime
+  updateWithKV
+    [ Se.Set Beam.unverifiedPdfS3Path unverifiedPdfS3Path,
+      Se.Set Beam.updatedBy updatedBy,
+      Se.Set Beam.updatedById updatedById,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
+findByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Kernel.Types.Id.Id Lib.Finance.Domain.Types.Invoice.Invoice -> m (Maybe Lib.Finance.Domain.Types.Invoice.Invoice)
 findByPrimaryKey id = do findOneWithKV [Se.And [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]]
 
-updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => (Lib.Finance.Domain.Types.Invoice.Invoice -> m ())
+updateByPrimaryKey :: (Lib.Finance.Storage.Beam.BeamFlow.BeamFlow m r) => Lib.Finance.Domain.Types.Invoice.Invoice -> m ()
 updateByPrimaryKey (Lib.Finance.Domain.Types.Invoice.Invoice {..}) = do
   _now <- getCurrentTime
   updateWithKV
@@ -153,6 +195,7 @@ updateByPrimaryKey (Lib.Finance.Domain.Types.Invoice.Invoice {..}) = do
       Se.Set Beam.taxBreakdown taxBreakdown,
       Se.Set Beam.totalAmount totalAmount,
       Se.Set Beam.unsignedQRCode unsignedQRCode,
+      Se.Set Beam.unverifiedPdfS3Path unverifiedPdfS3Path,
       Se.Set Beam.updatedBy updatedBy,
       Se.Set Beam.updatedById updatedById,
       Se.Set Beam.updatedAt _now

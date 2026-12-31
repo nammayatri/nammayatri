@@ -137,6 +137,7 @@ data ServiceName
     JuspayPayoutEncryptionService
   | AppAttestationService AppAttestation.AppAttestationProvider
   | CaptchaService AppAttestation.CaptchaProvider
+  | InvoiceDigitalSignService
   deriving stock (Eq, Ord, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -180,6 +181,7 @@ instance Show ServiceName where
   show JuspayPayoutEncryptionService = "JuspayPayoutEncryption"
   show (AppAttestationService s) = "AppAttestation_" <> show s
   show (CaptchaService s) = "Captcha_" <> show s
+  show InvoiceDigitalSignService = "InvoiceDigitalSign"
 
 instance Read ServiceName where
   readsPrec d' =
@@ -333,6 +335,9 @@ instance Read ServiceName where
                  | r1 <- stripPrefix "Captcha_" r,
                    (v1, r2) <- readsPrec (app_prec + 1) r1
                ]
+            ++ [ (InvoiceDigitalSignService, r1)
+                 | r1 <- stripPrefix "InvoiceDigitalSign" r
+               ]
       )
     where
       app_prec = 10
@@ -376,7 +381,20 @@ data ServiceConfigD (s :: UsageSafety)
   | JuspayPayoutEncryptionServiceConfig !Payout.JuspayPayoutEncryptionConfig
   | AppAttestationServiceConfig !AppAttestation.PlayIntegrityConfig
   | CaptchaServiceConfig !AppAttestation.CaptchaConfig
+  | InvoiceDigitalSignServiceConfig !InvoiceDigitalSignConfig
   deriving (Generic, Show)
+
+-- | City-level credentials for the invoice PDF digital-signing API.
+--   @url@ is the full signing endpoint (for example @http://host:port/api/sign@).
+--   @apiToken@ is sent as the @X-Api-Token@ header.
+data InvoiceDigitalSignConfig = InvoiceDigitalSignConfig
+  { url :: BaseUrl,
+    apiToken :: EncryptedField 'AsEncrypted Text,
+    applicationName :: Maybe Text,
+    signAbovePhrase :: Maybe Text,
+    documentIdPrefix :: Maybe Text
+  }
+  deriving (Show, Generic, ToJSON, FromJSON)
 
 type ServiceConfig = ServiceConfigD 'Safe
 

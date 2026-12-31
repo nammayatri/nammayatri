@@ -3,10 +3,14 @@
 --   'renderInvoicePdfBase64' builds the invoice HTML context (same inputs as the
 --   on-demand @/finance/invoice/pdf@ endpoint) and returns a base64 PDF.
 --
---   'generateAndStoreInvoicePdf' renders the PDF and uploads it to S3, stamping
---   the object path onto the invoice row ('pdfS3Path'). It is idempotent (skips
---   if already stored) and never throws — a failure just leaves 'pdfS3Path' NULL,
---   and the read path falls back to on-demand rendering.
+--   For merchants without digital signing, 'generateAndStoreInvoicePdf' renders
+--   the PDF and uploads it to S3, stamping 'pdfS3Path'.
+--
+--   For merchants with digital signing, the unsigned PDF is stored under
+--   @/finance-invoices/unverified/@, signed, then the signed PDF is published to
+--   the original @/finance-invoices/@ folder. Fetch serves only the published
+--   copy; if it is missing, the invoice is rendered and signed again. Unsigned
+--   PDFs are never returned for a signing merchant.
 module SharedLogic.Finance.InvoiceDocument
   ( InvoicePdfFlow,
     renderInvoicePdfBase64,
@@ -21,6 +25,8 @@ module SharedLogic.Finance.InvoiceDocument
     getInvoicePdfPresignedUrl,
     interactivePresignTtl,
     mkInvoiceQrDataUri,
+    isInvoiceDigitalSignEnabled,
+    shouldStoreInvoicePdf,
   )
 where
 
@@ -33,11 +39,14 @@ import qualified Data.Text.Encoding as TE
 import qualified Data.Time as DT
 import qualified Domain.Types.Booking as DRB
 import "beckn-spec" Domain.Types.Invoice (InvoiceType (..), IssuedToType (..))
+import qualified Domain.Types.TransporterConfig as DTC
 import Environment (Flow)
 import qualified Environment as Fields
 import Kernel.External.Types (Language (ENGLISH))
 import Kernel.Prelude
 import Kernel.Storage.Clickhouse.Config (ClickhouseFlow)
+import Kernel.Tools.Metrics.CoreMetrics (CoreMetrics)
+import Kernel.Types.Error (GenericError (InternalError))
 import Kernel.Types.Id
 import Kernel.Utils.Common
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
@@ -52,6 +61,7 @@ import qualified Lib.Payment.Domain.Types.PaymentTransaction as Fields
 import qualified Lib.Payment.Storage.Beam.BeamFlow as PaymentBeamFlow
 import qualified Lib.Payment.Storage.HistoryQueries.PaymentTransaction as HQPaymentTransaction
 import qualified Lib.Yudhishthira.Storage.Beam.BeamFlow as YudhishthiraBeamFlow
+import qualified SharedLogic.Finance.InvoiceDigitalSign as InvoiceDigitalSign
 import qualified SharedLogic.RenderInvoiceFromTemplate as RIFT
 import Storage.Beam.Payment ()
 import qualified Storage.CachedQueries.Merchant as CQM
@@ -65,6 +75,8 @@ import qualified Utils.QRCode.Encoder as QREncoder
 --   the allocator's 'Flow', so the PDF can be materialised from a scheduler job.
 type InvoicePdfFlow m r =
   ( MonadFlow m,
+    EncFlow m r,
+    CoreMetrics m,
     CacheFlow m r,
     EsqDBFlow m r,
     ClickhouseFlow m r,
@@ -82,6 +94,19 @@ mkInvoiceQrDataUri inv =
   case inv.signedQRCode <|> inv.unsignedQRCode of
     Nothing -> pure Nothing
     Just content -> liftIO (QREncoder.encodeQRCodePngDataUri content)
+
+isInvoiceDigitalSignEnabled :: (CacheFlow m r, EsqDBFlow m r) => FinanceInvoice.Invoice -> m Bool
+isInvoiceDigitalSignEnabled inv = do
+  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = inv.merchantOperatingCityId}) Nothing
+  pure $ fromMaybe False (mbTransporterConfig >>= DTC.invoiceConfig >>= DTC.enableInvoiceDigitalSign)
+
+shouldStoreInvoicePdf :: (CacheFlow m r, EsqDBFlow m r) => FinanceInvoice.Invoice -> m Bool
+shouldStoreInvoicePdf inv = do
+  mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = inv.merchantOperatingCityId}) Nothing
+  let invoiceConfig = mbTransporterConfig >>= DTC.invoiceConfig
+  pure $
+    fromMaybe False (invoiceConfig >>= DTC.enableInvoicePdfS3Storage)
+      || fromMaybe False (invoiceConfig >>= DTC.enableInvoiceDigitalSign)
 
 -- | Build the invoice HTML and render it to a base64 PDF. Pure lookups off the
 --   invoice row — no auth context needed, so it works from a background trigger.
@@ -121,14 +146,15 @@ renderInvoicePdfBase64 inv = do
   mbQrDataUri <- mkInvoiceQrDataUri inv
 
   let lang = ENGLISH
-      tz = maybe DT.utc (\tc -> DT.minutesToTimeZone (fromIntegral tc.timeDiffFromUtc `div` 60)) mbTransporterConfig
+      tz = maybe DT.utc (\tc -> DT.minutesToTimeZone (fromIntegral (DTC.timeDiffFromUtc tc) `div` 60)) mbTransporterConfig
+      mbInvoiceConfig = mbTransporterConfig >>= DTC.invoiceConfig
       ctx =
         FRT.buildInvoiceContext
           FRT.BuildInvoiceContextInput
             { language = lang,
-              logoUrl = mbTransporterConfig >>= (.invoiceConfig) >>= (.logoUrl) <&> showBaseUrl,
-              sellerTradeName = mbTransporterConfig >>= (.invoiceConfig) >>= (.invoiceSellerTradeName),
-              appName = mbTransporterConfig >>= (.invoiceConfig) >>= (.invoiceAppName),
+              logoUrl = mbInvoiceConfig >>= DTC.logoUrl <&> showBaseUrl,
+              sellerTradeName = mbInvoiceConfig >>= DTC.invoiceSellerTradeName,
+              appName = mbInvoiceConfig >>= DTC.invoiceAppName,
               invoice = inv,
               lineItems = items,
               mbTaxTxn = mbTaxTxn,
@@ -138,67 +164,207 @@ renderInvoicePdfBase64 inv = do
               mbRecipientBusinessId = mbRecipientBid,
               mbSellerBusinessId = mbSellerBid,
               mbSellerVatNumber = mbSellerVat,
-              reverseCharge = mbTransporterConfig >>= (.invoiceConfig) >>= (.reverseCharge),
-              ecoName = mbTransporterConfig >>= (.invoiceConfig) >>= (.ecoName),
-              ecoAddress = mbTransporterConfig >>= (.invoiceConfig) >>= (.ecoAddress),
-              ecoGstin = mbTransporterConfig >>= (.invoiceConfig) >>= (.ecoGstin),
-              hsnSacCode = mbTransporterConfig >>= (.invoiceConfig) >>= (.hsnSacCode),
-              categoryOfServices = mbTransporterConfig >>= (.invoiceConfig) >>= (.categoryOfServices),
-              signatureImageUrl = mbTransporterConfig >>= (.invoiceConfig) >>= (.signatureImageUrl) <&> showBaseUrl,
-              cityState = mbTransporterConfig >>= (.invoiceConfig) >>= (.cityState),
+              reverseCharge = mbInvoiceConfig >>= DTC.reverseCharge,
+              ecoName = mbInvoiceConfig >>= DTC.ecoName,
+              ecoAddress = mbInvoiceConfig >>= DTC.ecoAddress,
+              ecoGstin = mbInvoiceConfig >>= DTC.ecoGstin,
+              hsnSacCode = mbInvoiceConfig >>= DTC.hsnSacCode,
+              categoryOfServices = mbInvoiceConfig >>= DTC.categoryOfServices,
+              signatureImageUrl = mbInvoiceConfig >>= DTC.signatureImageUrl <&> showBaseUrl,
+              cityState = mbInvoiceConfig >>= DTC.cityState,
               qrImageDataUri = mbQrDataUri
             }
   html <- RIFT.renderHtml (Id inv.merchantOperatingCityId) (Just inv.invoiceType) lang tz ctx
   generateFinanceInvoicePdf inv.invoiceNumber html
 
--- | Upload an already-rendered base64 PDF to S3 and stamp 'pdfS3Path' on the row.
---   Used both as the write-through on read and by 'generateAndStoreInvoicePdf'.
---   The object holds the decoded PDF bytes with an @application/pdf@ content type,
---   so a presigned URL serves a usable file.
+-- | Persist a rendered PDF. Signing merchants store the unsigned copy in the
+--   unverified folder, sign it, then publish the signed PDF. Other merchants
+--   write the rendered PDF straight to the published folder.
 storeInvoicePdf :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> Text -> m ()
 storeInvoicePdf inv pdfBase64 = do
+  signing <- isInvoiceDigitalSignEnabled inv
+  if signing
+    then storeUnverifiedAndPublishSigned inv pdfBase64
+    else storePublishedPdf inv pdfBase64
+
+storePublishedPdf :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> Text -> m ()
+storePublishedPdf inv pdfBase64 = do
   filePath <- S3.createFilePath "/finance-invoices/" ("invoice-" <> inv.id.getId) S3.PDF "pdf"
-  S3.putRaw (T.unpack filePath) (B64.decodeLenient (TE.encodeUtf8 pdfBase64)) "application/pdf"
+  S3.putRaw (T.unpack filePath) (decodePdfBytes pdfBase64) "application/pdf"
+  ensureInvoiceStampUnchanged inv
   QFInvoice.updatePdfS3Path (Just filePath) Nothing Nothing inv.id
   logInfo $ "Stored invoice PDF for " <> inv.id.getId <> " at " <> filePath
 
--- | Base64 PDF for an invoice: the stored S3 object when present, else rendered on
---   demand. A stored object that cannot be read (expired, migrated, half-written)
---   falls back to rendering. @storeOnRender@ persists a freshly rendered PDF
---   (write-through) so later reads and presigned URLs are served from S3.
+storeUnverifiedPdf :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> Text -> m Text
+storeUnverifiedPdf inv pdfBase64 = do
+  filePath <- S3.createFilePath "/finance-invoices/unverified/" ("invoice-" <> inv.id.getId) S3.PDF "pdf"
+  S3.putRaw (T.unpack filePath) (decodePdfBytes pdfBase64) "application/pdf"
+  ensureInvoiceStampUnchanged inv
+  QFInvoice.updateUnverifiedPdfS3Path (Just filePath) Nothing Nothing inv.id
+  logInfo $ "Stored unverified invoice PDF for " <> inv.id.getId <> " at " <> filePath
+  pure filePath
+
+-- | Abort the S3 path write when IRN / signed QR changed after this PDF was rendered.
+ensureInvoiceStampUnchanged :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> m ()
+ensureInvoiceStampUnchanged inv = do
+  mbInv' <- QFInvoice.findById inv.id
+  whenJust mbInv' $ \inv' ->
+    when (invoiceEInvoiceStamp inv' /= invoiceEInvoiceStamp inv) $ do
+      logInfo $ "Invoice stamp changed before saving PDF path for " <> inv.id.getId <> ", skipping store"
+      throwError $ InternalError $ "Invoice PDF became stale after e-invoice update for " <> inv.id.getId
+
+storeUnverifiedAndPublishSigned :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> Text -> m ()
+storeUnverifiedAndPublishSigned inv pdfBase64 = do
+  unverifiedPath <- storeUnverifiedPdf inv pdfBase64
+  publishSignedPdf inv pdfBase64 (Just unverifiedPath)
+
+publishSignedPdf :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> Text -> Maybe Text -> m ()
+publishSignedPdf inv unsignedPdfBase64 mbUnverifiedPath = do
+  signedPdfBase64 <- InvoiceDigitalSign.signInvoicePdf inv unsignedPdfBase64
+  storePublishedPdf inv signedPdfBase64
+  QFInvoice.updateUnverifiedPdfS3Path Nothing Nothing Nothing inv.id
+  whenJust mbUnverifiedPath $ \unverifiedPath ->
+    fork "delete unverified invoice PDF" $
+      S3.delete (T.unpack unverifiedPath)
+        `catch` (\(e :: SomeException) -> logError $ "Failed to delete unverified invoice PDF " <> unverifiedPath <> ": " <> show e)
+
+-- | Base64 PDF for an invoice. Signing merchants get only the published signed
+--   PDF: a missing published object is rendered and signed again before it is
+--   returned. Other merchants keep the stored-or-render path. @storeOnRender@
+--   write-throughs a freshly rendered PDF for non-signing merchants.
 getInvoicePdfBase64 :: Bool -> FinanceInvoice.Invoice -> Flow Text
 getInvoicePdfBase64 storeOnRender inv = do
+  signing <- isInvoiceDigitalSignEnabled inv
+  if signing
+    then getSignedInvoicePdfBase64 inv
+    else do
+      mbStored <- getStoredInvoicePdfBase64 inv
+      case mbStored of
+        Just pdf -> pure pdf
+        Nothing -> renderInvoicePdfCheckingStamp storeOnRender inv invoicePdfStampRetries
+
+-- | Render a non-signing invoice PDF. If IRN / signed QR land while the PDF is
+--   being built, skip the S3 write and render again from the fresh row.
+renderInvoicePdfCheckingStamp :: Bool -> FinanceInvoice.Invoice -> Int -> Flow Text
+renderInvoicePdfCheckingStamp storeOnRender inv retries = do
+  (invRendered, pdf) <- renderInvoicePdfWithCurrentStamp retries inv
+  when storeOnRender $ storeInvoicePdf invRendered pdf
+  mbInv' <- QFInvoice.findById invRendered.id
+  case mbInv' of
+    Just inv'
+      | invoiceEInvoiceStamp inv' /= invoiceEInvoiceStamp invRendered -> do
+        when storeOnRender $ discardStaleInvoicePdf inv'
+        if retries > 0
+          then renderInvoicePdfCheckingStamp storeOnRender inv' (retries - 1)
+          else throwError $ InternalError $ "Invoice PDF became stale after e-invoice update for " <> inv.id.getId
+    _ -> pure pdf
+
+-- | Render a PDF and re-read the invoice. A stamp change means the PDF is stale,
+--   so it is not returned for storage; rendering retries from the fresh row.
+renderInvoicePdfWithCurrentStamp ::
+  InvoicePdfFlow m r =>
+  Int ->
+  FinanceInvoice.Invoice ->
+  m (FinanceInvoice.Invoice, Text)
+renderInvoicePdfWithCurrentStamp retries inv = do
+  pdf <- renderInvoicePdfBase64 inv
+  mbInv' <- QFInvoice.findById inv.id
+  case mbInv' of
+    Just inv'
+      | invoiceEInvoiceStamp inv' /= invoiceEInvoiceStamp inv -> do
+        logInfo $ "Invoice stamp changed while rendering PDF for " <> inv.id.getId <> ", skipping store"
+        if retries > 0
+          then renderInvoicePdfWithCurrentStamp (retries - 1) inv'
+          else throwError $ InternalError $ "Invoice PDF became stale after e-invoice update for " <> inv.id.getId
+    Just inv' -> pure (inv', pdf)
+    Nothing -> pure (inv, pdf)
+
+getSignedInvoicePdfBase64 :: FinanceInvoice.Invoice -> Flow Text
+getSignedInvoicePdfBase64 inv = do
   mbStored <- getStoredInvoicePdfBase64 inv
   case mbStored of
     Just pdf -> pure pdf
     Nothing -> do
-      pdf <- renderInvoicePdfBase64 inv
-      when storeOnRender $ storeInvoicePdf inv pdf
-      pure pdf
+      materialiseInvoicePdf inv.id
+      inv' <- QFInvoice.findById inv.id >>= fromMaybeM (InternalError $ "Invoice not found after signing: " <> inv.id.getId)
+      getStoredInvoicePdfBase64 inv'
+        >>= fromMaybeM (InternalError $ "Signed invoice PDF missing after materialise for " <> inv.id.getId)
 
-getStoredInvoicePdfBase64 :: FinanceInvoice.Invoice -> Flow (Maybe Text)
+getStoredInvoicePdfBase64 :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> m (Maybe Text)
 getStoredInvoicePdfBase64 inv = case inv.pdfS3Path of
   Nothing -> pure Nothing
-  Just path -> do
-    eBytes <- withTryCatch "getStoredInvoicePdfBase64:s3Get" $ S3.getRaw (T.unpack path)
-    case eBytes of
-      Left err -> do
-        logError $ "Stored invoice PDF unreadable for " <> inv.id.getId <> " at " <> path <> ", re-rendering: " <> show err
-        pure Nothing
-      Right bytes
-        -- Objects written before the putRaw switch hold base64 text, not PDF bytes.
-        | "%PDF" `BS.isPrefixOf` bytes -> pure . Just . TE.decodeUtf8 $ B64.encode bytes
-        | otherwise -> pure . Just $ TE.decodeUtf8 bytes
+  Just path -> readStoredPdfBase64 inv.id.getId path "getStoredInvoicePdfBase64:s3Get"
 
--- | Render + store, keyed on invoice id. Idempotent (skips if already stored);
---   throws on render / upload failure so a scheduler job can retry.
+readStoredPdfBase64 :: InvoicePdfFlow m r => Text -> Text -> Text -> m (Maybe Text)
+readStoredPdfBase64 invoiceId path tag = do
+  eBytes <- withTryCatch tag $ S3.getRaw (T.unpack path)
+  case eBytes of
+    Left err -> do
+      logError $ "Stored invoice PDF unreadable for " <> invoiceId <> " at " <> path <> ": " <> show err
+      pure Nothing
+    Right bytes -> pure . Just $ pdfBytesToBase64 bytes
+
+-- | Render + store, keyed on invoice id. Idempotent when the published PDF is
+--   already readable. Signing merchants always re-render from the current invoice
+--   row rather than signing a previously saved unverified PDF, so a retry cannot
+--   publish a pre-IRN artifact. After publish, re-reads the invoice: if IRN /
+--   signed QR changed since render started, the stored PDF is discarded and
+--   materialise retries. Throws on render / sign / upload failure so a scheduler
+--   job can retry.
 materialiseInvoicePdf :: InvoicePdfFlow m r => Id FinanceInvoice.Invoice -> m ()
-materialiseInvoicePdf invoiceId = do
+materialiseInvoicePdf = materialiseInvoicePdfWithRetry invoicePdfStampRetries
+
+invoicePdfStampRetries :: Int
+invoicePdfStampRetries = 2
+
+materialiseInvoicePdfWithRetry :: InvoicePdfFlow m r => Int -> Id FinanceInvoice.Invoice -> m ()
+materialiseInvoicePdfWithRetry retries invoiceId = do
   mbInv <- QFInvoice.findById invoiceId
-  whenJust mbInv $ \inv ->
-    when (isNothing inv.pdfS3Path) $ do
-      pdfBase64 <- renderInvoicePdfBase64 inv
-      storeInvoicePdf inv pdfBase64
+  whenJust mbInv $ \inv -> do
+    signing <- isInvoiceDigitalSignEnabled inv
+    alreadyStored <-
+      if signing
+        then isJust <$> getStoredInvoicePdfBase64 inv
+        else pure $ isJust inv.pdfS3Path
+    unless alreadyStored $ do
+      invStored <-
+        if signing
+          then materialiseSignedInvoicePdf inv
+          else do
+            (invRendered, pdfBase64) <- renderInvoicePdfWithCurrentStamp invoicePdfStampRetries inv
+            storeInvoicePdf invRendered pdfBase64
+            pure invRendered
+      discardAndRetryIfStampChanged retries invoiceId invStored
+
+invoiceEInvoiceStamp :: FinanceInvoice.Invoice -> (Maybe Text, Maybe Text)
+invoiceEInvoiceStamp inv = (inv.irn, inv.signedQRCode)
+
+discardAndRetryIfStampChanged ::
+  InvoicePdfFlow m r =>
+  Int ->
+  Id FinanceInvoice.Invoice ->
+  FinanceInvoice.Invoice ->
+  m ()
+discardAndRetryIfStampChanged retries invoiceId inv = do
+  mbInv' <- QFInvoice.findById invoiceId
+  whenJust mbInv' $ \inv' ->
+    when (invoiceEInvoiceStamp inv' /= invoiceEInvoiceStamp inv) $ do
+      discardStaleInvoicePdf inv'
+      if retries > 0
+        then materialiseInvoicePdfWithRetry (retries - 1) invoiceId
+        else throwError $ InternalError $ "Invoice PDF became stale after e-invoice update for " <> invoiceId.getId
+
+discardStaleInvoicePdf :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> m ()
+discardStaleInvoicePdf inv = do
+  QFInvoice.updatePdfS3Path Nothing Nothing Nothing inv.id
+  QFInvoice.updateUnverifiedPdfS3Path Nothing Nothing Nothing inv.id
+  logInfo $ "Discarded stale invoice PDF after e-invoice stamp change for " <> inv.id.getId
+
+materialiseSignedInvoicePdf :: InvoicePdfFlow m r => FinanceInvoice.Invoice -> m FinanceInvoice.Invoice
+materialiseSignedInvoicePdf inv = do
+  (invRendered, pdfBase64) <- renderInvoicePdfWithCurrentStamp invoicePdfStampRetries inv
+  storeUnverifiedAndPublishSigned invRendered pdfBase64
+  pure invRendered
 
 -- | 'materialiseInvoicePdf' that never throws — a failure just leaves 'pdfS3Path'
 --   NULL and is logged.
@@ -208,6 +374,15 @@ generateAndStoreInvoicePdf invoiceId = do
   case eRes of
     Left err -> logError $ "generateAndStoreInvoicePdf failed for " <> invoiceId.getId <> ": " <> show err
     Right _ -> pure ()
+
+decodePdfBytes :: Text -> BS.ByteString
+decodePdfBytes pdfBase64 = B64.decodeLenient (TE.encodeUtf8 pdfBase64)
+
+pdfBytesToBase64 :: BS.ByteString -> Text
+pdfBytesToBase64 bytes
+  -- Objects written before the putRaw switch hold base64 text, not PDF bytes.
+  | "%PDF" `BS.isPrefixOf` bytes = TE.decodeUtf8 $ B64.encode bytes
+  | otherwise = TE.decodeUtf8 bytes
 
 -- | Presign TTL for a click-to-download link handed straight to a dashboard / app user.
 interactivePresignTtl :: Seconds
@@ -265,23 +440,42 @@ neverThrow tag invIdText action = do
 
 -- | Resolve a presigned GET URL for an invoice's stored PDF, keyed by invoice id.
 --   Presigns the S3 object when already materialised; otherwise — and only when the
---   merchant opted into PDF storage — renders + stores it on demand (write-through) so
---   subsequent calls are cheap presigns. Nothing when the invoice does not exist, PDF
---   storage is disabled, or the render/store failed. Callers are responsible for
---   authorizing access to @invoiceId@ before calling.
+--   merchant opted into PDF storage or digital signing — renders + stores it on
+--   demand (write-through) so subsequent calls are cheap presigns. Nothing when the
+--   invoice does not exist, storage is disabled, or the render/store failed. Callers
+--   are responsible for authorizing access to @invoiceId@ before calling.
 getInvoicePdfPresignedUrl :: Seconds -> Id FinanceInvoice.Invoice -> Flow (Maybe Text)
 getInvoicePdfPresignedUrl ttl invoiceId = do
   mbInv <- QFInvoice.findById invoiceId
   case mbInv of
     Nothing -> pure Nothing
     Just inv -> do
-      mbPath <- case inv.pdfS3Path of
-        Just path -> pure (Just path)
-        Nothing -> do
-          mbTransporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = inv.merchantOperatingCityId}) Nothing
-          if fromMaybe False (mbTransporterConfig >>= (.invoiceConfig) >>= (.enableInvoicePdfS3Storage))
-            then do
-              generateAndStoreInvoicePdf invoiceId -- idempotent + never throws; stamps pdfS3Path
-              (>>= (.pdfS3Path)) <$> QFInvoice.findById invoiceId
-            else pure Nothing
+      signing <- isInvoiceDigitalSignEnabled inv
+      mbPath <-
+        if signing
+          then publishedSignedPdfPath inv
+          else case inv.pdfS3Path of
+            Just path -> pure (Just path)
+            Nothing -> do
+              storePdf <- shouldStoreInvoicePdf inv
+              if storePdf
+                then do
+                  generateAndStoreInvoicePdf invoiceId -- idempotent + never throws; stamps pdfS3Path
+                  (>>= (.pdfS3Path)) <$> QFInvoice.findById invoiceId
+                else pure Nothing
       forM mbPath $ \path -> S3.generateDownloadUrl (T.unpack path) ttl
+
+-- | Published signed PDF path, signing first when the published object is missing.
+publishedSignedPdfPath :: FinanceInvoice.Invoice -> Flow (Maybe Text)
+publishedSignedPdfPath inv = do
+  mbStored <- getStoredInvoicePdfBase64 inv
+  case mbStored of
+    Just _ -> pure inv.pdfS3Path
+    Nothing -> do
+      generateAndStoreInvoicePdf inv.id
+      mbInv' <- QFInvoice.findById inv.id
+      case mbInv' of
+        Nothing -> pure Nothing
+        Just inv' -> do
+          mbStored' <- getStoredInvoicePdfBase64 inv'
+          pure $ mbStored' >> inv'.pdfS3Path

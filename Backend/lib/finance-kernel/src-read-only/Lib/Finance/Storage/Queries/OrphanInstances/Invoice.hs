@@ -60,6 +60,7 @@ instance FromTType' Beam.Invoice Lib.Finance.Domain.Types.Invoice.Invoice where
             taxBreakdown = taxBreakdown,
             totalAmount = totalAmount,
             unsignedQRCode = unsignedQRCode,
+            unverifiedPdfS3Path = unverifiedPdfS3Path,
             updatedBy = updatedBy,
             updatedById = updatedById,
             updatedAt = updatedAt
@@ -111,6 +112,7 @@ instance ToTType' Beam.Invoice Lib.Finance.Domain.Types.Invoice.Invoice where
         Beam.taxBreakdown = taxBreakdown,
         Beam.totalAmount = totalAmount,
         Beam.unsignedQRCode = unsignedQRCode,
+        Beam.unverifiedPdfS3Path = unverifiedPdfS3Path,
         Beam.updatedBy = updatedBy,
         Beam.updatedById = updatedById,
         Beam.updatedAt = updatedAt

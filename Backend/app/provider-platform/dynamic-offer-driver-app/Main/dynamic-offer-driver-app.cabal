@@ -805,7 +805,9 @@ library
       SharedLogic.Finance.B2CQRCode
       SharedLogic.Finance.EInvoice
       SharedLogic.Finance.GstBreakdown
+      SharedLogic.Finance.InvoiceDigitalSign
       SharedLogic.Finance.InvoiceDocument
+      SharedLogic.Finance.InvoicePdfJob
       SharedLogic.Finance.InvoiceRegeneration
       SharedLogic.Finance.LedgerAdjustment
       SharedLogic.Finance.LedgerAdjustmentCast
