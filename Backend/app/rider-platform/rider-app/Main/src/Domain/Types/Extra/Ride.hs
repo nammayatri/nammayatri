@@ -54,6 +54,7 @@ data RideAPIEntity = RideAPIEntity
     createdAt :: Kernel.Prelude.UTCTime,
     driverArrivalTime :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     driverArrivalStatus :: Kernel.Prelude.Maybe Domain.Types.Ride.DriverArrivalStatus,
+    enrouteToPickupAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     billingCategory :: SLT.BillingCategory,
     driverImage :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     driverName :: Kernel.Prelude.Text,

@@ -392,3 +392,9 @@ ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN offer_driver_messages json ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN nudge_ride_metadata json ;
+
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.ride ADD COLUMN enroute_to_pickup_at timestamp with time zone ;

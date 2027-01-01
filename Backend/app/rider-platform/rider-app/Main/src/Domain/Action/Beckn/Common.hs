@@ -454,6 +454,7 @@ buildRide req@ValidatedRideAssignedReq {..} mbMerchant now status = do
         traveledDistance = Nothing,
         driverArrivalTime = Nothing,
         driverArrivalStatus = Nothing,
+        enrouteToPickupAt = Nothing,
         -- Prefer the real variant of the assigned vehicle; fall back to the booked tier's default
         -- variant only when the provider did not send one (e.g. non value-add NPs).
         vehicleVariant = fromMaybe (DV.castServiceTierToVariant booking.vehicleServiceTierType) bookingDetails.assignedVehicleVariant,
@@ -628,7 +629,8 @@ rideAssignedReqHandler req = do
           -- a real driver is assigned: close any silent reallocation window for this rider
           SilentRealloc.clearSilentReallocation booking.riderId
           unless isInitiatedByCronJob $ do
-            Notify.notifyOnRideAssigned booking ride
+            -- the activation of a scheduled ride says so: the app opens the ride's tracking on it
+            if req.isScheduledRideActivated then Notify.notifyOnScheduledRideActivated booking ride else Notify.notifyOnRideAssigned booking ride
             when req.isDriverBirthDay $
               Notify.notifyDriverBirthDay booking.riderId booking.tripCategory driverName
           withLongRetry $ CallBPP.callTrack booking ride
@@ -2050,6 +2052,18 @@ sendBookingCancelledMessageViaWhatsapp personId riderConfig = do
   merchantMessage <- CMM.findByMerchantOperatingCityIdAndMessageKeyLanguage person.merchantOperatingCityId messageKey person.language Nothing >>= fromMaybeM (MerchantMessageNotFound person.merchantOperatingCityId.getId (show messageKey))
   result <- Whatsapp.whatsAppSendMessageWithTemplateIdAPI person.merchantId person.merchantOperatingCityId (Whatsapp.SendWhatsAppMessageWithTemplateIdApIReq phoneNumber merchantMessage.templateId [Just riderConfig.appUrl] Nothing Nothing merchantMessage.mediaUrl) -- Accepts at most 7 variables using GupShup
   when (result._response.status /= "success") $ throwError (InternalError "Unable to send Dashboard Cancelled Booking Whatsapp message")
+
+-- | The driver of a scheduled ride set off to the pickup before the ride's activation (the BPP's RIDE_ENROUTE_PICKUP
+-- on_status): noted on the ride (enrouteToPickupAt), so the app may open the ride's tracking from the scheduled ride,
+-- and the rider told the driver is on the way. The ride stays UPCOMING. Once per ride; nothing for a ride past UPCOMING.
+driverEnrouteToPickupHandler :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, MonadFlow m, ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DRB.Booking -> m ()
+driverEnrouteToPickupHandler booking = do
+  mbRide <- QRide.findActiveByRBId booking.id
+  whenJust mbRide $ \ride ->
+    when (ride.status == DRide.UPCOMING && isNothing ride.enrouteToPickupAt) $ do
+      now <- getCurrentTime
+      QRide.updateEnrouteToPickupAt (Just now) ride.id
+      updateAndNotifyDriverArrivalStatus booking ride DRide.DRIVER_ON_THE_WAY
 
 updateAndNotifyDriverArrivalStatus :: (CacheFlow m r, EsqDBFlow m r, EncFlow m r, MonadFlow m, ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) => DRB.Booking -> DRide.Ride -> DRide.DriverArrivalStatus -> m ()
 updateAndNotifyDriverArrivalStatus booking ride newStatus =

@@ -467,7 +467,10 @@ data RideAssignedParam = RideAssignedParam
   { driverName :: Text,
     rideTime :: UTCTime,
     bookingId :: Id SRB.Booking,
-    isScheduledBooking :: Bool
+    isScheduledBooking :: Bool,
+    -- | The BPP activated a scheduled ride (UPCOMING to NEW): the app opens the ride's tracking on this push, however
+    -- far the pickup still is.
+    isScheduledRideActivated :: Bool
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
@@ -476,7 +479,15 @@ notifyOnRideAssigned ::
   SRB.Booking ->
   SRide.Ride ->
   m ()
-notifyOnRideAssigned = notifyOnDriverAssignedWith Notification.DRIVER_ASSIGNMENT RiderPush_Driver_Assigned
+notifyOnRideAssigned = notifyOnDriverAssignedWith Notification.DRIVER_ASSIGNMENT RiderPush_Driver_Assigned False
+
+-- | notifyOnRideAssigned for the activation of a scheduled ride: the same push, marked as the activation.
+notifyOnScheduledRideActivated ::
+  (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
+  SRB.Booking ->
+  SRide.Ride ->
+  m ()
+notifyOnScheduledRideActivated = notifyOnDriverAssignedWith Notification.DRIVER_ASSIGNMENT RiderPush_Driver_Assigned True
 
 -- | Same as notifyOnRideAssigned, but tagged as a swap so the client can tell them apart.
 notifyOnBetterDriverAssigned ::
@@ -484,16 +495,17 @@ notifyOnBetterDriverAssigned ::
   SRB.Booking ->
   SRide.Ride ->
   m ()
-notifyOnBetterDriverAssigned = notifyOnDriverAssignedWith Notification.BETTER_DRIVER_ASSIGNED RiderPush_Driver_BetterAssigned
+notifyOnBetterDriverAssigned = notifyOnDriverAssignedWith Notification.BETTER_DRIVER_ASSIGNED RiderPush_Driver_BetterAssigned False
 
 notifyOnDriverAssignedWith ::
   (ServiceFlow m r, HasFlowEnv m r '["maxNotificationShards" ::: Int]) =>
   Notification.Category ->
   RiderPushKey ->
+  Bool ->
   SRB.Booking ->
   SRide.Ride ->
   m ()
-notifyOnDriverAssignedWith category pushKey booking ride = do
+notifyOnDriverAssignedWith category pushKey isScheduledRideActivated booking ride = do
   let personId = booking.riderId
       rideId = ride.id
       driverName = ride.driverName
@@ -505,8 +517,8 @@ notifyOnDriverAssignedWith category pushKey booking ride = do
         Just configs -> L.find (\config -> config.vehicleNo == ride.vehicleNumber) configs
         Nothing -> Nothing
 
-  let entity = Notification.Entity Notification.Product rideId.getId (RideAssignedParam driverName booking.startTime booking.id booking.isScheduled)
-      dynamicParams = RideAssignedParam driverName booking.startTime booking.id booking.isScheduled
+  let entity = Notification.Entity Notification.Product rideId.getId (RideAssignedParam driverName booking.startTime booking.id booking.isScheduled isScheduledRideActivated)
+      dynamicParams = RideAssignedParam driverName booking.startTime booking.id booking.isScheduled isScheduledRideActivated
   allOtherBookingPartyPersons <- getAllOtherRelatedPartyPersons booking
 
   forM_ (person : allOtherBookingPartyPersons) $ \person' -> do
@@ -695,10 +707,10 @@ notifyOnScheduledRideAccepted booking ride = do
             subCategory = Nothing,
             showNotification = Notification.SHOW,
             messagePriority = Nothing,
-            entity = Notification.Entity Notification.Product rideId.getId (RideAssignedParam driverName booking.startTime booking.id booking.isScheduled),
+            entity = Notification.Entity Notification.Product rideId.getId (RideAssignedParam driverName booking.startTime booking.id booking.isScheduled False),
             body = body,
             title = title,
-            dynamicParams = RideAssignedParam driverName booking.startTime booking.id booking.isScheduled,
+            dynamicParams = RideAssignedParam driverName booking.startTime booking.id booking.isScheduled False,
             auth = Notification.Auth person.id.getId person.deviceToken person.notificationToken,
             ttl = Nothing,
             sound = notificationSound,

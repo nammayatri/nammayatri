@@ -105,6 +105,8 @@ import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.DriverPool.DriverPoolData as DPD
 import qualified SharedLogic.DriverPool.DriverPoolDataBuilder as DPDBuilder
 import qualified SharedLogic.DriverPreferenceLocks as DPLocks
+import qualified SharedLogic.External.LocationTrackingService.Flow as LF
+import qualified SharedLogic.External.LocationTrackingService.Types as LT
 import qualified SharedLogic.FarePolicy as SFP
 import qualified SharedLogic.FleetEngine as FleetEngine
 import SharedLogic.Ride
@@ -343,6 +345,11 @@ data ScheduledRideActivator
   = DriverActivator (Id DP.Person)
   | DashboardActivator (Id DM.Merchant) (Id DMOC.MerchantOperatingCity)
 
+-- | The driver's one action on a scheduled ride before its activation, from the scheduled ride's screen, with where they
+-- are. At the pickup (within arrivedPickupThreshold): the ride is activated, at any time. Away from it, from
+-- driverActivationWindow before the pickup (any time when none is set): the driver has set off ('markEnrouteToPickup'):
+-- the ride stays UPCOMING and the driver off it, and the rider can watch them come. Ops, from the dashboard, only
+-- activate, at the pickup and inside the window, as before.
 activateScheduledRideAtPickup ::
   ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
   ScheduledRideActivator ->
@@ -350,16 +357,47 @@ activateScheduledRideAtPickup ::
   LatLong ->
   m APISuccess
 activateScheduledRideAtPickup activator rideId driverLocation = do
-  (ride, booking, driver, vehicle, transporterConfig) <- validateScheduledRideActivationAtPickup activator rideId driverLocation
-  ScheduledRideAssignedOnUpdate.activateScheduledRide ride.driverId booking.id booking ride driver vehicle transporterConfig
+  (ride, booking, driver, vehicle, transporterConfig, atPickup) <- validateScheduledRideActivationAtPickup activator rideId driverLocation
+  case activator of
+    DriverActivator _ | not atPickup -> markEnrouteToPickup booking ride driver vehicle transporterConfig
+    _ -> do
+      driverInfo <- QDI.findById ride.driverId >>= fromMaybeM (DriverNotFound ride.driverId.getId)
+      when driverInfo.onRide $ throwError $ ScheduledRideDriverOnAnotherRide ride.driverId.getId
+      ScheduledRideAssignedOnUpdate.activateScheduledRide ride.driverId booking.id booking ride driver vehicle transporterConfig
   pure Success
 
+-- | The driver set off to a scheduled ride's pickup before its activation: noted on the ride (enrouteToPickupAt), the
+-- ride registered with the location service as a ride to come (the rider's tracking reads the driver's position by the
+-- ride; the driver is not on it yet, so they may still take an immediate ride), and the rider told the driver is on
+-- the way (RIDE_ENROUTE_PICKUP). Said once: asked again, nothing happens.
+markEnrouteToPickup ::
+  ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
+  DRB.Booking ->
+  DRide.Ride ->
+  DP.Person ->
+  DVeh.Vehicle ->
+  DTC.TransporterConfig ->
+  m ()
+markEnrouteToPickup booking ride driver vehicle transporterConfig = when (isNothing ride.enrouteToPickupAt) $ do
+  -- the location service knows no UPCOMING: told of a ride to come (isFutureRide), it keeps only which driver the ride
+  -- is of, for the rider's tracking by ride, and reads nothing of the status given; the driver is not put on the ride.
+  -- The activation registers the ride again as the driver's current one.
+  void $ LF.rideDetails ride.id DRide.NEW booking.providerId ride.driverId booking.fromLocation.lat booking.fromLocation.lon (Just True) (Just (LT.Car $ LT.CarRideInfo {pickupLocation = LatLong booking.fromLocation.lat booking.fromLocation.lon, minDistanceBetweenTwoPoints = Nothing, rideStops = Just $ map (\stop -> LatLong stop.lat stop.lon) booking.stops, dropLocation = Nothing, isManualArrival = transporterConfig.enableManualArrival}))
+  BP.sendRideEnroutePickupStatusToBAP booking ride driver vehicle
+  -- noted last: a failure before it leaves nothing half said, and the driver's retry does all of it again (each step
+  -- bears repeating; the rider's side notes the first and ignores the rest)
+  now <- getCurrentTime
+  QRide.updateEnrouteToPickupAt (Just now) ride.id
+
+-- | The ride, its booking, driver, vehicle and config, once the caller may act on it, and whether the driver is at the
+-- pickup. Ops (dashboard) must be at the pickup and inside the window; the driver at the pickup acts at any time, and
+-- away from it only from inside the window.
 validateScheduledRideActivationAtPickup ::
   ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
   ScheduledRideActivator ->
   Id DRide.Ride ->
   LatLong ->
-  m (DRide.Ride, DRB.Booking, DP.Person, DVeh.Vehicle, DTC.TransporterConfig)
+  m (DRide.Ride, DRB.Booking, DP.Person, DVeh.Vehicle, DTC.TransporterConfig, Bool)
 validateScheduledRideActivationAtPickup activator rideId driverLocation = do
   ride <- runInReplica (QRide.findById rideId) >>= fromMaybeM (RideDoesNotExist rideId.getId)
   booking <- runInReplica $ QBooking.findById ride.bookingId >>= fromMaybeM (BookingDoesNotExist ride.bookingId.getId)
@@ -372,19 +410,21 @@ validateScheduledRideActivationAtPickup activator rideId driverLocation = do
   unless (ride.status == DRide.UPCOMING) $ throwError $ RideInvalidStatus ("Scheduled ride should be upcoming. Current status: " <> Text.pack (show ride.status))
   unless booking.isScheduled $ throwError $ InvalidRequest "Only scheduled rides can be activated"
   transporterConfig <- getOneConfig (TransporterConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing >>= fromMaybeM (TransporterConfigNotFound booking.merchantOperatingCityId.getId)
-  -- no window configured means the driver may activate any time they are at pickup
-  whenJust transporterConfig.scheduledRideConfig.driverActivationWindow $ \activationWindow -> do
-    now <- getCurrentTime
-    let earliestActivationTime = addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime
-    when (now < earliestActivationTime) $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
+  now <- getCurrentTime
   let pickupLoc = getCoordinates booking.fromLocation
-      distance = distanceBetweenInMeters driverLocation pickupLoc
-  unless (distance < transporterConfig.arrivedPickupThreshold) $ throwError $ DriverNotAtPickupLocation ride.driverId.getId
-  driverInfo <- QDI.findById ride.driverId >>= fromMaybeM (DriverNotFound ride.driverId.getId)
-  when driverInfo.onRide $ throwError $ ScheduledRideDriverOnAnotherRide ride.driverId.getId
+      atPickup = distanceBetweenInMeters driverLocation pickupLoc < transporterConfig.arrivedPickupThreshold
+      -- no window configured means any time
+      mbEarliestActivationTime = (\activationWindow -> addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime) <$> transporterConfig.scheduledRideConfig.driverActivationWindow
+      windowOpen = maybe True (<= now) mbEarliestActivationTime
+  case activator of
+    DashboardActivator {} -> do
+      whenJust mbEarliestActivationTime $ \earliestActivationTime -> unless windowOpen $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
+      unless atPickup $ throwError $ DriverNotAtPickupLocation ride.driverId.getId
+    DriverActivator _ ->
+      whenJust mbEarliestActivationTime $ \earliestActivationTime -> unless (atPickup || windowOpen) $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
   driver <- runInReplica $ QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
   vehicle <- runInReplica $ QVeh.findById ride.driverId >>= fromMaybeM (VehicleNotFound ride.driverId.getId)
-  pure (ride, booking, driver, vehicle, transporterConfig)
+  pure (ride, booking, driver, vehicle, transporterConfig, atPickup)
 
 otpRideCreate :: DP.Person -> Text -> DRB.Booking -> Maybe Text -> Flow RideCommon.DriverRideRes
 otpRideCreate driver otpCode booking clientId = do

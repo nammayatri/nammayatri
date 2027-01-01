@@ -608,6 +608,16 @@ updateArrival rideId now = do
     ]
     [Se.Is BeamR.id (Se.Eq $ getId rideId)]
 
+-- | The driver set off to a scheduled ride's pickup before its activation.
+updateEnrouteToPickupAt :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe UTCTime -> Id Ride -> m ()
+updateEnrouteToPickupAt enrouteToPickupAt rideId = do
+  now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set BeamR.enrouteToPickupAt enrouteToPickupAt,
+      Se.Set BeamR.updatedAt now
+    ]
+    [Se.Is BeamR.id (Se.Eq $ getId rideId)]
+
 updateDestinationArrival :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Id Ride -> UTCTime -> m ()
 updateDestinationArrival rideId now = do
   updateOneWithKV

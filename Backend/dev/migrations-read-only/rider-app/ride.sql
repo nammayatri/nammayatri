@@ -517,3 +517,8 @@ ALTER TABLE atlas_app.ride ADD COLUMN collected_fare_discount numeric(30,2) ;
 
 ALTER TABLE atlas_app.ride ADD COLUMN ac_upgrade_offer numeric(30,2) ;
 ALTER TABLE atlas_app.ride ADD COLUMN ac_upgrade_charge numeric(30,2) ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.ride ADD COLUMN enroute_to_pickup_at timestamp with time zone ;

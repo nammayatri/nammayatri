@@ -78,6 +78,7 @@ data RideT f = RideT
     enableOtpLessRide :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Bool),
     endOdometerReading :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Centesimal),
     endOtp :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text),
+    enrouteToPickupAt :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     estimatedEndTimeRangeEnd :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     estimatedEndTimeRangeStart :: B.C f (Kernel.Prelude.Maybe Kernel.Prelude.UTCTime),
     currency :: B.C f (Kernel.Prelude.Maybe Kernel.Types.Common.Currency),

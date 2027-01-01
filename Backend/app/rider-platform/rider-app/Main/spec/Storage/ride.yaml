@@ -100,6 +100,9 @@ Ride:
     distanceUnit: DistanceUnit
     driverArrivalTime: Maybe UTCTime
     driverArrivalStatus: Maybe DriverArrivalStatus
+    # A scheduled ride's driver set off to the pickup before the ride's activation (the BPP's RIDE_ENROUTE_PICKUP): the ride
+    # is still UPCOMING, and the app may open its tracking from the scheduled ride. Nothing on any other ride.
+    enrouteToPickupAt: Maybe UTCTime
     rideStartTime: Maybe UTCTime
     rideEndTime: Maybe UTCTime
     rideRating: Maybe Int

@@ -80,6 +80,7 @@ data Ride = Ride
     enableOtpLessRide :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     endOdometerReading :: Kernel.Prelude.Maybe Domain.Types.Ride.OdometerReading,
     endOtp :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    enrouteToPickupAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     estimatedEndTimeRange :: Kernel.Prelude.Maybe Domain.Types.Ride.EstimatedEndTimeRange,
     estimatedTollCharges :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     estimatedTollIds :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],

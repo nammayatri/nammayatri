@@ -381,7 +381,10 @@ data BookingStatusAPIEntity = BookingStatusAPIEntity
     supersededByBookingId :: Maybe (Id Booking),
     betterDriverAbortRadiusMeters :: Maybe Int,
     stopsVersion :: Maybe Int,
-    isRescheduled :: Bool
+    isRescheduled :: Bool,
+    -- | A scheduled ride whose driver set off to the pickup before its activation: when. The ride is still UPCOMING; the
+    -- app may open its tracking from the scheduled ride.
+    enrouteToPickupAt :: Maybe UTCTime
   }
   deriving (Generic, Show, FromJSON, ToJSON, ToSchema)
 
@@ -1001,7 +1004,7 @@ buildBookingStatusAPIEntity booking = do
       pure mbPending
     _ -> pure Nothing
   mbStopsVersion <- bookingStopsVersion booking
-  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated (apiBookingStatus booking.status) rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion (booking.status == RESCHEDULED)
+  return $ BookingStatusAPIEntity booking.id booking.isBookingUpdated (apiBookingStatus booking.status) rideStatus talkedWithDriver estimatedEndTimeRange driverArrivalTime driverArrivalStatus destinationReachedTime returnStartedAt sosStatus driversPreviousRideDropLocLat driversPreviousRideDropLocLon stopsInfo batchConfig isSafetyPlus (makeCancellationReasonAPIEntity <$> mbCancellationReason) tipAmount booking.bookingDepositAmount (mkSpecialZoneGateInfo booking.pickupArea) Nothing tollChargeApproval booking.eligibleForBetterDriverSearch (Id <$> booking.supersededByBookingId) booking.betterDriverAbortRadiusMeters mbStopsVersion (booking.status == RESCHEDULED) (mbActiveRide >>= (.enrouteToPickupAt))
 
 favouritebuildBookingAPIEntity :: DRide.Ride -> FavouriteBookingAPIEntity
 favouritebuildBookingAPIEntity ride = makeFavouriteBookingAPIEntity ride

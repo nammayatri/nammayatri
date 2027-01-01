@@ -194,6 +194,8 @@ onStatus req = withDynamicLogLevel "rider-onstatus-domain" $ do
 onSeatStatus :: DB.Booking -> ValidatedRideDetails -> Flow ()
 onSeatStatus booking details = case asRunUpdate details of
   Just runUpdate -> OnUpdate.onUpdate runUpdate
+  -- the run's driver set off to its first pickup before the run's activation: every seat waiting on it may track them
+  Nothing | ValidatedRideEnroutePickupDetails <- details -> whenJust booking.bppBookingId $ \runId -> Seats.activeSeats runId >>= mapM_ DCommon.driverEnrouteToPickupHandler
   Nothing -> logInfo $ "shared-route run " <> Seats.runKey booking <> ": on_status event not applied to its seats"
   where
     asRunUpdate = \case
@@ -227,8 +229,7 @@ onBookingStatus booking validatedRideDetails =
       DCommon.rideAssignedReqHandler request
     ValidatedRideEnroutePickupDetails -> do
       logDebug $ "RIDER_ONSTATUS_DOMAIN_DEBUG: Processing ValidatedRideEnroutePickupDetails for booking: " <> booking.id.getId
-      logTagInfo "OnStatus" "RIDE_ENROUTE_PICKUP event received"
-      pure ()
+      DCommon.driverEnrouteToPickupHandler booking
     ValidatedDriverArrivedDetails request -> do
       logDebug $ "RIDER_ONSTATUS_DOMAIN_DEBUG: Processing ValidatedDriverArrivedDetails for booking: " <> booking.id.getId
       DCommon.driverArrivedReqHandler request
@@ -406,6 +407,7 @@ buildNewRide mbMerchant booking DCommon.BookingDetails {..} = do
       refundRequestStatus = Nothing
       sosId = Nothing
       offersFraudCheckFailureReason = booking.offersFraudCheckFailureReason
+      enrouteToPickupAt = Nothing
       driverArrivalStatus = Nothing
   mbSafetySettings <- QSafetySettings.findByPersonId (cast booking.riderId)
   enableOtpLessRide <- Just <$> SLP.isOtpLessRide booking (mbSafetySettings >>= (.enableOtpLessRide))

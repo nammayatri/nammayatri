@@ -60,6 +60,7 @@ data RideLite = RideLite
     bppRideId :: Kernel.Types.Id.Id Domain.Types.Ride.BPPRide,
     driverAccountId :: Kernel.Prelude.Maybe Kernel.External.Payment.Interface.Types.AccountId,
     driverArrivalStatus :: Kernel.Prelude.Maybe Domain.Types.Ride.DriverArrivalStatus,
+    enrouteToPickupAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     tipAmount :: Kernel.Prelude.Maybe Kernel.Types.Common.Price
   }
   deriving (Generic, Show, ToJSON, FromJSON, ToSchema)

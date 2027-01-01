@@ -803,6 +803,7 @@ buildRide driver booking ghrId otp enableFrequentLocationUpdates clientId dinfo 
         pickupDistanceCalculationFailed = Nothing,
         chargeableDistance = Nothing,
         driverArrivalTime = Nothing,
+        enrouteToPickupAt = Nothing,
         tripStartTime = Nothing,
         tripEndTime = Nothing,
         tripStartPos = Nothing,

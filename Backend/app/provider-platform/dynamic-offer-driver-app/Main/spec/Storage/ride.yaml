@@ -76,6 +76,9 @@ Ride:
     chargeableDistance: Maybe Meters
     distanceUnit: DistanceUnit
     driverArrivalTime: Maybe UTCTime
+    # A scheduled ride's driver set off to the pickup before the ride's activation (Domain.Action.UI.Ride.markEnrouteToPickup):
+    # the ride stays UPCOMING, the rider can watch them come. Nothing on any other ride.
+    enrouteToPickupAt: Maybe UTCTime
     destinationReachedAt: Maybe UTCTime
     tripStartTime: Maybe UTCTime
     tripEndTime: Maybe UTCTime

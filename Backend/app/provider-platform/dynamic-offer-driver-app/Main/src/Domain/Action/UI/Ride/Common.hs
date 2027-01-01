@@ -286,6 +286,9 @@ data DriverRideRes = DriverRideRes
     isValueAddNP :: Bool,
     bookingType :: BookingType,
     isScheduled :: Bool,
+    -- | A scheduled ride whose driver set off to the pickup before its activation: when. The app opens the ride's
+    -- tracking from its scheduled ride on it; the ride is still UPCOMING.
+    enrouteToPickupAt :: Maybe UTCTime,
     enableFrequentLocationUpdates :: Maybe Bool,
     fleetOwnerId :: Maybe Text,
     enableOtpLessRide :: Bool,
@@ -1036,6 +1039,7 @@ mkDriverRideRes language mbEarningsLabels rideDetails driverNumber rideRating mb
           tripScheduledAt = booking.startTime,
           bookingType = if ride.status == DRide.NEW && ride.isAdvanceBooking && maybe False (.hasAdvanceBooking) driverInfo then ADVANCED else CURRENT,
           isScheduled = booking.isScheduled,
+          enrouteToPickupAt = ride.enrouteToPickupAt,
           isValueAddNP,
           enableFrequentLocationUpdates = ride.enableFrequentLocationUpdates,
           fleetOwnerId = rideDetails.fleetOwnerId,
