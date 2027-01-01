@@ -346,10 +346,10 @@ data ScheduledRideActivator
   | DashboardActivator (Id DM.Merchant) (Id DMOC.MerchantOperatingCity)
 
 -- | The driver's one action on a scheduled ride before its activation, from the scheduled ride's screen, with where they
--- are. At the pickup (within arrivedPickupThreshold): the ride is activated, at any time. Away from it, from
--- driverActivationWindow before the pickup (any time when none is set): the driver has set off ('markEnrouteToPickup'):
--- the ride stays UPCOMING and the driver off it, and the rider can watch them come. Ops, from the dashboard, only
--- activate, at the pickup and inside the window, as before.
+-- are. Allowed from driverActivationWindow before the pickup (any time when none is set; the window is how early a
+-- driver may act on the ride, at the pickup or not). At the pickup (within arrivedPickupThreshold): the ride is
+-- activated. Away from it: the driver has set off ('markEnrouteToPickup'): the ride stays UPCOMING and the driver off
+-- it, and the rider can watch them come. Ops, from the dashboard, only activate, at the pickup, as before.
 activateScheduledRideAtPickup ::
   ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
   ScheduledRideActivator ->
@@ -390,8 +390,7 @@ markEnrouteToPickup booking ride driver vehicle transporterConfig = when (isNoth
   QRide.updateEnrouteToPickupAt (Just now) ride.id
 
 -- | The ride, its booking, driver, vehicle and config, once the caller may act on it, and whether the driver is at the
--- pickup. Ops (dashboard) must be at the pickup and inside the window; the driver at the pickup acts at any time, and
--- away from it only from inside the window.
+-- pickup. Inside the window for everyone; ops (dashboard) also at the pickup.
 validateScheduledRideActivationAtPickup ::
   ScheduledRideAssignedOnUpdate.ScheduledRideAssignedOnUpdateFlow m r c =>
   ScheduledRideActivator ->
@@ -413,15 +412,13 @@ validateScheduledRideActivationAtPickup activator rideId driverLocation = do
   now <- getCurrentTime
   let pickupLoc = getCoordinates booking.fromLocation
       atPickup = distanceBetweenInMeters driverLocation pickupLoc < transporterConfig.arrivedPickupThreshold
-      -- no window configured means any time
-      mbEarliestActivationTime = (\activationWindow -> addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime) <$> transporterConfig.scheduledRideConfig.driverActivationWindow
-      windowOpen = maybe True (<= now) mbEarliestActivationTime
+  -- no window configured means any time
+  whenJust transporterConfig.scheduledRideConfig.driverActivationWindow $ \activationWindow -> do
+    let earliestActivationTime = addUTCTime (negate $ secondsToNominalDiffTime activationWindow) booking.startTime
+    when (now < earliestActivationTime) $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
   case activator of
-    DashboardActivator {} -> do
-      whenJust mbEarliestActivationTime $ \earliestActivationTime -> unless windowOpen $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
-      unless atPickup $ throwError $ DriverNotAtPickupLocation ride.driverId.getId
-    DriverActivator _ ->
-      whenJust mbEarliestActivationTime $ \earliestActivationTime -> unless (atPickup || windowOpen) $ throwError $ ScheduledRideActivationTooEarly earliestActivationTime
+    DashboardActivator {} -> unless atPickup $ throwError $ DriverNotAtPickupLocation ride.driverId.getId
+    DriverActivator _ -> pure ()
   driver <- runInReplica $ QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
   vehicle <- runInReplica $ QVeh.findById ride.driverId >>= fromMaybeM (VehicleNotFound ride.driverId.getId)
   pure (ride, booking, driver, vehicle, transporterConfig, atPickup)
