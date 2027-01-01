@@ -33,6 +33,7 @@ import qualified Kernel.Storage.Hedis as Hedis
 import Kernel.Types.Id
 import Kernel.Utils.Common hiding (UTCTime)
 import Lib.ConfigPilot.Interface.Types (getOneConfig)
+import qualified SharedLogic.Finance.Tax as Tax
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import qualified Storage.Queries.DriverFee as QDF
 import qualified Storage.Queries.Invoice as QINV
@@ -177,25 +178,14 @@ calcNumRides driverFee transporterConfig =
     then driverFee.numRides
     else driverFee.numRides - driverFee.specialZoneRideCount
 
--- | Split a GST-inclusive amount into (platform fee, cgst, sgst). The GST parts are rounded to paise and
---   the fee is the rest, so the parts are what the fee row stores (numeric(30,2)) and still add up to the
---   amount exactly (rounding each part on its own made a ₹9 fee 7.63 + 0.69 + 0.69 = 9.01).
+-- | Moved to SharedLogic.Finance.Tax so SharedLogic.Finance.Prepaid can import them without
+--   dragging the Storage.Queries.* graph (and the module cycle it caused). Re-exported here
+--   so existing callers that import from SharedLogic.DriverFee keep working unchanged.
 calculatePlatformFeeAttr :: HighPrecMoney -> Plan -> (HighPrecMoney, HighPrecMoney, HighPrecMoney)
-calculatePlatformFeeAttr totalFee plan = do
-  let platformFee = totalFee / HighPrecMoney (toRational $ 1 + plan.cgstPercentage + plan.sgstPercentage) -- this should be changed to HighPrecMoney
-      paise = roundHighPrecMoney @HighPrecMoney 2
-      cgst = paise $ HighPrecMoney (toRational plan.cgstPercentage) * platformFee
-      sgst = paise $ HighPrecMoney (toRational plan.sgstPercentage) * platformFee
-  (totalFee - cgst - sgst, cgst, sgst)
+calculatePlatformFeeAttr = Tax.calculatePlatformFeeAttr
 
--- | Compute the IGST portion of a GST-inclusive fee, using the IGST percentage
---   from the supplied 'GstBreakup'. Mirrors 'calculatePlatformFeeAttr' for the
---   inter-state single-tax case. Returns 0 when 'igstPercentage' is unset.
 calculatePlatformIgst :: HighPrecMoney -> TC.GstBreakup -> HighPrecMoney
-calculatePlatformIgst totalFee gstBreakup =
-  let igstPct = fromMaybe 0 gstBreakup.igstPercentage
-      platformFee = totalFee / HighPrecMoney (toRational $ 1 + igstPct)
-   in HighPrecMoney (toRational igstPct) * platformFee
+calculatePlatformIgst = Tax.calculatePlatformIgst
 
 setCoinToCashUsedAmount :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DDF.DriverFee -> HighPrecMoney -> m ()
 setCoinToCashUsedAmount driverFee totalFee = do

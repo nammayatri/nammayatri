@@ -118,7 +118,7 @@ import SharedLogic.Allocator
 import SharedLogic.CallBAPInternal (AppBackendBapInternal)
 import qualified SharedLogic.CallBAPInternal as CallBAPInternal
 import qualified SharedLogic.CancellationDues as SCD
-import SharedLogic.DriverFee (calcNumRides, calculatePlatformFeeAttr)
+import SharedLogic.DriverFee (calcNumRides)
 import qualified SharedLogic.DriverFyEarnings as SDFE
 import SharedLogic.DriverOnboarding
 import qualified SharedLogic.DriverSupplyCounter as DSC
@@ -444,8 +444,8 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
       case mbFinanceFleetOwnerId of
         Just fleetOwnerId -> do
           Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey fleetOwnerId.getId) 10 10 50000 $ do
-            revenueAmount <- getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC
-            mbMetadata <- mkRideDebitAllocationMetadata counterpartyFleetOwner fleetOwnerId.getId DSP.FLEET_OWNER fare mbVC
+            (allocationsForRevenue, mbMetadata) <- resolveRideAllocations counterpartyFleetOwner fleetOwnerId.getId DSP.FLEET_OWNER fare mbVC
+            revenueAmount <- prepaidRevenueFromAllocations allocationsForRevenue
             _ <-
               debitPrepaidBalance
                 counterpartyFleetOwner
@@ -477,8 +477,8 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
             finalizeDeferredExpiry expiredPurchases fleetOwnerId.getId DSP.FLEET_OWNER mbVC
         Nothing -> do
           Redis.withWaitAndLockRedisWithTimeout (makeSubscriptionRunningBalanceLockKey ride.driverId.getId) 10 10 50000 $ do
-            revenueAmount <- getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC
-            mbMetadata <- mkRideDebitAllocationMetadata counterpartyDriver ride.driverId.getId DSP.DRIVER fare mbVC
+            (allocationsForRevenue, mbMetadata) <- resolveRideAllocations counterpartyDriver ride.driverId.getId DSP.DRIVER fare mbVC
+            revenueAmount <- prepaidRevenueFromAllocations allocationsForRevenue
             newBalance <-
               debitPrepaidBalance
                 counterpartyDriver
@@ -517,6 +517,13 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
               lowBalanceContent <- buildMerchantPNContentWithFallback driver.merchantOperatingCityId driver.language DriverPush_Prepaid_LowBalance [] ("Low Balance Alert!", "Your subscription balance is low. Please recharge to get rides")
               sendNotificationToDriver driver.merchantOperatingCityId FCM.SHOW Nothing FCM.DRIVER_UNSUBSCRIBED lowBalanceContent driver driver.deviceToken
             finalizeDeferredExpiry expiredPurchases ride.driverId.getId DSP.DRIVER mbVC
+    resolveRideAllocations counterpartyType ownerId ownerType fare mbVC = do
+      existing <- settledRideDebitAllocations booking.id.getId
+      case existing of
+        [] -> do
+          freshMeta <- mkRideDebitAllocationMetadata counterpartyType ownerId ownerType fare mbVC
+          pure (fromMaybe [] $ freshMeta >>= (.subscriptionAllocations), freshMeta)
+        xs -> pure (xs, Nothing)
 
     mkRideDebitAllocationMetadata counterpartyType ownerId ownerType fare mbVC = do
       allActive <- QSPE.findAllActiveByOwnerAndServiceName ownerId ownerType PREPAID_SUBSCRIPTION mbVC
@@ -538,32 +545,6 @@ processEndRideFinance merchant ride booking newFareParams driverId driverInfo th
                   d2dReferralEarnings = Nothing,
                   dailyStatsId = Nothing
                 }
-
-    getPrepaidRevenueAmount mbFinanceFleetOwnerId fare mbVC = do
-      (ownerType', ownerId') <- case mbFinanceFleetOwnerId of
-        Just fleetOwnerId -> pure (DSP.FLEET_OWNER, fleetOwnerId.getId)
-        Nothing -> do
-          person <- QPerson.findById driverId >>= fromMaybeM (PersonNotFound driverId.getId)
-          if DCommon.checkFleetOwnerRole person.role
-            then pure (DSP.FLEET_OWNER, person.id.getId)
-            else pure (DSP.DRIVER, person.id.getId)
-      mbPurchase <- latestSubscriptionPurchase <$> QSPE.findAllActiveByOwnerAndServiceName ownerId' ownerType' PREPAID_SUBSCRIPTION mbVC
-      let mbSyntheticPlan = Plan.mkSyntheticDriverPlanFromPurchase <$> mbPurchase
-      plan <- getPlan mbSyntheticPlan PREPAID_SUBSCRIPTION booking.merchantOperatingCityId Nothing Nothing
-      case plan of
-        Nothing -> pure 0
-        Just plan_ -> do
-          let (fee, _cgst, _sgst) = calculatePlatformFeeAttr plan_.registrationAmount plan_
-              totalCredit =
-                case plan_.planBaseAmount of
-                  PERRIDE_BASE amount -> amount
-                  DAILY_BASE amount -> amount
-                  WEEKLY_BASE amount -> amount
-                  MONTHLY_BASE amount -> amount
-                  RECHARGE_BASE amount -> amount
-          if totalCredit > 0
-            then pure $ (fare * fee) / totalCredit
-            else pure 0
 
 createDriverWalletTransaction ::
   ( EsqDBFlow m r,
