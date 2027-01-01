@@ -11,14 +11,17 @@ module Domain.Action.Dashboard.RideBooking.Booking
 where
 
 import qualified API.Types.Dashboard.RideBooking.Booking as DBT
+import qualified Data.Text as T
 import qualified "this" Domain.Action.UI.Booking
 import qualified "this" Domain.Types.Booking
 import qualified "this" Domain.Types.Booking.API
 import qualified Domain.Types.BookingStatus
 import qualified Domain.Types.Merchant
+import qualified "lib-dashboard" Domain.Types.Person as DDashboardPerson
 import qualified "this" Domain.Types.Person
 import qualified Environment
 import EulerHS.Prelude hiding (id)
+import Kernel.Beam.Functions (runInDashboardDb)
 import Kernel.External.Encryption (getDbHash)
 import qualified Kernel.Prelude
 import qualified Kernel.Types.Beckn.Context
@@ -28,9 +31,11 @@ import Kernel.Utils.SlidingWindowLimiter (checkSlidingWindowLimitWithOptions)
 import qualified SharedLogic.DisplayBookingId as DBI
 import qualified SharedLogic.InvoiceShare as InvoiceShare
 import SharedLogic.Merchant (findMerchantByShortId)
+import "lib-dashboard" Storage.Beam.SchemaInstances ()
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Booking as SQB
 import qualified Storage.Queries.Person as QPerson
+import qualified "lib-dashboard" Storage.Queries.Person as QDashboardPerson
 import qualified Storage.Queries.Ride as QRide
 import Tools.Error
 import qualified Tools.Fields as Fields
@@ -43,7 +48,9 @@ postBookingStatus ::
   Environment.Flow Domain.Types.Booking.API.BookingAPIEntity
 postBookingStatus merchantShortId _opCity bookingId personId = do
   m <- findMerchantByShortId merchantShortId
-  Domain.Action.UI.Booking.bookingStatus bookingId (personId, m.id) Nothing
+  bookingAPIEntity <- Domain.Action.UI.Booking.bookingStatus bookingId (personId, m.id) Nothing
+  booking <- SQB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
+  withDashboardAgentName booking bookingAPIEntity
 
 -- Unauthenticated (public invoice page), so it only looks up by ride short id.
 -- Phone and OTP lookups live behind dashboard auth in 'getBookingSearch'.
@@ -59,6 +66,7 @@ getBookingBooking merchantShortId _opCity searchValue = do
   ride <- QRide.findRideByRideShortId (Kernel.Types.Id.ShortId searchValue) >>= fromMaybeM (BookingNotFound searchValue)
   booking <- SQB.findById ride.bookingId >>= fromMaybeM (BookingNotFound searchValue)
   Domain.Action.UI.Booking.bookingStatus booking.id (booking.riderId, m.id) Nothing
+    >>= withDashboardAgentName booking
 
 postBookingShareInvoice ::
   Kernel.Types.Id.ShortId Domain.Types.Merchant.Merchant ->
@@ -102,6 +110,7 @@ getBookingSearch merchantShortId opCity searchValue mbSearchType mbMobileCountry
     DBT.PHONE -> findByPhone m (fromMaybe "+91" mbMobileCountryCode) searchValue
     DBT.OTP -> findByRideOtp m searchValue
   Domain.Action.UI.Booking.bookingStatus booking.id (booking.riderId, m.id) Nothing
+    >>= withDashboardAgentName booking
   where
     findByPhone m countryCode phone = do
       phoneHash <- getDbHash phone
@@ -114,6 +123,22 @@ getBookingSearch merchantShortId opCity searchValue mbSearchType mbMobileCountry
           >>= fromMaybeM (MerchantOperatingCityNotFound $ "merchantShortId: " <> merchantShortId.getShortId <> " ,city: " <> show opCity)
       SQB.findByOtpAndMerchantAndCity otpVal m.id merchantOpCity.id
         >>= fromMaybeM (BookingNotFound otpVal)
+
+withDashboardAgentName :: Domain.Types.Booking.Booking -> Domain.Types.Booking.API.BookingAPIEntity -> Environment.Flow Domain.Types.Booking.API.BookingAPIEntity
+withDashboardAgentName booking bookingAPIEntity = do
+  mbAgent <- case booking.dashboardAgentId of
+    Nothing -> pure Nothing
+    Just agentId -> do
+      result <- withTryCatch "withDashboardAgentName" $ runInDashboardDb (QDashboardPerson.findById (Kernel.Types.Id.Id agentId))
+      case result of
+        Right agent -> pure agent
+        Left err -> do
+          logError $ "Could not read dashboard agent " <> agentId <> ": " <> show err
+          pure Nothing
+  pure bookingAPIEntity {Domain.Types.Booking.API.dashboardAgentName = agentName <$> mbAgent}
+  where
+    agentName :: DDashboardPerson.Person -> Kernel.Prelude.Text
+    agentName agent = T.strip (agent.firstName <> " " <> agent.lastName)
 
 findByDisplayOrRawId :: Kernel.Prelude.Text -> Environment.Flow Domain.Types.Booking.Booking
 findByDisplayOrRawId code = do
