@@ -226,7 +226,7 @@ enforce access endpoints person endpointId =
         [] -> do
           logTagError "CAPABILITY_UNMAPPED_ENDPOINT" $
             "endpointId: " <> endpointId <> ", personId: " <> person.id.getId
-          throwError AccessDenied
+          throwError CapabilityEndpointUnmapped
         _ ->
           unless (any (`elem` access.capabilities) capabilityIds) $ do
             logTagError "CAPABILITY_DENIED" $
@@ -237,7 +237,7 @@ enforce access endpoints person endpointId =
                 <> person.id.getId
                 <> ", roleId: "
                 <> person.roleId.getId
-            throwError AccessDenied
+            throwError $ CapabilityMissing capabilityIds
 
 ------------------------------------------------- resource scope (Layer C)
 

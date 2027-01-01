@@ -323,7 +323,7 @@ switchScope tokenInfo req = do
   -- The token names no merchant, so the fleets held on any merchant can be chosen.
   assignments <- QPRA.findAllByPersonId tokenInfo.personId
   let held = [a.scopeId | a <- assignments, a.status == DPRA.ACTIVE, a.scopeType == DPRA.FLEET]
-  unless (all (`elem` held) req.fleetIds) $ throwError AccessDenied
+  unless (all (`elem` held) req.fleetIds) $ throwError FleetOutOfScope
   FleetScope.selectFleets tokenInfo.token req.fleetIds
   pure SwitchScopeRes {fleetIds = req.fleetIds}
 
@@ -389,7 +389,7 @@ generateLoginRes ::
   City.City ->
   m LoginRes
 generateLoginRes loginMethod device person merchant otp city = do
-  _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
+  _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM (MerchantCityAccessMissing merchant.shortId.getShortId (show city))
   mode <- resolve2FAMode person
   -- Master switch: when 2FA is not mandatory, skip the second factor and mint the token
   -- straight away. The resolved mode is still reported for client display.
@@ -430,7 +430,7 @@ generateLoginResWithoutOtp ::
   City.City ->
   m LoginRes
 generateLoginResWithoutOtp reason device person merchant city = do
-  _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM AccessDenied
+  _merchantAccess <- QAccess.findByPersonIdAndMerchantIdAndCity person.id merchant.id city >>= fromMaybeM (MerchantCityAccessMissing merchant.shortId.getShortId (show city))
   (token, otherSessions) <- startSession reason device person merchant
   mode <- resolve2FAMode person
   (mbRoleName, personEntities) <- lookupRoleAndEntities person merchant.id
@@ -1472,7 +1472,7 @@ setTwoFaMode ::
   m APISuccess
 setTwoFaMode tokenInfo req = do
   unlessM (isSuperAdmin tokenInfo.personId) $
-    throwError AccessDenied
+    throwError SuperAdminOnly
   affected <- case (req.email, req.roleName) of
     (Just emailRaw, Nothing) -> do
       runRequestValidation validateTwoFaModeEmail emailRaw
@@ -1526,7 +1526,7 @@ adminResetTwoFa ::
 adminResetTwoFa tokenInfo TwoFaAdminResetReq {..} = do
   requestor <- QP.findById tokenInfo.personId >>= fromMaybeM (PersonNotFound tokenInfo.personId.getId)
   unless (requestor.dashboardAccessType == Just DRole.DASHBOARD_ADMIN) $
-    throwError AccessDenied
+    throwError $ RoleNotPermitted (show DRole.DASHBOARD_ADMIN)
   target <- QP.findById targetPersonId >>= fromMaybeM (PersonNotFound targetPersonId.getId)
   DP.assertMayManagePerson tokenInfo target
   -- Clear TOTP secret and disable 2FA on the Person row

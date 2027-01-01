@@ -177,7 +177,7 @@ loadManagedClient tokenInfo clientId = do
 -- caller is an admin of some merchant, but minting machine credentials is a platform-wide action.
 -- Runs first in every handler, before any read.
 guardSuperAdmin :: BeamFlow m r => TokenInfo -> m ()
-guardSuperAdmin tokenInfo = unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
+guardSuperAdmin tokenInfo = unlessM (isSuperAdmin tokenInfo.personId) $ throwError SuperAdminOnly
 
 -- | SUPER_ADMIN for anyone they may manage, else the person themself with access to the given endpoint.
 -- Returns the person's S2S client, if any, and whether the caller acts on themself.

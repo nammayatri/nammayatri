@@ -143,7 +143,7 @@ resolveFleetScope merchant city person endpointId endpoints access mbHoldings se
           case mode of
             DFSM.ENFORCE -> do
               logTagError "FLEET_SCOPE_DENIED" detail
-              throwError AccessDenied
+              throwError FleetOutOfScope
             _ -> logTagError "FLEET_SCOPE_SHADOW_DIFF" $ "the old check allowed this call and the assignments do not. " <> detail
         -- Reached only through fleets: the scope is the fleets whose role grants this endpoint, not every fleet held,
         -- so a member role on one fleet does not carry an owner's endpoint there. A city or merchant role covers all
@@ -312,7 +312,7 @@ toggleFleetSelection :: BeamFlow m r => RegToken -> Id DP.Person -> Id DM.Mercha
 toggleFleetSelection token personId merchantId ids enable onlyCurrent = do
   assignments <- QPRA.findAllActiveByPersonIdAndMerchantId personId merchantId
   let held = nub [a.scopeId | a <- assignments, a.scopeType == DPRA.FLEET]
-  unless (all (`elem` held) ids) $ throwError AccessDenied
+  unless (all (`elem` held) ids) $ throwError FleetOutOfScope
   current <- (.fleetSelection) <$> sessionState token
   let base = if null current then held else current
       next
@@ -397,7 +397,7 @@ assertOtpSessionStillAllowed session merchant person = do
   refused <- isRefusedOtpSession session merchant person
   when refused $ do
     logTagError "OTP_SESSION_REFUSED" $ "personId: " <> person.id.getId
-    throwError AccessDenied
+    throwError OtpSessionNotAllowed
 
 -- | 'assertOtpSessionStillAllowed' for a request that read the caller already ('loadCallerHoldings'): the same
 -- rule as 'mayOpenByOtp', reading only what is not loaded yet, the other merchants' modes and the assigned roles.
@@ -417,7 +417,7 @@ assertOtpSessionStillAllowedWith versions mbHoldings session merchant person =
           allowed = maybe False ownRoleOk holdings.ownRole && length assignedRoles == length assignedIds && all mobileOtpRole assignedRoles
       unless allowed $ do
         logTagError "OTP_SESSION_REFUSED" $ "personId: " <> person.id.getId
-        throwError AccessDenied
+        throwError OtpSessionNotAllowed
 
 -- | 'assertOtpSessionStillAllowed' for a path that has only the token. It also refuses a session that has been
 -- ended ('sessionState'). The person and the merchant are read only for a session an OTP opened, and everything is
@@ -454,7 +454,7 @@ refuseUnlessOtpAllowed :: BeamFlow m r => DP.Person -> Bool -> m ()
 refuseUnlessOtpAllowed person allowed =
   unless allowed $ do
     logTagError "OTP_SESSION_REFUSED" $ "personId: " <> person.id.getId
-    throwError AccessDenied
+    throwError OtpSessionNotAllowed
 
 -- | The cities a list request names (a comma-separated list of names or std codes, read the way the city
 -- in the URL is). Empty when it names none.

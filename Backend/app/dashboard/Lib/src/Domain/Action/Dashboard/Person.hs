@@ -402,7 +402,9 @@ assertMayGrantAccessToMerchant :: BeamFlow m r => TokenInfo -> Id DMerchant.Merc
 assertMayGrantAccessToMerchant tokenInfo targetMerchantId =
   unlessM (isSuperAdmin tokenInfo.personId) $ do
     callerAccess <- QAccess.findByPersonIdAndMerchantId tokenInfo.personId targetMerchantId
-    when (null callerAccess) $ throwError AccessDenied
+    when (null callerAccess) $ do
+      merchantLabel <- maybe targetMerchantId.getId (.shortId.getShortId) <$> QMerchant.findById targetMerchantId
+      throwError $ MerchantAccessMissing merchantLabel
 
 -- | Gate for every admin action on an existing person (credentials, contact details, 2FA, role,
 -- enabled status, delete). The route only proves the caller is DASHBOARD_ADMIN of *some*
@@ -416,7 +418,7 @@ assertMayManagePerson tokenInfo target = do
     throwError $ InvalidRequest "Use the self-service endpoint to change your own account"
   unlessM (isSuperAdmin tokenInfo.personId) $ do
     targetIsSuperAdmin <- isSuperAdmin target.id
-    when targetIsSuperAdmin $ throwError AccessDenied
+    when targetIsSuperAdmin $ throwError PersonNotManageable
     targetRole <- QRole.findById target.roleId >>= fromMaybeM (RoleDoesNotExist target.roleId.getId)
     DCap.guardAdminMutation tokenInfo.personId targetRole.dashboardAccessType
     -- Same rule as 'assertMayGrantAccessToMerchant' per merchant, but with the caller's access
@@ -424,7 +426,7 @@ assertMayManagePerson tokenInfo target = do
     targetMerchants <- policyMerchantsForPerson tokenInfo target
     callerMerchants <- map (.merchantId) <$> QAccess.findAllMerchantAccessByPersonId tokenInfo.personId
     unless (mayManageMerchantSubset callerMerchants targetMerchants) $
-      throwError AccessDenied
+      throwError PersonNotManageable
 
 -- | Record an admin-initiated mutation against another person. Mirrors the shape deletePerson
 -- already uses: who did it (requestorId), to whom (request), and when. The target's id is the
@@ -663,7 +665,7 @@ ptList tokenInfo merchantShortId mbSearchStringRaw mbRoleName mbEntityShortId mb
       >>= fromMaybeM (MerchantDoesNotExist merchantShortId.getShortId)
   actorAccess <- QAccess.findByPersonIdAndMerchantId tokenInfo.personId merchant.id
   when (null actorAccess) $
-    throwError AccessDenied
+    throwError $ MerchantAccessMissing merchant.shortId.getShortId
   actorRole <- QRole.findById actorPerson.roleId >>= fromMaybeM (RoleDoesNotExist actorPerson.roleId.getId)
   -- Admin bypasses the accessibleRoles gate, same policy as bulkUpsert and Roles.listV2.
   let mbVisibleRoleIds =
@@ -1262,7 +1264,7 @@ forcePasswordReset ::
   ForcePasswordResetReq ->
   m ForcePasswordResetRes
 forcePasswordReset tokenInfo req = do
-  unlessM (isSuperAdmin tokenInfo.personId) $ throwError AccessDenied
+  unlessM (isSuperAdmin tokenInfo.personId) $ throwError SuperAdminOnly
   -- A force-reset person can only set a new password through the emailed reset link, and that link
   -- needs controlCentreUrl. Without it nobody could recover, so refuse instead of locking people out.
   mbControlCentreUrl <- asks (.controlCentreUrl)
@@ -1650,7 +1652,7 @@ bulkUpsert tokenInfo merchantShortId req = do
   Verify.verifyCity merchant req.operatingCity
   actorAccess <- QAccess.findByPersonIdAndMerchantId actorPersonId merchant.id
   when (null actorAccess) $
-    throwError AccessDenied
+    throwError $ MerchantAccessMissing merchant.shortId.getShortId
   actorRole <- QRole.findById actorPerson.roleId >>= fromMaybeM (RoleDoesNotExist actorPerson.roleId.getId)
   mbBatchRole <- forM req.roleId $ \rid -> QRole.findById rid >>= fromMaybeM (RoleDoesNotExist rid.getId)
   -- Batch role lookup: one findAllByName instead of 2*N (was called both here and inside resolvePersonOp per row).

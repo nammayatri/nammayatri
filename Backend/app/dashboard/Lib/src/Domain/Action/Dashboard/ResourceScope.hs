@@ -110,8 +110,11 @@ audit tokenInfo action targetId beforeValue afterValue = do
 -- longer carries one) with a direct merchant_access lookup for the caller.
 assertAdminMayManageMOC :: BeamFlow m r => TokenInfo -> Id DMerchant.Merchant -> City.City -> m ()
 assertAdminMayManageMOC tokenInfo mId city =
-  unlessM (isSuperAdmin tokenInfo.personId) $
-    void $ QAccess.findByPersonIdAndMerchantIdAndCity tokenInfo.personId mId city >>= fromMaybeM AccessDenied
+  unlessM (isSuperAdmin tokenInfo.personId) $ do
+    mbAccess <- QAccess.findByPersonIdAndMerchantIdAndCity tokenInfo.personId mId city
+    when (isNothing mbAccess) $ do
+      merchantLabel <- maybe mId.getId (.shortId.getShortId) <$> QMerchant.findById mId
+      throwError $ MerchantCityAccessMissing merchantLabel (show city)
 
 ------------------------------------------------------------------ handlers
 
