@@ -10,6 +10,7 @@ import Data.OpenApi (ToSchema)
 import qualified Data.Singletons.TH
 import qualified Data.Time
 import qualified "beckn-spec" Domain.Types.Invoice
+import qualified Domain.Types.TranslationKey
 import EulerHS.Prelude hiding (id, state)
 import qualified Kernel.External.Types
 import qualified Kernel.Prelude
@@ -75,6 +76,10 @@ data AuditListItem = AuditListItem
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data AuditListRes = AuditListRes {totalItems :: Kernel.Prelude.Int, summary :: Dashboard.Common.Summary, auditEntries :: [AuditListItem]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data DeductionTypeOption = DeductionTypeOption {referenceId :: Kernel.Prelude.Text, name :: Domain.Types.TranslationKey.TranslatedText}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -162,12 +167,13 @@ data InvoiceListItem = InvoiceListItem
     issuedByTaxNo :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     recognizedRevenue :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
     deferredRevenue :: Kernel.Prelude.Maybe Kernel.Types.Common.HighPrecMoney,
-    linkedInvoices :: [LinkedInvoices]
+    linkedInvoices :: [LinkedInvoices],
+    referenceId :: Kernel.Prelude.Maybe Kernel.Prelude.Text
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data InvoiceListRes = InvoiceListRes {totalItems :: Kernel.Prelude.Int, summary :: Dashboard.Common.Summary, invoices :: [InvoiceListItem]}
+data InvoiceListRes = InvoiceListRes {totalItems :: Kernel.Prelude.Int, summary :: Dashboard.Common.Summary, invoices :: [InvoiceListItem], deductionTypes :: [DeductionTypeOption]}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

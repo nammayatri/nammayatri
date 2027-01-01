@@ -60,9 +60,29 @@ findByMerchantOpCityIdAndDateRange ::
   Kernel.Prelude.Maybe Int ->
   Kernel.Prelude.Maybe Int ->
   m [DInvoice.Invoice]
-findByMerchantOpCityIdAndDateRange merchantOpCityId mbFrom mbTo mbInvoiceType mbStatus mbPartyId mbIssuedToType issuedToTypeIn statusIn mbLimit mbOffset = do
+findByMerchantOpCityIdAndDateRange merchantOpCityId mbFrom mbTo mbInvoiceType = findByMerchantOpCityIdDateRangeAndReference merchantOpCityId mbFrom mbTo mbInvoiceType Nothing
+
+-- | 'findByMerchantOpCityIdAndDateRange' also matching the invoice's referenceId (e.g. a deduction
+--   invoice's deduction type), so a value shared by many invoices is still read a page at a time.
+findByMerchantOpCityIdDateRangeAndReference ::
+  (BeamFlow.BeamFlow m r) =>
+  Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe UTCTime ->
+  Kernel.Prelude.Maybe UTCTime ->
+  Kernel.Prelude.Maybe DInvoiceSpec.InvoiceType ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text -> -- referenceId
+  Kernel.Prelude.Maybe DInvoice.InvoiceStatus ->
+  Kernel.Prelude.Maybe Kernel.Prelude.Text ->
+  Kernel.Prelude.Maybe DInvoiceSpec.IssuedToType ->
+  [DInvoiceSpec.IssuedToType] ->
+  [DInvoice.InvoiceStatus] ->
+  Kernel.Prelude.Maybe Int ->
+  Kernel.Prelude.Maybe Int ->
+  m [DInvoice.Invoice]
+findByMerchantOpCityIdDateRangeAndReference merchantOpCityId mbFrom mbTo mbInvoiceType mbReferenceId mbStatus mbPartyId mbIssuedToType issuedToTypeIn statusIn mbLimit mbOffset = do
   let conds =
         [Se.Is Beam.merchantOperatingCityId $ Se.Eq merchantOpCityId]
+          <> [Se.Is Beam.referenceId $ Se.Eq (Just referenceId) | Just referenceId <- [mbReferenceId]]
           <> [Se.Is Beam.issuedAt $ Se.GreaterThanOrEq from | Just from <- [mbFrom]]
           <> [Se.Is Beam.issuedAt $ Se.LessThanOrEq to | Just to <- [mbTo]]
           <> [Se.Is Beam.invoiceType $ Se.Eq ty | Just ty <- [mbInvoiceType]]
@@ -164,12 +184,13 @@ findByReferenceIdWithStatusFallback referenceId mbInvoiceType mbIssuedToType = d
 
 findLinkedInvoices :: (BeamFlow.BeamFlow m r) => DInvoice.Invoice -> m [(DInvoiceSpec.InvoiceType, [DInvoice.Invoice])]
 findLinkedInvoices invoice = case invoice.referenceId of
-  Nothing -> pure []
-  Just referenceId -> do
+  -- a deduction invoice's referenceId is its deduction type, shared by many invoices: it links nothing
+  Just referenceId | invoice.invoiceType /= DInvoiceSpec.AggregatedCommission -> do
     linked <-
       filter (\linkedInvoice -> linkedInvoice.id /= invoice.id && linkedInvoice.issuedToId == invoice.issuedToId)
         <$> findByReferenceIdWithOptions referenceId Nothing (Just invoice.issuedToType) [DInvoice.Paid, DInvoice.Issued, DInvoice.Draft] Nothing Nothing
     pure [(invoiceType, filter ((== invoiceType) . (.invoiceType)) linked) | invoiceType <- nub (map (.invoiceType) linked)]
+  _ -> pure []
 
 -- | Commission and CommissionRefund invoices in date range (Issued/Draft only). ASC by issuedAt.
 -- Type filtering (FLEET_OWNER vs DRIVER) done in Haskell, not SQL — when
