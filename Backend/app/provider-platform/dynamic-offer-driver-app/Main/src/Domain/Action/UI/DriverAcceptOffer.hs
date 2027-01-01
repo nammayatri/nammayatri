@@ -46,7 +46,6 @@ import qualified EulerHS.Language as L
 import EulerHS.Prelude hiding (decodeUtf8, id, state)
 import Kernel.Beam.Functions
 import Kernel.Beam.Types (TxnIdKey (..))
-import qualified Kernel.External.Maps as Maps
 import Kernel.External.Types (ServiceFlow)
 import Kernel.Prelude (NominalDiffTime)
 import Kernel.Storage.Clickhouse.Config
@@ -170,7 +169,7 @@ acceptDynamicOfferDriverRequest mbReusedAssign clientId merchantId merchantOpCit
   quoteLimit <- getQuoteLimit searchReq.estimatedDistance sReqFD.vehicleServiceTier searchTry.tripCategory searchReq (fromMaybe SL.Default searchReq.area) searchTry.searchRepeatType searchTry.searchRepeatCounter searchTry.baseFare
   quoteCount <- runInReplica $ QDrQt.countAllBySTId searchTry.id
   when (quoteCount >= quoteLimit) (throwError QuoteAlreadyRejected)
-  farePolicy <- getFarePolicyByEstOrQuoteId Nothing (Just $ Maps.getCoordinates searchReq.fromLocation) (Just . Maps.getCoordinates =<< searchReq.toLocation) searchReq.fromLocGeohash searchReq.toLocGeohash searchReq.estimatedDistance searchReq.estimatedDuration merchantOpCityId searchTry.tripCategory sReqFD.vehicleServiceTier searchReq.area estimateId Nothing Nothing searchReq.dynamicPricingLogicVersion (Just searchReq.transactionId) searchReq.configInExperimentVersions searchReq.specialLocationName
+  farePolicy <- getFarePolicyByEstOrQuoteId estimateId (farePolicyRequestForSearch searchReq searchTry.tripCategory sReqFD.vehicleServiceTier) {fprMerchantOpCityId = merchantOpCityId}
   let driverExtraFeeBounds = DFarePolicy.findDriverExtraFeeBoundsByDistance (fromMaybe 0 searchReq.estimatedDistance) <$> farePolicy.driverExtraFeeBounds
   whenJust reqOfferedValue $ \off ->
     whenJust driverExtraFeeBounds $ \driverExtraFeeBounds' ->
