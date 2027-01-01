@@ -214,7 +214,7 @@ cancel req merchant booking mbActiveSearchTry = do
           fork "cancelRide - Notify driver" $
             Notify.notifyOnCancel booking.merchantOperatingCityId ride.id booking driver bookingCR.source
           vehicle <- QVeh.findById ride.driverId >>= fromMaybeM (DriverWithoutVehicle ride.driverId.getId)
-          isReallocat <- reAllocateBookingIfPossible isValueAddNP (fromMaybe False req.userReallocationEnabled) merchant booking ride driver vehicle bookingCR isFindAnotherDriver
+          isReallocat <- reAllocateBookingIfPossible isValueAddNP (fromMaybe False req.userReallocationEnabled) merchant booking ride driver vehicle bookingCR (mbConsequenceCtx >>= (.decision.faultVerdict)) isFindAnotherDriver
           when (isFindAnotherDriver && isReallocat) $
             FindAnotherDriver.recordSwap booking ride mbSwapFee
           -- newRide <- QRide.findById ride.id >>= fromMaybeM (RideDoesNotExist ride.id.getId)
