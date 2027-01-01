@@ -8,9 +8,19 @@ config_file_path = 'crowdin_python_generator_configuration.json'
 
 # utility Function to read JSON files
 def read_json_file(file_path):
-    with open(file_path, 'r') as file:
+    with open(file_path, 'r', encoding='utf-8') as file:
         data = json.load(file)
         return data
+
+
+def escape_purescript_string(text):
+    return (
+        text.replace('\\', '\\\\')
+        .replace('"', '\\"')
+        .replace('\r\n', '\\n')
+        .replace('\n', '\\n')
+        .replace('\r', '\\n')
+    )
 
 
 # template code (init code) for purescript localization file
@@ -67,12 +77,14 @@ def create_translations(variant):
             data = read_json_file(translated_file_location)
 
             for key, value in data.items():
-                formatted_value = value.replace('$<', '" <> ').replace('>$', ' <> "')
+                escaped_value = escape_purescript_string(value)
+                formatted_value = escaped_value.replace('$<', '" <> ').replace('>$', ' <> "')
                 value = "        " + key + " -> " + "\"" + formatted_value + "\"" + "\n"
                 purs_code += value
             
-            purs_code += "        " + "_" + " -> " + "\"" + each_language["default_translation"] + "\"" + "\n"
-            with open(purs_translated_file_location, 'w') as file:
+            default_translation = escape_purescript_string(each_language["default_translation"])
+            purs_code += "        " + "_" + " -> " + "\"" + default_translation + "\"" + "\n"
+            with open(purs_translated_file_location, 'w', encoding='utf-8') as file:
               file.write(purs_code)
               print("translations added successfully for variant : " , variant, " : language - " , loc_two_letter)
   
