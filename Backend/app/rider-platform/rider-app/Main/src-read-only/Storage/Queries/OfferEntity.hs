@@ -9,20 +9,40 @@ import Kernel.Beam.Functions
 import Kernel.External.Encryption
 import Kernel.Prelude
 import qualified Kernel.Prelude
+import qualified Kernel.Types.Common
 import Kernel.Types.Error
 import qualified Kernel.Types.Id
 import Kernel.Utils.Common (CacheFlow, EsqDBFlow, MonadFlow, fromMaybeM, getCurrentTime)
 import qualified Sequelize as Se
 import qualified Storage.Beam.OfferEntity as Beam
 
-create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Domain.Types.OfferEntity.OfferEntity -> m ())
+create :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Domain.Types.OfferEntity.OfferEntity -> m ()
 create = createWithKV
 
-findByEntityIdAndEntityType :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Prelude.Text -> Domain.Types.OfferEntity.EntityType -> m (Maybe Domain.Types.OfferEntity.OfferEntity))
+findByEntityIdAndEntityType :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Text -> Domain.Types.OfferEntity.EntityType -> m (Maybe Domain.Types.OfferEntity.OfferEntity)
 findByEntityIdAndEntityType entityId entityType = do findOneWithKV [Se.And [Se.Is Beam.entityId $ Se.Eq entityId, Se.Is Beam.entityType $ Se.Eq entityType]]
 
-findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => (Kernel.Types.Id.Id Domain.Types.OfferEntity.OfferEntity -> m (Maybe Domain.Types.OfferEntity.OfferEntity))
+findById :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Types.Id.Id Domain.Types.OfferEntity.OfferEntity -> m (Maybe Domain.Types.OfferEntity.OfferEntity)
 findById id = do findOneWithKV [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
+updateOfferAmounts ::
+  (EsqDBFlow m r, MonadFlow m, CacheFlow m r) =>
+  Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Types.Common.HighPrecMoney ->
+  Kernel.Types.Id.Id Domain.Types.OfferEntity.OfferEntity ->
+  m ()
+updateOfferAmounts discountAmount payoutAmount amountSaved postOfferAmount id = do
+  _now <- getCurrentTime
+  updateOneWithKV
+    [ Se.Set Beam.discountAmount discountAmount,
+      Se.Set Beam.payoutAmount payoutAmount,
+      Se.Set Beam.amountSaved amountSaved,
+      Se.Set Beam.postOfferAmount postOfferAmount,
+      Se.Set Beam.updatedAt _now
+    ]
+    [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
 instance FromTType' Beam.OfferEntity Domain.Types.OfferEntity.OfferEntity where
   fromTType' (Beam.OfferEntityT {..}) = do

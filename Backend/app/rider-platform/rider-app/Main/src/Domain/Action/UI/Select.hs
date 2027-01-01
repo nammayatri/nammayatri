@@ -420,7 +420,7 @@ select2 personId estimateId req@DSelectReq {..} mbJourneyLegData = do
         fareBreakups <- SFareBreakupInfo.getFareBreakupsWithFallback selectedEstimate.id.getId DFareBreakup.ESTIMATE (pure [])
         let (fareCtx, offerBaseAmount) = SOffer.offerFareCtx selectedEstimate.fareSettlementType selectedEstimate.estimatedTotalFare.amount fareBreakups
             offerBasePrice = mkPrice (Just selectedEstimate.estimatedTotalFare.currency) offerBaseAmount
-        offerResult <- withTryCatch "selectOfferDiscount" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId personId merchantOperatingCityId DOrder.RideHailing (show selectedEstimate.vehicleServiceTierType) offerBasePrice offerId offerIncludedCharges fareCtx Nothing Nothing (Just searchRequest)
+        offerResult <- withTryCatch "selectOfferDiscount" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId personId merchantOperatingCityId DOrder.RideHailing (show selectedEstimate.vehicleServiceTierType) offerBasePrice offerId offerIncludedCharges fareCtx Nothing Nothing (Just (SOffer.SearchOf searchRequest))
         case offerResult of
           Left err -> do
             logError $ "Failed to compute selected offer discount for estimateId " <> selectedEstimate.id.getId <> ", so it is booked without the offer: " <> show err

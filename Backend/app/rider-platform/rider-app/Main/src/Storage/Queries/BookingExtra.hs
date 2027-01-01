@@ -718,6 +718,11 @@ updateAcUpgradeFare bookingId newFare isAc = do
     ]
     [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
 
+updateSelectedOfferId :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => Maybe Text -> Id DRB.Booking -> m ()
+updateSelectedOfferId selectedOfferId bookingId = do
+  now <- getCurrentTime
+  updateOneWithKV [Se.Set BeamB.selectedOfferId selectedOfferId, Se.Set BeamB.updatedAt now] [Se.Is BeamB.id (Se.Eq $ getId bookingId)]
+
 updateEstimatedFare ::
   (MonadFlow m, EsqDBFlow m r, CacheFlow m r) =>
   Id DRB.Booking ->

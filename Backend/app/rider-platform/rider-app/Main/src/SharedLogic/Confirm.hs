@@ -298,7 +298,11 @@ confirm DConfirmReq {..} = do
             offerBasePrice = mkPrice (Just booking0.estimatedTotalFare.currency) offerBaseAmount
         -- A list pinned at select keeps the terms select sent to the driver side; the offer's list is used only when none was pinned.
         let includedCharges = quote.fixedPriceIncludedCharges <|> ((.includedCharges) <$> mbFixedPriceTerms)
-        mbOfferDetails <- timeOneShotStep isOneShot "createBooking.offerDetails" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId person.id merchantOperatingCityId DOrder.RideHailing (show quote.vehicleServiceTierType) offerBasePrice offerId includedCharges fareCtx Nothing (Just booking0) (Just searchRequest)
+        mbListedOfferDetails <- timeOneShotStep isOneShot "createBooking.offerDetails" $ SOffer.getSelectedOfferDetailsWithBasket searchRequest.merchantId person.id merchantOperatingCityId DOrder.RideHailing (show quote.vehicleServiceTierType) offerBasePrice offerId includedCharges fareCtx Nothing (Just booking0) (Just (SOffer.SearchOf searchRequest))
+        -- The fixed price the rider was shown at select is kept even when it no longer qualifies, as they confirm on that price.
+        mbOfferDetails <- case (mbListedOfferDetails, quote.fixedPriceIncludedCharges) of
+          (Nothing, Just pinnedCharges) | quote.selectedOfferId == Just offerId -> SOffer.shownFixedPriceOfferDetails offerId pinnedCharges offerBasePrice fareCtx
+          _ -> pure mbListedOfferDetails
         case mbOfferDetails of
           Just (offerDetails, computed) -> do
             bookingOfferId <- generateGUID
@@ -339,9 +343,17 @@ confirm DConfirmReq {..} = do
                   }
           Nothing -> return Nothing
       Nothing -> return Nothing
+  -- Through init the driver side learns only of an offer recorded here, so one that does not qualify now (and, for a
+  -- fixed price, was not shown at select) is not kept.
+  -- A one-shot booking's driver side already holds the discount select sent, so it keeps the offer.
+  let dropsOffer = isNothing mbOneShotDetails && isNothing mbBookingOfferEntity
+      bookingWithOffer = if dropsOffer then booking0 {DRB.selectedOfferId = Nothing} else booking0
+  when dropsOffer $
+    whenJust booking0.selectedOfferId $ \offerId ->
+      logInfo $ "Offer " <> offerId <> " not kept on booking " <> booking0.id.getId <> ": it does not qualify at confirm"
   -- check also for the booking parties
   timeOneShotStep isOneShot "createBooking.partiesActiveCheck" $ checkIfActiveRidePresentForParties bookingParties
-  timeOneShotStep isOneShot "createBooking.insertBooking" $ QRideB.createBookingTimed (oneShotStepTimer isOneShot "createBooking.insertBooking") booking0
+  timeOneShotStep isOneShot "createBooking.insertBooking" $ QRideB.createBookingTimed (oneShotStepTimer isOneShot "createBooking.insertBooking") bookingWithOffer
   timeOneShotStep isOneShot "createBooking.saveParties" $ void $ QBPL.createMany bookingParties
   whenJust mbReplacedBooking $ \swapDetails ->
     timeOneShotStep isOneShot "createBooking.supersedeOldBooking" $ QRideB.updateSupersededByBookingId swapDetails.oldBookingId (Just booking0.id)
@@ -351,9 +363,9 @@ confirm DConfirmReq {..} = do
   planned <-
     if isJust mbRescheduleSource
       then pure BeforeConfirm.PlanOutcome {awaitingFunds = False, depositAmount = Nothing, payWindowSeconds = 0}
-      else timeOneShotStep isOneShot "createBooking.planBeforeConfirm" $ BeforeConfirm.planAtConfirm (oneShotStepTimer isOneShot "createBooking.planBeforeConfirm") booking0 quote supportsBookingDeposit
+      else timeOneShotStep isOneShot "createBooking.planBeforeConfirm" $ BeforeConfirm.planAtConfirm (oneShotStepTimer isOneShot "createBooking.planBeforeConfirm") bookingWithOffer quote supportsBookingDeposit
   let booking =
-        booking0
+        bookingWithOffer
           { DRB.requiresPaymentBeforeConfirm = planned.awaitingFunds,
             DRB.bookingDepositAmount = booking0.bookingDepositAmount <|> planned.depositAmount
           }

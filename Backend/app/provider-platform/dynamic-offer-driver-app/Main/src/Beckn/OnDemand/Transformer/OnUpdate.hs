@@ -560,7 +560,7 @@ buildOnUpdateReqOrderV2 outerBooking req' mbFarePolicy becknConfig = case req' o
                         },
                   quotationTtl = Nothing
                 },
-          orderTags = Just changeServiceTierTags,
+          orderTags = Just (changeServiceTierTags <> fromMaybe [] (UtilsOU.mkConfirmUpdateTags discountAmount)),
           orderStatus = Nothing,
           orderCreatedAt = Nothing,
           orderUpdatedAt = Nothing

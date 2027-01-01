@@ -2090,8 +2090,9 @@ sendChangeServiceTierUpdateToBAP ::
   HighPrecMoney ->
   Text ->
   Fare.FareParameters ->
+  Maybe HighPrecMoney ->
   m ()
-sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare bppQuoteId fareParams = do
+sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare bppQuoteId fareParams discountAmount = do
   isValueAddNP <- CValueAddNP.isValueAddNP booking.bapId
   when isValueAddNP $ do
     merchant <-
@@ -2104,7 +2105,8 @@ sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare 
                 newVehicleServiceTier,
                 newEstimatedFare,
                 bppQuoteId,
-                fareParams
+                fareParams,
+                discountAmount
               }
     retryConfig <- asks (.shortDurationRetryCfg)
     onUpdateMsg <- ACL.buildOnUpdateMessageV2 merchant booking Nothing changeServiceTierReq

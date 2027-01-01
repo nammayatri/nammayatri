@@ -42,7 +42,10 @@ data OfferEntity = OfferEntity
   }
   deriving (Generic, Show)
 
-data EntityType = BOOKING | RIDE deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
+data EntityType
+  = BOOKING
+  | RIDE
+  deriving (Show, Eq, Ord, Read, Generic, ToJSON, FromJSON, ToSchema, Kernel.Prelude.ToParamSchema)
 
 $(Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnum ''EntityType)
 

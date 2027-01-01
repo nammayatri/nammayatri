@@ -312,7 +312,7 @@ handler (UChangeServiceTierReq ChangeServiceTierReq {..}) = do
   -- assigned and may need to accept/reject the tier change.
 
   -- Send on_update to BAP to confirm the change
-  sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare bppQuoteId newFareParams
+  sendChangeServiceTierUpdateToBAP booking newVehicleServiceTier newEstimatedFare bppQuoteId newFareParams discountAmount
 handler (UAddBaggageReq AddBaggageReq {..}) = do
   booking <- QRB.findById bookingId >>= fromMaybeM (BookingDoesNotExist bookingId.getId)
   unless (booking.status == DBooking.NEW) $
