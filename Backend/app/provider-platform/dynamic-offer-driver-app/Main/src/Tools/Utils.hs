@@ -93,6 +93,10 @@ emailBasedonEmailVerificationMandate reqEmail person mandateEmailVerification = 
           whenJust mbLinked $ \_ -> throwError (EmailAlreadyLinked reqEmail')
       pure $ reqEmail <|> person.email
 
--- | Twilio identity for a person's in-app calls: MD5 of the person id, as 32 lowercase hex characters.
-generateTwillioCallerIdentity :: Id Person.Person -> Text
-generateTwillioCallerIdentity personId = T.pack (show (md5 (BSL.fromStrict (TE.encodeUtf8 personId.getId))))
+-- | Twilio identity for a person's in-app calls: MD5 of the key, as 32 lowercase hex characters.
+generateTwillioCallerIdentity :: Text -> Text
+generateTwillioCallerIdentity key = T.pack (show (md5 (BSL.fromStrict (TE.encodeUtf8 key))))
+
+-- | The identity to dial for a person now: the phone they use, or the person id until a phone has registered.
+currentCallIdentity :: Person.Person -> Text
+currentCallIdentity person = fromMaybe (generateTwillioCallerIdentity person.id.getId) person.callIdentity

@@ -363,6 +363,28 @@ getPickupInstructions apiKey internalUrl rideId = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (getPickupInstructionsClient rideId (Just apiKey)) "GetPickupInstructions" getPickupInstructionsAPI
 
+type GetRiderCallIdentityAPI =
+  "internal"
+    :> "booking"
+    :> Capture "transactionId" Text
+    :> "callIdentity"
+    :> Header "token" Text
+    :> Get '[JSON] Text
+
+getRiderCallIdentity ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  m Text
+getRiderCallIdentity apiKey internalUrl transactionId = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BAP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (client (Proxy @GetRiderCallIdentityAPI) transactionId (Just apiKey)) "GetRiderCallIdentity" (Proxy @GetRiderCallIdentityAPI)
+
 -- One-shot assignment (docs/backend/design/one-shot-assign-plan.md): the single callback that
 -- replaces on_select/init/on_init/confirm/on_confirm for enabled value-add-NP BAPs.
 -- Carries everything the BAP needs to create quote + booking + ride in one go.

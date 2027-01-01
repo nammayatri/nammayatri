@@ -90,6 +90,7 @@ Person:
     nyClubConsent: Maybe Bool
     operatorBadgeToken: Maybe Text
     acceptedPolicies: Maybe AcceptedPolicies
+    callIdentity: Maybe Text
 
   domainInstance:
     - Custom Kernel.Beam.Lib.UtilsTH.mkBeamInstancesForEnumAndList <Role>
@@ -205,6 +206,11 @@ Person:
     updateClientFeatures:
       kvFunction: updateOneWithKV
       params: [clientFeatures, updatedAt]
+      where: id
+
+    updateCallIdentity:
+      kvFunction: updateOneWithKV
+      params: [callIdentity, updatedAt]
       where: id
 
     findAllByMerchantId:

@@ -78,7 +78,7 @@ import Tools.Error
 import Tools.Event
 import qualified Tools.Fields as Fields
 import qualified Tools.Metrics as Metrics
-import Tools.Utils (generateTwillioCallerIdentity)
+import Tools.Utils (currentCallIdentity)
 
 data OneShotAssignReq = OneShotAssignReq
   { merchant :: DM.Merchant,
@@ -247,7 +247,7 @@ buildOneShotAssignPayload prefetch booking ride driver vehicle driverQuote = do
               image = rideAssignedReq.image,
               isDriverBirthDay = rideAssignedReq.isDriverBirthDay,
               accountId = Nothing, -- online payment is out of one-shot scope (phase 1 is cash/postpaid)
-              callIdentity = generateTwillioCallerIdentity driver.id <$ booking.riderCallIdentity
+              callIdentity = currentCallIdentity driver <$ booking.riderCallIdentity
             },
         vehicleDetails =
           CallBAPInternal.OneShotVehicleDetails

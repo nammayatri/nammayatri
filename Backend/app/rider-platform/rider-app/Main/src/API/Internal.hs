@@ -34,6 +34,7 @@ import qualified API.Internal.UpdateCancellationFeeStatus as UpdateCancellationF
 import qualified API.Internal.VerifyEmailUpdate as VerifyEmailUpdate
 import qualified API.Internal.ViolationDetection as ViolationDetection
 import qualified API.Internal.XyneWebhook as XyneWebhook
+import qualified API.UI.Call as Call
 import Environment
 import Servant
 import Tools.Auth ()
@@ -72,6 +73,7 @@ type API =
            :<|> NotificationWebhook.API
            :<|> XyneWebhook.BearerAPI
            :<|> XyneWebhook.IssuesAPI
+           :<|> Call.InternalAPI
        )
 
 handler :: FlowServer API
@@ -108,3 +110,4 @@ handler =
     :<|> NotificationWebhook.handler
     :<|> XyneWebhook.bearerHandler
     :<|> XyneWebhook.issuesHandler
+    :<|> Call.internalHandler

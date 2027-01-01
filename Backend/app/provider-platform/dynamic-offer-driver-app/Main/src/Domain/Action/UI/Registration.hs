@@ -826,6 +826,7 @@ makePerson req transporterConfig mbBundleVersion mbClientVersion mbClientConfigV
         nyClubConsent = Just False,
         reactBundleVersion = mbReactBundleVersion,
         clientFeatures = Nothing,
+        callIdentity = Nothing,
         cloudType = mbCloudType,
         operatorBadgeToken = Nothing,
         acceptedPolicies = Nothing

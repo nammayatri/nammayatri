@@ -15,6 +15,7 @@
 module SharedLogic.Utils
   ( getStaticCustomerId,
     generateTwillioCallerIdentity,
+    currentCallIdentity,
     getPureStaticCustomerId,
     getPersonUdf1,
   )
@@ -75,6 +76,10 @@ getStaticCustomerId person phone = do
         else return person.id.getId
     Nothing -> return person.id.getId
 
--- | Twilio identity for a person's in-app calls: MD5 of the person id, as 32 lowercase hex characters.
-generateTwillioCallerIdentity :: Fields.Id DP.Person -> Text
-generateTwillioCallerIdentity personId = T.pack (show (md5 (BSL.fromStrict (TE.encodeUtf8 personId.getId))))
+-- | Twilio identity for a person's in-app calls: MD5 of the key, as 32 lowercase hex characters.
+generateTwillioCallerIdentity :: Text -> Text
+generateTwillioCallerIdentity key = T.pack (show (md5 (BSL.fromStrict (TE.encodeUtf8 key))))
+
+-- | The identity to dial for a person now: the phone they use, or the person id until a phone has registered.
+currentCallIdentity :: DP.Person -> Text
+currentCallIdentity person = fromMaybe (generateTwillioCallerIdentity person.id.getId) person.callIdentity

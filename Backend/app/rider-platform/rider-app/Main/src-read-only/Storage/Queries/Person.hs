@@ -96,6 +96,9 @@ updateBusEtaPushToStartToken busEtaPushToStartToken id = do
   _now <- getCurrentTime
   updateOneWithKV [Se.Set Beam.busEtaPushToStartToken busEtaPushToStartToken, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
+updateCallIdentity :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
+updateCallIdentity callIdentity id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.callIdentity callIdentity, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
+
 updateClientId :: (EsqDBFlow m r, MonadFlow m, CacheFlow m r) => Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Types.Id.Id Domain.Types.Person.Person -> m ()
 updateClientId clientId id = do _now <- getCurrentTime; updateOneWithKV [Se.Set Beam.clientId clientId, Se.Set Beam.updatedAt _now] [Se.Is Beam.id $ Se.Eq (Kernel.Types.Id.getId id)]
 
@@ -230,6 +233,7 @@ updateByPrimaryKey (Domain.Types.Person.Person {..}) = do
       Se.Set Beam.businessEmailEncrypted (businessEmail <&> unEncrypted . Kernel.External.Encryption.encrypted),
       Se.Set Beam.businessEmailHash (businessEmail <&> Kernel.External.Encryption.hash),
       Se.Set Beam.businessProfileVerified businessProfileVerified,
+      Se.Set Beam.callIdentity callIdentity,
       Se.Set Beam.clientBundleVersion (fmap Kernel.Utils.Version.versionToText clientBundleVersion),
       Se.Set Beam.clientConfigVersion (fmap Kernel.Utils.Version.versionToText clientConfigVersion),
       Se.Set Beam.clientManufacturer (clientDevice >>= Kernel.Types.Version.deviceManufacturer),

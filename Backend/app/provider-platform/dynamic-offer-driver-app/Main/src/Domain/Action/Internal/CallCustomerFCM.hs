@@ -15,6 +15,7 @@
 module Domain.Action.Internal.CallCustomerFCM where
 
 import qualified Domain.Types.MerchantPushNotification as Fields
+import Domain.Types.Person (Person)
 import Domain.Types.Ride
 import Domain.Types.TranslationKeys (DriverPushKey (..))
 import Environment
@@ -32,15 +33,18 @@ import qualified Storage.Queries.QueriesExtra.RideLite as QRideLite
 import qualified Tools.Fields as Fields
 import Tools.Notifications
 
-callCustomerFCM :: Id Ride -> Maybe Text -> Flow APISuccess
-callCustomerFCM rideId apiKey = do
+findRideDriver :: Id Ride -> Maybe Text -> Flow Person
+findRideDriver rideId apiKey = do
   ride <- runInReplica $ QRideLite.findByIdLite rideId >>= fromMaybeM (RideNotFound rideId.getId)
   merchantId <- maybe (runInReplica (QBookingLite.findByIdLite (cast ride.bookingId) >>= fromMaybeM (BookingNotFound ride.bookingId.getId)) <&> (.providerId)) return ride.merchantId
   merchant <- QM.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
   unless (Just merchant.internalApiKey == apiKey) $
     throwError $ AuthBlocked "Invalid BPP internal api key"
-  person <- runInReplica $ QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
-  pingDriver person
+  runInReplica $ QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+
+callCustomerFCM :: Id Ride -> Maybe Text -> Flow APISuccess
+callCustomerFCM rideId apiKey = do
+  findRideDriver rideId apiKey >>= pingDriver
   pure Success
   where
     pingDriver driver = do
