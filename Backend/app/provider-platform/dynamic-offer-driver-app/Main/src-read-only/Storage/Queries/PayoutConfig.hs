@@ -77,6 +77,7 @@ updateByPrimaryKey (Domain.Types.PayoutConfig.PayoutConfig {..}) = do
       Se.Set Beam.referralProgramStartDate referralProgramStartDate,
       Se.Set Beam.referralRewardAmountPerRide referralRewardAmountPerRide,
       Se.Set Beam.referralRewardAmountPerRideForD2DPayout referralRewardAmountPerRideForD2DPayout,
+      Se.Set Beam.referredDriverRewardAmountForD2DPayout referredDriverRewardAmountForD2DPayout,
       Se.Set Beam.remark remark,
       Se.Set Beam.thresholdPayoutAmountPerPerson thresholdPayoutAmountPerPerson,
       Se.Set Beam.timeDiff (Kernel.Utils.Common.nominalDiffTimeToSeconds timeDiff),

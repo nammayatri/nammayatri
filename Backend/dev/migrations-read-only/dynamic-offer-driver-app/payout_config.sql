@@ -65,3 +65,8 @@ ALTER TABLE atlas_driver_offer_bpp.payout_config ADD COLUMN payout_status_check_
 ------- SQL updates -------
 
 ALTER TABLE atlas_driver_offer_bpp.payout_config ADD COLUMN coin_auto_withdraw_enabled boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_driver_offer_bpp.payout_config ADD COLUMN referred_driver_reward_amount_for_d2_d_payout double precision ;

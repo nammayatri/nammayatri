@@ -798,6 +798,7 @@ allWalletReferences =
     walletReferenceDriverCancellationCharges,
     walletReferenceTips,
     walletReferenceD2DReferral,
+    walletReferenceD2DJoiningReward,
     walletReferenceAirportEntryFee,
     walletReferenceWalletIncentive,
     walletReferenceOfferAmount,
@@ -861,6 +862,7 @@ referenceTypeToItemName isVat storedRef
   | ref == walletReferenceIncentiveBonus = "Incentive Bonus"
   | ref == walletReferenceOfferAmount = "Offer Amount"
   | ref == walletReferenceNudgePayout = "Nudge Ride Payout"
+  | ref == walletReferenceD2DJoiningReward = "Joining Reward"
   | ref == walletReferenceCustomerCancellationCharges = "Cancellation Fee"
   | ref `elem` [walletReferenceCustomerCancellationTax Tax.GST, walletReferenceCustomerCancellationTax Tax.VAT] = "Cancellation Fee " <> taxLabel
   | ref == walletReferenceCommission = "Commission"
