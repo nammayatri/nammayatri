@@ -22,15 +22,23 @@ import Kernel.Types.Id
 import Kernel.Utils.Common
 import Servant
 import Storage.Beam.SystemConfigs ()
+import Tools.Utils (currentCallIdentity)
 
 type API =
   Capture "rideId" (Id Ride)
     :> "callCustomerFCM"
     :> Header "token" Text
     :> Post '[JSON] APISuccess
+    :<|> Capture "rideId" (Id Ride)
+      :> "callIdentity"
+      :> Header "token" Text
+      :> Get '[JSON] Text
 
 handler :: FlowServer API
-handler = callCustomerFCM
+handler = callCustomerFCM :<|> getDriverCallIdentity
 
 callCustomerFCM :: Id Ride -> Maybe Text -> FlowHandler APISuccess
 callCustomerFCM rideId = withFlowHandlerAPI . Domain.callCustomerFCM rideId
+
+getDriverCallIdentity :: Id Ride -> Maybe Text -> FlowHandler Text
+getDriverCallIdentity rideId = withFlowHandlerAPI . fmap currentCallIdentity . Domain.findRideDriver rideId

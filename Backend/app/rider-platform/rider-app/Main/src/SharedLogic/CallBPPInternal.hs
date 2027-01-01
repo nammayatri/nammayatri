@@ -891,6 +891,27 @@ getDriverCoordinatesDetails apiKey internalUrl bppRideId = do
   internalEndPointHashMap <- asks (.internalEndPointHashMap)
   EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (getDriverCoordinatesClient bppRideId (Just apiKey)) "GetDriverCoordinates" getDriverCoordinatesApi
 
+type GetDriverCallIdentityAPI =
+  "internal"
+    :> Capture "rideId" Text
+    :> "callIdentity"
+    :> Header "token" Text
+    :> Get '[JSON] Text
+
+getDriverCallIdentity ::
+  ( MonadFlow m,
+    CoreMetrics m,
+    HasFlowEnv m r '["internalEndPointHashMap" ::: HM.HashMap BaseUrl BaseUrl],
+    HasRequestId r
+  ) =>
+  Text ->
+  BaseUrl ->
+  Text ->
+  m Text
+getDriverCallIdentity apiKey internalUrl bppRideId = do
+  internalEndPointHashMap <- asks (.internalEndPointHashMap)
+  EC.callApiUnwrappingApiError (identity @Error) Nothing (Just "BPP_INTERNAL_API_ERROR") (Just internalEndPointHashMap) internalUrl (client (Proxy @GetDriverCallIdentityAPI) bppRideId (Just apiKey)) "GetDriverCallIdentity" (Proxy @GetDriverCallIdentityAPI)
+
 type PopulateTipAmountAPI =
   "internal"
     :> Capture "rideId" Text

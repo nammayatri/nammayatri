@@ -85,6 +85,7 @@ postPersonCreate merchantShortId opCity req = do
             nyClubConsent = Just False,
             reactBundleVersion = Nothing,
             clientFeatures = Nothing,
+            callIdentity = Nothing,
             cloudType = Nothing, -- FIXME just to make it compiled
             operatorBadgeToken = Nothing,
             acceptedPolicies = Nothing

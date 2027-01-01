@@ -86,7 +86,7 @@ import qualified Storage.CachedQueries.Merchant.MerchantPaymentMethod as CQMPM
 import qualified Storage.CachedQueries.WhiteListOrg as QWhiteList
 import Storage.ConfigPilot.Config.TransporterConfig (TransporterConfigDimensions (..))
 import Tools.Error
-import Tools.Utils (generateTwillioCallerIdentity)
+import Tools.Utils (currentCallIdentity)
 
 data Pricing = Pricing
   { pricingId :: Text,
@@ -805,7 +805,7 @@ mkDriverDetailsTags driver driverStats isDriverBirthDay isFreeRide driverAccount
       Tags.IS_SAFETY_PLUS ~=| (isSafetyPlus, show isSafetyPlus),
       Tags.IS_SCHEDULED_RIDE_ACTIVATED ~=| (isScheduledRideActivated, show isScheduledRideActivated),
       Tags.IS_SCHEDULED_RIDE_UPCOMING ~=| (isScheduledRideUpcoming, show isScheduledRideUpcoming),
-      Tags.DRIVER_CALL_IDENTITY ~=| (isPersonCallIdentity, generateTwillioCallerIdentity driver.id)
+      Tags.DRIVER_CALL_IDENTITY ~=| (isPersonCallIdentity, currentCallIdentity driver)
     ]
 
 mkLocationTagGroupV2 :: Maybe Maps.LatLong -> Maybe [Spec.TagGroup]

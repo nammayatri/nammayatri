@@ -15,6 +15,8 @@
 module API.UI.Call
   ( API,
     handler,
+    InternalAPI,
+    internalHandler,
     DCall.CallRes (..),
     DCall.CallCallbackReq,
     DCall.CallAttachments (..),
@@ -36,7 +38,7 @@ import Environment
 import Kernel.External.Call.Exotel.Types (ExotelCallStatus)
 import Kernel.Prelude
 import Kernel.Types.Common
-import Kernel.Types.Error (AuthError (AuthBlocked), GenericError (InvalidRequest))
+import Kernel.Types.Error (AuthError (AuthBlocked))
 import Kernel.Types.Id
 import Kernel.Types.Version (DeviceType (..))
 import Kernel.Utils.Common
@@ -198,14 +200,18 @@ getCallStatus callStatusId (personId, _) = withFlowHandlerAPIPersonId personId .
 sdkBasedCallHandler :: FlowServer SDKBasedCallAPI
 sdkBasedCallHandler = getCallTwillioAccessToken :<|> getCallTwillioConnectedEntityTwiml
 
--- | The login token is checked only when no ride id is given (registering outside a ride); with a
--- ride id the endpoint behaves as before.
 getCallTwillioAccessToken :: Maybe RegToken -> Maybe (Id SRide.Ride) -> DCall.EntityType -> DeviceType -> FlowHandler Text
-getCallTwillioAccessToken mbToken mbRideId entity deviceType = withFlowHandlerAPI $ do
-  mbCaller <- case mbRideId of
-    Just _ -> pure Nothing
-    Nothing -> Just <$> (mbToken & fromMaybeM (InvalidRequest "token is required when bapRideId is not given") >>= verifyPerson)
-  DCall.getCallTwillioAccessToken mbRideId mbCaller entity deviceType
+getCallTwillioAccessToken mbToken mbRideId entity = withFlowHandlerAPI . DCall.getCallTwillioAccessToken mbToken mbRideId entity
 
 getCallTwillioConnectedEntityTwiml :: Id SRide.Ride -> DCall.EntityType -> FlowHandler Text
 getCallTwillioConnectedEntityTwiml rideId entity = withFlowHandlerAPI $ DCall.getCallTwillioConnectedEntityTwiml rideId entity
+
+type InternalAPI =
+  "booking"
+    :> Capture "transactionId" Text
+    :> "callIdentity"
+    :> Header "token" Text
+    :> Get '[JSON] Text
+
+internalHandler :: FlowServer InternalAPI
+internalHandler transactionId = withFlowHandlerAPI . DCall.getRiderCallIdentity transactionId

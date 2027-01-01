@@ -40,7 +40,7 @@ import SharedLogic.OneShotAssignTimer (StepTimer, noStepTimer)
 import qualified SharedLogic.Person as SLP
 import qualified SharedLogic.RiderPayment.Charge as Charge
 import qualified SharedLogic.RiderPayment.Wallet as Wallet
-import SharedLogic.Utils (generateTwillioCallerIdentity)
+import SharedLogic.Utils (currentCallIdentity)
 import qualified Storage.CachedQueries.Merchant as CQM
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.CachedQueries.ValueAddNP as CQVAN
@@ -184,7 +184,7 @@ onInit req = do
               if fromMaybe False riderConfig.enableShareNumberWithDriver
                 then Just (fromMaybe False safetySettings.consentToShareMobileNumber)
                 else Nothing,
-            riderCallIdentity = if fromMaybe False riderConfig.enablePersonCallIdentity then Just (generateTwillioCallerIdentity person.id) else Nothing,
+            riderCallIdentity = if fromMaybe False riderConfig.enablePersonCallIdentity then Just (currentCallIdentity person) else Nothing,
             enableFrequentLocationUpdates = checkSafetySettingConstraint (convertToPersonRideShareOptions <$> safetySettings.aggregatedRideShareSetting) riderConfig now,
             paymentId = req.paymentId,
             enableOtpLessRide,
@@ -280,7 +280,7 @@ buildOnInitResFromBooking bookingId = do
           if fromMaybe False riderConfig.enableShareNumberWithDriver
             then Just (fromMaybe False safetySettings.consentToShareMobileNumber)
             else Nothing,
-        riderCallIdentity = if fromMaybe False riderConfig.enablePersonCallIdentity then Just (generateTwillioCallerIdentity person.id) else Nothing,
+        riderCallIdentity = if fromMaybe False riderConfig.enablePersonCallIdentity then Just (currentCallIdentity person) else Nothing,
         isValueAddNP,
         enableFrequentLocationUpdates = checkSafetySettingConstraint (convertToPersonRideShareOptions <$> safetySettings.aggregatedRideShareSetting) riderConfig now,
         paymentId = Nothing,

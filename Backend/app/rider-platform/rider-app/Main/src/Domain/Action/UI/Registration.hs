@@ -1072,6 +1072,7 @@ buildPerson req identifierType notificationToken clientBundleVersion clientSdkVe
         frequentLocGeohashes = Just [],
         liveActivityToken = Nothing,
         busEtaPushToStartToken = Nothing,
+        callIdentity = Nothing,
         dateOfBirth = Nothing,
         profilePicture = Nothing,
         verificationChannel = Nothing,

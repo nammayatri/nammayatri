@@ -29,6 +29,7 @@ module Domain.Action.UI.Call
     DriverNumberType (..),
     getCallTwillioAccessToken,
     getCallTwillioConnectedEntityTwiml,
+    getRiderCallIdentity,
     EntityType (..),
   )
 where
@@ -56,12 +57,15 @@ import qualified Domain.Types.Merchant as Fields
 import qualified Domain.Types.MerchantOperatingCity as Fields
 import qualified Domain.Types.MerchantServiceConfig as DMSC
 import Domain.Types.Person as Person
+import qualified Domain.Types.RegistrationToken as Fields
 import qualified Domain.Types.Ride as SRide
 import qualified Domain.Types.RideStatus as DRideStatus
 import qualified Domain.Types.RiderConfig as DRC
 import Environment (Flow)
 import qualified Environment as Fields
+import qualified EulerHS.Language as L
 import EulerHS.Prelude (Alternative ((<|>)))
+import qualified EulerHS.Types as ET
 import Kernel.Beam.Functions
 import qualified Kernel.External.Call.Exotel.Types as Call
 import Kernel.External.Call.Interface.Exotel (exotelStatusToInterfaceStatus)
@@ -86,7 +90,7 @@ import Lib.SessionizerMetrics.Types.Event
 import Servant (FromHttpApiData (..))
 import qualified SharedLogic.CallBPPInternal as CallBPPInternal
 import qualified SharedLogic.DriverNumber as SDN
-import SharedLogic.Utils (generateTwillioCallerIdentity)
+import SharedLogic.Utils (currentCallIdentity, generateTwillioCallerIdentity)
 import Storage.Beam.SchedulerJob ()
 import qualified Storage.CachedQueries.Exophone as CQExophone
 import qualified Storage.CachedQueries.Merchant as SMerchant
@@ -101,6 +105,7 @@ import qualified Storage.Queries.CallStatus as QCallStatus
 import Storage.Queries.Person as Person
 import qualified Storage.Queries.Ride as QRide
 import Text.XML as XML
+import Tools.Auth (verifyToken)
 import qualified Tools.Call as Call
 import Tools.Error
 import Web.JWT (Algorithm (HS256), ClaimsMap (..), JOSEHeader (..), JWTClaimsSet (..), encodeSigned, hmacSecret, numericDate, stringOrURI)
@@ -563,35 +568,38 @@ instance FromHttpApiData EntityType where
     _ -> Left "Invalid EntityType"
 
 -- | Twilio access token. With a ride id: that ride's party, as before. Without one: the verified
--- caller's own per-person identity, for registering outside a ride (app open, logout).
+-- caller's own call identity, for registering outside a ride (app open, logout).
 getCallTwillioAccessToken ::
-  ( Maybe (Id SRide.Ride) ->
-    Maybe (Id Person.Person, Id Fields.Merchant) ->
+  ( Maybe RegToken ->
+    Maybe (Id SRide.Ride) ->
     EntityType ->
     DeviceType ->
     Flow Text
   )
-getCallTwillioAccessToken mbRideId mbCaller entity deviceType = case mbRideId of
+getCallTwillioAccessToken mbToken mbRideId entity deviceType = case mbRideId of
   Just rideId -> do
     ride <- QRide.findById rideId >>= fromMaybeM (RideNotFound rideId.getId)
     booking <- QB.findById ride.bookingId >>= fromMaybeM (BookingNotFound ride.bookingId.getId)
     entityId <- case entity of
       Domain.Action.UI.Call.CUSTOMER -> do
         riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-        return $
-          if (riderConfig >>= (.enablePersonCallIdentity)) == Just True
-            then generateTwillioCallerIdentity booking.riderId
-            else booking.transactionId
+        if (riderConfig >>= (.enablePersonCallIdentity)) == Just True
+          then currentCallIdentity <$> (Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId))
+          else return booking.transactionId
       Domain.Action.UI.Call.DRIVER -> do
         return ride.bppRideId.getId
     getAccessToken entityId (fromMaybe booking.merchantOperatingCityId ride.merchantOperatingCityId) (fromMaybe booking.merchantId ride.merchantId)
   Nothing -> do
-    (personId, merchantId) <- mbCaller & fromMaybeM (InvalidRequest "token is required when bapRideId is not given")
+    -- From the database: a cached login still passes after a login on another phone.
+    login <- mbToken & fromMaybeM (InvalidRequest "token is required when bapRideId is not given") >>= verifyToken
     unless (entity == Domain.Action.UI.Call.CUSTOMER) $ throwError (InvalidRequest "Only the CUSTOMER token can be issued without bapRideId")
-    person <- Person.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
+    person <- Person.findById (Id login.entityId) >>= fromMaybeM (PersonNotFound login.entityId)
     riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = person.merchantOperatingCityId.getId}) Nothing
     unless ((riderConfig >>= (.enablePersonCallIdentity)) == Just True) $ throwError (InvalidRequest "Per-person call identity is not enabled")
-    getAccessToken (generateTwillioCallerIdentity personId) person.merchantOperatingCityId merchantId
+    -- One per phone: every login has its own token, and a phone set up from a backup has its own device token.
+    let callIdentity = generateTwillioCallerIdentity $ person.id.getId <> login.token <> fromMaybe "" person.deviceToken
+    when (person.callIdentity /= Just callIdentity) $ Person.updateCallIdentity (Just callIdentity) person.id
+    getAccessToken callIdentity person.merchantOperatingCityId person.merchantId
   where
     getAccessToken id cityId merId = do
       twillioCallConfig :: TwillioCallCfg <- getCfg cityId merId
@@ -617,8 +625,11 @@ getCallTwillioConnectedEntityTwiml rideId entity = do
   dial <- case entity of
     Domain.Action.UI.Call.CUSTOMER -> do
       riderConfig <- getConfig (RiderConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
-      let driverCallIdentity = if (riderConfig >>= (.enablePersonCallIdentity)) == Just True then ride.driverCallIdentity else Nothing
-          dial = Dial (Just (T.unpack (fromMaybe ride.bppRideId.getId driverCallIdentity)))
+      driverCallIdentity <-
+        if (riderConfig >>= (.enablePersonCallIdentity)) == Just True
+          then forM ride.driverCallIdentity $ fetchDriverCallIdentity booking.merchantId ride.bppRideId
+          else pure Nothing
+      let dial = Dial (Just (T.unpack (fromMaybe ride.bppRideId.getId driverCallIdentity)))
       return $ Just dial
     Domain.Action.UI.Call.DRIVER -> do
       let dial = Dial (Just (T.unpack booking.transactionId))
@@ -626,6 +637,25 @@ getCallTwillioConnectedEntityTwiml rideId entity = do
   let twimlResp = responseToXML (Response say dial)
   logDebug $ DTL.toStrict $ renderText def twimlResp
   return $ DTL.toStrict $ renderText def twimlResp
+
+-- | The driver may have changed phones since the booking. The saved identity is used if the BPP fails or takes over a second.
+fetchDriverCallIdentity :: Id Fields.Merchant -> Id SRide.BPPRide -> Text -> Flow Text
+fetchDriverCallIdentity merchantId bppRideId savedCallIdentity = do
+  -- Caught inside the fork: an error that leaves it is logged together with the API key.
+  awaitable <- awaitableFork "fetchDriverCallIdentity" . withTryCatch "fetchDriverCallIdentity" $ do
+    merchant <- SMerchant.findById merchantId >>= fromMaybeM (MerchantNotFound merchantId.getId)
+    CallBPPInternal.getDriverCallIdentity merchant.driverOfferApiKey merchant.driverOfferBaseUrl bppRideId.getId
+  L.await (Just $ ET.Microseconds 1000000) awaitable >>= \case
+    Right (Right callIdentity) -> return callIdentity
+    _ -> savedCallIdentity <$ logWarning "No driver call identity from the BPP, dialing the saved one"
+
+-- | By transaction id: riders on a shared ride have the same BPP ride id.
+getRiderCallIdentity :: Text -> Maybe Text -> Flow Text
+getRiderCallIdentity transactionId apiKey = do
+  internalAPIKey <- asks (.internalAPIKey)
+  unless (Just internalAPIKey == apiKey) $ throwError $ AuthBlocked "Invalid BAP internal api key"
+  booking <- QB.findByTransactionId transactionId >>= fromMaybeM (BookingNotFound transactionId)
+  currentCallIdentity <$> (Person.findById booking.riderId >>= fromMaybeM (PersonNotFound booking.riderId.getId))
 
 createJWT :: Text -> TwillioCallCfg -> DeviceType -> Flow Text
 createJWT id cfg deviceType = do
