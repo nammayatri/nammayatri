@@ -2824,6 +2824,7 @@ test-suite driver-app-test
   other-modules:
       AcUpgradeTests
       CampaignAutoAssignHoursTests
+      CityPreferenceLockTests
       ClientFeaturesTests
       CollectPaymentTests
       EmergencyContactAddedTests

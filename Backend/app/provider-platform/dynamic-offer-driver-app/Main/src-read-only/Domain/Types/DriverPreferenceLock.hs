@@ -28,6 +28,7 @@ data LockerType
   = Fleet
   | Campaign
   | CampaignAutoAssign
+  | City
   deriving (Eq, Ord, Show, Read, Generic, ToJSON, FromJSON, ToSchema)
 
 $(Tools.Beam.UtilsTH.mkBeamInstancesForEnumAndList (''LockerType))

@@ -14,7 +14,7 @@ DriverPreferenceLock:
 
   types:
     LockerType:
-      enum: "Fleet, Campaign, CampaignAutoAssign"
+      enum: "Fleet, Campaign, CampaignAutoAssign, City"
 
   fields:
     id: Id DriverPreferenceLock
