@@ -8,6 +8,7 @@ import qualified Data.List.NonEmpty as NE
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.Ride as DRide
 import qualified Domain.Types.RideRelatedNotificationConfig as DRN
+import qualified Domain.Types.RideStatus as DRide
 import qualified Environment
 import Kernel.Prelude
 import qualified Kernel.Storage.Hedis as Redis
@@ -58,7 +59,7 @@ checkEtas jobData notifications now riders = do
     then logError $ "pickup ETA: driver location is stale for ride " <> jobData.bppRideId.getId
     else forM_ riders $ \rider@(booking, ride) ->
       safely jobData "notification" $ do
-        (mbEta, _) <- SRide.calculateETA True ride booking location
+        (mbEta, _) <- SRide.calculateETA True ride{DRide.status = DRide.NEW} booking location
         case mbEta of
           Nothing -> logWarning $ "pickup ETA: no ETA yet for booking " <> booking.id.getId <> ", ride " <> jobData.bppRideId.getId
           Just eta -> pushIfDue jobData notifications rider eta.getSeconds

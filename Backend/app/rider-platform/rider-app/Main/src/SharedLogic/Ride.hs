@@ -405,7 +405,7 @@ pendingStopsBefore ::
   CQEtaRoute.EtaLeg ->
   m StopsOnWay
 pendingStopsBefore ride booking stopWaitSec waitsAt leg = do
-  progress <- B.runInReplica stopProgress
+  progress <- filter (\row -> DSI.waitingTimeStart row <= waitsAt || isJust (DSI.waitingTimeEnd row)) <$> B.runInReplica stopProgress
   let stops = bookingStops booking.bookingDetails
       pickupIndex = findIndex (Passengers.sameStop booking.fromLocation) stops
       afterPickup = maybe stops (\i -> drop (i + 1) stops) pickupIndex
