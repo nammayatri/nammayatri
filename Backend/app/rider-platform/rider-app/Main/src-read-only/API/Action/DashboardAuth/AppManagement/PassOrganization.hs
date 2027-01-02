@@ -14,7 +14,7 @@ import qualified Domain.Types.Merchant
 import qualified "this" Domain.Types.PassOrganization
 import qualified "this" Domain.Types.Person
 import qualified Environment
-import EulerHS.Prelude hiding (sortOn)
+import EulerHS.Prelude
 import qualified IssueManagement.Domain.Types.MediaFile
 import qualified Kernel.Prelude
 import qualified Kernel.Types.APISuccess
