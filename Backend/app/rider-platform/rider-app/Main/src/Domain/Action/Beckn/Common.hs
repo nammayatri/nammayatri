@@ -1392,11 +1392,13 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
   abandonedPayScreen <- Charge.isUnpaidAbandon booking cancellationSource
   bookingCancellationReason <- mkBookingCancellationReason booking (mbRide <&> (.id)) cancellationSource mbFaultParty mbReasonCode
   merchantConfigs <- getConfig (MerchantConfigDimensions {merchantOperatingCityId = booking.merchantOperatingCityId.getId}) Nothing
+  -- ops dropping a shared run to resend it cancels through the seat's Beckn cancel: not counted against the rider
+  let customerCancel = cancellationSource == DBCR.ByUser && mbReasonCode /= Just runReplacedCancellationReason
   fork "incrementing fraud counters" $ do
     case mbRide of
       Just ride -> do
         case cancellationSource of
-          DBCR.ByUser -> do
+          DBCR.ByUser | customerCancel -> do
             handleUpgradedToCabRideCancellation
             SMC.updateCustomerFraudCounters booking.riderId merchantConfigs
           DBCR.ByDriver -> SMC.updateCancelledByDriverFraudCounters booking.riderId merchantConfigs
@@ -1464,7 +1466,7 @@ cancellationTransaction booking mbRide cancellationSource mbFaultParty mbReasonC
       _ -> pure ()
 
   fork "Update namma tags and cancellation rate for customer cancellation" $ do
-    when (cancellationSource == DBCR.ByUser) $ do
+    when customerCancel $ do
       case mbRide of
         Just ride -> do
           now <- getCurrentTime

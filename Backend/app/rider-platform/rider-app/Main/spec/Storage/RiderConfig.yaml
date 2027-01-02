@@ -118,6 +118,8 @@ RiderConfig:
       bufferWarnMinutes: Maybe Int # 15: a ride this many minutes longer than driving straight there is flagged
       bufferMaxMinutes: Maybe Int # 20: a ride this many minutes longer than driving straight there is over the limit
       slotGapMinutes: Maybe Int # 60: how far apart the two slots each way are at least
+      slotCount: Maybe Int # 2: how many slots each way the planner picks (the best ones for the times riders asked for)
+      officeClusterMeters: Maybe Int # 2000: a new office is suggested the cluster whose centre (the middle of its offices) is this near
       mergeStopsMeters: Maybe Int # 150: pickups this close are one stop, when everyone can walk there
       endStopDetourSec: Maybe Int # 600: how much longer the shuttle may drive to reach the home at the end of its route
       extraRidePercent: Maybe Int # 30: how much longer than driving straight there anyone rides, in percent of that drive

@@ -12,6 +12,7 @@ module SharedLogic.CorporateShuttle.Config
     vehicleSeats,
     smallestVehicle,
     allowsAnyLocation,
+    officeClusterMeters,
     offeredVehicles,
     offeredTimes,
     cityTimeDiff,
@@ -90,6 +91,10 @@ smallestVehicle = (.serviceTier) . NE.head
 -- without its own mode follows the city's allowNewStops (no city config: GIMS stops).
 allowsAnyLocation :: Maybe DRC.CorporateShuttleConfig -> DPassOrganization.PassOrganization -> Bool
 allowsAnyLocation mbCfg company = fromMaybe (maybe False (.allowNewStops) mbCfg) company.shuttleAllowAnyLocation
+
+-- | How near a cluster's centre an office is put in it (planner.officeClusterMeters; 2 km when the city leaves it out).
+officeClusterMeters :: Maybe DRC.CorporateShuttleConfig -> Double
+officeClusterMeters mbCfg = maybe 2000 fromIntegral (mbCfg >>= (.planner) >>= (.officeClusterMeters))
 
 -- | The vehicles a rider may prefer in the form: the ones the city's routes run with that it has any of, smallest first.
 offeredVehicles :: DRC.CorporateShuttleConfig -> [DVST.ServiceTierType]

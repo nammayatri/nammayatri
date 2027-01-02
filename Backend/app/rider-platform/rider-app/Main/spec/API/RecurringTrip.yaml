@@ -49,6 +49,9 @@ types:
     # kept; anyVehicle true: no preference any more
     vehiclePreference: Maybe ServiceTierType
     anyVehicle: Maybe Bool
+    # the office the rider goes to, one of RecurringTripResp.offices (a company with more offices); none: the one on their
+    # trip in force, else the company's first
+    officeId: Maybe (Id PassOrganization)
 
   RecurringPlace:
     lat: Double
@@ -61,6 +64,8 @@ types:
   RecurringStop:
     stopCode: "!Text"
     name: "!Text"
+    lat: Maybe Double # where the stop is now (ops may have moved it)
+    lon: Maybe Double
     source: StopSource
 
   RecurringLegDetails:
@@ -102,6 +107,7 @@ types:
 
   RecurringTripResp:
     program: Maybe RecurringProgram # none: the rider's work email is not verified, or no programme runs for its domain
+    offices: "[RecurringProgram]" # every office of the rider's company (more than one: the form asks which they go to); program is the one they chose
     approved: Maybe RecurringTripDetails
     request: Maybe RecurringTripDetails
     allowNewStops: Bool # the programme's stop mode: true: a leg takes any place; false: the rider picks a GIMS stop
@@ -111,6 +117,7 @@ types:
     eveningSlots: "[TimeOfDay]" # the times to leave the office
     enrolmentClosesAt: Maybe UTCTime # when enrolment closes, for the splash's countdown; none: ops set none
     currentStop: Maybe RecurringStop # the stop the rider rides from now (their base stop), to set beside a new request
+    currentDropStop: Maybe RecurringStop # the stop the evening shuttle drops the rider at now (their base stop from the office); none: no base stop that way yet
 
   # The rider accepts the offer and starts riding from activeFrom: a weekday they ride, from tomorrow on. Fixed once set.
   RecurringCommitReq:

@@ -34,8 +34,8 @@ import qualified SharedLogic.CorporateMembership as SCorporate
 import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import qualified SharedLogic.CorporateShuttle.Sessions as Sessions
 import qualified SharedLogic.CorporateShuttle.TripRules as TripRules
+import qualified SharedLogic.CorporateShuttle.TripStops as TS
 import qualified SharedLogic.CorporateShuttle.Trips as Trips
-import qualified SharedLogic.External.Nandi.Types as NandiTypes
 import qualified SharedLogic.RecurringTrip.Store as Store
 import qualified Storage.CachedQueries.Merchant.MerchantOperatingCity as CQMOC
 import qualified Storage.Queries.Person as QPerson
@@ -48,22 +48,23 @@ requirePerson mbPersonId = do
   QPerson.findById personId >>= fromMaybeM (PersonNotFound personId.getId)
 
 -- | The rider asks for a recurring trip, or a change to the one in force: its legs (each with its places, time and, in a
--- company that uses GIMS stops, the stop), days and vehicle. Every request waits for ops; meanwhile the trip approved
+-- company whose riders pick one, the stop), days and vehicle. Every request waits for ops; meanwhile the trip approved
 -- before is ridden, and another request replaces it. Sending the trip in force again withdraws a pending change. The
 -- request is accepted after the work-email OTP, when the email's domain belongs to a company
 -- (SharedLogic.CorporateMembership).
 postRecurringTrip :: (Maybe (Id DP.Person), Id DM.Merchant) -> API.RecurringTripReq -> Environment.Flow APISuccess
 postRecurringTrip (mbPersonId, _) req = do
   person <- requirePerson mbPersonId
-  (company, _) <- SCorporate.requireCorporateOrg person
+  -- the office the rider goes to (a company with more offices asks); none: their own office
+  (company, _) <- SCorporate.requireCorporateOffice person req.officeId
   validateRequest req
   shuttleCfg <- SShuttleConfig.getShuttleConfig person.merchantOperatingCityId
-  -- the company's stops in GIMS are needed only for a leg that names one: a rider at their own location asks nothing of GIMS
+  -- the base's stops are needed only for a leg that names one
   pickups <-
     if any (isJust . mfilter (not . T.null) . fmap T.strip . (.stopCode)) req.legs
       then do
         moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
-        snd <$> Sessions.companyGimsStops moc company
+        Sessions.basePickupStops moc company
       else pure []
   approved <- Store.riderApproved person.id
   legs <- forM req.legs $ \l -> do
@@ -86,13 +87,13 @@ postRecurringTrip (mbPersonId, _) req = do
   void $ Store.request person (Just company.id) legs (nubOrd req.daysOfWeek) vehicle
   pure Success
 
--- | The leg's stop: one of the company's GIMS stops when given (always, in a company that uses GIMS stops); none when the
+-- | The leg's stop: one of the base's stops when given (always, in a company whose riders pick one); none when the
 -- rider asks for their own location (the planner gives it a stop once ops approve).
-legStop :: DRC.CorporateShuttleConfig -> DPassOrganization.PassOrganization -> [NandiTypes.RouteStopMappingInMemoryServer] -> API.RecurringLegReq -> Environment.Flow (Maybe Store.StopInput)
+legStop :: DRC.CorporateShuttleConfig -> DPassOrganization.PassOrganization -> [TS.TripStop] -> API.RecurringLegReq -> Environment.Flow (Maybe Store.StopInput)
 legStop shuttleCfg company pickups l = case mfilter (not . T.null) (T.strip <$> l.stopCode) of
   Just code -> do
-    m <- find ((== code) . (.stopCode)) pickups & fromMaybeM (InvalidRequest "That is not one of your company's shuttle stops")
-    pure (Just Store.StopInput {code = m.stopCode, name = m.stopName, lat = m.stopPoint.lat, lon = m.stopPoint.lon, source = DRTL.CHOSEN})
+    m <- find ((== code) . (.code)) pickups & fromMaybeM (InvalidRequest "That is not one of your company's shuttle stops")
+    pure (Just Store.StopInput {code = m.code, name = m.name, lat = m.lat, lon = m.lon, source = DRTL.CHOSEN})
   Nothing
     | not (SShuttleConfig.allowsAnyLocation (Just shuttleCfg) company) -> throwError $ InvalidRequest "Pick one of your company's shuttle stops"
     | otherwise -> pure Nothing
@@ -146,11 +147,15 @@ getRecurringTrip (mbPersonId, _) = do
   versions <- Store.riderTrips person.id
   shuttleCfg <- SShuttleConfig.findShuttleConfig person.merchantOperatingCityId
   mbCompany <- fmap fst <$> SCorporate.findCorporateOrg person
+  -- every office of the rider's company: with more than one, the form asks which they go to
+  offices <- maybe [] fst <$> SCorporate.findCorporateOffices person
   let approved = find ((== DRT.APPROVED) . (.trip.status)) versions
-  currentStop <- maybe (pure Nothing) (currentStopOf person mbCompany) approved
+  currentStop <- maybe (pure Nothing) (currentStopOf person . (.legs)) approved
+  currentDropStop <- maybe (pure Nothing) (currentStopOf person . filter ((== Just DRTL.FROM_HUB) . (.leg.direction)) . (.legs)) approved
   pure
     API.RecurringTripResp
       { program = mkProgram <$> mbCompany,
+        offices = map mkProgram offices,
         approved = mkDetails <$> approved,
         request = mkDetails <$> Store.riderRequest versions,
         allowNewStops = maybe False (SShuttleConfig.allowsAnyLocation shuttleCfg) mbCompany,
@@ -158,7 +163,8 @@ getRecurringTrip (mbPersonId, _) = do
         morningSlots = SShuttleConfig.offeredTimes (shuttleCfg >>= (.morningSlots)),
         eveningSlots = SShuttleConfig.offeredTimes (shuttleCfg >>= (.eveningSlots)),
         enrolmentClosesAt = shuttleCfg >>= (.enrolmentClosesAt),
-        currentStop
+        currentStop,
+        currentDropStop
       }
   where
     -- the programme's routes in the city's corporate feed are CORP-<ORG>-…; its stops are read with GET /frfs/stations
@@ -169,7 +175,8 @@ getRecurringTrip (mbPersonId, _) = do
           hubAddress = c.address,
           hubLat = c.officeLat,
           hubLon = c.officeLon,
-          routeCodePrefix = "CORP-" <> Sessions.orgCode c.name <> "-"
+          -- every company's routes: a route takes riders of more companies and stops at each one's office
+          routeCodePrefix = "CORP-"
         }
 
 mkDetails :: Store.Trip -> API.RecurringTripDetails
@@ -207,20 +214,27 @@ mkDetails t =
         place (p :: Store.Place) own = API.RecurringPlace {lat = p.lat, lon = p.lon, address = p.address, locationSource = if own then l.leg.placeSource else Nothing, accuracyMeters = if own then l.leg.placeAccuracyMeters else Nothing}
 
 stopItemOf :: DRTL.RecurringTripLeg -> Maybe API.RecurringStop
-stopItemOf leg = (\code source -> API.RecurringStop {stopCode = code, name = fromMaybe code leg.stopName, source}) <$> leg.stopCode <*> leg.stopSource
+stopItemOf leg = (\code source -> API.RecurringStop {stopCode = code, name = fromMaybe code leg.stopName, lat = leg.stopLat, lon = leg.stopLon, source}) <$> leg.stopCode <*> leg.stopSource
 
--- | The stop the rider rides from now: their base stop (to the office, else from it), which only saving the base changes.
--- Its name is the leg's stop's when it is the same stop, else GIMS's, else the one on their rides; GIMS failing only loses
--- the name (the code is shown).
-currentStopOf :: DP.Person -> Maybe DPassOrganization.PassOrganization -> Store.Trip -> Environment.Flow (Maybe API.RecurringStop)
-currentStopOf person mbCompany t = case listToMaybe [(l, code) | l <- t.legs, Just code <- [l.leg.baseStopCode]] of
+-- | The rider's current base stop on these legs (the first leg with one), as the saved base has it now (ops may have moved
+-- or renamed it); else by the leg's own name and place for it, else by the name on their rides.
+currentStopOf :: DP.Person -> [Store.Leg] -> Environment.Flow (Maybe API.RecurringStop)
+currentStopOf person legs = case listToMaybe [(l, code) | l <- legs, Just code <- [l.leg.baseStopCode]] of
   Nothing -> pure Nothing
   Just (l, code) -> do
-    name <- case mfilter ((== Just code) . (.leg.stopCode)) (Just l) of
-      Just same -> pure same.leg.stopName
-      Nothing -> maybe (pure Nothing) (gimsStopName code) mbCompany
-    name' <- maybe (rideStopName code) (pure . Just) name
-    pure $ Just API.RecurringStop {stopCode = code, name = fromMaybe code name', source = fromMaybe DRTL.PLANNED l.leg.stopSource}
+    saved <- savedStop code
+    let own = mfilter ((== Just code) . (.leg.stopCode)) (Just l)
+        known = ((.name) <$> saved) <|> (own >>= (.leg.stopName))
+    name <- maybe (rideStopName code) (pure . Just) known
+    pure $
+      Just
+        API.RecurringStop
+          { stopCode = code,
+            name = fromMaybe code name,
+            lat = ((.lat) <$> saved) <|> (own >>= (.leg.stopLat)),
+            lon = ((.lon) <$> saved) <|> (own >>= (.leg.stopLon)),
+            source = fromMaybe DRTL.PLANNED l.leg.stopSource
+          }
   where
     rideStopName code = do
       result <- withTryCatch "getRecurringTrip:rideStopName" $ do
@@ -228,11 +242,10 @@ currentStopOf person mbCompany t = case listToMaybe [(l, code) | l <- t.legs, Ju
         trips <- Trips.findAllOpenByPersonId person.id now
         pure $ listToMaybe [n | t' <- trips, t'.stopCode == Just code, Just n <- [t'.stopName], not (T.null (T.strip n))]
       pure $ either (const Nothing) identity result
-    gimsStopName code company = do
-      result <- withTryCatch "getRecurringTrip:baseStopName" $ do
+    savedStop code = do
+      result <- withTryCatch "getRecurringTrip:baseStop" $ do
         moc <- CQMOC.findById person.merchantOperatingCityId >>= fromMaybeM (MerchantOperatingCityNotFound person.merchantOperatingCityId.getId)
-        mappings <- Sessions.companyGimsMappings moc company
-        pure $ (.stopName) <$> find ((== code) . (.stopCode)) mappings
+        Sessions.baseStopOf moc code
       pure $ either (const Nothing) identity result
 
 -- | The rider's trip in force, needed for what follows.

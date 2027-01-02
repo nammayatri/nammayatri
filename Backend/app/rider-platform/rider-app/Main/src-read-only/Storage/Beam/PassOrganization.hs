@@ -14,6 +14,8 @@ import Tools.Beam.UtilsTH
 
 data PassOrganizationT f = PassOrganizationT
   { address :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    clusterCode :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
+    companyCode :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
     createdAt :: (B.C f Data.Time.UTCTime),
     depotId :: (B.C f (Kernel.Prelude.Maybe Kernel.Prelude.Text)),
     depotPersonId :: (B.C f (Kernel.Prelude.Maybe (Kernel.Prelude.Text))),

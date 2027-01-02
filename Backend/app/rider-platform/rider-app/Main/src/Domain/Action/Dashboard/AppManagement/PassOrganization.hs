@@ -14,6 +14,7 @@ where
 
 import qualified API.Types.Dashboard.AppManagement.PassOrganization as PassOrganizationAPI
 import qualified Data.List as DL
+import qualified Data.Text as T
 import qualified Domain.Action.UI.PassDetails as DPassDetails
 import qualified Domain.Types.Merchant as DMerchant
 import qualified Domain.Types.MerchantOperatingCity as Fields
@@ -35,6 +36,7 @@ import qualified Kernel.Types.Id as Id
 import Kernel.Utils.Common (fromMaybeM)
 import qualified Kernel.Utils.Common as Utils
 import qualified SharedLogic.CorporateMembership as SCorporate
+import qualified SharedLogic.CorporateShuttle.Config as SShuttleConfig
 import Storage.Beam.IssueManagement ()
 import qualified Storage.Queries.Merchant as QMerchant
 import qualified Storage.Queries.MerchantOperatingCity as QMerchantOperatingCity
@@ -181,7 +183,7 @@ postPassOrganizationUpdate merchantShortId opCity personId req = do
   -- the domain check and the write happen under one lock per city, so two requests cannot both claim the same domain
   withEmailDomainLock callerMoc.id (Kernel.Prelude.isJust mbEmailDomains) $ do
     Kernel.Prelude.whenJust mbEmailDomains $ \emailDomains ->
-      validateEmailDomains callerMoc.id (maybe req.passEnum (.passEnum) mbExisting) ((.id) <$> mbExisting) emailDomains
+      validateEmailDomains callerMoc.id (maybe req.passEnum (.passEnum) mbExisting) ((.id) <$> mbExisting) req.name (given req.companyCode <|> (mbExisting >>= (.companyCode))) emailDomains
     case mbExisting of
       Just existing -> do
         unless (existing.merchantOperatingCityId == callerMoc.id) $ Utils.throwError AccessDenied
@@ -190,11 +192,34 @@ postPassOrganizationUpdate merchantShortId opCity personId req = do
           QPassOrganization.updateEmailDomains emailDomains existing.id
           rememberDomainWrite callerMoc.id existing.id
         Kernel.Prelude.whenJust officeLocation $ \(lat, lon) -> QPassOrganization.updateOfficeLocation (Just lat) (Just lon) existing.id
+        -- the company code and cluster as ops gave them; an office with no cluster is suggested one from where it is
+        cluster <- maybe (clusterFor callerMoc.id existing.id (officeLocation <|> ((,) <$> existing.officeLat <*> existing.officeLon)) existing.clusterCode) (pure . Just) (given req.clusterCode)
+        let company = maybe existing.companyCode Just (given req.companyCode)
+        when (company /= existing.companyCode || cluster /= existing.clusterCode) $ QPassOrganization.updateCompanyAndCluster company cluster existing.id
       Nothing -> do
         newPassOrganization <- mkPassOrganization req (fromMaybe [] mbEmailDomains) officeLocation personId merchantShortId opCity
-        QPassOrganization.create newPassOrganization
+        cluster <- maybe (clusterFor callerMoc.id newPassOrganization.id officeLocation Nothing) (pure . Just) (given req.clusterCode)
+        QPassOrganization.create newPassOrganization {DPassOrganization.companyCode = given req.companyCode, DPassOrganization.clusterCode = cluster}
         when (Kernel.Prelude.isJust mbEmailDomains) $ rememberDomainWrite callerMoc.id newPassOrganization.id
   pure APISuccess.Success
+
+-- | A code as ops typed it, trimmed and upper-cased; none when blank.
+given :: Kernel.Prelude.Maybe Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text
+given = Kernel.Prelude.mfilter (not . T.null) . fmap (T.toUpper . T.strip)
+
+-- | The office's cluster when ops gave none: its current one, else one suggested from its location (suggestCluster).
+clusterFor :: Id.Id Fields.MerchantOperatingCity -> Id.Id DPassOrganization.PassOrganization -> Kernel.Prelude.Maybe (Double, Double) -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> Environment.Flow (Kernel.Prelude.Maybe Kernel.Prelude.Text)
+clusterFor cityId selfId mbAt current = case (current, mbAt) of
+  (Just code, _) -> pure (Just code)
+  (Nothing, Nothing) -> pure Nothing
+  (Nothing, Just place) -> do
+    within <- SShuttleConfig.officeClusterMeters <$> SShuttleConfig.findShuttleConfig cityId
+    -- the shuttle's offices only: one with no email domains is disabled (no riders, in no cluster)
+    others <- filter (\o -> o.id /= selfId && not (null o.emailDomains)) <$> QPassOrganization.findByMerchantOperatingCityIdAndPassEnum cityId DPassType.RegularPass
+    -- the clusters the offices are in now, those ops left unset too (where they are)
+    let clusters = SCorporate.officeClusters within others
+        settled = [o {DPassOrganization.clusterCode = Just (SCorporate.clusterIn clusters o)} | o <- others]
+    pure (Just (SCorporate.suggestCluster within settled place))
 
 -- | Email-domain writes of one city run one at a time: the check that a domain is free and the write that claims it are
 -- done under this lock (other pass-organisation updates, with no domains in the request, do not take it).
@@ -212,9 +237,10 @@ rememberDomainWrite :: Id.Id Fields.MerchantOperatingCity -> Id.Id DPassOrganiza
 rememberDomainWrite merchantOperatingCityId orgId = Redis.sAddExp (recentDomainWritesKey merchantOperatingCityId) [orgId.getId] 3600
 
 -- | Corporate shuttle: work-email domains go only on a regular-pass organisation (the company), and one domain belongs to
--- one company per city, so a verified email always resolves to exactly one company.
-validateEmailDomains :: Id.Id Fields.MerchantOperatingCity -> DPassType.PassEnum -> Kernel.Prelude.Maybe (Id.Id DPassOrganization.PassOrganization) -> [Kernel.Prelude.Text] -> Environment.Flow ()
-validateEmailDomains merchantOperatingCityId passEnum mbSelfId emailDomains = do
+-- one company per city, so a verified email always resolves to one company. A company with more offices is one
+-- organisation per office, all with its name: they share its domains (the rider picks their office).
+validateEmailDomains :: Id.Id Fields.MerchantOperatingCity -> DPassType.PassEnum -> Kernel.Prelude.Maybe (Id.Id DPassOrganization.PassOrganization) -> Kernel.Prelude.Text -> Kernel.Prelude.Maybe Kernel.Prelude.Text -> [Kernel.Prelude.Text] -> Environment.Flow ()
+validateEmailDomains merchantOperatingCityId passEnum mbSelfId companyName mbCompanyCode emailDomains = do
   unless (null emailDomains || passEnum == DPassType.RegularPass) $
     Utils.throwError (InvalidRequest "Email domains can only be set on a RegularPass (corporate) organisation")
   listed <- QPassOrganization.findByMerchantOperatingCityIdAndPassEnum merchantOperatingCityId DPassType.RegularPass
@@ -223,10 +249,13 @@ validateEmailDomains merchantOperatingCityId passEnum mbSelfId emailDomains = do
   fresh <- Kernel.Prelude.catMaybes <$> mapM QPassOrganization.findById (DL.nub (map (.id) listed <> map Id.Id recent))
   let companies = filter (\c -> c.passEnum == DPassType.RegularPass && c.merchantOperatingCityId == merchantOperatingCityId) fresh
   forM_ companies $ \company ->
-    unless (Just company.id == mbSelfId) $
+    unless (Just company.id == mbSelfId || sameCompanyAs company) $
       forM_ (filter (`elem` company.emailDomains) emailDomains) $
         \domain ->
           Utils.throwError (InvalidRequest $ "Email domain " <> domain <> " already belongs to " <> company.name)
+  where
+    -- another office of the same company: the same company key (its code, else the code its name makes)
+    sameCompanyAs other = fromMaybe (SCorporate.codeFromName companyName) mbCompanyCode == SCorporate.companyKey other
 
 mkPassOrganization :: PassOrganizationAPI.PassOrganizationUpdateReq -> [Kernel.Prelude.Text] -> Kernel.Prelude.Maybe (Double, Double) -> Id.Id DPerson.Person -> Id.ShortId DMerchant.Merchant -> Context.City -> Environment.Flow DPassOrganization.PassOrganization
 mkPassOrganization req emailDomains officeLocation personId merchantShortId opCity = do
@@ -251,7 +280,9 @@ mkPassOrganization req emailDomains officeLocation personId merchantShortId opCi
         DPassOrganization.officeLat = fst <$> officeLocation,
         DPassOrganization.officeLon = snd <$> officeLocation,
         -- a new company follows the city's corporate shuttle stop mode until ops set its own
-        DPassOrganization.shuttleAllowAnyLocation = Nothing
+        DPassOrganization.shuttleAllowAnyLocation = Nothing,
+        DPassOrganization.companyCode = Nothing,
+        DPassOrganization.clusterCode = Nothing
       }
 
 getPassOrganizationGetOrganizations ::
@@ -280,6 +311,8 @@ mkGetOrganizationResp org =
       PassOrganizationAPI.address = org.address,
       PassOrganizationAPI.depotId = org.depotId,
       PassOrganizationAPI.emailDomains = org.emailDomains,
+      PassOrganizationAPI.companyCode = org.companyCode,
+      PassOrganizationAPI.clusterCode = org.clusterCode,
       PassOrganizationAPI.officeLat = org.officeLat,
       PassOrganizationAPI.officeLon = org.officeLon
     }

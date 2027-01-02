@@ -78,10 +78,17 @@ data ShuttleAnalysisRider = ShuttleAnalysisRider
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleCompanyStopModeItem = ShuttleCompanyStopModeItem
-  { allowAnyLocation :: Kernel.Prelude.Bool,
+  { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    allowAnyLocation :: Kernel.Prelude.Bool,
     cityDefault :: Kernel.Prelude.Bool,
+    clusterCode :: Kernel.Prelude.Text,
+    companyCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     companyName :: Kernel.Prelude.Text,
-    passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization
+    emailDomains :: [Kernel.Prelude.Text],
+    officeLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    officeLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
+    personId :: Kernel.Types.Id.Id Domain.Types.Person.Person
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -273,7 +280,8 @@ data ShuttlePublishedRoutesResp = ShuttlePublishedRoutesResp
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttlePublishedStop = ShuttlePublishedStop
-  { lat :: Kernel.Prelude.Double,
+  { isOffice :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    lat :: Kernel.Prelude.Double,
     lon :: Kernel.Prelude.Double,
     minutesFromStart :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     name :: Kernel.Prelude.Text,
@@ -444,7 +452,28 @@ data ShuttleStopGimsCheckReq = ShuttleStopGimsCheckReq {personIds :: [Kernel.Typ
 instance Kernel.Types.HideSecrets.HideSecrets ShuttleStopGimsCheckReq where
   hideSecrets = Kernel.Prelude.identity
 
-data ShuttleStopGimsCheckResp = ShuttleStopGimsCheckResp {results :: [ShuttleStopGimsCheckItem], routes :: [ShuttleRoutePlan]}
+data ShuttleStopGimsCheckResp = ShuttleStopGimsCheckResp
+  { groups :: Kernel.Prelude.Maybe [ShuttleStopGimsGroup],
+    results :: [ShuttleStopGimsCheckItem],
+    routes :: [ShuttleRoutePlan]
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopGimsGroup = ShuttleStopGimsGroup
+  { extraRidePercent :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    riders :: [ShuttleStopGimsGroupRider],
+    ridersOnTrip :: Kernel.Prelude.Int,
+    routeCode :: Kernel.Prelude.Text,
+    routeName :: Kernel.Prelude.Text,
+    seated :: Kernel.Prelude.Bool,
+    session :: Domain.Types.ShuttleTrip.ShuttleSession,
+    vehicle :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopGimsGroupRider = ShuttleStopGimsGroupRider {option :: ShuttleStopGimsOption, personId :: Kernel.Types.Id.Id Domain.Types.Person.Person}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 

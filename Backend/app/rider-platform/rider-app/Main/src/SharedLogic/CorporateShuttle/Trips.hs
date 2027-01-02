@@ -162,7 +162,6 @@ import qualified Storage.Queries.RecurringTrip as QRT
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSR
 import Tools.Error
-import qualified Tools.Notifications as Notify
 
 -- Reads -----------------------------------------------------------------------------------------------------------------
 
@@ -491,6 +490,10 @@ tripContext trip = do
   vehicles <- SShuttleConfig.getVehicles trip.merchantOperatingCityId
   pure Ctx {replacement = Swapped, ..}
 
+-- | Who cancels the trips this write cancels: ops (Moved; counted as the merchant's, in no rider's rate) or the rider.
+cancelledBy :: Ctx -> SBCR.CancellationSource
+cancelledBy ctx = if ctx.replacement == Moved then SBCR.ByMerchant else SBCR.ByUser
+
 -- | A new trip: its seat, with its pickup and drop.
 create :: DShuttleTrip.ShuttleTrip -> Flow ()
 create trip = do
@@ -540,13 +543,13 @@ reseat ctx trip pickup dropOff booking
   -- the run is dropped and sent again
   | isJust booking.bppBookingId && (Seats.runKey booking /= key || booking.vehicleServiceTierType /= tier || stopChanged || trip.status /= DShuttleTrip.CONFIRMED) =
     if trip.status == DShuttleTrip.CANCELLED
-      then QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide SBCR.ByUser
+      then QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide (cancelledBy ctx)
       else newSeat ctx trip pickup dropOff (Just booking)
   | otherwise = do
     when (booking.fulfillmentId /= Just key || booking.bppEstimateId /= item || booking.startTime /= boardAt || booking.estimatedDuration /= duration || booking.vehicleServiceTierType /= tier || booking.routeCode /= trip.routeId || booking.slotTime /= Just slot) $
       QRB.updateRunSeat booking.id key item boardAt duration booking.estimatedFare tier trip.routeId (Just slot)
     if trip.status == DShuttleTrip.CANCELLED
-      then QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide SBCR.ByUser
+      then QRide.findActiveByRBId booking.id >>= \mbRide -> Seats.cancelSeat booking mbRide (cancelledBy ctx)
       else when (statusOf booking.status /= trip.status) $ QRB.updateStatus booking.riderId booking.id (bookingStatusOf trip.status)
   where
     key = runKeyOf trip
@@ -681,7 +684,7 @@ newSeat ctx@Ctx {..} trip pickup dropOff mbReplaced = do
     Rescheduled -> do
       mbReplacedRide <- QRide.findActiveByRBId replaced.id
       Seats.rescheduleSeat replaced booking
-      whenJust replaced.bppBookingId $ \runId -> void $ tellRunSeatLeft moc replaced mbReplacedRide runId []
+      whenJust replaced.bppBookingId $ \runId -> void $ tellRunSeatLeft SBCR.ByUser moc replaced mbReplacedRide runId []
 
 -- | The merchant's own driver platform as Beckn knows it: "<host>/beckn/<driverOfferMerchantId>", the bpp_id its
 -- on_search gives a normal quote and the id value_add_np lists. A seat is made without an on_search, so the id is read
@@ -975,23 +978,20 @@ sendRuns cityId date session driverOf rows = do
       -- with their init (SharedLogic.SharedRoute.Run.addMissingStops), so it is the run's here too
       whenJust (listToMaybe joining) $ \booking -> do
         codes <- mapMaybe Seats.stopCodeOf <$> Seats.runStops booking
-        unless (all ((`elem` codes) . (.code)) spec.stops) $ do
-          saveRunStops moc ("run:" <> key) spec
-          tellRunChanged [b | b <- seats, isJust b.bppBookingId]
+        -- other riders on it get no push for someone else's stop: their app reads the new stops by bookingStopsVersion
+        unless (all ((`elem` codes) . (.code)) spec.stops) $ saveRunStops moc ("run:" <> key) spec
       pure (all (isNothing . (.bppBookingId)) seats)
 
--- | A trip of the session as a run: its riders' stops in the order the shuttle reaches them and the office (last in the
--- morning, first in the evening), and the vehicle the route runs with (the riders' trips carry it). Nothing without an
--- office or a stop. A driver mobile number hands it to that driver.
+-- | A session trip as a run: its riders' stops in driving order, an office stop per company on it (last in the
+-- morning, first in the evening) and the route's vehicle. Nothing without an office or stop; a driver number hands it over.
 runSpecOf :: Seconds -> Day -> DShuttleTrip.ShuttleSession -> Text -> Text -> Maybe Text -> [DShuttleTrip.ShuttleTrip] -> Maybe SharedRunSpec
 runSpecOf timeDiff date session routeCode tripId driverMobileNumber riders = do
-  firstRider <- listToMaybe riders
-  office <- officeStop firstRider
-  let stops = nubOrdOn (.code) (sortOn reached (mapMaybe riderStop riders))
+  let offices = sortOn reached (nubOrdOn (.code) (mapMaybe officeStop riders))
+      stops = nubOrdOn (.code) (sortOn reached (mapMaybe riderStop riders))
       ordered = case session of
-        DShuttleTrip.MORNING -> stops <> [office]
-        DShuttleTrip.EVENING -> office : stops
-  guard (not (null stops))
+        DShuttleTrip.MORNING -> stops <> offices
+        DShuttleTrip.EVENING -> offices <> stops
+  guard (not (null offices) && not (null stops))
   pure SharedRunSpec {routeCode, tripId, serviceDate = date, stops = map placed ordered, vehicleServiceTier = listToMaybe (mapMaybe (.vehicleServiceTier) riders), driverMobileNumber, driverMobileCountryCode = Nothing}
   where
     officeStop trip = do
@@ -1093,24 +1093,24 @@ cancelSeatOrRun :: DMOC.MerchantOperatingCity -> DRB.Booking -> Maybe DRide.Ride
 cancelSeatOrRun moc booking mbRide = case booking.bppBookingId of
   Nothing -> Seats.cancelSeat booking mbRide SBCR.ByUser
   Just runId -> do
-    lastSeat <- tellRunSeatLeft moc booking mbRide runId []
+    lastSeat <- tellRunSeatLeft SBCR.ByUser moc booking mbRide runId []
     unless lastSeat $ Seats.cancelSeat booking mbRide SBCR.ByUser
 
 -- | Tells the driver platform a seat it holds leaves its run, through the seat's Beckn cancel as a rider cancels a ride.
 -- With other seats still on the run the cancel carries 'seatLeftCancellationReason' and the stops only that seat used: the
 -- driver platform takes one passenger and those stops off and goes on, and sends no on_cancel. As the run's last seat it cancels the run, so no driver is sent
--- for nobody; its on_cancel cancels whatever of the run is still live here. Gives whether the seat was the last.
-tellRunSeatLeft :: DMOC.MerchantOperatingCity -> DRB.Booking -> Maybe DRide.Ride -> Id DRB.BPPBooking -> [DRB.Booking] -> Flow Bool
-tellRunSeatLeft moc booking mbRide runId joining = do
+-- for nobody; its on_cancel cancels whatever of the run is still live here. Gives whether the seat was the last. source:
+-- who took the seat off (the rider, or ops: the merchant), as the seat's cancellation reason says.
+tellRunSeatLeft :: SBCR.CancellationSource -> DMOC.MerchantOperatingCity -> DRB.Booking -> Maybe DRide.Ride -> Id DRB.BPPBooking -> [DRB.Booking] -> Flow Bool
+tellRunSeatLeft source moc booking mbRide runId joining = do
   merchant <- CQM.findById moc.merchantId >>= fromMaybeM (MerchantNotFound moc.merchantId.getId)
   others <- filter ((/= booking.id) . (.id)) <$> Seats.fellowSeats booking
   let lastSeat = null others && null joining
   emptyStops <- if lastSeat then pure [] else Seats.stopsOnlyOf booking joining
-  cancelRes <- DCancel.cancel booking mbRide (leaveRequest lastSeat) SBCR.ByUser
+  cancelRes <- DCancel.cancel booking mbRide (leaveRequest lastSeat) source
   void . withShortRetry $ CallBPP.cancelV2 merchant.id cancelRes.bppUrl =<< ACLCancel.buildSeatLeftReqV2 cancelRes emptyStops
-  -- the driver platform took them off its run: they go here too, so both list the same stops
+  -- the driver platform took them off its run: they go here too (the riders left on it get no push)
   Seats.removeStops booking emptyStops
-  unless (null emptyStops) $ tellRunChanged others
   if lastSeat
     then logInfo $ "corporate shuttle: seat " <> booking.id.getId <> " was the last on run " <> runId.getId <> ": the run is cancelled on the driver platform"
     else -- the cancel took the run's cancellation lock (the seats share the run's transaction) and no on_cancel follows to
@@ -1127,16 +1127,6 @@ tellRunSeatLeft moc booking mbRide runId joining = do
           blockOnCancellationRate = Nothing,
           abortPaytmEdc = Nothing
         }
-
--- | The run's stops changed under the seats still on it (one taken off with its only rider, one added for a rider
--- joining there): each rider is told their trip was updated, as of any change to a ride's stops, so their app reads the
--- booking again; its stops version (Domain.Types.Booking.API.bookingStopsVersion) tells the app's status poll the same.
--- One rider's push failing does not stop the others'.
-tellRunChanged :: [DRB.Booking] -> Flow ()
-tellRunChanged seats = forM_ seats $ \seat ->
-  withTryCatch "corporateShuttle:runChanged" (QRide.findActiveByRBId seat.id >>= \mbRide -> Notify.notifyOnTripUpdate seat mbRide Nothing) >>= \case
-    Left err -> logError $ "corporate shuttle: seat " <> seat.id.getId <> " was not told its run changed: " <> show err
-    Right () -> pure ()
 
 -- | The seats of these riders the driver platform holds, each with its ride.
 seatsOnRuns :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> Flow [(DRB.Booking, Maybe DRide.Ride)]
@@ -1165,7 +1155,7 @@ tellRunsSeatsLeft moc before tripIds = do
       whenJust booking.bppBookingId $ \runId -> when ended $ do
         lastSeat <- null <$> Seats.fellowSeats booking
         underWay <- maybe (pure False) (fmap (any ((`elem` [DRide.INPROGRESS, DRide.COMPLETED]) . (.status) . fst)) . Seats.ridesOnRun . (.bppRideId)) mbRide
-        unless (lastSeat && underWay) . void $ tellRunSeatLeft moc booking mbRide runId (filter ((== Seats.runKey booking) . Seats.runKey) seatsNow)
+        unless (lastSeat && underWay) . void $ tellRunSeatLeft SBCR.ByMerchant moc booking mbRide runId (filter ((== Seats.runKey booking) . Seats.runKey) seatsNow)
 
 -- | The runs of these trips on the date go: each run the driver platform holds a seat of is cancelled through the Beckn
 -- cancel of one of its seats, as a rider cancels a ride; the driver platform cancels the run for everyone on it and its
@@ -1184,7 +1174,7 @@ dropSessionRuns moc date tripIds = do
       case seats of
         lead : _ -> do
           mbRide <- QRide.findActiveByRBId lead.id
-          cancelRes <- DCancel.cancel lead mbRide dropRequest SBCR.ByUser
+          cancelRes <- DCancel.cancel lead mbRide dropRequest SBCR.ByMerchant
           -- the driver platform's on_cancel of the run cancels every seat of it here (Domain.Action.Beckn.OnCancel)
           void . withShortRetry $ CallBPP.cancelV2 merchant.id cancelRes.bppUrl =<< ACLCancel.buildCancelReqV2 cancelRes (Just False)
           -- the rider's next seat has the same transaction: its lock is released, or taking them off the new run within 30 s
