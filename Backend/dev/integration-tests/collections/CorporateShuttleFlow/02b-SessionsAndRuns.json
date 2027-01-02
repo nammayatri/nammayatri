@@ -1,39 +1,10 @@
 {
   "info": {
-    "name": "Corporate shuttle: base in GIMS, sessions and runs",
-    "description": "After 02a and the runner's GIMS seed: the base is read from GIMS, both riders see their stop and commit, ops finalise the next weekday's morning session from the control centre (the FinaliseShuttleSessions job would at finaliseBeforeSec before its first departure), both seats are confirmed on one run, the run reaches the driver platform, and the second rider's cancel takes one seat off the run while the first rider's seat keeps it alive.",
+    "name": "Corporate shuttle: sessions and runs",
+    "description": "After 02a: both riders see their stop on the base routes and commit, ops finalise the next weekday's morning session from the control centre (the FinaliseShuttleSessions job would at finaliseBeforeSec before its first departure), both seats are confirmed on one run, the run reaches the driver platform, and the second rider's cancel takes one seat off the run while the first rider's seat keeps it alive.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
-    {
-      "name": "Ops: the base is in GIMS",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{dashboard_token}}"
-          }
-        ],
-        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/session/inGims?serviceDate={{_shuttle_service_date}}&session=%22MORNING%22&what=BASE"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('base read from GIMS', function () { pm.response.to.have.status(200); });"
-            ]
-          }
-        }
-      ]
-    },
     {
       "name": "Ops: reset the session (test mode), so the run starts fresh",
       "request": {
@@ -58,44 +29,6 @@
             "exec": [
               "pm.test('session reset', function () { pm.response.to.have.status(200); });",
               "setTimeout(function () {}, 3000);"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Rider: the programme's stops come from the corporate feed through the stations API",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          },
-          {
-            "key": "token",
-            "value": "{{shuttle_rider_token}}"
-          }
-        ],
-        "url": "{{baseUrl_app}}/frfs/stations?vehicleType=%22BUS%22&platformType=%22CORPORATE%22&city={{dashboard_city}}&routeCode={{_shuttle_route_code}}"
-      },
-      "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle\nsetTimeout(function () {}, 3000);"
-            ]
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "var d = []; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('the planned stop is served on the route', function () { pm.response.to.have.status(200); pm.expect((d || []).map(function (s) { return s.code; })).to.include(pm.environment.get('_shuttle_stop_code')); });"
             ]
           }
         }
@@ -284,7 +217,8 @@
             "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('not finalised: the session departs in the future, finalises by itself an hour before, nobody has a seat yet', function () { pm.response.to.have.status(200); pm.expect(d.serviceDate).to.eql(pm.environment.get('_shuttle_service_date')); pm.expect(d.session).to.eql('MORNING'); pm.expect(d.finalised).to.eql(false); pm.expect(d.departsAt, 'departsAt from the GIMS routes').to.be.a('string'); pm.expect(new Date(d.departsAt).getTime(), 'first departure in the future').to.be.above(Date.now()); pm.expect(d.finaliseAt).to.be.a('string'); pm.expect(new Date(d.departsAt).getTime() - new Date(d.finaliseAt).getTime()).to.eql(3600 * 1000); pm.expect(d.routes).to.eql([]); pm.expect(d.runsPending).to.eql(0); });\n// confirmed is not asserted 0 here: a seat that rode on an earlier run of the same date today (test mode resets the session but a completed ride stays) counts as confirmed; the rider's own list is checked next instead"
+              "pm.test('not finalised: the session departs in the future, finalises by itself an hour before, nobody has a seat yet', function () { pm.response.to.have.status(200); pm.expect(d.serviceDate).to.eql(pm.environment.get('_shuttle_service_date')); pm.expect(d.session).to.eql('MORNING'); pm.expect(d.finalised).to.eql(false); pm.expect(d.departsAt, 'departsAt from the base routes').to.be.a('string'); pm.expect(new Date(d.departsAt).getTime(), 'first departure in the future').to.be.above(Date.now()); pm.expect(d.finaliseAt).to.be.a('string'); pm.expect(new Date(d.departsAt).getTime() - new Date(d.finaliseAt).getTime()).to.eql(3600 * 1000); pm.expect(d.routes).to.eql([]); pm.expect(d.runsPending).to.eql(0); });",
+              "// confirmed is not asserted 0 here: a seat that rode on an earlier run of the same date today (test mode resets the session but a completed ride stays) counts as confirmed; the rider's own list is checked next instead"
             ]
           }
         }

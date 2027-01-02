@@ -1,0 +1,1011 @@
+{
+ "info": {
+  "name": "Corporate shuttle: a run to test by hand",
+  "description": "Makes a morning run of 6 riders at 4 stops with its driver assigned, checks that the riders, the driver platform and the driver all see it, prints who is on it, and stops: the run stays live, to cancel, start or end by hand from the apps or the control centre. For a run without a driver, unassign it in the control centre.\n\nRuns only when named (./run-tests.sh shuttle NY_Bangalore 03), so that a full run leaves no live ride behind. The run is dated tomorrow and typed in by ops: the city's planned sessions are not touched. The automatic checks of what happens next are 02c and 02d.",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+ },
+ "event": [
+  {
+   "listen": "prerequest",
+   "script": {
+    "type": "text/javascript",
+    "exec": [
+     "// Once per collection run: the date, the ids and the riders. Who they are is in the names of the login checks.",
+     "(function () {",
+     "  var cv = pm.collectionVariables; var env = pm.environment;",
+     "  cv.set('shuttle_bap_city', env.get('dashboard_bap_city') || env.get('dashboard_city')); cv.set('shuttle_bpp_city', env.get('dashboard_bpp_city') || env.get('dashboard_city'));",
+     "  if (cv.get('_sr_ready') === 'yes') { return; }",
+     "  var digits = function (n) { var s = ''; while (s.length < n) { s += Math.floor(Math.random() * 10); } return s; };",
+     "  var list = function (k) { return (env.get(k) || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean); };",
+     "  var tokens = list('shuttle_rider_tokens'); var numbers = list('shuttle_rider_numbers');",
+     "  // the accounts named in the environment are used first; the rest are new ones with random numbers, as in the other flows",
+     "  var riders = [0, 1, 2, 3, 4, 5].map(function (i) { return { key: 'R' + (i + 1), token: tokens[i] || '', number: tokens[i] ? '' : numbers[i] || '8' + digits(9), made: !tokens[i] && !numbers[i] }; });",
+     "  cv.set('_sr_riders', JSON.stringify(riders));",
+     "  cv.set('_sr_points', JSON.stringify({ S1: [12.9352, 77.6245], S2: [12.9279, 77.6271], S3: [12.9166, 77.6389], S4: [12.9116, 77.6474], OFFICE: [12.8996, 77.6600] }));",
+     "  cv.set('_sr_driver_number', '9' + digits(9));",
+     "  cv.set('_sr_reg_no', 'KA' + (10 + Math.floor(Math.random() * 89)) + 'AB' + digits(4));",
+     "  cv.set('_sr_tier', env.get('shuttle_vehicle') || 'SUV');",
+     "  cv.set('_sr_run_id', env.get('shuttle_run_id') || digits(6));",
+     "  // tomorrow in India: every boarding time is still to come, and today's shuttles are left alone",
+     "  cv.set('_sr_date', env.get('shuttle_service_date') || new Date(Date.now() + (24 + 5.5) * 3600 * 1000).toISOString().slice(0, 10));",
+     "  cv.set('_sr_i', 0); cv.set('_sr_tries', 0); cv.set('_sr_ready', 'yes');",
+     "  console.log('shared run test ' + cv.get('_sr_run_id') + ' for ' + cv.get('_sr_date'));",
+     "})();"
+    ]
+   }
+  }
+ ],
+ "item": [
+  {
+   "name": "Setup: snapshot the RiderConfig rollout (local only)",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/getLogicRollout?domain=%7B%22tag%22%3A%22RIDER_CONFIG%22%2C%22contents%22%3A%22RiderConfig%22%7D&activeOnly=true"
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "// a shared environment keeps its own shuttle config: only the local one is given the test's",
+       "if (!((pm.environment.get('envType') || 'Local') === 'Local')) { console.log('[skip] local config only'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = null; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test('RiderConfig rollout read', function () { pm.response.to.have.status(200); pm.expect(Array.isArray(d), 'response is a JSON array').to.eql(true); });",
+       "var isTest = function (x) { return (x.versionDescription || '').indexOf('Integration test corporate shuttle config') === 0; };",
+       "var domain = {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderConfig\"};",
+       "var live = (Array.isArray(d) ? d : []).map(function (r) { return {domain: r.domain, timeBounds: r.timeBounds, rollout: (r.rollout || []).filter(function (x) { return !isTest(x); }).map(function (x) { return {rolloutPercentage: x.rolloutPercentage, version: x.version, versionDescription: x.versionDescription || 'restored'}; })}; });",
+       "var restore = live.length > 0 ? live : [{domain: domain, timeBounds: 'Unbounded', rollout: []}];",
+       "if (pm.response.code === 200 && Array.isArray(d)) { pm.environment.set('_shuttle_rider_rollout_snapshot', JSON.stringify(restore)); }"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Setup: create the corporate shuttle config (local only)",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/verify",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"domain\": {\"tag\": \"RIDER_CONFIG\", \"contents\": \"RiderConfig\"}, \"shouldUpdateRule\": true, \"description\": \"Integration test corporate shuttle config\", \"inputData\": [], \"rules\": [{\"replaceMerge\": [{\"config\": null}, {\"config\": {\"replaceMerge\": [{\"var\": \"config\"}, {\"corporateShuttleConfig\": {\"finaliseBeforeSec\": 3600, \"requireSubscription\": false, \"allowNewStops\": true, \"vehicles\": [{\"serviceTier\": \"AUTO_RICKSHAW\", \"seats\": 3, \"minRiders\": 1}, {\"serviceTier\": \"SUV\", \"seats\": 6, \"minRiders\": 4}], \"planner\": {\"maxWalkMeters\": null, \"maxRideMinutes\": null, \"stopWaitSec\": null, \"defaultPlan\": null, \"minRidersToRun\": null, \"maxPickupShiftMinutes\": null, \"bufferWarnMinutes\": null, \"bufferMaxMinutes\": null, \"slotGapMinutes\": null, \"mergeStopsMeters\": null, \"endStopDetourSec\": null, \"testMode\": true}}}]}}, {\"identifier\": null}, {\"identifier\": {\"var\": \"identifier\"}}]}]}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "// a shared environment keeps its own shuttle config: only the local one is given the test's",
+       "if (!((pm.environment.get('envType') || 'Local') === 'Local')) { console.log('[skip] local config only'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test('RiderConfig logic created', function () { pm.response.to.have.status(200); pm.expect(d.version).to.be.a('number'); });",
+       "pm.environment.set('_shuttle_logic_version', d.version);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Setup: roll the corporate shuttle config out (local only)",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
+    "body": {
+     "mode": "raw",
+     "raw": "[{\"domain\":{\"tag\":\"RIDER_CONFIG\",\"contents\":\"RiderConfig\"},\"timeBounds\":\"Unbounded\",\"rollout\":[{\"rolloutPercentage\":100,\"version\":{{_shuttle_logic_version}},\"versionDescription\":\"Integration test corporate shuttle config\"}]}]"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "// a shared environment keeps its own shuttle config: only the local one is given the test's",
+       "if (!((pm.environment.get('envType') || 'Local') === 'Local')) { console.log('[skip] local config only'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('rolled out', function () { pm.response.to.have.status(200); });",
+       "setTimeout(function () {}, 3000);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Driver: log in",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseURL_namma_P}}/auth",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"mobileNumber\": \"{{_sr_driver_number}}\", \"mobileCountryCode\": \"+91\", \"merchantId\": \"{{driver_merchant_id}}\", \"merchantOperatingCity\": \"{{city}}\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables;",
+       "if (pm.environment.get('shuttle_driver_token')) { cv.set('_sr_driver_token', pm.environment.get('shuttle_driver_token')); }",
+       "if (pm.environment.get('shuttle_driver_number')) { cv.set('_sr_driver_number', pm.environment.get('shuttle_driver_number')); }",
+       "if (!(!pm.environment.get('shuttle_driver_token'))) { console.log('[skip] the driver token is given'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables;var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"driver auth\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+       "cv.set('_sr_auth', d.authId);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Driver: OTP",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseURL_namma_P}}/auth/{{_sr_auth}}/verify",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"otp\": \"{{login_otp}}\", \"deviceToken\": \"shuttle-run-driver\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "if (!(!pm.environment.get('shuttle_driver_token'))) { console.log('[skip] the driver token is given'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables;var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"driver logged in\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+       "cv.set('_sr_driver_token', d.token);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Driver: who they are",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_driver_token}}"
+     }
+    ],
+    "url": "{{baseURL_namma_P}}/driver/profile"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables;var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"driver profile\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+       "// who it is goes in the check's name: every report shows that. A named account by its last digits only",
+       "var say = function (n, made) { return !n ? 'logged in by token' : made ? n : '...' + n.slice(-4); };",
+       "pm.test('driver account: ' + say(cv.get('_sr_driver_number'), !pm.environment.get('shuttle_driver_token') && !pm.environment.get('shuttle_driver_number')), function () { pm.expect(d.id).to.be.a('string'); });",
+       "cv.set('_sr_driver_id', d.id);",
+       "if (d.mobileNumber && !pm.environment.get('shuttle_driver_number') && d.mobileNumber.indexOf('*') < 0) { cv.set('_sr_driver_number', d.mobileNumber.replace(/^\\+91/, '')); }"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Ops: give the new driver a vehicle",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{shuttle_bpp_city}}/driver/{{_sr_driver_id}}/addVehicle",
+    "body": {
+     "mode": "raw",
+     "raw": "{{_sr_vehicle}}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "if (!(!pm.environment.get('shuttle_driver_token') && !pm.environment.get('shuttle_driver_number'))) { console.log('[skip] an existing driver is used as they are'); pm.execution.skipRequest(); }",
+       "var cv = pm.collectionVariables; var auto = cv.get('_sr_tier') === 'AUTO_RICKSHAW';",
+       "cv.set('_sr_plan_id', pm.environment.get(auto ? 'auto_plan_id' : 'car_plan_id'));",
+       "cv.set('_sr_vehicle', JSON.stringify(auto ? { registrationNo: cv.get('_sr_reg_no'), vehicleClass: '3w', colour: 'Green', model: 'AUTO RICKSHAW', make: 'Bajaj', vehicleCategory: 'AUTO_CATEGORY' } : { registrationNo: cv.get('_sr_reg_no'), vehicleClass: 'lmv', colour: 'White', model: 'TOYOTA INNOVA', make: 'Toyota', vehicleCategory: 'CAR', variant: 'SUV', category: 'CAR' }));"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"vehicle added\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Ops: enable the new driver",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{shuttle_bpp_city}}/driver/{{_sr_driver_id}}/enable"
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "if (!(!pm.environment.get('shuttle_driver_token') && !pm.environment.get('shuttle_driver_number'))) { console.log('[skip] an existing driver is used as they are'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"driver enabled\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Driver: subscribe to the plan",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_driver_token}}"
+     }
+    ],
+    "url": "{{baseURL_namma_P}}/plan/{{_sr_plan_id}}/subscribe?serviceName=%22YATRI_SUBSCRIPTION%22"
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "if (!(!pm.environment.get('shuttle_driver_token') && !pm.environment.get('shuttle_driver_number'))) { console.log('[skip] an existing driver is used as they are'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('plan subscribed (another environment may have other plans)', function () { if ((pm.environment.get('envType') || 'Local') === 'Local') { pm.expect(pm.response.code).to.be.oneOf([200, 500]); } });"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Driver: location",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_driver_token}}"
+     },
+     {
+      "key": "vt",
+      "value": "{{_sr_tier}}"
+     },
+     {
+      "key": "dm",
+      "value": "ONLINE"
+     },
+     {
+      "key": "mId",
+      "value": "{{driver_merchant_id}}"
+     }
+    ],
+    "url": "{{baseUrl_lts}}/driver/location",
+    "body": {
+     "mode": "raw",
+     "raw": "[{\"pt\": {\"lat\": 12.9352, \"lon\": 77.6245}, \"ts\": \"{{_sr_now}}\"}]"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables;",
+       "cv.set('_sr_now', new Date().toISOString().replace(/\\.\\d{3}/, ''));",
+       "if (!(!pm.environment.get('shuttle_driver_token') && !pm.environment.get('shuttle_driver_number'))) { console.log('[skip] an existing driver is used as they are'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"location taken\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Driver: online",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_driver_token}}"
+     }
+    ],
+    "url": "{{baseURL_namma_P}}/driver/setActivity?active=true&mode=%22ONLINE%22"
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "if (!(!pm.environment.get('shuttle_driver_token') && !pm.environment.get('shuttle_driver_number'))) { console.log('[skip] an existing driver is used as they are'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"driver online\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Rider: log in (each rider in turn)",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl_app}}/auth",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"mobileNumber\": \"{{_sr_number}}\", \"mobileCountryCode\": \"+91\", \"merchantId\": \"{{bap_short_id}}\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var r = riders[Number(cv.get('_sr_i') || 0)];",
+       "cv.set('_sr_token', r.token || ''); cv.set('_sr_number', r.number || '');",
+       "if (!(!r.token)) { console.log('[skip] the rider token is given'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables;var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"rider auth\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+       "cv.set('_sr_auth', d.authId);"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Rider: OTP",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ],
+    "url": "{{baseUrl_app}}/auth/{{_sr_auth}}/verify",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"otp\": \"{{login_otp}}\", \"deviceToken\": \"shuttle-run-rider\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var r = riders[Number(cv.get('_sr_i') || 0)];",
+       "cv.set('_sr_token', r.token || ''); cv.set('_sr_number', r.number || '');",
+       "if (!(!r.token)) { console.log('[skip] the rider token is given'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"rider logged in\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+       "riders[Number(cv.get('_sr_i') || 0)].token = d.token; cv.set('_sr_riders', JSON.stringify(riders));"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Rider: name the new account",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/profile",
+    "body": {
+     "mode": "raw",
+     "raw": "{\"firstName\": \"{{_sr_key}}\", \"lastName\": \"Shuttle Run Test\"}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var r = riders[Number(cv.get('_sr_i') || 0)];",
+       "cv.set('_sr_token', r.token || ''); cv.set('_sr_number', r.number || '');",
+       "cv.set('_sr_key', r.key);",
+       "if (!(r.made)) { console.log('[skip] an existing account keeps its name'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"named\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Rider: who they are, then the next rider",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/profile"
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var r = riders[Number(cv.get('_sr_i') || 0)];",
+       "cv.set('_sr_token', r.token || ''); cv.set('_sr_number', r.number || '');"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"rider profile\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+       "var i = Number(cv.get('_sr_i') || 0);",
+       "var n = riders[i].number;",
+       "pm.test('rider account ' + riders[i].key + ': ' + (!n ? 'logged in by token' : riders[i].made ? n : '...' + n.slice(-4)), function () { pm.expect(d.id).to.be.a('string'); });",
+       "riders[i].id = d.id; cv.set('_sr_riders', JSON.stringify(riders));",
+       "cv.set('_sr_i', i + 1 < riders.length ? i + 1 : 0);",
+       "if (i + 1 < riders.length) { pm.execution.setNextRequest('Rider: log in (each rider in turn)'); }"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Run 1, ops: a morning run of 4 stops and 6 riders, with its driver",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{shuttle_bap_city}}/corporateShuttle/manual/runs",
+    "body": {
+     "mode": "raw",
+     "raw": "{{_sr_body}}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var points = JSON.parse(cv.get('_sr_points'));",
+       "var run = { code: 'ITEST-' + cv.get('_sr_run_id') + '-1', session: 'MORNING' };",
+       "run.tripId = 'MANUAL-' + run.code + (run.session === 'MORNING' ? '-AM' : '-PM');",
+       "// the run's key on both platforms (Domain.Types.SharedRoute.sharedRunKey: a version 5 UUID in the nil namespace), its transaction on the driver platform",
+       "var crypto = require('crypto-js');",
+       "var h = crypto.SHA1(crypto.enc.Hex.parse('00000000000000000000000000000000').concat(crypto.enc.Utf8.parse('sharedRun:' + run.code + ':' + run.tripId + ':' + cv.get('_sr_date')))).toString().slice(0, 32);",
+       "h = h.slice(0, 12) + '5' + h.slice(13, 16) + ((parseInt(h[16], 16) & 3) | 8).toString(16) + h.slice(17);",
+       "run.key = [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');",
+       "cv.set('_sr_run', JSON.stringify(run)); cv.set('_sr_code', run.code); cv.set('_sr_trip', run.tripId); cv.set('_sr_key5', run.key); cv.set('_sr_session', run.session); cv.set('_sr_ride_id', ''); cv.set('_sr_i', 0); cv.set('_sr_tries', 0);",
+       "riders.forEach(function (r) { r.booking = null; }); cv.set('_sr_riders', JSON.stringify(riders));",
+       "var who = function (k) { var r = riders.filter(function (x) { return x.key === k; })[0]; return { name: k + ' Shuttle', personId: r.id, mobileNumber: '' }; };",
+       "var stops = [[\"S1\", \"08:00\", [\"R1\", \"R2\"]], [\"S2\", \"08:10\", [\"R3\"]], [\"S3\", \"08:20\", [\"R4\", \"R5\"]], [\"S4\", \"08:30\", [\"R6\"]]];",
+       "cv.set('_sr_body', JSON.stringify({ serviceDate: cv.get('_sr_date'), session: run.session, officeName: 'Test office', officeLat: points.OFFICE[0], officeLon: points.OFFICE[1], routes: [{ routeCode: run.code, driverName: 'Test driver', driverMobileNumber: cv.get('_sr_driver_number'), officeTime: '09:00', vehicle: pm.environment.get('shuttle_vehicle') || 'SUV', stops: stops.map(function (s) { return { name: 'Stop ' + s[0], lat: points[s[0]][0], lon: points[s[0]][1], time: s[1], riders: s[2].map(who) }; }) }] }));"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"the run is made\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+       "pm.test('one run made and handed to its driver', function () { pm.expect(d.failures).to.eql([]); pm.expect(d.created).to.eql(1); pm.expect(d.trips[0].tripId).to.eql(pm.collectionVariables.get('_sr_trip')); pm.expect(d.trips[0].riders).to.eql(6); });"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Run 1, riders: each has a seat",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/rideBooking/list?limit=20"
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var keys = [\"R1\", \"R2\", \"R3\", \"R4\", \"R5\", \"R6\"];",
+       "var r = riders.filter(function (x) { return x.key === keys[Number(cv.get('_sr_i') || 0)]; })[0];",
+       "cv.set('_sr_token', r.token); cv.set('_sr_booking', r.booking || '');"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var keys = [\"R1\", \"R2\", \"R3\", \"R4\", \"R5\", \"R6\"];",
+       "var r = riders.filter(function (x) { return x.key === keys[Number(cv.get('_sr_i') || 0)]; })[0];",
+       "cv.set('_sr_token', r.token); cv.set('_sr_booking', r.booking || '');",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "var seat = (d.list || []).filter(function (b) { return b.sharedRun && b.sharedRun.routeId === cv.get('_sr_code') && b.status !== 'CANCELLED'; })[0];",
+       "if (seat) { r.booking = seat.id; cv.set('_sr_riders', JSON.stringify(riders)); }",
+       "var tries = Number(cv.get('_sr_tries') || 0) + 1;",
+       "var why = (function () { return seat ? '' : r.key + ' has no seat on the run (HTTP ' + pm.response.code + ')'; })();",
+       "if (why && tries < 15) { cv.set('_sr_tries', tries); console.log('waiting (' + tries + '): ' + why); setTimeout(function () {}, 3000); pm.execution.setNextRequest(\"Run 1, riders: each has a seat\"); } else {",
+       "  cv.set('_sr_tries', 0);",
+       "  pm.test(r.key + ' has a seat of their own on the run', function () { pm.expect(why, 'what is wrong').to.eql(''); });",
+       "  var i = Number(cv.get('_sr_i') || 0) + 1; cv.set('_sr_i', i < keys.length ? i : 0);",
+       "  if (i < keys.length) { pm.execution.setNextRequest(\"Run 1, riders: each has a seat\"); }",
+       "}"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Run 1, riders: all have the driver and see each other",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_token}}"
+     }
+    ],
+    "url": "{{baseUrl_app}}/rideBooking/{{_sr_booking}}"
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var keys = [\"R1\", \"R2\", \"R3\", \"R4\", \"R5\", \"R6\"];",
+       "var r = riders.filter(function (x) { return x.key === keys[Number(cv.get('_sr_i') || 0)]; })[0];",
+       "cv.set('_sr_token', r.token); cv.set('_sr_booking', r.booking || '');"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var keys = [\"R1\", \"R2\", \"R3\", \"R4\", \"R5\", \"R6\"];",
+       "var r = riders.filter(function (x) { return x.key === keys[Number(cv.get('_sr_i') || 0)]; })[0];",
+       "cv.set('_sr_token', r.token); cv.set('_sr_booking', r.booking || '');",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "var points = JSON.parse(cv.get('_sr_points'));",
+       "var nameOf = function (l) { var k = Object.keys(points).filter(function (n) { return l && Math.abs(points[n][0] - l.lat) < 0.0002 && Math.abs(points[n][1] - l.lon) < 0.0002; })[0]; return k || (l ? l.lat + ',' + l.lon : 'none'); };",
+       "var expect = {\"R1\": \"TRIP_ASSIGNED\", \"R2\": \"TRIP_ASSIGNED\", \"R3\": \"TRIP_ASSIGNED\", \"R4\": \"TRIP_ASSIGNED\", \"R5\": \"TRIP_ASSIGNED\", \"R6\": \"TRIP_ASSIGNED\"}; var ride = {\"R1\": [\"UPCOMING\", \"NEW\"], \"R2\": [\"UPCOMING\", \"NEW\"], \"R3\": [\"UPCOMING\", \"NEW\"], \"R4\": [\"UPCOMING\", \"NEW\"], \"R5\": [\"UPCOMING\", \"NEW\"], \"R6\": [\"UPCOMING\", \"NEW\"]}; var on = [\"R1\", \"R2\", \"R3\", \"R4\", \"R5\", \"R6\"]; var gone = [];",
+       "var mine = (d.rideList || []).filter(function (x) { return x.status !== 'CANCELLED'; })[0];",
+       "var tries = Number(cv.get('_sr_tries') || 0) + 1;",
+       "var why = (function () { if (pm.response.code !== 200) { return 'HTTP ' + pm.response.code; }",
+       "  if (d.status !== expect[r.key]) { return r.key + ' is ' + d.status + ', not ' + expect[r.key]; }",
+       "  if (ride[r.key] && (!mine || ride[r.key].indexOf(mine.status) < 0)) { return r.key + \"'s ride is \" + (mine && mine.status) + ', not ' + ride[r.key]; }",
+       "  if (on && on.indexOf(r.key) >= 0) { var with_ = (d.sharedRun.passengers || []).map(function (p) { return p.ticketBookingId; }).sort(); var want = riders.filter(function (x) { return x.key !== r.key && on.indexOf(x.key) >= 0; }).map(function (x) { return x.booking; }).sort(); if (JSON.stringify(with_) !== JSON.stringify(want)) { return r.key + ' sees ' + with_.length + ' other riders, not ' + want.length + ' (or not the same ones)'; } }",
+       "  var c = (d.bookingDetails && d.bookingDetails.contents) || {}; var seen = [d.fromLocation].concat(c.stops || [], [c.toLocation]).filter(Boolean).map(nameOf);",
+       "  var left = d.status === 'CANCELLED' ? [] : gone.filter(function (s) { return seen.indexOf(s) >= 0; }); if (left.length) { return r.key + ' still sees stop ' + left; }",
+       "  return ''; })();",
+       "if (why && tries < 15) { cv.set('_sr_tries', tries); console.log('waiting (' + tries + '): ' + why); setTimeout(function () {}, 3000); pm.execution.setNextRequest(\"Run 1, riders: all have the driver and see each other\"); } else {",
+       "  cv.set('_sr_tries', 0);",
+       "  pm.test(r.key + ': ' + expect[r.key] + (on && on.indexOf(r.key) >= 0 ? ', riding with ' + on.filter(function (k) { return k !== r.key; }) : ''), function () { pm.expect(why, 'what is wrong').to.eql(''); });",
+       "  if (mine) { cv.set('_sr_ride_id', mine.bppRideId); cv.set('_sr_otp', mine.rideOtp || ''); }",
+       "  var i = Number(cv.get('_sr_i') || 0) + 1; cv.set('_sr_i', i < keys.length ? i : 0);",
+       "  if (i < keys.length) { pm.execution.setNextRequest(\"Run 1, riders: all have the driver and see each other\"); }",
+       "}"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Run 1, driver platform: 6 passengers, none counted twice",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{shuttle_bpp_city}}/scheduledBooking/{{_sr_key5}}/info"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables;var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "var points = JSON.parse(cv.get('_sr_points'));",
+       "var nameOf = function (l) { var k = Object.keys(points).filter(function (n) { return l && Math.abs(points[n][0] - l.lat) < 0.0002 && Math.abs(points[n][1] - l.lon) < 0.0002; })[0]; return k || (l ? l.lat + ',' + l.lon : 'none'); };",
+       "var tries = Number(cv.get('_sr_tries') || 0) + 1;",
+       "var why = (function () { if (pm.response.code !== 200) { return 'HTTP ' + pm.response.code + ' ' + pm.response.text().slice(0, 200); }",
+       "  if (d.bookingStatus !== 'TRIP_ASSIGNED') { return 'the run is ' + d.bookingStatus + ', not TRIP_ASSIGNED'; }",
+       "  if (d.numberOfPassengers !== 6) { return 'the run counts ' + d.numberOfPassengers + ' passengers, not 6'; }",
+       "  var at = [d.fromLocation].concat(d.stops, [d.toLocation]).filter(Boolean).map(nameOf); if (at.join() !== 'S1,S2,S3,S4,OFFICE') { return 'the run stops at ' + at.join() + ', not S1,S2,S3,S4,OFFICE'; }",
+       "  if (d.driverId !== cv.get('_sr_driver_id')) { return 'the run is not with the test driver'; }",
+       "  return ''; })();",
+       "if (why && tries < 15) { cv.set('_sr_tries', tries); console.log('waiting (' + tries + '): ' + why); setTimeout(function () {}, 3000); pm.execution.setNextRequest(\"Run 1, driver platform: 6 passengers, none counted twice\"); } else {",
+       "  cv.set('_sr_tries', 0);",
+       "  pm.test(\"driver platform: TRIP_ASSIGNED, 6 passengers, stops S1 S2 S3 S4 OFFICE, with its driver\", function () { pm.expect(why, 'what is wrong').to.eql(''); });",
+       "}"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Run 1, driver: 6 passengers, every stop",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{_sr_driver_token}}"
+     }
+    ],
+    "url": "{{baseURL_namma_P}}/driver/ride/{{_sr_ride_id}}"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "var points = JSON.parse(cv.get('_sr_points'));",
+       "var nameOf = function (l) { var k = Object.keys(points).filter(function (n) { return l && Math.abs(points[n][0] - l.lat) < 0.0002 && Math.abs(points[n][1] - l.lon) < 0.0002; })[0]; return k || (l ? l.lat + ',' + l.lon : 'none'); };",
+       "var tries = Number(cv.get('_sr_tries') || 0) + 1;",
+       "var why = (function () { if (pm.response.code !== 200) { return 'HTTP ' + pm.response.code; }",
+       "  if ([\"UPCOMING\", \"NEW\"].indexOf(d.status) < 0) { return \"the driver's ride is \" + d.status + ', not UPCOMING/NEW'; }",
+       "  var got = (d.sharedRunPassengers || []).map(function (p) { return p.ticketBookingId; }).sort(); var want = riders.filter(function (x) { return [\"R1\", \"R2\", \"R3\", \"R4\", \"R5\", \"R6\"].indexOf(x.key) >= 0; }).map(function (x) { return x.booking; }).sort(); if (JSON.stringify(got) !== JSON.stringify(want)) { return 'the driver sees ' + got.length + ' passengers, not ' + want.length + ' (or not the same ones)'; }",
+       "  var at = [d.fromLocation].concat((d.stops || []).map(function (s) { return s.location; }), [d.toLocation]).filter(Boolean).map(nameOf); if (at.join() !== 'S1,S2,S3,S4,OFFICE') { return 'the driver is sent to ' + at.join() + ', not S1,S2,S3,S4,OFFICE'; }",
+       "  return ''; })();",
+       "if (why && tries < 15) { cv.set('_sr_tries', tries); console.log('waiting (' + tries + '): ' + why); setTimeout(function () {}, 3000); pm.execution.setNextRequest(\"Run 1, driver: 6 passengers, every stop\"); } else {",
+       "  cv.set('_sr_tries', 0);",
+       "  pm.test(\"driver's ride: UPCOMING/NEW, passengers R1 R2 R3 R4 R5 R6, stops S1 S2 S3 S4 OFFICE\", function () { pm.expect(why, 'what is wrong').to.eql(''); });",
+       "  if (d.stops) { cv.set('_sr_stop_ids', JSON.stringify(d.stops.reduce(function (m, s) { m[nameOf(s.location)] = s.location.id; return m; }, {}))); }",
+       "}"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "The run is yours: who is on it",
+   "request": {
+    "method": "GET",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BPP_Dashboard_Internal}}/{{dashboard_merchant_id}}/{{shuttle_bpp_city}}/scheduledBooking/{{_sr_key5}}/info"
+   },
+   "event": [
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "var cv = pm.collectionVariables; var riders = JSON.parse(cv.get('_sr_riders'));",
+       "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+       "pm.test(\"the run is live, with its driver\", function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+       "pm.test('left live for testing by hand', function () { pm.expect(d.bookingStatus).to.eql('TRIP_ASSIGNED'); });",
+       "// accounts named in the environment are printed by their last digits only; tokens never",
+       "var say = function (n, made) { return !n ? '(logged in by token)' : made ? n : '...' + n.slice(-4); };",
+       "var stopOf = { R1: 'Stop S1 08:00', R2: 'Stop S1 08:00', R3: 'Stop S2 08:10', R4: 'Stop S3 08:20', R5: 'Stop S3 08:20', R6: 'Stop S4 08:30' };",
+       "var newDriver = !pm.environment.get('shuttle_driver_token') && !pm.environment.get('shuttle_driver_number');",
+       "console.log(['', 'RUN READY: ' + cv.get('_sr_code') + ', ' + cv.get('_sr_date') + ' ' + cv.get('_sr_session'), 'driver  ' + say(cv.get('_sr_driver_number'), newDriver)].concat(riders.map(function (r) { return r.key + '      ' + say(r.number, r.made) + '  ' + stopOf[r.key]; }), ['Log in to the apps with these numbers; accounts made here take the OTP ' + pm.environment.get('login_otp') + '.', 'The run stays live: cancel, start or end it from the apps or the control centre, and cancel the run when done.', '']).join('\\n'));"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Restore the RiderConfig rollout (local only)",
+   "request": {
+    "method": "POST",
+    "header": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     },
+     {
+      "key": "token",
+      "value": "{{dashboard_token}}"
+     }
+    ],
+    "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/nammaTag/appDynamicLogic/upsertLogicRollout",
+    "body": {
+     "mode": "raw",
+     "raw": "{{_shuttle_rider_rollout_snapshot}}"
+    }
+   },
+   "event": [
+    {
+     "listen": "prerequest",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "if (!((pm.environment.get('envType') || 'Local') === 'Local')) { console.log('[skip] local config only'); pm.execution.skipRequest(); }"
+      ]
+     }
+    },
+    {
+     "listen": "test",
+     "script": {
+      "type": "text/javascript",
+      "exec": [
+       "pm.test('RiderConfig rollout restored', function () { pm.response.to.have.status(200); });"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
