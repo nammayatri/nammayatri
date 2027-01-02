@@ -72,9 +72,11 @@ scheduledActiveBookingCacheGrace :: T.NominalDiffTime
 scheduledActiveBookingCacheGrace = 86400
 
 activeBookingCacheTtl :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => [Id Booking] -> m Int
-activeBookingCacheTtl bookingIds = do
+activeBookingCacheTtl bookingIds = activeBookingsTtl . catMaybes =<< mapM findById bookingIds
+
+activeBookingsTtl :: MonadFlow m => [Booking] -> m Int
+activeBookingsTtl bookings = do
   now <- getCurrentTime
-  bookings <- catMaybes <$> mapM findById bookingIds
   let scheduledExpiries = map (T.addUTCTime scheduledActiveBookingCacheGrace . (.startTime)) $ filter (.isScheduled) bookings
   pure $
     if null scheduledExpiries
@@ -82,20 +84,20 @@ activeBookingCacheTtl bookingIds = do
       else max defaultActiveBookingCacheTtl (ceiling (T.diffUTCTime (maximum scheduledExpiries) now))
 
 addActiveBookingAvailableInCache :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> m ()
-addActiveBookingAvailableInCache = addActiveBookingAvailableInCacheTimed noStepTimer
+addActiveBookingAvailableInCache personId rbId = addToActiveBookingCache noStepTimer personId rbId $ activeBookingCacheTtl . (rbId :)
 
-addActiveBookingAvailableInCacheTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Id Person -> Id Booking -> m ()
-addActiveBookingAvailableInCacheTimed timer personId rbId = do
-  let cacheKey = mkActiveRidePersonIdCacheKey (getId personId)
-  timer "read" (getActiveRideAvailableFromCacheKey personId) >>= \case
-    Just existingBookingIds ->
-      when (not (rbId `elem` existingBookingIds)) $ do
-        let updatedIds = rbId : existingBookingIds
-        ttl <- timer "readBookingsForTtl" $ activeBookingCacheTtl updatedIds
-        timer "write" $ Hedis.setExp cacheKey (getId <$> updatedIds) ttl
-    Nothing -> do
-      ttl <- timer "readBookingsForTtl" $ activeBookingCacheTtl [rbId]
-      timer "write" $ Hedis.setExp cacheKey [getId rbId] ttl
+-- | 'addActiveBookingAvailableInCache' for a booking the caller has just saved, so it is not read back.
+addNewActiveBookingInCacheTimed :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => StepTimer m -> Booking -> m ()
+addNewActiveBookingInCacheTimed timer booking =
+  addToActiveBookingCache timer booking.riderId booking.id $ \otherIds -> activeBookingsTtl . (booking :) . catMaybes =<< mapM findById otherIds
+
+-- | Takes how to get the list's TTL from the ids already in it.
+addToActiveBookingCache :: (MonadFlow m, CacheFlow m r) => StepTimer m -> Id Person -> Id Booking -> ([Id Booking] -> m Int) -> m ()
+addToActiveBookingCache timer personId rbId getTtl = do
+  existingBookingIds <- fromMaybe [] <$> timer "read" (getActiveRideAvailableFromCacheKey personId)
+  unless (rbId `elem` existingBookingIds) $ do
+    ttl <- timer "readBookingsForTtl" $ getTtl existingBookingIds
+    timer "write" $ Hedis.setExp (mkActiveRidePersonIdCacheKey (getId personId)) (getId <$> rbId : existingBookingIds) ttl
 
 removeActiveBookingAvailableInCache :: (MonadFlow m, CacheFlow m r, EsqDBFlow m r) => Id Person -> Id Booking -> m ()
 removeActiveBookingAvailableInCache personId rbId = do
