@@ -162,6 +162,7 @@ import qualified Storage.Queries.RecurringTrip as QRT
 import qualified Storage.Queries.Ride as QRide
 import qualified Storage.Queries.SearchRequest as QSR
 import Tools.Error
+import qualified Tools.Notifications as Notify
 
 -- Reads -----------------------------------------------------------------------------------------------------------------
 
@@ -978,8 +979,9 @@ sendRuns cityId date session driverOf rows = do
       -- with their init (SharedLogic.SharedRoute.Run.addMissingStops), so it is the run's here too
       whenJust (listToMaybe joining) $ \booking -> do
         codes <- mapMaybe Seats.stopCodeOf <$> Seats.runStops booking
-        -- other riders on it get no push for someone else's stop: their app reads the new stops by bookingStopsVersion
-        unless (all ((`elem` codes) . (.code)) spec.stops) $ saveRunStops moc ("run:" <> key) spec
+        unless (all ((`elem` codes) . (.code)) spec.stops) $ do
+          saveRunStops moc ("run:" <> key) spec
+          tellRunChanged [b | b <- seats, isJust b.bppBookingId]
       pure (all (isNothing . (.bppBookingId)) seats)
 
 -- | A session trip as a run: its riders' stops in driving order, an office stop per company on it (last in the
@@ -1109,8 +1111,9 @@ tellRunSeatLeft source moc booking mbRide runId joining = do
   emptyStops <- if lastSeat then pure [] else Seats.stopsOnlyOf booking joining
   cancelRes <- DCancel.cancel booking mbRide (leaveRequest lastSeat) source
   void . withShortRetry $ CallBPP.cancelV2 merchant.id cancelRes.bppUrl =<< ACLCancel.buildSeatLeftReqV2 cancelRes emptyStops
-  -- the driver platform took them off its run: they go here too (the riders left on it get no push)
+  -- the driver platform took them off its run: they go here too, so both list the same stops
   Seats.removeStops booking emptyStops
+  unless (null emptyStops) $ tellRunChanged others
   if lastSeat
     then logInfo $ "corporate shuttle: seat " <> booking.id.getId <> " was the last on run " <> runId.getId <> ": the run is cancelled on the driver platform"
     else -- the cancel took the run's cancellation lock (the seats share the run's transaction) and no on_cancel follows to
@@ -1127,6 +1130,16 @@ tellRunSeatLeft source moc booking mbRide runId joining = do
           blockOnCancellationRate = Nothing,
           abortPaytmEdc = Nothing
         }
+
+-- | The run's stops changed under the seats still on it (one taken off with its only rider, one added for a rider
+-- joining there): each rider is told their trip was updated, as of any change to a ride's stops, so their app reads the
+-- booking again; its stops version (Domain.Types.Booking.API.bookingStopsVersion) tells the app's status poll the same.
+-- One rider's push failing does not stop the others'.
+tellRunChanged :: [DRB.Booking] -> Flow ()
+tellRunChanged seats = forM_ seats $ \seat ->
+  withTryCatch "corporateShuttle:runChanged" (QRide.findActiveByRBId seat.id >>= \mbRide -> Notify.notifyOnTripUpdate seat mbRide Nothing) >>= \case
+    Left err -> logError $ "corporate shuttle: seat " <> seat.id.getId <> " was not told its run changed: " <> show err
+    Right () -> pure ()
 
 -- | The seats of these riders the driver platform holds, each with its ride.
 seatsOnRuns :: Id DMOC.MerchantOperatingCity -> Day -> DShuttleTrip.ShuttleSession -> [Id DP.Person] -> Flow [(DRB.Booking, Maybe DRide.Ride)]
