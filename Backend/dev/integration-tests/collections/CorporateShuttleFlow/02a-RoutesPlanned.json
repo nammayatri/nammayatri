@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "Corporate shuttle: routes planned and published for GIMS",
-    "description": "With the city's config rolled out, two verified employees of the company ask for a trip at the same home, ops approve them, and the planner publishes the company's routes as the GTFS feed corp_bangalore with both at one stop (so they share one run in 02b). The runner seeds that feed into the local GIMS before 02b.",
+    "name": "Corporate shuttle: base routes planned and saved",
+    "description": "With the city's config rolled out, two verified employees of the company ask for a trip at the same home, ops approve them, plan the base routes for them and save them, as the control centre does. Both riders board at one stop, so they share one run in 02b.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -107,6 +107,49 @@
       ]
     },
     {
+      "name": "Ops: a weekday whose morning nobody has ridden yet",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/history?from={{_shuttle_days_from}}&to={{_shuttle_days_to}}"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// the city's clock (IST), from tomorrow: a morning session that departs in the future, so 02b can finalise it",
+              "var ist = Date.now() + 5.5 * 3600 * 1000; var day = function (n) { return new Date(ist + n * 86400000).toISOString().slice(0, 10); };",
+              "pm.environment.set('_shuttle_today', day(0)); pm.environment.set('_shuttle_days_from', day(1)); pm.environment.set('_shuttle_days_to', day(45));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// 02c rides 02b's run to its end, and a reset cannot take a completed ride back: that morning stays finalised, so each run of the suites takes the next free weekday",
+              "var d = {}; try { d = pm.response.json(); } catch (e) {}",
+              "var ridden = (d.sessions || []).filter(function (s) { return s.session === 'MORNING' && s.confirmed > 0; }).map(function (s) { return s.serviceDate; });",
+              "var free = []; var last = pm.environment.get('_shuttle_days_to');",
+              "for (var t = new Date(pm.environment.get('_shuttle_days_from') + 'T00:00:00Z'); t.toISOString().slice(0, 10) <= last; t = new Date(t.getTime() + 86400000)) {",
+              "  var date = t.toISOString().slice(0, 10); if (t.getUTCDay() !== 0 && t.getUTCDay() !== 6 && ridden.indexOf(date) < 0) { free.push(date); }",
+              "}",
+              "pm.test('a free weekday in the next 45 days', function () { pm.response.to.have.status(200); pm.expect(d.sessions).to.be.an('array'); pm.expect(free, 'every weekday has a ridden morning').to.not.be.empty; });",
+              "pm.environment.set('_shuttle_service_date', free[0] || ''); console.log('service date: ' + free[0] + (ridden.length ? ', already ridden: ' + ridden.sort().join(', ') : ''));"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "Rider: request a recurring trip at their own location",
       "request": {
         "method": "POST",
@@ -127,16 +170,6 @@
         }
       },
       "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "// the next weekday from tomorrow, on the city's clock (IST): its morning session departs in the future, so 02b can finalise it",
-              "var ist = Date.now() + 5.5 * 3600 * 1000; var d = new Date(ist + 86400000); while (d.getUTCDay() === 0 || d.getUTCDay() === 6) { d = new Date(d.getTime() + 86400000); } pm.environment.set('_shuttle_service_date', d.toISOString().slice(0, 10)); pm.environment.set('_shuttle_today', new Date(ist).toISOString().slice(0, 10));"
-            ]
-          }
-        },
         {
           "listen": "test",
           "script": {
@@ -316,7 +349,7 @@
       ]
     },
     {
-      "name": "Ops: publish the routes (GTFS for GIMS)",
+      "name": "Ops: plan the base routes for both riders",
       "request": {
         "method": "POST",
         "header": [
@@ -329,7 +362,11 @@
             "value": "{{dashboard_token}}"
           }
         ],
-        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/routes/publish"
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/requests/gimsCheck",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"personIds\": [\"{{shuttle_rider_id}}\", \"{{shuttle_rider2_id}}\"], \"vehicles\": [{\"serviceTier\": \"AUTO_RICKSHAW\", \"count\": 2}], \"replan\": true}"
+        }
       },
       "event": [
         {
@@ -337,7 +374,8 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle\nsetTimeout(function () {}, 3000);"
+              "// dashboard reads trail the writes by a few seconds locally (replica): let them settle",
+              "setTimeout(function () {}, 3000);"
             ]
           }
         },
@@ -347,11 +385,12 @@
             "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "var attempts = Number(pm.environment.get('_shuttle_publish_attempts') || 0) + 1; pm.environment.set('_shuttle_publish_attempts', attempts);",
+              "var attempts = Number(pm.environment.get('_shuttle_plan_attempts') || 0) + 1; pm.environment.set('_shuttle_plan_attempts', attempts);",
               "var planning = pm.response.code !== 200 && JSON.stringify(d).indexOf('still being planned') >= 0;",
-              "if (planning && attempts < 24) { console.log('planner still working, attempt ' + attempts); setTimeout(function () {}, 5000); pm.execution.setNextRequest('Ops: publish the routes (GTFS for GIMS)'); } else {",
-              "  pm.test('routes published as a GTFS zip', function () { pm.response.to.have.status(200); pm.expect(d.fileName).to.eql('bangalore.corp_shuttle.gtfs.zip'); pm.expect(d.gtfsZipBase64).to.be.a('string'); pm.expect(d.gtfsZipBase64.length).to.be.above(100); });",
-              "  pm.environment.set('_shuttle_gtfs_zip_b64', d.gtfsZipBase64); pm.environment.set('_shuttle_feed_key', 'corp_bangalore');",
+              "if (planning && attempts < 24) { console.log('planner still working, attempt ' + attempts); setTimeout(function () {}, 5000); pm.execution.setNextRequest(\"Ops: plan the base routes for both riders\"); } else {",
+              "  pm.environment.unset('_shuttle_plan_attempts');",
+              "  pm.test('both riders have a place both ways, on new routes', function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); pm.expect(d.results.length).to.eql(2); d.results.forEach(function (r) { pm.expect(r.served, r.reason + ' ' + r.detail).to.eql(true); }); pm.expect(d.routes.filter(function (r) { return r.stops.length > 0; }).map(function (r) { return r.session; })).to.include.members(['MORNING', 'EVENING']); });",
+              "  pm.environment.set('_shuttle_route_plans', JSON.stringify(d.routes || []));",
               "}"
             ]
           }
@@ -359,7 +398,40 @@
       ]
     },
     {
-      "name": "Ops: the published routes carry the rider",
+      "name": "Ops: save them as the base routes",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "token",
+            "value": "{{dashboard_token}}"
+          }
+        ],
+        "url": "{{baseURL_BAP_Dashboard}}/{{bap_short_id}}/{{dashboard_city}}/corporateShuttle/requests/decisions",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"assignments\": [], \"rejections\": [], \"reconsiders\": [], \"preferences\": [], \"leaves\": [], \"edits\": null, \"routes\": {{_shuttle_route_plans}}, \"allowed\": true}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('the routes are the base: sessions are made from them', function () { pm.expect(pm.response.code, pm.response.text().slice(0, 400)).to.eql(200); });",
+              "pm.environment.unset('_shuttle_route_plans');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops: the base routes carry the riders",
       "request": {
         "method": "GET",
         "header": [
@@ -390,8 +462,8 @@
             "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('a route of the company with the rider on a pickup stop', function () { pm.response.to.have.status(200); pm.expect(d.feedKey).to.eql('corp_bangalore'); pm.expect(d.routes.length).to.be.above(0); var mine = d.routes.filter(function (r) { return r.stops.some(function (s) { return (s.riders || []).indexOf(pm.environment.get('shuttle_rider_id')) >= 0; }); }); pm.expect(mine.length, 'routes carrying the rider').to.be.above(0); pm.expect(mine[0].routeCode).to.match(/^CORP-NY-/); pm.expect(mine[0].stops.length).to.be.above(1); pm.expect(mine[0].vehicle).to.be.a('string'); });",
-              "var mine = d.routes.filter(function (r) { return r.stops.some(function (s) { return (s.riders || []).indexOf(pm.environment.get('shuttle_rider_id')) >= 0; }); })[0];",
+              "pm.test('a morning route of the company with the rider on a pickup stop', function () { pm.response.to.have.status(200); pm.expect(d.routes.length).to.be.above(0); var mine = d.routes.filter(function (r) { return r.routeType !== 'FROM_OFFICE' && r.stops.some(function (s) { return (s.riders || []).indexOf(pm.environment.get('shuttle_rider_id')) >= 0; }); }); pm.expect(mine.length, 'routes carrying the rider').to.be.above(0); pm.expect(mine[0].routeCode).to.match(/^CORP-NY-/); pm.expect(mine[0].stops.length).to.be.above(1); pm.expect(mine[0].vehicle).to.be.a('string'); });",
+              "var mine = d.routes.filter(function (r) { return r.routeType !== 'FROM_OFFICE' && r.stops.some(function (s) { return (s.riders || []).indexOf(pm.environment.get('shuttle_rider_id')) >= 0; }); })[0];",
               "if (mine) { var st = mine.stops.filter(function (s) { return (s.riders || []).indexOf(pm.environment.get('shuttle_rider_id')) >= 0; })[0]; pm.environment.set('_shuttle_route_code', mine.routeCode); pm.environment.set('_shuttle_stop_code', st.stopCode); pm.environment.set('_shuttle_vehicle', mine.vehicle); pm.test('the second rider boards at the same stop of the same route: one run for both', function () { pm.expect(st.riders || []).to.include(pm.environment.get('shuttle_rider2_id')); }); }"
             ]
           }
@@ -399,7 +471,7 @@
       ]
     },
     {
-      "name": "Rider: the planned stop is on the trip",
+      "name": "Rider: their stop is on the trip",
       "request": {
         "method": "GET",
         "header": [
@@ -421,14 +493,14 @@
             "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('the TO_HUB leg has the planner\\'s stop', function () { var l = d.approved.legs.filter(function (x) { return x.direction === 'TO_HUB'; })[0]; pm.expect(l.stop).to.be.an('object'); pm.expect(l.stop.source).to.eql('PLANNED'); pm.expect(l.stop.stopCode).to.eql(pm.environment.get('_shuttle_stop_code')); });"
+              "pm.test('the stop of the base route is the rider\\'s', function () { pm.expect(d.currentStop).to.be.an('object'); pm.expect(d.currentStop.stopCode).to.eql(pm.environment.get('_shuttle_stop_code')); var l = d.approved.legs.filter(function (x) { return x.direction === 'TO_HUB'; })[0]; pm.expect(l.routeCode).to.eql(pm.environment.get('_shuttle_route_code')); });"
             ]
           }
         }
       ]
     },
     {
-      "name": "Rider 2: the planned stop is the same",
+      "name": "Rider 2: their stop is the same",
       "request": {
         "method": "GET",
         "header": [
@@ -450,7 +522,7 @@
             "type": "text/javascript",
             "exec": [
               "var d = {}; try { d = pm.response.json(); } catch (e) {}",
-              "pm.test('the TO_HUB leg has the same planned stop as rider 1', function () { var l = d.approved.legs.filter(function (x) { return x.direction === 'TO_HUB'; })[0]; pm.expect(l.stop).to.be.an('object'); pm.expect(l.stop.source).to.eql('PLANNED'); pm.expect(l.stop.stopCode).to.eql(pm.environment.get('_shuttle_stop_code')); });"
+              "pm.test('the same stop as rider 1', function () { pm.expect(d.currentStop).to.be.an('object'); pm.expect(d.currentStop.stopCode).to.eql(pm.environment.get('_shuttle_stop_code')); var l = d.approved.legs.filter(function (x) { return x.direction === 'TO_HUB'; })[0]; pm.expect(l.routeCode).to.eql(pm.environment.get('_shuttle_route_code')); });"
             ]
           }
         }
