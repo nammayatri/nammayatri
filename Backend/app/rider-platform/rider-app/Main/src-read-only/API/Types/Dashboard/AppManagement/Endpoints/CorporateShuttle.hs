@@ -78,10 +78,17 @@ data ShuttleAnalysisRider = ShuttleAnalysisRider
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttleCompanyStopModeItem = ShuttleCompanyStopModeItem
-  { allowAnyLocation :: Kernel.Prelude.Bool,
+  { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    allowAnyLocation :: Kernel.Prelude.Bool,
     cityDefault :: Kernel.Prelude.Bool,
+    clusterCode :: Kernel.Prelude.Text,
+    companyCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     companyName :: Kernel.Prelude.Text,
-    passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization
+    emailDomains :: [Kernel.Prelude.Text],
+    officeLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    officeLon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    passOrganizationId :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
+    personId :: Kernel.Types.Id.Id Domain.Types.Person.Person
   }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
@@ -273,7 +280,8 @@ data ShuttlePublishedRoutesResp = ShuttlePublishedRoutesResp
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
 data ShuttlePublishedStop = ShuttlePublishedStop
-  { lat :: Kernel.Prelude.Double,
+  { isOffice :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
+    lat :: Kernel.Prelude.Double,
     lon :: Kernel.Prelude.Double,
     minutesFromStart :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     name :: Kernel.Prelude.Text,
@@ -444,7 +452,24 @@ data ShuttleStopGimsCheckReq = ShuttleStopGimsCheckReq {personIds :: [Kernel.Typ
 instance Kernel.Types.HideSecrets.HideSecrets ShuttleStopGimsCheckReq where
   hideSecrets = Kernel.Prelude.identity
 
-data ShuttleStopGimsCheckResp = ShuttleStopGimsCheckResp {results :: [ShuttleStopGimsCheckItem], routes :: [ShuttleRoutePlan]}
+data ShuttleStopGimsCheckResp = ShuttleStopGimsCheckResp {groups :: Kernel.Prelude.Maybe [ShuttleStopGimsGroup], results :: [ShuttleStopGimsCheckItem], routes :: [ShuttleRoutePlan]}
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopGimsGroup = ShuttleStopGimsGroup
+  { extraRidePercent :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    riders :: [ShuttleStopGimsGroupRider],
+    ridersOnTrip :: Kernel.Prelude.Int,
+    routeCode :: Kernel.Prelude.Text,
+    routeName :: Kernel.Prelude.Text,
+    seated :: Kernel.Prelude.Bool,
+    session :: Domain.Types.ShuttleTrip.ShuttleSession,
+    vehicle :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType
+  }
+  deriving stock (Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data ShuttleStopGimsGroupRider = ShuttleStopGimsGroupRider {option :: ShuttleStopGimsOption, personId :: Kernel.Types.Id.Id Domain.Types.Person.Person}
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -573,25 +598,25 @@ type GetCorporateShuttlePublishedRoutes =
          "serviceDate"
          Data.Time.Day
     :> QueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession
-    :> Get ('[JSON]) ShuttlePublishedRoutesResp
+    :> Get '[JSON] ShuttlePublishedRoutesResp
 
 type PostCorporateShuttleRoutesPublish =
   "routes" :> "publish" :> QueryParam "subscribedOnly" Kernel.Prelude.Bool :> QueryParam "serviceDate" Data.Time.Day
     :> ReqBody
-         ('[JSON])
+         '[JSON]
          ShuttleRoutesPublishReq
-    :> Post ('[JSON]) ShuttleRoutesPublishResp
+    :> Post '[JSON] ShuttleRoutesPublishResp
 
 type GetCorporateShuttleSubscriptions =
   "subscriptions" :> QueryParam "serviceDate" Data.Time.Day :> QueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession
     :> Get
-         ('[JSON])
+         '[JSON]
          ShuttleSubscriptionListResp
 
 type GetCorporateShuttleSessionStatus =
   "sessionStatus" :> MandatoryQueryParam "serviceDate" Data.Time.Day :> MandatoryQueryParam "session" Domain.Types.ShuttleTrip.ShuttleSession
     :> Get
-         ('[JSON])
+         '[JSON]
          ShuttleSessionStatusResp
 
 type PostCorporateShuttleSessionFinalise =
@@ -599,14 +624,14 @@ type PostCorporateShuttleSessionFinalise =
     :> MandatoryQueryParam
          "session"
          Domain.Types.ShuttleTrip.ShuttleSession
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostCorporateShuttleSessionReset =
   "session" :> "reset" :> MandatoryQueryParam "serviceDate" Data.Time.Day
     :> MandatoryQueryParam
          "session"
          Domain.Types.ShuttleTrip.ShuttleSession
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
 type PostCorporateShuttleSessionInGims =
   "session" :> "inGims" :> MandatoryQueryParam "serviceDate" Data.Time.Day
@@ -614,21 +639,21 @@ type PostCorporateShuttleSessionInGims =
          "session"
          Domain.Types.ShuttleTrip.ShuttleSession
     :> MandatoryQueryParam "what" Kernel.Prelude.Text
-    :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+    :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type GetCorporateShuttleHistory = "history" :> MandatoryQueryParam "from" Data.Time.Day :> MandatoryQueryParam "to" Data.Time.Day :> Get ('[JSON]) ShuttleHistoryResp
+type GetCorporateShuttleHistory = "history" :> MandatoryQueryParam "from" Data.Time.Day :> MandatoryQueryParam "to" Data.Time.Day :> Get '[JSON] ShuttleHistoryResp
 
-type PostCorporateShuttleRequestsGimsCheck = "requests" :> "gimsCheck" :> ReqBody ('[JSON]) ShuttleStopGimsCheckReq :> Post ('[JSON]) ShuttleStopGimsCheckResp
+type PostCorporateShuttleRequestsGimsCheck = "requests" :> "gimsCheck" :> ReqBody '[JSON] ShuttleStopGimsCheckReq :> Post '[JSON] ShuttleStopGimsCheckResp
 
-type GetCorporateShuttleCompaniesStopMode = "companies" :> "stopMode" :> Get ('[JSON]) ShuttleCompanyStopModeListResp
+type GetCorporateShuttleCompaniesStopMode = "companies" :> "stopMode" :> Get '[JSON] ShuttleCompanyStopModeListResp
 
-type PostCorporateShuttleCompaniesStopMode = "companies" :> "stopMode" :> ReqBody ('[JSON]) ShuttleCompanyStopModeReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type PostCorporateShuttleCompaniesStopMode = "companies" :> "stopMode" :> ReqBody '[JSON] ShuttleCompanyStopModeReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCorporateShuttleManualRuns = "manual" :> "runs" :> ReqBody ('[JSON]) ShuttleManualRunsReq :> Post ('[JSON]) ShuttleManualRunsResp
+type PostCorporateShuttleManualRuns = "manual" :> "runs" :> ReqBody '[JSON] ShuttleManualRunsReq :> Post '[JSON] ShuttleManualRunsResp
 
-type PostCorporateShuttleRequestsDecisions = "requests" :> "decisions" :> ReqBody ('[JSON]) ShuttleRequestDecisionsReq :> Post ('[JSON]) Kernel.Types.APISuccess.APISuccess
+type PostCorporateShuttleRequestsDecisions = "requests" :> "decisions" :> ReqBody '[JSON] ShuttleRequestDecisionsReq :> Post '[JSON] Kernel.Types.APISuccess.APISuccess
 
-type PostCorporateShuttleSessionReplan = "session" :> "replan" :> ReqBody ('[JSON]) ShuttleRideChangesReq :> Post ('[JSON]) ShuttleRideChangesResp
+type PostCorporateShuttleSessionReplan = "session" :> "replan" :> ReqBody '[JSON] ShuttleRideChangesReq :> Post '[JSON] ShuttleRideChangesResp
 
 data CorporateShuttleUserActionType
   = GET_CORPORATE_SHUTTLE_PUBLISHED_ROUTES
@@ -648,4 +673,4 @@ data CorporateShuttleUserActionType
   deriving stock (Show, Read, Generic, Eq, Ord)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-$(Data.Singletons.TH.genSingletons [(''CorporateShuttleUserActionType)])
+$(Data.Singletons.TH.genSingletons [''CorporateShuttleUserActionType])

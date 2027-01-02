@@ -93,7 +93,13 @@ data RecurringRideRescheduleReq = RecurringRideRescheduleReq {bookingId :: Kerne
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
-data RecurringStop = RecurringStop {name :: Kernel.Prelude.Text, source :: Domain.Types.RecurringTripLeg.StopSource, stopCode :: Kernel.Prelude.Text}
+data RecurringStop = RecurringStop
+  { lat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    lon :: Kernel.Prelude.Maybe Kernel.Prelude.Double,
+    name :: Kernel.Prelude.Text,
+    source :: Domain.Types.RecurringTripLeg.StopSource,
+    stopCode :: Kernel.Prelude.Text
+  }
   deriving stock (Generic)
   deriving anyclass (ToJSON, FromJSON, ToSchema)
 
@@ -119,6 +125,7 @@ data RecurringTripReq = RecurringTripReq
   { anyVehicle :: Kernel.Prelude.Maybe Kernel.Prelude.Bool,
     daysOfWeek :: [Data.Time.Calendar.DayOfWeek],
     legs :: [RecurringLegReq],
+    officeId :: Kernel.Prelude.Maybe (Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization),
     vehiclePreference :: Kernel.Prelude.Maybe Domain.Types.ServiceTierType.ServiceTierType
   }
   deriving stock (Generic)
@@ -127,10 +134,12 @@ data RecurringTripReq = RecurringTripReq
 data RecurringTripResp = RecurringTripResp
   { allowNewStops :: Kernel.Prelude.Bool,
     approved :: Kernel.Prelude.Maybe RecurringTripDetails,
+    currentDropStop :: Kernel.Prelude.Maybe RecurringStop,
     currentStop :: Kernel.Prelude.Maybe RecurringStop,
     enrolmentClosesAt :: Kernel.Prelude.Maybe Kernel.Prelude.UTCTime,
     eveningSlots :: [Data.Time.LocalTime.TimeOfDay],
     morningSlots :: [Data.Time.LocalTime.TimeOfDay],
+    offices :: [RecurringProgram],
     program :: Kernel.Prelude.Maybe RecurringProgram,
     request :: Kernel.Prelude.Maybe RecurringTripDetails,
     vehicles :: [Domain.Types.ServiceTierType.ServiceTierType]

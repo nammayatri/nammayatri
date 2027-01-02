@@ -34,6 +34,7 @@ types:
     riders: "Maybe [!Text]" # person ids of the route's riders who board or leave here (none at the office); none for a stop from GIMS
     riderWalkMeters: "Maybe [Int]" # each of those riders' walk from home to here along the streets, in the same order; none when not known
     riderDirectMinutes: "Maybe [Maybe Int]" # each of those riders' drive straight between home and the office with the plan's traffic, in the same order; none where not known
+    isOffice: Maybe Bool # an office the route drops at (or picks up from): a route with riders of more companies has one for each
     walks: "Maybe [ShuttleStopWalk]" # the walk here along the streets of every rider of the company that way who lives near, on the route or not (from the home of an open request); the city's routes only
   ShuttleStopWalk:
     personId: Id Person
@@ -338,9 +339,25 @@ types:
     vehicle: Maybe ServiceTierType # the smallest that seats them all (ops choose the one it gets)
     riders: Maybe Int # with vehicle: the riders on the route's trip once they are added
     time: "Maybe !Text"
+  # Riders left out one way who could all go on one route together: each at the stop suggested for them (their option), and
+  # what the route takes with all of them on it. ridersOnTrip: the riders on its fullest trip then; vehicle: the smallest
+  # of the city's that seats them, when the route's own does not; seated: some vehicle of the city seats them (no: ops drop riders)
+  ShuttleStopGimsGroup:
+    session: ShuttleSession
+    routeCode: "!Text"
+    routeName: "!Text"
+    riders: "[ShuttleStopGimsGroupRider]"
+    ridersOnTrip: Int
+    vehicle: Maybe ServiceTierType
+    seated: Bool
+    extraRidePercent: Maybe Int # the extra ride share the route needs with all of them, past the city's setting
+  ShuttleStopGimsGroupRider:
+    personId: Id Person
+    option: ShuttleStopGimsOption
   ShuttleStopGimsCheckResp:
     results: "[ShuttleStopGimsCheckItem]"
     routes: "[ShuttleRoutePlan]" # the routes made, or planned again, as requests/decisions takes them
+    groups: "Maybe [ShuttleStopGimsGroup]" # riders left out who could go on one route together
   # A whole route with its one trip: its pickup stops in the order driven (the office is put at its end) and who uses each.
   # Saved, it stands in for the route of that code, if there is one; with no stops that route is taken out.
   ShuttleRoutePlan:
@@ -363,6 +380,16 @@ types:
     companyName: "!Text"
     allowAnyLocation: Bool
     cityDefault: Bool
+    # the office this organisation is (a company with more offices has one organisation each, all with its name and
+    # domains), and the person it is kept under (passOrganization/update/{personId} edits it)
+    personId: Id Person
+    address: "Maybe !Text"
+    officeLat: Maybe Double
+    officeLon: Maybe Double
+    emailDomains: "[!Text]"
+    # the company's code (the same on every office of it) and the office's cluster (its own when none is set)
+    companyCode: "Maybe !Text"
+    clusterCode: "!Text"
 
   ShuttleCompanyStopModeListResp:
     companies: "[ShuttleCompanyStopModeItem]"

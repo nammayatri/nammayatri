@@ -394,6 +394,8 @@ data ShuttlePlannerConfig = ShuttlePlannerConfig
     mergeStopsMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     minRidersToRun :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     morningLeadMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    officeClusterMeters :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
+    slotCount :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     slotGapMinutes :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     stopWaitSec :: Kernel.Prelude.Maybe Kernel.Prelude.Int,
     testMode :: Kernel.Prelude.Maybe Kernel.Prelude.Bool

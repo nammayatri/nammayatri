@@ -39,3 +39,9 @@ ALTER TABLE atlas_app.pass_organization ADD COLUMN office_lat double precision ;
 ------- SQL updates -------
 
 ALTER TABLE atlas_app.pass_organization ADD COLUMN shuttle_allow_any_location boolean ;
+
+
+------- SQL updates -------
+
+ALTER TABLE atlas_app.pass_organization ADD COLUMN company_code text ;
+ALTER TABLE atlas_app.pass_organization ADD COLUMN cluster_code text ;

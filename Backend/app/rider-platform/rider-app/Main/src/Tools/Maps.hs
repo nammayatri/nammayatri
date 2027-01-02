@@ -37,6 +37,7 @@ module Tools.Maps
     getMapsServiceOverrideFromTags,
     getRoutesForService,
     getNearestPoints,
+    getRoadsNear,
     getRoadDetails,
     getRouteAtDeparture,
   )
@@ -302,16 +303,25 @@ getNearestPoints merchantId merchantOperatingCityId entityId req = do
     DMSC.MapsServiceConfig (OSRMConfig osrmCfg) -> OSRM.getNearestPoints entityId (Just merchantOperatingCityId.getId) osrmCfg req
     _ -> throwError $ InternalError "OSRM maps service config expected for nearest API"
 
--- | The roads through points, in order, always from the city's OSRM (a road's class goes by its usual speed: Google tells
--- none, and Disha's is the traffic's right now): the whole road line (getRoutes' is cut down to a few points), and each
--- step's road classes and speeds. Nothing when OSRM finds no route.
+-- | Nearest roads to a point from the city's own maps (OSRM or Disha), for shuttle stops.
+getRoadsNear :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> Maybe Text -> GetNearestPointsReq -> m GetNearestPointsResp
+getRoadsNear = runWithServiceConfig nearest (.getDistances)
+  where
+    nearest :: (ServiceFlow m r) => Maybe Text -> Maybe Text -> MapsServiceConfig -> GetNearestPointsReq -> m GetNearestPointsResp
+    nearest entityId cityId config req = case config of
+      OSRMConfig cfg -> OSRM.getNearestPoints entityId cityId cfg req
+      DishaConfig cfg -> OSRM.getNearestPoints entityId cityId cfg req
+      _ -> throwError $ InternalError "getDistances must name OSRM or Disha for the nearest-roads API"
+
+-- | Road route through points from the city's own maps (OSRM or Disha): the line, road classes and speeds; Nothing if none.
 getRoadDetails :: (ServiceFlow m r) => Id Merchant -> Id MerchantOperatingCity -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
-getRoadDetails merchantId merchantOperatingCityId = runWithExplicitServiceConfig roadDetails merchantId merchantOperatingCityId Maps.OSRM Nothing
+getRoadDetails merchantId merchantOperatingCityId = runWithServiceConfig roadDetails (.getDistances) merchantId merchantOperatingCityId Nothing
   where
     roadDetails :: (ServiceFlow m r) => Maybe Text -> Maybe Text -> MapsServiceConfig -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)
     roadDetails entityId cityId config points = case config of
       OSRMConfig cfg -> roadDetailsFrom cfg entityId cityId points
-      _ -> throwError $ InternalError "OSRM maps service config expected for routes"
+      DishaConfig cfg -> roadDetailsFrom cfg entityId cityId points
+      _ -> throwError $ InternalError "getDistances must name OSRM or Disha for road details"
 
 -- | getRoadDetails from this server: the city's OSRM, or Disha, which answers as OSRM does.
 roadDetailsFrom :: (ServiceFlow m r) => OSRMCfg -> Maybe Text -> Maybe Text -> NonEmpty LatLong -> m (Maybe OSRMRoads.OSRMRouteRoutes)

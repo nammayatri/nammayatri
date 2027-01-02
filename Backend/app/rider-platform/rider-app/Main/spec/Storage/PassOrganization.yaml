@@ -29,6 +29,12 @@ PassOrganization:
     # Corporate shuttle stop mode, set by ops: true: employees pick any location (planned into a new stop); false: they
     # pick one of the company's GIMS stops; null: the city's corporateShuttleConfig.allowNewStops
     shuttleAllowAnyLocation: Maybe Bool
+    # Corporate shuttle: the company's code, the same on every office of the company (its unique identifier); NULL: the
+    # company is known by its name
+    companyCode: Maybe Text
+    # Corporate shuttle: the office cluster: offices near each other whose riders are planned together (a route drops at,
+    # or picks up from, each of its riders' offices). NULL: the office is a cluster of its own
+    clusterCode: Maybe Text
 
   constraints:
     id: PrimaryKey
@@ -48,6 +54,8 @@ PassOrganization:
   sqlType:
     name: text
     address: text
+    companyCode: text
+    clusterCode: text
     emailDomains: text[]
 
   queries:
@@ -81,6 +89,11 @@ PassOrganization:
     updateShuttleAllowAnyLocation:
       kvFunction: updateWithKV
       params: [shuttleAllowAnyLocation, updatedAt]
+      where: id
+
+    updateCompanyAndCluster:
+      kvFunction: updateWithKV
+      params: [companyCode, clusterCode, updatedAt]
       where: id
 
     updateOfficeLocation:

@@ -41,6 +41,7 @@ import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as M
 import qualified Domain.Action.Beckn.Init as DInit
 import qualified Domain.Action.Beckn.Search as DSearch
+import qualified Domain.Action.UI.Location as DLocUI
 import qualified Domain.Types as DTrip
 import qualified Domain.Types.Booking as DRB
 import qualified Domain.Types.FareProduct as DFareProduct
@@ -88,6 +89,7 @@ import qualified Storage.Queries.Vehicle as QVehicle
 import qualified Storage.Queries.VehicleRouteMapping as QVRM
 import Tools.Error
 import qualified Tools.Maps as TMaps
+import qualified Tools.Notifications as Notify
 
 -- | What making a run asks of its environment: what creating a ride asks, plus the fare policy's ClickHouse read and
 -- the own-address lookup.
@@ -180,12 +182,13 @@ addMissingStops merchant moc booking spec = do
     when (maybe False (\ride -> isJust ride.driverArrivalTime || ride.status `notElem` [DRide.UPCOMING, DRide.NEW]) mbRide) $
       throwError (InvalidRequest $ "run " <> booking.id.getId <> " is on its way: no stop can be added to it")
     now <- getCurrentTime
-    stopIds <- forM (sortOn (.time) spec.stops) $ \stop -> case existing stop of
-      Just location -> pure location.id
+    runStops <- forM (sortOn (.time) spec.stops) $ \stop -> case existing stop of
+      Just location -> pure (location, False)
       Nothing -> do
         location <- stopLocation merchant moc now stop
         QL.create location
-        pure location.id
+        pure (location, True)
+    let stopIds = map ((.id) . fst) runStops
     case (stopIds, reverse stopIds) of
       (pickupId : _ : _, dropId : _) ->
         forM_ ((booking.id.getId, DLM.BOOKING) : [(ride.id.getId, DLM.RIDE) | ride <- maybeToList mbRide]) $ \(entityId, tag) -> do
@@ -194,6 +197,15 @@ addMissingStops merchant moc booking spec = do
           SLM.syncStopMappings' entityId tag (Just booking.providerId) (Just booking.merchantOperatingCityId) (drop 1 (take (length stopIds - 1) stopIds)) dropId
       _ -> pure ()
     logInfo $ "shared run " <> booking.id.getId <> ": stops are now " <> show (map (.code) (sortOn (.time) spec.stops))
+    whenJust mbRide $ \ride -> tellDriverStopsChanged booking ride False (fst <$> find snd runStops)
+
+-- | Tells the run's driver a stop was added (isEdit False) or taken off (True), with the push any ride's stop change
+-- sends. A run not started yet, on the scheduled board too, goes as NEW: that wording needs no row in the city's pushes.
+tellDriverStopsChanged :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) => DRB.Booking -> DRide.Ride -> Bool -> Maybe DLoc.Location -> m ()
+tellDriverStopsChanged booking ride isEdit mbStop = fork "sharedRun:tellDriverStopsChanged" $ do
+  driver <- QPerson.findById ride.driverId >>= fromMaybeM (PersonNotFound ride.driverId.getId)
+  let status = if ride.status == DRide.INPROGRESS then DRide.INPROGRESS else DRide.NEW
+  Notify.notifyStopModification status driver (Notify.StopReq {bookingId = booking.id, stop = DLocUI.makeLocationAPIEntity <$> mbStop, isEdit}) booking.tripCategory
 
 createRun :: RunFlow m r c => DM.Merchant -> DMOC.MerchantOperatingCity -> DFareProduct.FareProduct -> RunOrigin -> SharedRunSpec -> Maybe (Id DP.Person) -> Text -> m DRB.Booking
 createRun merchant moc fareProduct origin spec mbDedicatedDriver key = do
@@ -345,8 +357,8 @@ stopLocation merchant moc now stop = do
 
 -- | Takes the stops nobody uses any more (their codes) off the run's booking and its ride: a middle stop goes, the first
 -- one hands the pickup to the next, the last one the drop to the one before. The stops left keep their order numbers, by
--- which the rider platform knows them. A stop the driver has already reached stays.
-removeEmptyStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r) => DRB.Booking -> Maybe DRide.Ride -> [Text] -> m ()
+-- which the rider platform knows them. A stop the driver has already reached stays. The driver is told when one went.
+removeEmptyStops :: (MonadFlow m, EsqDBFlow m r, CacheFlow m r, Redis.HedisFlow m r, Redis.HedisLTSFlowEnv r) => DRB.Booking -> Maybe DRide.Ride -> [Text] -> m ()
 removeEmptyStops booking mbRide stopCodes = unless (null stopCodes) $ do
   reached <- maybe (pure []) (\ride -> map DSI.stopLocId <$> QSI.findAllByRideId ride.id) mbRide
   let isEmpty :: DLoc.Location -> Bool
@@ -354,16 +366,23 @@ removeEmptyStops booking mbRide stopCodes = unless (null stopCodes) $ do
       emptyIds = map (.id) (filter isEmpty (booking.stops <> maybeToList booking.toLocation))
       atPickup = maybe False (\ride -> isJust ride.driverArrivalTime || ride.status `notElem` [DRide.UPCOMING, DRide.NEW]) mbRide
       pickupEmpty = isEmpty booking.fromLocation && not atPickup
-  forM_ ((booking.id.getId, DLM.BOOKING) : [(ride.id.getId, DLM.RIDE) | ride <- maybeToList mbRide]) $ \(entityId, tag) -> do
+  changes <- forM ((booking.id.getId, DLM.BOOKING) : [(ride.id.getId, DLM.RIDE) | ride <- maybeToList mbRide]) $ \(entityId, tag) -> do
     (empties, kept) <- partition ((`elem` emptyIds) . (.locationId)) <$> QLM.getLatestStopsByEntityId' entityId
     let retire mapping = QLM.updatePastMappingVersions entityId mapping.order
     -- the run always keeps a drop
     unless (null kept) $ mapM_ retire empties
-    case kept of
+    pickupMoved <- case kept of
       next : _ : _ | pickupEmpty -> do
         SLM.buildPickUpLocationMapping next.locationId entityId tag (Just booking.providerId) (Just booking.merchantOperatingCityId) >>= QLM.create
         retire next
-      _ -> pure ()
+        pure True
+      _ -> pure False
+    pure (pickupMoved || (not (null kept) && not (null empties)))
+  let (gone, stay) = partition isEmpty (booking.fromLocation : booking.stops <> maybeToList booking.toLocation)
+  whenJust mbRide $ \ride ->
+    when (or changes && ride.status `elem` [DRide.UPCOMING, DRide.NEW, DRide.INPROGRESS]) $
+      -- on the way the app offers to drive to the stop of the push: the next one left, never the one taken off
+      tellDriverStopsChanged booking ride True (listToMaybe (if ride.status == DRide.INPROGRESS then filter ((`notElem` reached) . (.id)) stay else gone))
 
 -- | The drivers of the vehicles bound to the route in the run's city (vehicle_route_mapping), in binding order: the run
 -- is handed to the first who can take it (Domain.Action.Beckn.Confirm).

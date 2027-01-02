@@ -64,7 +64,7 @@ where
 import Control.Applicative ((<|>))
 import Data.Containers.ListUtils (nubOrd)
 import qualified Data.IntMap.Strict as IM
-import Data.List (partition, sortOn)
+import Data.List (partition, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Kernel.External.Maps.Types (LatLong (..))
 import Kernel.Prelude
@@ -454,18 +454,22 @@ roadClassOf r kmh
 
 -- Slots and stops ------------------------------------------------------------------------------------------------------
 
--- | The two slot times that best fit the times employees asked for (minutes after midnight): on the half hour, the pair
--- that leaves everyone the least total time from the slot nearer to them, the two at least slotGapMinutes apart (one slot
--- when everyone's times are within that).
+-- | The slot times (slotCount of them, 2 by default) best fitting the times employees asked for: on the half hour, the
+-- least total gap to each one's nearest slot, at least slotGapMinutes apart (fewer when the times are too close).
 twoSlots :: PlannerRules -> [Int] -> [Int]
 twoSlots _ [] = []
-twoSlots r wishes =
-  let halfHour w = 30 * round (fromIntegral w / 30 :: Double)
-      candidates = nubOrd (map halfHour wishes)
-      misfit a b = sum [min (abs (w - a)) (abs (w - b)) | w <- wishes]
-   in case sortOn fst [((misfit a b, a, b), [a, b]) | a <- candidates, b <- candidates, b - a >= r.slotGapMinutes] of
-        (_, best) : _ -> best
-        [] -> take 1 (map snd (sortOn fst [((misfit a a, a), a) | a <- candidates]))
+twoSlots r wishes = go (max 1 r.slotCount)
+  where
+    halfHour w = 30 * round (fromIntegral w / 30 :: Double)
+    candidates = sort (nubOrd (map halfHour wishes))
+    misfit slots = sum [minimum [abs (w - t) | t <- slots] | w <- wishes]
+    -- every rising set of k candidates, each at least slotGapMinutes after the one before
+    sets :: Int -> [Int] -> [[Int]]
+    sets 0 _ = [[]]
+    sets k cs = [c : rest | (i, c) <- zip [1 :: Int ..] cs, rest <- sets (k - 1) [x | x <- drop i cs, x - c >= r.slotGapMinutes]]
+    go k = case sortOn (\slots -> (misfit slots, slots)) (sets k candidates) of
+      best : _ -> best
+      [] -> if k <= 1 then [] else go (k - 1)
 
 -- | Where one more point goes on a path (positions lo to hi, the point before the one at that position) so that it adds
 -- the fewest metres, as the straight lines go: (metres added, position). Nothing fits when lo > hi: (1e12, lo).
@@ -513,6 +517,8 @@ data PlannerRules = PlannerRules
     morningLeadMinutes :: Int,
     -- | how far apart the two slots each way are at least
     slotGapMinutes :: Int,
+    -- | how many slots each way are picked (twoSlots): 2 by default
+    slotCount :: Int,
     -- | how far from the office a stop stays
     officeClearMeters :: Double,
     -- | how far apart two pickups may be and still be one stop
@@ -546,6 +552,7 @@ defaultPlannerRules =
       loneRideExtraSecs = 15 * 60,
       morningLeadMinutes = 30,
       slotGapMinutes = 60,
+      slotCount = 2,
       officeClearMeters = 250,
       mergeMeters = 150,
       farthestPickupMeters = 1500,

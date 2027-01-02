@@ -33,6 +33,8 @@ data DepotAssign = DepotAssign {id :: Kernel.Types.Id.Id Domain.Types.PassOrgani
 
 data GetOrganizationResp = GetOrganizationResp
   { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    clusterCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    companyCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     depotId :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     emailDomains :: [Kernel.Prelude.Text],
     id :: Kernel.Types.Id.Id Domain.Types.PassOrganization.PassOrganization,
@@ -88,6 +90,8 @@ data PassDetailsVerification = PassDetailsVerification
 
 data PassOrganizationUpdateReq = PassOrganizationUpdateReq
   { address :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    clusterCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
+    companyCode :: Kernel.Prelude.Maybe Kernel.Prelude.Text,
     emailDomains :: Kernel.Prelude.Maybe [Kernel.Prelude.Text],
     name :: Kernel.Prelude.Text,
     officeLat :: Kernel.Prelude.Maybe Kernel.Prelude.Double,

@@ -72,6 +72,11 @@ types:
     # Corporate shuttle: the office's location (both or neither). Left out = keep the current one.
     officeLat: Maybe Double
     officeLon: Maybe Double
+    # Corporate shuttle: the company's code (the same on every office of it). Left out = keep the current one.
+    companyCode: Maybe Text
+    # Corporate shuttle: the office's cluster. Left out: suggested from the office's location (the cluster whose centre is
+    # within planner.officeClusterMeters, else a new one) for a new office or one with none; else kept.
+    clusterCode: Maybe Text
     derive: "'HideSecrets"
 
   GetOrganizationResp:
@@ -82,6 +87,8 @@ types:
     emailDomains: "[!Text]"
     officeLat: Maybe Double
     officeLon: Maybe Double
+    companyCode: "Maybe !Text"
+    clusterCode: "Maybe !Text"
 
   DepotAssign:
     id: Id PassOrganization
